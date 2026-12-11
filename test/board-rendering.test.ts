@@ -81,6 +81,7 @@ test("Chess uses image-derived prisms and matching top artwork on square and hex
       const piece = position.pieces[vertex]!;
       const key = `${piece.kind}/${piece.color}`;
       assert.ok(!meshes.has(key) || meshes.get(key) === mesh);
+      assert.equal(axes[2][2], .04 * prepared.layout.spacing);
       assert.ok(at[2] - axes[2][2] > prepared.layout.points[vertex][2]);
       const top = tops[index];
       assert.deepEqual(top.at.slice(0, 2), at.slice(0, 2));

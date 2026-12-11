@@ -32,7 +32,7 @@ Othello and Checkers let you set board width and height independently, up to 16,
 
 In Amazons, each turn selects an amazon, its landing square, and the square to block with an arrow. The board previews the relocation before the arrow is chosen. [Amazons rules](https://nestorgames.com/rulebooks/AMAZONS_EN.pdf)
 
-Go includes Tetris Go, multi-seat and multi-color presets, and a **Board Constructor** with a board preview. Pick a Cleg preset or edit its program directly. Choose rules independently and configure seats, stone colors, scoring, limits, and turn order. Advanced rules are editable as JSON. Experimental Quantum Go supports local play, double and triple moves, and replay of recorded measurements. [Quantum Go rules, version 1.6](https://quantumgo.net/quantum_go_v1.6.pdf)
+Go includes multi-seat and multi-color presets and a **Board Constructor** with a board preview. Pick a Cleg preset or edit its program directly. Choose rules independently and configure seats, stone colors, scoring, limits, and turn order. Advanced rules are editable as JSON. Experimental Quantum Go supports local play, double and triple moves, and replay of recorded measurements. [Quantum Go rules, version 1.6](https://quantumgo.net/quantum_go_v1.6.pdf)
 
 Dots and Boxes shares the **Board Constructor** and adds a **Shape Selector**. The default 5×5 grid of dots has 16 claimable boxes. Use `(all tri)` on a triangular board such as `triB(5);`, or `(rpkn 5 (all quad))` to keep five randomly chosen quadrilaterals. Cleg quads are four-edge cycles with neither diagonal present. The preview reports the number of claimable shapes. [Dots and Boxes rules](https://mathworld.wolfram.com/DotsandBoxes.html) · [Cleg selector syntax](src/core/cleg/runtime/selector.ts)
 

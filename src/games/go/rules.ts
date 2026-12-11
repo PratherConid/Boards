@@ -64,7 +64,7 @@ export function goRulesFromSettings(settings: GoSettings): Rules<GoPosition> {
 
   const input = enumeratedInput(board.vertices.length, palette, (position: GoPosition) => legal(position).choices);
   return {
-    id: "go", version: 1, title: settings.forbiddenGroupSize === 4 ? "Tetris Go" : "Go",
+    id: "go", version: 1, title: "Go",
     board, seats, palette, colors: stones.map(stone => stone.color),
     settings: [
       { label: "Scoring", value: scoring[settings.scoreRule] },

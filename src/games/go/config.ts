@@ -26,7 +26,6 @@ export interface GoConfig {
   readonly koRule?: KoRule;
   readonly allowSuicide?: boolean;
   readonly maxPlies?: number | null;
-  readonly forbiddenGroupSize?: number;
   readonly setup?: readonly number[];
 }
 
@@ -108,13 +107,9 @@ export function prepareGo(config: GoConfig) {
   }
   const { allowSuicide = false, forcedPassOnly = false } = config;
   if (typeof allowSuicide !== "boolean" || typeof forcedPassOnly !== "boolean") throw new Error("Invalid Go rule flag.");
-  const forbiddenGroupSize = config.forbiddenGroupSize;
-  if (forbiddenGroupSize !== undefined && (!Number.isSafeInteger(forbiddenGroupSize) || forbiddenGroupSize < 2)) {
-    throw new Error("A forbidden group size must be an integer of at least two.");
-  }
   return {
     board, seats, stones, turns, owners, playerLimits, globalLimits, komi, scoreRule, koRule, setup,
-    forcedPassOnly, allowSuicide, maxPlies: limit(config.maxPlies ?? null), forbiddenGroupSize,
+    forcedPassOnly, allowSuicide, maxPlies: limit(config.maxPlies ?? null),
   };
 }
 
@@ -123,14 +118,13 @@ export type GoSettings = ReturnType<typeof prepareGo>;
 export function resolvedGoConfig(settings: GoSettings): GoConfig {
   const {
     board: { vertices, edges }, seats, stones, turns, owners, playerLimits, globalLimits,
-    komi, scoreRule, koRule, setup, forcedPassOnly, allowSuicide, maxPlies, forbiddenGroupSize,
+    komi, scoreRule, koRule, setup, forcedPassOnly, allowSuicide, maxPlies,
   } = settings;
   return {
     board: { vertices, edges }, seats, stones, stoneOwners: owners,
     turns: turns.map(turn => ({ ...turn, protected: [...turn.protected], friendly: [...turn.friendly] })),
     playerLimits, globalLimits, komi, scoreRule, koRule, setup,
     forcedPassOnly, allowSuicide, maxPlies,
-    ...(forbiddenGroupSize !== undefined && { forbiddenGroupSize }),
   };
 }
 

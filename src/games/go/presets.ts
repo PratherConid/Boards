@@ -5,7 +5,6 @@ export function goRulesPreset(name: string): GoOptions {
   switch (name) {
     case "forced": return { ...base, forcedPassOnly: true, komi: [0, 0] };
     case "two-ply": return { ...base, turns: [base.turns[0], base.turns[1], base.turns[1], base.turns[0]], komi: [0, 0] };
-    case "tetris": return { ...base, forbiddenGroupSize: 4 };
     case "three": return {
       ...base,
       seats: ["Black", "White", "Red"],

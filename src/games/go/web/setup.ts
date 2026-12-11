@@ -17,7 +17,6 @@ export const installGoSetup: InstallGameSetup = (host, changed) => {
   const forced = element<HTMLInputElement>("go-forced");
   const suicide = element<HTMLInputElement>("go-suicide");
   const plies = element<HTMLInputElement>("go-plies");
-  const forbidden = element<HTMLInputElement>("go-forbidden");
   const editor = installBoardConstructor(fields, { game: "go", preset: "rect_9_9", source: "rectB(9, 9);" }, changed);
   const settings = (): GoOptions => {
     const rules = JSON.parse(ruleField.value) as GoOptions;
@@ -36,7 +35,6 @@ export const installGoSetup: InstallGameSetup = (host, changed) => {
     forced.checked = options.forcedPassOnly ?? false;
     suicide.checked = options.allowSuicide ?? false;
     plies.value = options.maxPlies?.toString() ?? "";
-    forbidden.value = options.forbiddenGroupSize?.toString() ?? "";
   };
   const renderSeats = installGoSeats(settings, options => {
     write(options);
@@ -65,7 +63,6 @@ export const installGoSetup: InstallGameSetup = (host, changed) => {
   set(forced, "forcedPassOnly", () => forced.checked);
   set(suicide, "allowSuicide", () => suicide.checked);
   set(plies, "maxPlies", () => plies.value === "" ? undefined : plies.valueAsNumber);
-  set(forbidden, "forbiddenGroupSize", () => forbidden.value === "" ? undefined : forbidden.valueAsNumber);
   ruleField.addEventListener("change", () => {
     try { fillControls(settings()); }
     catch { /* The preview reports invalid rules. */ }

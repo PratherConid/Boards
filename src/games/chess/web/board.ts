@@ -14,7 +14,7 @@ const prepare: PrepareBoard = info => {
     : squareTiles(info.board);
   const { spacing } = board.layout;
   const radius = (hexagonal ? .47 : .45) * spacing;
-  const halfThickness = .12 * spacing;
+  const halfThickness = .04 * spacing;
   return {
     ...board,
     graphics: chessPieceGraphics,

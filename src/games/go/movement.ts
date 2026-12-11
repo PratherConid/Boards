@@ -61,10 +61,6 @@ export function goPlacements(position: GoPosition, settings: GoSettings, targets
         }
       }
       for (const node of earlyOpponents) captured.add(node);
-      if (settings.forbiddenGroupSize && !captured.has(vertex)) {
-        const size = connectedOwn.reduce((total, group) => total + group.members.length, 1);
-        if (size === settings.forbiddenGroupSize) continue;
-      }
       placements.push({ stone, vertex, captures: [...captured].sort((a, b) => a - b) });
     }
   }

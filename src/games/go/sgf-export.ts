@@ -21,7 +21,7 @@ function sgfBoard(board: BoardGraph) {
 function ruleName(rules: GoConfig): string | undefined {
   if (rules.seats.length !== 2 || rules.stones.length !== 2 || rules.turns.length !== 2 || rules.turns[0].player === rules.turns[1].player
       || rules.turns.some(turn => turn.stones.length !== 1 || turn.stones[0] !== turn.player + 1 || turn.friendly?.length || turn.protected?.length)
-      || rules.forcedPassOnly || rules.forbiddenGroupSize || rules.maxPlies != null || rules.globalLimits?.some(limit => limit !== null)
+      || rules.forcedPassOnly || rules.maxPlies != null || rules.globalLimits?.some(limit => limit !== null)
       || rules.playerLimits?.some(row => row.some(limit => limit !== null))) return undefined;
   if (!defaultStoneOwners(rules).every((seats, color) => seats.length === 1 && seats[0] === color)) return undefined;
   const { koRule = "situational", scoreRule = "area", allowSuicide } = rules;

@@ -8,7 +8,6 @@ export const fields = `
       <option value="four">Four-color Go</option>
       <option value="friend">3 Friend Go</option>
       <option value="coin">3 Coin Go</option>
-      <option value="tetris">Tetris Go</option>
     </select>
   </label>
   <details>
@@ -28,7 +27,6 @@ export const fields = `
       </label>
       <label>Komi by seat<input id="go-komi" placeholder="0, 7.5" spellcheck="false"></label>
       <label>Ply limit<input id="go-plies" type="number" min="0" step="1" placeholder="Unlimited"></label>
-      <label>Forbidden group size<input id="go-forbidden" type="number" min="2" step="1" placeholder="None"></label>
       <label class="choice"><input id="go-forced" type="checkbox"> Pass only when forced</label>
       <label class="choice"><input id="go-suicide" type="checkbox"> Allow self-capture</label>
     </div>

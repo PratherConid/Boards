@@ -14,7 +14,6 @@ import { checkersRules } from "../src/games/checkers/rules.js";
 import { gameRecordHeader, openGame, restoreGame } from "../src/games/catalog.js";
 import { dotsRules } from "../src/games/dots/rules.js";
 import { gomokuRules } from "../src/games/gomoku/rules.js";
-import { standardGo } from "../src/games/go/config.js";
 import { importGoesPreset } from "../src/games/go/goes-import.js";
 import { convertGoes } from "../src/games/go/goes-record.js";
 import { goRules } from "../src/games/go/rules.js";
@@ -177,7 +176,7 @@ test("Dots and Boxes awards only the faces chosen by a Cleg selector", () => {
   assert.deepEqual(end.decoration?.faces.map(face => face.vertices), faces);
 });
 
-test("a Goes twisted-square preset imports and Tetris Go filters exactly four connected stones", () => {
+test("a Goes twisted-square preset and its recorded moves import", () => {
   const preset = {
     boardDescr: "twsqB(2, 2, 2);", numPlayers: 2, numStones: 2,
     turnList: [{ player: 1, stones: [1, 0] }, { player: 2, stones: [0, 1] }],
@@ -191,11 +190,6 @@ test("a Goes twisted-square preset imports and Tetris Go filters exactly four co
   const restored = restoreGame(saved);
   assert.equal(restored.view(saved.head).pieces[0]?.color, 0);
   assert.deepEqual(restored.view(saved.head).result?.winners, [0]);
-  const setup = Array<number>(36).fill(0);
-  for (const at of [0, 1, 2, 4]) setup[at] = 1;
-  const tree = new GameTree(goRules({ ...standardGo(6), setup, forbiddenGroupSize: 4 }));
-  assert.ok(tree.actions(0).vertices.includes(3), "joining two groups to make five is allowed");
-  assert.ok(!tree.actions(0).vertices.includes(6), "creating a group of four is forbidden");
 });
 
 test("experimental rectangular chess uses board dimensions for FEN, movement, and promotion", () => {
