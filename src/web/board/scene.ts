@@ -5,7 +5,6 @@ import type { BoardLayout, ProjectionMatrix } from "./layout.js";
 import type { BoardMesh } from "./meshes.js";
 
 export type BoardInfo = Pick<Rules<unknown>, "title" | "board" | "seats" | "colors" | "markers">;
-export type BoardPosition = PositionView & { readonly lastVertices: readonly VertexId[] };
 type Rgb = readonly [number, number, number];
 
 export interface BoardBitmap {
@@ -31,7 +30,7 @@ export interface BoardInstance {
 }
 
 export interface BoardView {
-  readonly position: BoardPosition;
+  readonly position: PositionView;
   readonly enabled: readonly VertexId[];
   readonly selected: readonly VertexId[];
   readonly focus?: VertexId;
@@ -53,7 +52,7 @@ export interface PreparedBoard extends BoardBase {
   readonly backgroundColor?: string;
   readonly graphics?: readonly BoardGraphic[];
   frame(view: BoardView, now: number): BoardFrame;
-  positionChanged?(previous: BoardPosition | undefined, current: BoardPosition, now: number): void;
+  positionChanged?(previous: PositionView | undefined, current: PositionView, now: number): void;
   describePiece?(piece: PieceView): string | undefined;
 }
 

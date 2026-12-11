@@ -103,9 +103,5 @@ export function gomokuRules(variant: GomokuVariant = gomokuDefaults.variant, wid
       if (position.result || (actor !== 0 && actor !== 1)) throw new Error("That seat cannot resign.");
       return { ...position, result: { kind: "resignation", winners: [1 - actor], reason: "Resignation" } };
     },
-    lastVertices(move) {
-      if ("opening" in move.fields) return move.fields.opening.ids;
-      return "at" in move.fields ? [move.fields.at.id] : [];
-    },
   };
 }

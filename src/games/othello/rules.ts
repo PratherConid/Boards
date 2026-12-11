@@ -102,9 +102,5 @@ export function othelloRules(dimensions = standardOthelloDimensions): Rules<Othe
       if (viewState(position).result || (actor !== 0 && actor !== 1)) throw new Error("That seat cannot resign.");
       return { ...position, ending: { kind: "resignation", winners: [1 - actor], reason: "Resignation" } };
     },
-    lastVertices(move) {
-      const at = move.fields.at;
-      return at?.kind === "vertex" ? [at.id] : [];
-    },
   };
 }

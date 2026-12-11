@@ -133,7 +133,6 @@ export function quantumRules(size: number = quantumDefaults.size, maxWorlds: num
       if (position.result || position.pending || (actor !== 0 && actor !== 1)) throw new Error("That seat cannot resign.");
       return { ...position, result: { kind: "resignation", winners: [1 - actor], reason: "Resignation" } };
     },
-    lastVertices({ fields }) { return fields.sites?.ids ?? []; },
     transitionLabel(_, after, { move }) {
       return after.passes.length && move.fields.sites ? "Involuntary pass" : undefined;
     },

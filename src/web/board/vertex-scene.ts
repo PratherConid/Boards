@@ -31,14 +31,13 @@ export function vertexScene(
 ): BoardFrame {
   const instances: BoardInstance[] = [], anchors: Vec3[] = [];
   const legal = new Set(showLegal ? enabled : []), draft = new Set(selected);
-  const highlighted = new Set(position.highlighted), last = new Set(position.lastVertices);
+  const highlighted = new Set(position.highlighted);
   for (const [id, at] of points.entries()) {
     const piece = position.pieces[id];
     const geometry = drawVertex(at, id, piece);
     instances.push(...geometry);
     anchors.push(geometry[0]?.at ?? at);
-    const color = focus === id ? "#226aa2" : draft.has(id) ? "#1c775d" : highlighted.has(id) ? "#d16b38"
-      : last.has(id) ? "#d39945" : undefined;
+    const color = focus === id ? "#226aa2" : draft.has(id) ? "#1c775d" : highlighted.has(id) ? "#d16b38" : undefined;
     if (color) {
       instances.push({ ...shape("ring", lift(at, ringLift * s), ringRadius * s, ringRadius * s, .34 * s, color), overlay: true });
     } else if (!piece && legal.has(id)) {

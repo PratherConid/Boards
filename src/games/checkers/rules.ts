@@ -146,8 +146,5 @@ export function checkersRules(
     agreeDraw(position) {
       return { ...position, ending: { kind: "agreement", winners: [], reason: "Draw by agreement" } };
     },
-    lastVertices(move) {
-      return move.fields.squares.ids;
-    },
   };
 }

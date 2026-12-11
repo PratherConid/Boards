@@ -109,6 +109,5 @@ export function amazonsRules(): Rules<Position, AmazonChoice> {
       if ((actor !== 0 && actor !== 1) || position.ending || !starts(position).length) throw new Error("This seat cannot resign.");
       return { ...position, ending: { kind: "resignation", winners: [1 - actor], reason: "Resignation" } };
     },
-    lastVertices({ fields }) { return [...fields.route.ids, fields.arrow.id]; },
   };
 }

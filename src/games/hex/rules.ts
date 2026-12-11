@@ -103,8 +103,5 @@ export function hexRules(size: number = hexDefaults.size, swap: boolean = hexDef
       if (position.result || (actor !== 0 && actor !== 1)) throw new Error("That seat cannot resign.");
       return { ...position, result: { kind: "resignation", winners: [1 - actor], reason: "Resignation" } };
     },
-    lastVertices(move) {
-      return "at" in move.fields ? [move.fields.at.id] : [];
-    },
   };
 }

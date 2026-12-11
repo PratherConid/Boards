@@ -3,7 +3,7 @@ import { BoardCamera, project } from "./camera.js";
 import type { Point, Vec3 } from "./geometry.js";
 import { boardGestures } from "./gestures.js";
 import type { ProjectionMatrix } from "./layout.js";
-import type { BoardInfo, BoardPosition, BoardPresenter, BoardView, PreparedBoard } from "./scene.js";
+import type { BoardInfo, BoardPresenter, BoardView, PreparedBoard } from "./scene.js";
 import { WebGLBoard } from "./webgl.js";
 
 const directions: Record<string, Point> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -120,7 +120,7 @@ export class BoardSurface {
     this.frame.setAttribute("aria-disabled", String(pending));
   }
 
-  update(position: BoardPosition, enabled: readonly number[], selected: readonly number[]): void {
+  update(position: BoardView["position"], enabled: readonly number[], selected: readonly number[]): void {
     if (!this.info || !this.prepared) return;
     if (!this.reducedMotion.matches) this.prepared.positionChanged?.(this.view?.position, position, performance.now());
     this.view = { position, enabled, selected };

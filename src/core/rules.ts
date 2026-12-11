@@ -75,7 +75,6 @@ export interface Rules<Position, Choice extends MoveChoice = MoveChoice> {
   agreeDraw?(position: Position): Position;
   forcedMove?(position: Position): Choice["move"] | undefined;
   retainedResignations?(previous: Position, target: Position): readonly number[];
-  lastVertices?(move: Choice["move"]): readonly VertexId[];
   transitionLabel?(before: Position, after: Position, choice: Choice): string | undefined;
   readNotation?(position: Position, text: string): Choice["move"];
 }

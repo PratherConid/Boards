@@ -105,9 +105,5 @@ export function goRulesFromSettings(settings: GoSettings): Rules<GoPosition, Ava
     retainedResignations(previous, target) {
       return previous.resigned.filter(actor => !target.resigned.includes(actor));
     },
-    lastVertices(move) {
-      const selection = move.fields.at;
-      return selection?.kind === "vertex" ? [selection.id] : [];
-    },
   };
 }

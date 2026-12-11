@@ -78,6 +78,5 @@ export function dotsRules(config: DotsConfig): Rules<Position, EdgeChoice> {
       if (position.result || (actor !== 0 && actor !== 1)) throw new Error("That seat cannot resign.");
       return { ...position, result: { kind: "resignation", winners: [1 - actor], reason: "Resignation" } };
     },
-    lastVertices(move) { return move.fields.edge.ids; },
   };
 }

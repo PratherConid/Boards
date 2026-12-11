@@ -28,8 +28,7 @@ interface Node<Position> {
   readonly children: NodeId[];
   readonly label: string;
   readonly event?: RecordEvent;
-  readonly lastVertices?: readonly number[];
-  view?: PositionView & { readonly lastVertices: readonly number[] };
+  view?: PositionView;
 }
 
 export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
@@ -72,20 +71,18 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
     return false;
   }
 
-  view(id: NodeId) {
+  view(id: NodeId): PositionView {
     const node = this.at(id);
     if (node.view) return node.view;
     const { position, event } = node;
     const view = this.rules.view(position);
     if (event?.kind === "recorded-result") {
-      return node.view = { ...view, actor: null, result: event.result, scores: undefined, lastVertices: [] };
+      return node.view = { ...view, actor: null, result: event.result, scores: undefined };
     }
-    return node.view = {
-      ...view,
-      result: event?.kind === "timeout" && view.result?.kind === "resignation"
-        ? { ...view.result, kind: "timeout", reason: "Time expired" } : view.result,
-      lastVertices: node.lastVertices ?? [],
-    };
+    if (event?.kind === "timeout" && view.result?.kind === "resignation") {
+      return node.view = { ...view, result: { ...view.result, kind: "timeout", reason: "Time expired" } };
+    }
+    return node.view = view;
   }
 
   preview(id: NodeId, selections: readonly ActionId[]) {
@@ -278,12 +275,12 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
     const label = automatic ? `${this.rules.seats[actor]} passes`
       : this.rules.transitionLabel?.(before, next, choice) ?? choice.label;
     const event = { kind: "move", actor, move: choice.move, ...(automatic && { automatic }) } as const;
-    return this.append(parent, next, label, event, this.rules.lastVertices?.(choice.move));
+    return this.append(parent, next, label, event);
   }
 
-  private append(parent: NodeId, position: Position, label: string, event: RecordEvent, lastVertices?: readonly number[]): NodeId {
+  private append(parent: NodeId, position: Position, label: string, event: RecordEvent): NodeId {
     const id = this.nodes.length;
-    this.nodes.push({ parent, position, children: [], label, event, lastVertices });
+    this.nodes.push({ parent, position, children: [], label, event });
     this.at(parent).children.push(id);
     return id;
   }

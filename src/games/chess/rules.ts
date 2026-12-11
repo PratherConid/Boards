@@ -204,13 +204,5 @@ export function chessRules(
     agreeDraw(position) {
       return { ...position, ending: { kind: "agreement", winners: [], reason: "Draw by agreement" } };
     },
-    lastVertices(move) {
-      if (move.fields.command || !("squares" in move.fields)) return [];
-      const selection = move.fields.squares;
-      if (!move.fields.castle) return selection.ids;
-      const [from, to] = selection.ids;
-      const line = first.castleLines.find(line => line.from === from && line.rookFrom === to);
-      return line ? [...new Set([line.from, line.to, line.rookFrom, line.rookTo])] : selection.ids;
-    },
   };
 }

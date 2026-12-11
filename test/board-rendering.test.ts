@@ -106,6 +106,19 @@ test("Chess uses image-derived prisms and matching top artwork on square and hex
   }
 });
 
+test("Chess and Chess960 clear selection rings after castling", () => {
+  for (const variant of ["standard", "chess960"] as const) {
+    const rights = variant === "standard" ? "K" : "H";
+    const game = openGame({ game: "chess", variant, fen: `4k3/8/8/8/8/8/8/4K2R w ${rights} - 0 1` });
+    const board = boardPresenter(game.info.id).prepare(game.info);
+    const selections = game.selectLabels(0, [], ["e1", variant === "standard" ? "g1" : "h1"]);
+    const head = game.branch(0, [...selections, game.actions(0).finish]);
+    const view = { position: game.view(head), enabled: game.actions(head).vertices, selected: [] };
+    assert.equal(game.describe(head).label, "O-O");
+    assert.ok(!board.frame(view, 0).instances.some(instance => instance.mesh === "ring"), variant);
+  }
+});
+
 test("empty intersections remain selectable without vertex dots or legal move markers", () => {
   const configs: GameConfig[] = [{ game: "gomoku" }, { game: "quantum-go" }, { game: "dots" }];
   for (const config of configs) {
@@ -123,14 +136,15 @@ test("empty intersections remain selectable without vertex dots or legal move ma
 test("Go uses the same geometry and picking targets across embeddings", () => {
   const grid = rectangularBoard(9, 9);
   const marked = 40;
-  const setup = grid.vertices.map((_, id) => id === marked ? 1 : 0);
   const scene = (embed: (position: readonly number[], id: number) => readonly number[]) => {
     const board = { ...grid, vertices: grid.vertices.map((vertex, id) => ({ ...vertex, position: embed(vertex.position, id) })) };
-    const game = openGame({ game: "go", rules: { ...standardGo(9, board), setup } });
+    const game = openGame({ game: "go", rules: standardGo(9, board) });
+    const head = game.branch(0, [marked, game.actions(0).finish]);
     const prepared = boardPresenter(game.info.id).prepare(game.info);
     const { layout, base } = prepared;
-    const view = { position: game.view(0), enabled: [], selected: [marked] };
+    const view = { position: game.view(head), enabled: [], selected: [] };
     const state = prepared.frame(view, 0);
+    assert.ok(!state.instances.some(instance => instance.mesh === "ring"));
     const visible = [...base, ...state.instances].filter(instance => instance.vertex !== undefined && !instance.onlyPick);
     const targets = state.instances.filter(instance => instance.onlyPick);
     assert.deepEqual(targets.map(target => target.vertex), layout.points.map((_, id) => id).filter(id => id !== marked));
@@ -146,7 +160,10 @@ test("Go uses the same geometry and picking targets across embeddings", () => {
       assert.deepEqual(target.at, layout.points[id]);
     }
     assert.deepEqual(prepared.frame({ ...view, enabled: [0] }, 0), state);
-    assert.deepEqual(state.instances.find(instance => instance.mesh === "ring")?.at, layout.points[marked]);
+    for (const mark of [{ selected: [marked] }, { focus: marked }]) {
+      const markedFrame = prepared.frame({ ...view, ...mark }, 0);
+      assert.deepEqual(markedFrame.instances.find(instance => instance.mesh === "ring")?.at, layout.points[marked]);
+    }
     return { base, ...state, visibleVertices: visible.map(marker => marker.vertex) };
   };
   const gridScene = scene(position => position);

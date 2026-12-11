@@ -22,7 +22,7 @@ These findings come from the repository review at `4d1c818`. Unchecked items rem
 
 ## Smaller issues
 
-- [ ] **08 · Castling highlights differ by Chess variant.** From the same starting arrangement, standard kingside castling marks e1 and g1. Chess960 also marks h1 and f1. Choose a consistent policy and test both variants with the same position. [Move encoding](src/games/chess/rules.ts#L73) · [Highlight selection](src/games/chess/rules.ts#L206)
+- [x] **08 · Castling highlights differed by Chess variant.** Standard Chess and Chess960 now leave the board unmarked after castling. The rendering test covers both variants from the same starting position. [Rendering tests](test/board-rendering.test.ts)
 - [ ] **09 · Server timestamps use two time sources.** Chat and match storage call `Date.now()` directly while deadline handling uses the injected clock. Use the injected clock consistently so tests can control chat timestamps and listing order. [Chat](src/server/matches.ts#L186) · [Store](src/server/match-store.ts#L67)
 - [ ] **10 · Remove two unused imports.** The stricter TypeScript check reports `setting` in [Chess setup](src/games/chess/web/setup.ts#L3) and `goRules` in [variant tests](test/variants.test.ts#L20). Verify with `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`.
 
