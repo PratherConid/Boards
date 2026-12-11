@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { uniformIndex, type RandomIndex } from "../core/chance.js";
 import type { TimeControl } from "../match/clock.js";
-import type { MatchCursor, MatchUpdate, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
+import { maxMatchTitleLength, type MatchCursor, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
 import { MatchSession } from "../match/session.js";
 import type { User } from "./accounts.js";
 import { transaction } from "./database.js";
@@ -70,7 +70,7 @@ export class Matches {
   }
 
   create(user: User, body: Record<string, unknown>) {
-    const title = requiredString(body.title, 80, "game name").trim();
+    const title = requiredString(body.title, maxMatchTitleLength, "game name").trim();
     const seat = body.seat === null ? null : nonnegativeInteger(body.seat, "seat");
     if (typeof body.listed !== "boolean") throw new HttpError(400, "Set whether the game is listed.");
     if (body.randomizeSeats !== undefined && typeof body.randomizeSeats !== "boolean") throw new HttpError(400, "Set how seats are assigned.");

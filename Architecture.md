@@ -20,7 +20,9 @@ The shared setup dialog owns match settings such as clocks and online seat assig
 | AI | Decision selection, search, feature encoding, inference, self-play, and training | An agent interface for play and an evaluator interface for batched policy and value predictions. |
 | App and adapters | Board editor and rendering, local hosting, network transport, accounts, bot workers, and storage | Configured entry points for local play, online play, and headless runs. |
 
-Board constructors and presets can carry forward Goes' programmable topology. Construction runs before a match begins and yields a fixed vertex table for that match. A game definition pins the resolved board, ruleset ID and version, validated rules options, and move-input version. Seat assignment, time controls, and hosting policy belong to match setup. Persist the resolved board or a versioned constructor and seed that reproduce its exact vertex ordering.
+The [board module](src/core/board.ts) defines graph types, validates vertex IDs and edges, and builds adjacency lists. Reusable rectangular and hexagonal board constructors live in [topologies.ts](src/core/topologies.ts). [Grid helpers](src/core/grid.ts) handle coordinates, labels, and rectangular layout detection.
+
+Construction runs before a match begins and yields a fixed vertex table for that match. A game definition pins the resolved board, ruleset ID and version, validated rules options, and move-input version. Seat assignment, time controls, and hosting policy belong to match setup. Persist the resolved board or a versioned constructor and seed that reproduce its exact vertex ordering.
 
 The Cleg runtime in `src/core/cleg/runtime/` is adapted from Goes revision `515d8d00ff6efa280737ee9cd841b2baeb34ecd7`. Setup and imports use the same parser, type checker, and interpreter. The [built-in registry](src/core/cleg/runtime/builtins/registry.ts) pairs type checks with implementations. [Board constructors and modifiers](src/core/cleg/runtime/boards/), [fractal definitions](src/core/cleg/runtime/fractals/) and [shape selectors](src/core/cleg/runtime/selectors/) live in separate modules. Each run shares one seeded random stream. Evaluation has a work budget and supports boards of up to 16,384 vertices. [Cleg entry point](src/core/cleg/index.ts) · [Goes Cleg source](../Goes/shared/clegEval.ts)
 
@@ -161,7 +163,7 @@ A headless runner, in-process local host, and network host can use this contract
 
 ## User interface
 
-Use a board-first workspace for local games, online play, spectating, and replay. Keep Goes' direct board controls, command entry, and docked, full-screen, and board-only panel modes. Organize the panels by task so players can keep playing while opening history or chat, and give longer tasks such as editing a custom board the space they need. [Goes layout and controls](../Goes/index.html) · [Goes panel navigation](../Goes/src/sidePanel.ts) · [Goes responsive behavior](../Goes/src/renderer.ts)
+Use a board-first workspace for local games, online play, spectating, and replay. Keep direct board controls, command entry, and docked or expanded panels. **Focused** mode hides the panels and secondary controls within the current browser window. The workspace restores the previous layout and keyboard focus on exit. Organize the panels by task so players can keep playing while opening history or chat, and give longer tasks such as editing a custom board the space they need. [Goes layout and controls](../Goes/index.html) · [Goes panel navigation](../Goes/src/sidePanel.ts) · [Goes responsive behavior](../Goes/src/renderer.ts)
 
 ### Workspace layout
 
@@ -206,10 +208,10 @@ Compact play view
 | --- | --- |
 | Wide laptop or desktop window | Dock the game panel beside the board. Collapse the Games sidebar to a compact launcher or hide the game panel for more board space. Expand either panel for setup, history, or analysis. |
 | Split window or tablet | Keep a single docked panel only while the panel and board both have usable widths. Move library navigation into a launcher. If a resize forces the panel out of the dock, collapse it into **Panels** and remember the selected tab for reopening. |
-| Narrow portrait screen | Give the board the main column. **Games** and **Panels** open one overlay at a time. Use a bottom sheet for brief tasks and a full-screen panel for history, setup, or long forms. Return to the same board and draft when the panel closes. |
+| Narrow portrait screen | Give the board the main column. **Games** and **Panels** open one overlay at a time. Use a bottom sheet for brief tasks and an expanded panel for history, setup, or long forms. Return to the same board and draft when the panel closes. |
 | Short landscape screen | Favor board height. Use a side overlay, compact control rows, and scrollable panel content. Keep active move controls and the command launcher reachable without covering the board. |
 
-Choose the layout from the space available to the board and panels, including short windows and zoomed layouts. Use container dimensions, with touch-specific behavior selected from input capabilities. Keep buttons large enough to tap, allow toolbars to wrap, and send secondary controls to **More** before shrinking primary buttons. Preserve the selected match, viewed node, open tab, camera, and valid draft through resize or rotation. When typing on a phone, keep the input and its feedback above the on-screen keyboard and let the board reflow. Opening a full-screen panel keeps a visible route back to the board. Restore keyboard focus to its opener on close.
+Choose the layout from the space available to the board and panels, including short windows and zoomed layouts. Use container dimensions, with touch-specific behavior selected from input capabilities. Keep buttons large enough to tap, allow toolbars to wrap, and send secondary controls to **More** before shrinking primary buttons. Preserve the selected match, viewed node, open tab, camera, and valid draft through resize or rotation. When typing on a phone, keep the input and its feedback above the on-screen keyboard and let the board reflow. Expanding a panel keeps a visible route back to the board. Restore keyboard focus to its opener on close.
 
 For games with many seats, the board header shows the active player and seat count. The **Game** panel shows the full roster with scores and clocks.
 

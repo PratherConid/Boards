@@ -17,8 +17,8 @@
     <nav class="header-actions" aria-label="Workspace">
       <button id="games-toggle" type="button" aria-controls="games-panel" aria-expanded="true">Games</button>
       <button id="panel-toggle" type="button" aria-controls="game-panel" aria-expanded="true">Panels</button>
-      <button id="fullscreen-toggle" type="button" aria-controls="main-area" aria-pressed="false" aria-label="Fullscreen" title="Fullscreen">
-        <span class="fullscreen-icon" aria-hidden="true">⛶</span><span class="fullscreen-label">Fullscreen</span>
+      <button id="focused-toggle" type="button" aria-controls="main-area" aria-pressed="false" aria-label="Focused" title="Focused mode">
+        <span class="focused-icon" aria-hidden="true">◉</span><span class="focused-label">Focused</span>
       </button>
       <button id="connect" type="button" class="connect">Connect</button>
     </nav>
@@ -65,10 +65,10 @@
           <div class="primary-controls">
             <button type="button" id="cancel-move" class="quiet" hidden>Cancel</button>
             <button type="button" id="finish-move" class="primary" hidden>Finish</button>
-            <div class="fullscreen-actions" id="fullscreen-actions" hidden>
-              <button type="button" id="fullscreen-rewind" data-match-action="rewind" aria-label="Rewind to viewed position">Rewind</button>
-              <button type="button" id="fullscreen-resign" data-match-action="resign">Resign</button>
-              <button type="button" id="exit-fullscreen">Exit fullscreen</button>
+            <div class="focused-actions">
+              <button type="button" id="focused-rewind" data-match-action="rewind" aria-label="Rewind to viewed position">Rewind</button>
+              <button type="button" id="focused-resign" data-match-action="resign">Resign</button>
+              <button type="button" id="exit-focused">Exit focused mode</button>
             </div>
           </div>
         </div>
@@ -176,7 +176,7 @@
       <label>Game
         <select id="setup-game"></select>
       </label>
-      <label>Game name<input id="setup-title" maxlength="80" autocomplete="off"></label>
+      <label>Game name<input id="setup-title" autocomplete="off"></label>
       <label id="setup-mode-label">Play mode
         <select id="setup-mode"><option value="local">Local</option><option value="online">Online</option></select>
       </label>

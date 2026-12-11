@@ -1,4 +1,4 @@
-import { maxBoardVertices } from "./board.js";
+import { maxBoardVertices, type EmbeddedGraph } from "./board.js";
 
 export interface GridDimensions {
   readonly width: number;
@@ -26,4 +26,27 @@ export function gridIndex(x: number, y: number, width: number, height: number): 
 
 export function gridOffset(index: number, dx: number, dy: number, width: number, height = width): number | undefined {
   return gridIndex(index % width + dx, Math.floor(index / width) + dy, width, height);
+}
+
+/** Format zero-based coordinates as grid labels such as A1 or AA12. */
+export function gridLabel(column: number, row: number): string {
+  let label = "";
+  for (let value = column + 1; value > 0; value = Math.floor((value - 1) / 26)) {
+    label = String.fromCharCode(65 + (value - 1) % 26) + label;
+  }
+  return label + (row + 1);
+}
+
+/** Recognize a unit-spaced rectangular layout in row-major order, independent of its edges. */
+export function rectangularDimensions({ vertices }: Pick<EmbeddedGraph, "vertices">): readonly [number, number] | undefined {
+  if (!vertices.length) return undefined;
+  const [originX, originY, ...remaining] = vertices[0].position;
+  if (originY === undefined) return undefined;
+  let width = 1;
+  while (vertices[width]?.position[1] === originY) width++;
+  const height = vertices.length / width;
+  if (!Number.isInteger(height) || !vertices.every(({ position: [x, y, ...extra] }, id) =>
+    Math.abs(x - originX - id % width) < 1e-8 && Math.abs(y - originY - Math.floor(id / width)) < 1e-8
+    && extra.every((value, axis) => value === remaining[axis]))) return undefined;
+  return [width, height];
 }

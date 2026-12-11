@@ -1,12 +1,11 @@
 import { cross, faceTriangles, length, sub, unit } from "../../../web/board/geometry.js";
 import { lift, line } from "../../../web/board/primitives.js";
 import type { BoardInstance, BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
-import { intersectionTarget } from "../../../web/board/pieces.js";
 import { graphEdges } from "../../../web/board/surfaces.js";
-import { vertexScene } from "../../../web/board/vertex-scene.js";
+import { intersectionScene } from "../../../web/board/vertex-scene.js";
 
 const prepare: PrepareBoard = (info, projection) => {
-  const board = graphEdges(info.board, { projection });
+  const board = graphEdges(info.board, projection);
   const { points, spacing: s } = board.layout;
   return {
     ...board,
@@ -24,7 +23,7 @@ const prepare: PrepareBoard = (info, projection) => {
         const [a, b] = info.board.edges[id];
         instances.push(line(lift(points[a], .018 * s), lift(points[b], .018 * s), .08 * s, info.colors[color]));
       }
-      const frame = vertexScene(board.layout, view, (at, id) => [intersectionTarget(at, id, s)]);
+      const frame = intersectionScene(board.layout, view);
       return { ...frame, instances: instances.concat(frame.instances) };
     },
   };

@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { rectangularDimensions } from "../src/core/board.js";
 import { selectClegFaces } from "../src/core/cleg/faces.js";
 import { compileClegBoard } from "../src/core/cleg/index.js";
 import { GameTree } from "../src/core/game-tree.js";
+import { rectangularDimensions } from "../src/core/grid.js";
 import { vertex } from "../src/core/move.js";
 import { chessRules } from "../src/games/chess/rules.js";
 import { legalChessMoves } from "../src/games/chess/movement.js";
@@ -230,6 +230,10 @@ test("Cylinder Chess ray paths and en passant cross the joined outside files", (
   assert.ok(!flat.includes(wrap) && wrapped.includes(wrap));
   assert.equal(new Set(wrapped).size, wrapped.length);
   const tree = new GameTree(chessRules("4k3/8/8/P6p/8/8/8/4K3 w - h6 0 2", cylinder));
+  const { edges, neighbors } = tree.info.board;
+  assert.equal(edges.length, 120);
+  assert.deepEqual(neighbors[parseSquare("a1")!], ["b1", "h1", "a2"].map(label => parseSquare(label)));
+  assert.equal(compileClegBoard("torusB(8, 8);").edges.length, 128);
   const capture = tree.branch(0, [parseSquare("a5")!, parseSquare("h6")!, tree.actions(0).finish]);
   assert.equal(tree.view(capture).pieces[parseSquare("h5")!], null);
   assert.equal(tree.view(capture).pieces[parseSquare("h6")!]?.kind, "pawn");

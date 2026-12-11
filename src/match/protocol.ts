@@ -7,6 +7,7 @@ export interface AccountView {
 }
 
 export const sessionParameter = "session";
+export const maxMatchTitleLength = 80;
 
 export interface SignInView {
   readonly user: AccountView;

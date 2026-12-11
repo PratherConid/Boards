@@ -1,5 +1,67 @@
 import assert from "node:assert/strict";
-import { sessionParameter } from "../../dist/src/match/protocol.js";
+import { maxMatchTitleLength, sessionParameter } from "../../dist/src/match/protocol.js";
+import { openLocal } from "./page.mjs";
+
+export async function rooms(page) {
+  const { click, evaluate, waitFor, startGame, setupFields, send, on } = page;
+  await openLocal(page);
+  const matchId = 'new URL(location.href).searchParams.get("match")';
+  const field = 'document.getElementById("chat-text").value';
+  const openRoom = async id => {
+    const selector = `#online-games [data-match="${id}"]`;
+    await waitFor(`document.querySelector('${selector}')`);
+    await click(selector);
+    await waitFor(`${matchId} === "${id}"`);
+  };
+  const register = async (name, switching = false) => {
+    await click("#connect");
+    if (switching) await click("#account-switch");
+    await setupFields({ "account-name": name, "account-password": "browser-smoke-test" });
+    await click("#account-register");
+    await waitFor(`document.getElementById("connect").textContent === "${name}"`);
+  };
+  await register("draft-author");
+  await click("#connect-dialog .dialog-close");
+  await startGame("go", {
+    "setup-mode": "online", "go-preset": "forced",
+    "go-board-preset": "rect_19_19_nis_(rrmp_0.1_(all))_nis_(conve_quad_(conva_node_(all)))",
+  });
+  const title = await evaluate('document.getElementById("game-title").textContent');
+  assert.match(title, /^Forced-pass-only Go · rect 19 19 .*…$/);
+  assert.ok(title.length <= maxMatchTitleLength);
+  const first = await evaluate(matchId);
+  await click("#chat-tab-button");
+  await setupFields({ "chat-text": "same draft" });
+  await startGame("chess", { "setup-mode": "online", "setup-title": "Second room" });
+  const second = await evaluate(matchId);
+  assert.equal(await evaluate(field), "");
+  await openRoom(first);
+  assert.equal(await evaluate(field), "same draft");
+
+  // Hold the first room's response while the second room sends its own message.
+  let held;
+  on("Fetch.requestPaused", async ({ requestId }) => {
+    held = requestId;
+    await evaluate("window.chatPaused = true");
+  });
+  await send("Fetch.enable", { patterns: [{ urlPattern: `*/matches/${first}/chat?*`, requestStage: "Response" }] });
+  await click("#chat-form button");
+  await waitFor("window.chatPaused");
+  await openRoom(second);
+  await setupFields({ "chat-text": "second room message" });
+  await click("#chat-form button");
+  await waitFor(`${field} === "" && document.getElementById("chat-log").textContent.includes("second room message")`);
+  await setupFields({ "chat-text": "same draft" });
+  await send("Fetch.continueRequest", { requestId: held });
+  await send("Fetch.disable");
+  await openRoom(first);
+  await waitFor(`${field} === ""`);
+  await openRoom(second);
+  assert.equal(await evaluate(field), "same draft");
+  await register("other-author", true);
+  await waitFor(`${matchId} === "${second}" && !document.getElementById("connect-dialog").open`);
+  assert.equal(await evaluate(field), "");
+}
 
 export async function online(page) {
   const { send, on, evaluate, waitFor, click, square, viewedNode, origin } = page;

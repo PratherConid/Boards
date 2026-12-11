@@ -3,11 +3,13 @@ import { runScenario } from "./browser/page.mjs";
 import { desktop, mobile } from "./browser/chess.mjs";
 import { touch, rewind, projection, cleg } from "./browser/go.mjs";
 import { dots, variants, webgl } from "./browser/variants.mjs";
-import { online } from "./browser/online.mjs";
+import { online, rooms } from "./browser/online.mjs";
 
 const chrome = process.argv[2] ?? process.env.BOARDS_CHROMIUM;
 if (!chrome) throw new Error("Pass the path to Chromium or set BOARDS_CHROMIUM.");
-const scenarios = new Map([desktop, mobile, touch, rewind, projection, cleg, dots, variants, webgl, online].map(run => [run.name, run]));
+const scenarios = new Map([
+  desktop, mobile, touch, rewind, projection, cleg, dots, variants, webgl, online, rooms,
+].map(run => [run.name, run]));
 const requested = process.argv.slice(3);
 for (const name of requested.length ? requested : scenarios.keys()) {
   const scenario = scenarios.get(name);

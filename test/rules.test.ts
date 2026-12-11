@@ -1,8 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { rectangularBoard } from "../src/core/board.js";
 import { GameTree } from "../src/core/game-tree.js";
 import { option, pass, vertices } from "../src/core/move.js";
+import { rectangularBoard } from "../src/core/topologies.js";
 import { advanceChess, legalChessMoves } from "../src/games/chess/movement.js";
 import { parseFen, parseSquare, startFen, type ChessBoard } from "../src/games/chess/position.js";
 import { chessRules } from "../src/games/chess/rules.js";
@@ -76,6 +76,20 @@ function perft(position: ChessBoard, depth: number): number {
   if (depth === 0) return 1;
   return legalChessMoves(position).reduce((sum, move) => sum + perft(advanceChess(position, move), depth - 1), 0);
 }
+
+test("rewinding a finished timed game resumes the restored turn with its remaining time", () => {
+  const session = new MatchSession({ game: "chess" }, "Timed Chess", undefined, { initialMs: 10_000, incrementMs: 1_000 });
+  session.startClock(1_000);
+  const e4 = session.submit(session.revision, chessMove("e2", "e4"), 2_500);
+  session.agreeDraw(session.revision, 3_000);
+  assert.equal(session.deadline, null);
+  session.rewind(session.revision, e4, 50_000);
+  assert.deepEqual(session.clock?.running, { seat: 1, since: 50_000 });
+  assert.equal(session.deadline, 59_500);
+  session.submit(session.revision, chessMove("e7", "e5"), 52_000);
+  assert.deepEqual(session.clock?.remainingMs, [9_500, 8_500]);
+  assert.deepEqual(session.clock?.running, { seat: 0, since: 52_000 });
+});
 
 test("a submission at the deadline records a timeout and a bare-king draw", () => {
   const session = new MatchSession(

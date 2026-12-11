@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { rectangularBoard } from "../src/core/board.js";
 import { compileClegBoard } from "../src/core/cleg/index.js";
+import { rectangularBoard } from "../src/core/topologies.js";
 import { openGame, type GameConfig } from "../src/games/catalog.js";
 import { standardGo } from "../src/games/go/config.js";
 import { BoardCamera, project } from "../src/web/board/camera.js";
@@ -103,6 +103,20 @@ test("Chess uses image-derived prisms and matching top artwork on square and hex
       else assert.fail("The prism needs a flat cap at each end and vertical walls.");
     }
     assert.ok(normals.top > 0 && normals.top === normals.bottom && normals.wall > 0);
+  }
+});
+
+test("empty intersections remain selectable without vertex dots or legal move markers", () => {
+  const configs: GameConfig[] = [{ game: "gomoku" }, { game: "quantum-go" }, { game: "dots" }];
+  for (const config of configs) {
+    const game = openGame(config);
+    const id = game.info.id;
+    const board = boardPresenter(id).prepare(game.info);
+    const enabled = game.actions(0).vertices;
+    const frame = board.frame({ position: game.view(0), enabled, selected: [] }, 0);
+    assert.ok(board.base.every(instance => instance.vertex === undefined), id);
+    assert.ok(frame.instances.every(instance => instance.onlyPick), id);
+    assert.deepEqual(frame.instances.map(instance => instance.vertex), board.layout.points.map((_, i) => i), id);
   }
 });
 

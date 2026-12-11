@@ -1,7 +1,8 @@
-import { graph, rectangularBoard } from "../../core/board.js";
+import { graph } from "../../core/board.js";
 import { gridOffset } from "../../core/grid.js";
 import { incrementalInput, vertex, type Move, type MoveChoice, type VertexSelection } from "../../core/move.js";
 import type { GameResult, Rules } from "../../core/rules.js";
+import { rectangularBoard } from "../../core/topologies.js";
 import { openingChoices, openingSelections, swapOptions, type OpeningMove, type OpeningPhase } from "./opening.js";
 
 type GomokuChoice = MoveChoice<OpeningMove | Move<{ at: VertexSelection }>>;
@@ -71,7 +72,9 @@ export function gomokuRules(variant: GomokuVariant = gomokuDefaults.variant, wid
       const seatColors = position.black === null ? [-1, -1] : [position.black, 1 - position.black];
       return {
         actor: position.result ? null : position.actor, result: position.result, ply: position.ply, seatColors,
-        pieces: position.stones.map(stone => stone ? { kind: "stone", color: stone - 1 } : null),
+        pieces: position.stones.map(stone => stone
+          ? { kind: "stone", color: stone - 1, label: stone === 1 ? "Black" : "White" }
+          : null),
       };
     },
     play(position, { move: { fields } }) {

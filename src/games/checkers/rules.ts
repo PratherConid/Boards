@@ -1,7 +1,8 @@
-import { graph, rectangularBoard } from "../../core/board.js";
+import { graph } from "../../core/board.js";
 import { checkGridDimensions, type GridDimensions } from "../../core/grid.js";
 import { incrementalInput, vertices, type Move, type MoveChoice, type VertexList } from "../../core/move.js";
 import type { GameResult, Rules } from "../../core/rules.js";
+import { rectangularBoard } from "../../core/topologies.js";
 import { endgameDeadline } from "./endgame.js";
 import { man, playable, type CheckerSide } from "./movement.js";
 import { movePaths } from "./move-paths.js";

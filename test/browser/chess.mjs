@@ -4,7 +4,7 @@ import { openLocal } from "./page.mjs";
 export async function desktop(page) {
   const {
     send, on, evaluate, waitFor, click, square, historyNode, viewedNode, historyState, boardCenter,
-    mouseClickControl, mouseClick, boardBounds, fullscreenControlsCentered,
+    mouseClickControl, mouseClick, boardBounds, focusedControlsCentered,
   } = page;
   await openLocal(page);
   let resignationPrompt;
@@ -47,26 +47,23 @@ export async function desktop(page) {
   await mouseClick("e2");
   await waitFor('!document.getElementById("cancel-move").hidden');
   assert.deepEqual(await boardBounds(), desktopBoard, "selecting a Chess piece keeps the desktop board still");
-  await evaluate('document.addEventListener("fullscreenerror", () => { window.fullscreenDenied = true; }, { once: true })');
-  await mouseClickControl("#fullscreen-toggle");
-  await waitFor(`document.body.classList.contains("board-fullscreen")
-    && (document.fullscreenElement?.id === "main-area" || !document.fullscreenEnabled || window.fullscreenDenied)`);
-  const browserFullscreen = await evaluate('document.fullscreenElement?.id === "main-area"');
-  assert.ok((await boardBounds())[2] > desktopBoard[2], "fullscreen widens the canvas");
+  await mouseClickControl("#focused-toggle");
+  await waitFor('document.activeElement?.id === "exit-focused"');
+  assert.ok((await boardBounds())[2] > desktopBoard[2], "Focused mode widens the canvas");
+  assert.equal(await evaluate("document.fullscreenElement"), null);
   assert.ok(await evaluate(`[".app-header", "#games-panel", "#game-panel", ".game-header", ".game-controls-bottom", ".command-area"]
     .every(selector => getComputedStyle(document.querySelector(selector)).display === "none")`));
-  assert.ok(await fullscreenControlsCentered(), "fullscreen buttons are horizontally centered on desktop");
-  assert.ok(await evaluate('document.getElementById("fullscreen-rewind").disabled'));
-  assert.ok(await evaluate('document.querySelector("#fullscreen-actions #fullscreen-resign")?.getClientRects().length === 1'));
+  assert.ok(await focusedControlsCentered(), "Focused mode buttons are horizontally centered on desktop");
+  assert.ok(await evaluate('document.getElementById("focused-rewind").disabled'));
+  assert.ok(await evaluate('document.getElementById("focused-resign").getClientRects().length === 1'));
   assert.ok(await evaluate('Boolean(document.querySelector("#more-menu #resign-game"))'));
-  await click("#fullscreen-resign");
+  await click("#focused-resign");
   assert.equal(resignationPrompt, "Resign this game?");
-  assert.equal(await evaluate('document.fullscreenElement?.id === "main-area"'), browserFullscreen);
-  assert.ok(await evaluate('document.body.classList.contains("board-fullscreen")'));
-  await click("#exit-fullscreen");
-  await waitFor('!document.fullscreenElement && document.activeElement?.id === "fullscreen-toggle"');
+  assert.ok(await evaluate('document.body.classList.contains("focused-mode")'));
+  await click("#exit-focused");
+  await waitFor('document.activeElement?.id === "focused-toggle"');
   assert.equal(await evaluate('document.getElementById("cancel-move").hidden'), false);
-  assert.deepEqual(await boardBounds(), desktopBoard, "exiting fullscreen restores the canvas dimensions");
+  assert.deepEqual(await boardBounds(), desktopBoard, "leaving Focused mode restores the canvas dimensions");
   await mouseClick("e4");
   await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
   await click("#first-node");
@@ -127,7 +124,7 @@ export async function desktop(page) {
 
 export async function mobile(page) {
   const {
-    send, evaluate, waitFor, click, square, viewedNode, tap, boardBounds, fullscreenControlsCentered,
+    send, evaluate, waitFor, click, square, viewedNode, tap, boardBounds, focusedControlsCentered,
     phone,
   } = page;
   await openLocal(page);
@@ -142,24 +139,24 @@ export async function mobile(page) {
   await tap('#board [data-label="e2"]');
   await waitFor('!document.getElementById("cancel-move").hidden');
   assert.deepEqual(await boardBounds(), mobileBoard, "selecting a Chess piece keeps the phone board still");
-  await evaluate('document.getElementById("main-area").requestFullscreen = () => Promise.reject(new Error("Fullscreen unavailable"))');
-  await click("#fullscreen-toggle");
-  await waitFor('document.body.classList.contains("board-fullscreen") && !document.fullscreenElement');
-  assert.ok((await boardBounds())[3] > mobileBoard[3], "the in-page fallback expands the phone canvas");
-  assert.ok(await fullscreenControlsCentered(), "fullscreen buttons are horizontally centered on mobile");
+  await evaluate('Element.prototype.requestFullscreen = async () => { window.fullscreenRequested = true; }');
+  await tap("#focused-toggle");
+  await waitFor('document.body.classList.contains("focused-mode")');
+  assert.ok((await boardBounds())[3] > mobileBoard[3], "Focused mode expands the phone canvas");
+  assert.ok(await focusedControlsCentered(), "Focused mode buttons are horizontally centered on mobile");
   await click("#cancel-move");
   assert.equal(await evaluate('document.getElementById("cancel-move").hidden'), true);
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
-  await waitFor('!document.body.classList.contains("board-fullscreen")');
+  await waitFor('!document.body.classList.contains("focused-mode")');
   assert.deepEqual(await boardBounds(), mobileBoard, "canceling the selection keeps the phone board still");
   await click("#previous-node");
   await waitFor(`${viewedNode} === "1" && !document.getElementById("rewind-node").disabled`);
-  await click("#fullscreen-toggle");
-  await waitFor('document.body.classList.contains("board-fullscreen") && !document.getElementById("fullscreen-rewind").disabled');
-  await tap("#fullscreen-rewind");
+  await tap("#focused-toggle");
+  await waitFor('document.body.classList.contains("focused-mode") && !document.getElementById("focused-rewind").disabled');
+  await tap("#focused-rewind");
   await waitFor(`${viewedNode} === "1" && document.getElementById("game-mode").textContent.endsWith("Live")
-    && document.getElementById("fullscreen-rewind").disabled`);
-  await tap("#exit-fullscreen");
-  await waitFor('!document.body.classList.contains("board-fullscreen")');
-  await evaluate('delete document.getElementById("main-area").requestFullscreen');
+    && document.getElementById("focused-rewind").disabled`);
+  await tap("#exit-focused");
+  await waitFor('!document.body.classList.contains("focused-mode")');
+  assert.equal(await evaluate("Boolean(window.fullscreenRequested)"), false);
 }

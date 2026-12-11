@@ -1,8 +1,7 @@
 import { BoardArgType, boardArgNumber, boardArgList, type BoardArgEntry, type BoardConfig } from '../types.js';
 import { checkBoardSize, latticeSize } from '../limits.js';
 import { fromGrid } from './config.js';
-import { rectangularBoard as grid } from '../../../board.js';
-import { hexBoard as hexGrid } from '../../../topologies.js';
+import { rectangularBoard as rectangularGrid, hexBoard as hexGrid } from '../../../topologies.js';
 import {
     linearBoard, rectangularBoard, rectangularDiagonalBoard, cubeLatticeBoard, hypercuboidBoard,
 } from './grids.js';
@@ -159,7 +158,7 @@ export const PrescribedBoardFns: Record<PrescribedBoard, (...args: BoardArgEntry
     [PrescribedBoard.toroidalGrid]: (...a) => {
         const w = num(a[0]), h = num(a[1]);
         checkBoardSize(latticeSize([w, h]));
-        return fromGrid(grid(w, h, true));
+        return fromGrid(rectangularGrid(w, h, { wrapX: true, wrapY: true }));
     },
     [PrescribedBoard.hexagonalGrid]: (...a) => {
         const w = num(a[0]), h = num(a[1]);

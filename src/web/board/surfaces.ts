@@ -1,4 +1,5 @@
-import { rectangularDimensions, type BoardGraph } from "../../core/board.js";
+import type { BoardGraph } from "../../core/board.js";
+import { rectangularDimensions } from "../../core/grid.js";
 import { add, length, sub } from "./geometry.js";
 import { boardLayout, type BoardLayout, type ProjectionMatrix } from "./layout.js";
 import { lift, line, shape, text } from "./primitives.js";
@@ -42,17 +43,11 @@ export function hexTiles(info: BoardInfo, orientation: "flat" | "point", fills?:
   return { layout, base, pointName: "cells" };
 }
 
-export function graphEdges(
-  board: BoardGraph, { vertexDots = true, projection }: { vertexDots?: boolean; projection?: ProjectionMatrix } = {},
-): BoardBase {
+export function graphEdges(board: BoardGraph, projection?: ProjectionMatrix): BoardBase {
   const layout = boardLayout(board, .72, projection);
   const { points, spacing: s } = layout, base: BoardInstance[] = [];
   for (const [a, b] of board.edges) {
     if (length(sub(points[a], points[b])) > 1e-7) base.push(line(points[a], points[b], .024 * s, ink));
-  }
-  if (vertexDots) {
-    const size = .06 * s;
-    for (const [id, at] of points.entries()) base.push(shape("rod", at, size, size, size, ink, id));
   }
   base.push(...gridLabels(board, layout, false));
   return { layout, base, pointName: "vertices" };

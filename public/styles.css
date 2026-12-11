@@ -4,4 +4,4 @@
 @import "./styles/controls.css";
 @import "../src/games/go/web/setup.css";
 @import "./styles/responsive.css";
-@import "./styles/fullscreen.css";
+@import "./styles/focused.css";

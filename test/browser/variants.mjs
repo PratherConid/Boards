@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { openLocal } from "./page.mjs";
 
 export async function dots(page) {
-  const { evaluate, waitFor, click, square, setupFields, submitSetup } = page;
+  const { evaluate, waitFor, click, mouseClick, setupFields, submitSetup } = page;
   await openLocal(page);
   await click("#new-game");
   await setupFields({ "setup-game": "dots" });
@@ -14,10 +14,11 @@ export async function dots(page) {
   await setupFields({ "dots-shape-selector": "(all tri)" });
   await waitFor('document.getElementById("setup-preview").textContent.endsWith("1 claimable shape")');
   await submitSetup();
-  await waitFor('!document.getElementById("setup-dialog").open && document.querySelectorAll("#board .board-vertex").length === 3');
+  await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=V1]")?.style.left');
+  assert.equal(await evaluate('document.querySelectorAll("#board .board-vertex").length'), 3);
   for (const [index, [first, second]] of [["V1", "V2"], ["V2", "V3"], ["V3", "V1"]].entries()) {
-    await square(first);
-    await square(second);
+    await mouseClick(first);
+    await mouseClick(second);
     await waitFor(`document.getElementById("ply-number").textContent === "Ply ${index + 1}"`);
   }
   assert.match(await evaluate('document.getElementById("turn-status").textContent'), /All edges claimed · Blue/);
@@ -48,6 +49,15 @@ export async function variants(page) {
   await mouseClick("b4");
   await waitFor('document.querySelector("#board [data-label=b4]").getAttribute("aria-label").includes("White disc")');
 
+  for (const color of ["Black", "White"]) {
+    await startGame("gomoku", { "gomoku-variant": "swap2" });
+    for (const vertex of ["A1", "B1", "C1"]) await mouseClick(vertex);
+    await evaluate(`[...document.querySelectorAll("#move-options button")].find(b => b.textContent === "Play ${color}").click()`);
+    await waitFor('document.getElementById("ply-number").textContent === "Ply 2"');
+    assert.equal(await evaluate('document.querySelector("#board [data-label=A1]").getAttribute("aria-label")'), "A1, Black stone");
+    assert.equal(await evaluate('document.querySelector("#board [data-label=B1]").getAttribute("aria-label")'), "B1, White stone");
+  }
+
   await startGame("chess", { "chess-geometry": "hexagonal" });
   assert.equal(await evaluate(clearColor("board")), "240,236,227,255");
   assert.equal(await evaluate('document.getElementById("chess-hex-help").hidden'), false);
@@ -55,12 +65,12 @@ export async function variants(page) {
   await startGame("quantum-go");
   await mouseClick("A1");
   await mouseClick("C3");
-  await mouseClickControl("#fullscreen-toggle");
-  await waitFor('document.body.classList.contains("board-fullscreen") && document.getElementById("finish-move").getClientRects().length');
+  await mouseClickControl("#focused-toggle");
+  await waitFor('document.body.classList.contains("focused-mode") && document.getElementById("finish-move").getClientRects().length');
   await click("#finish-move");
   await waitFor('document.querySelector("#board [data-label=A1]").getAttribute("aria-label").includes("black 50%")');
-  await click("#exit-fullscreen");
-  await waitFor('!document.body.classList.contains("board-fullscreen")');
+  await click("#exit-focused");
+  await waitFor('!document.body.classList.contains("focused-mode")');
 }
 
 export async function webgl(page) {

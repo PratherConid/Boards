@@ -39,7 +39,7 @@ function controls({ send, evaluate, waitFor }) {
     const { x, y, width, height } = document.getElementById("board").getBoundingClientRect();
     resolve([x, y, width, height]);
   })))`);
-  const fullscreenControlsCentered = () => evaluate(`(() => {
+  const focusedControlsCentered = () => evaluate(`(() => {
     const controls = document.querySelector(".primary-controls");
     const { left, right } = controls.parentElement.getBoundingClientRect();
     const rows = new Map();
@@ -78,7 +78,7 @@ function controls({ send, evaluate, waitFor }) {
   };
   return {
     click, square, historyNode, viewedNode, historyState, center, boardCenter, clearColor,
-    mouseClickControl, mouseClick, tap, boardBounds, fullscreenControlsCentered,
+    mouseClickControl, mouseClick, tap, boardBounds, focusedControlsCentered,
     viewport, phone, setupFields, submitSetup, startGame,
   };
 }

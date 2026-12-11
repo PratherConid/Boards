@@ -1,7 +1,8 @@
-import { graph, rectangularBoard } from "../../core/board.js";
+import { graph } from "../../core/board.js";
 import { compass, gridOffset } from "../../core/grid.js";
 import { incrementalInput, vertex, vertices, type Move, type MoveChoice, type VertexList, type VertexSelection } from "../../core/move.js";
 import type { GameResult, PieceView, Rules } from "../../core/rules.js";
+import { rectangularBoard } from "../../core/topologies.js";
 
 const width = 10;
 const blocker = 3;

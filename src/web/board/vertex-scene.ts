@@ -1,8 +1,11 @@
 import type { PieceView } from "../../core/rules.js";
 import type { Vec3 } from "./geometry.js";
 import type { BoardLayout } from "./layout.js";
+import { intersectionTarget } from "./pieces.js";
 import { lift, shape } from "./primitives.js";
 import type { BoardFrame, BoardInstance, BoardView } from "./scene.js";
+
+type DrawVertex = (at: Vec3, id: number, piece: PieceView | null) => readonly BoardInstance[];
 
 interface VertexMarks {
   readonly ringRadius?: number;
@@ -10,9 +13,20 @@ interface VertexMarks {
   readonly showLegal?: boolean;
 }
 
+export function intersectionScene(
+  layout: BoardLayout, view: BoardView, drawVertex?: DrawVertex, marks: Omit<VertexMarks, "showLegal"> = {},
+): BoardFrame {
+  return vertexScene(layout, view, (at, id, piece) => {
+    const geometry = drawVertex?.(at, id, piece) ?? [];
+    if (piece) return geometry;
+    const target = intersectionTarget(at, id, layout.spacing);
+    return geometry.length ? [...geometry, target] : [target];
+  }, { ...marks, showLegal: false });
+}
+
 export function vertexScene(
   { points, spacing: s }: BoardLayout, { position, enabled, selected, focus }: BoardView,
-  drawVertex: (at: Vec3, id: number, piece: PieceView | null) => readonly BoardInstance[],
+  drawVertex: DrawVertex,
   { ringRadius = .49, ringLift = .09, showLegal = true }: VertexMarks = {},
 ): BoardFrame {
   const instances: BoardInstance[] = [], anchors: Vec3[] = [];

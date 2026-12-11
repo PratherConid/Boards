@@ -1,25 +1,25 @@
-import { rectangularDimensions, type BoardGraph } from "../../../core/board.js";
+import type { BoardGraph } from "../../../core/board.js";
+import { rectangularDimensions } from "../../../core/grid.js";
 import { shape } from "../../../web/board/primitives.js";
 import type { BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
-import { graphStone, intersectionTarget } from "../../../web/board/pieces.js";
+import { graphStone } from "../../../web/board/pieces.js";
 import { graphEdges } from "../../../web/board/surfaces.js";
-import { vertexScene } from "../../../web/board/vertex-scene.js";
+import { intersectionScene } from "../../../web/board/vertex-scene.js";
 
 const prepare: PrepareBoard = (info, projection) => {
-  const board = graphEdges(info.board, { vertexDots: false, projection });
+  const board = graphEdges(info.board, projection);
   const stars = starPoints(info.board);
   const { spacing } = board.layout;
   const hoshiRadius = .09 * spacing;
   return {
     ...board,
     backgroundColor: "#e5b24c",
-    frame: view => vertexScene(board.layout, view, (at, id, piece) => {
+    frame: view => intersectionScene(board.layout, view, (at, id, piece) => {
       if (piece) return [graphStone(at, id, spacing, info.colors[piece.color])];
-      const target = intersectionTarget(at, id, spacing);
       return stars.has(id)
-        ? [shape("sphere", at, hoshiRadius, hoshiRadius, hoshiRadius, "#594932", id), target]
-        : [target];
-    }, { ringLift: 0, showLegal: false }),
+        ? [shape("sphere", at, hoshiRadius, hoshiRadius, hoshiRadius, "#594932", id)]
+        : [];
+    }, { ringLift: 0 }),
   };
 };
 

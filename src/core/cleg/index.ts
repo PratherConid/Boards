@@ -1,4 +1,5 @@
-import { fileLabel, rectangularDimensions, type EmbeddedGraph } from "../board.js";
+import type { EmbeddedGraph } from "../board.js";
+import { gridLabel, rectangularDimensions } from "../grid.js";
 import { buildBoardFromCleg } from "./runtime/clegEval.js";
 import { parseCleg } from "./runtime/clegParser.js";
 
@@ -20,7 +21,7 @@ export function compileClegBoard(source: string, seed: number | null = 0): Embed
   if (size) {
     const [width] = size;
     for (const [id, vertex] of vertices.entries()) {
-      vertex.label = `${fileLabel(id % width)}${Math.floor(id / width) + 1}`;
+      vertex.label = gridLabel(id % width, Math.floor(id / width));
     }
   }
   const edges = adlist.flatMap((neighbors, first) =>

@@ -1,0 +1,36 @@
+.focused-icon { display: none; font-size: 1.12rem; }
+@media (max-width: 520px) {
+  #focused-toggle { min-width: 36px; }
+  .focused-icon { display: inline; }
+  .focused-label { display: none; }
+}
+
+.focused-actions { display: none; }
+.focused-mode .focused-actions { display: contents; }
+body.focused-mode { overflow: hidden; }
+.focused-mode :is(.app-header, .games-panel, .game-panel, .panel-backdrop, .game-header, .game-controls-bottom, .command-area) {
+  display: none;
+}
+.focused-mode #main-area {
+  position: fixed;
+  inset: 0;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  min-height: 0;
+  max-height: none;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  background: var(--paper);
+}
+.focused-mode .board-area { grid-area: 1 / 1; min-height: 0; padding: 0; }
+.focused-mode .visual-board { max-width: none; max-height: none; }
+.focused-mode .game-controls { grid-area: 2 / 1; align-self: stretch; border: 0; border-radius: 0; }
+.focused-mode :is(.game-controls-top, .primary-controls, .move-options) { justify-content: center; }
+.focused-mode .move-options { flex-basis: 100%; margin-left: 0; max-height: 35dvh; overflow: auto; }
+.focused-mode .move-options:empty { display: none; }
+.focused-mode .turn-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

@@ -2,12 +2,12 @@ import { lift, shape } from "../../../web/board/primitives.js";
 import type { BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
 import { graphStone, intersectionTarget } from "../../../web/board/pieces.js";
 import { graphEdges } from "../../../web/board/surfaces.js";
-import { vertexScene } from "../../../web/board/vertex-scene.js";
+import { intersectionScene } from "../../../web/board/vertex-scene.js";
 
 const sectorColors = [[.15, .16, .16], [.98, .96, .91]] as const;
 
 const prepare: PrepareBoard = (info, projection) => {
-  const board = graphEdges(info.board, { projection });
+  const board = graphEdges(info.board, projection);
   const s = board.layout.spacing;
   return {
     ...board,
@@ -16,9 +16,8 @@ const prepare: PrepareBoard = (info, projection) => {
       const [black, white] = piece.proportions;
       return `black ${Math.round(black * 100)}%, white ${Math.round(white * 100)}%`;
     },
-    frame: view => vertexScene(board.layout, view, (at, id, piece) => {
-      const target = intersectionTarget(at, id, s);
-      if (!piece) return [target];
+    frame: view => intersectionScene(board.layout, view, (at, id, piece) => {
+      if (!piece) return [];
       const color = info.colors[piece.color];
       if (!piece.proportions) return [graphStone(at, id, s, color)];
       const center = lift(at, .080 * s);
@@ -26,7 +25,7 @@ const prepare: PrepareBoard = (info, projection) => {
         { ...shape("disc", center, .41 * s, .41 * s, .08 * s, color, id),
           sectors: { fractions: piece.proportions, colors: sectorColors } },
         { ...shape("ring", lift(center, .076 * s), .42 * s, .42 * s, .19 * s, "#647c70", id), overlay: true },
-        target,
+        intersectionTarget(at, id, s),
       ];
     }),
   };

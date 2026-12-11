@@ -1,6 +1,7 @@
 import { prepareGame, type GameConfig, type OpenGame } from "../games/catalog.js";
 import type { TimeControl } from "../match/clock.js";
 import { onlineRestriction } from "../match/game-modes.js";
+import { maxMatchTitleLength } from "../match/protocol.js";
 import { BoardSurface } from "./board/surface.js";
 import { element } from "./dom.js";
 import { boardPresenter } from "./board-presenters.js";
@@ -21,6 +22,8 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
   const dialog = element<HTMLDialogElement>("setup-dialog");
   const form = element<HTMLFormElement>("setup-form");
   const game = element<HTMLSelectElement>("setup-game");
+  const titleField = element<HTMLInputElement>("setup-title");
+  titleField.maxLength = maxMatchTitleLength;
   const mode = element<HTMLSelectElement>("setup-mode");
   const online = mode.querySelector<HTMLOptionElement>('option[value="online"]')!;
   const selectSeat = element<HTMLSelectElement>("setup-seat");
@@ -126,8 +129,10 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     submitting = true;
     submit.disabled = true;
     error.textContent = "";
-    const name = setting("setup-title").trim();
+    const name = titleField.value.trim();
     const playMode = mode.value === "online" ? "online" : "local";
+    const defaultTitle = playMode === "online" && selection.title.length > maxMatchTitleLength
+      ? selection.title.slice(0, maxMatchTitleLength - 1).trimEnd() + "…" : selection.title;
     const seat = selectSeat.value === "spectator" ? null : Number(selectSeat.value);
     const randomizeSeats = randomized.checked;
     const listed = element<HTMLInputElement>("setup-public").checked;
@@ -135,7 +140,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     const [minutes, seconds] = clock.split("+").map(Number);
     try {
       await create({
-        config: selection.config, title: name || selection.title,
+        config: selection.config, title: name || defaultTitle,
         mode: playMode, seat, randomizeSeats, listed,
         ...(clock && { clock: { initialMs: minutes * 60_000, incrementMs: seconds * 1000 } }),
       });
@@ -152,7 +157,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     started = false;
     onlineAvailable = onlineAllowed;
     mode.value = onlineAllowed && preferred === "online" ? "online" : "local";
-    element<HTMLInputElement>("setup-title").value = "";
+    titleField.value = "";
     for (const setup of setups.values()) setup.begin?.();
     refresh();
     dialog.showModal();

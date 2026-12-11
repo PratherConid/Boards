@@ -23,19 +23,6 @@ export interface BoardGraph extends EmbeddedGraph {
   readonly neighbors: readonly (readonly VertexId[])[];
 }
 
-export function rectangularDimensions({ vertices }: Pick<EmbeddedGraph, "vertices">): readonly [number, number] | undefined {
-  if (!vertices.length) return undefined;
-  const [originX, originY, ...remaining] = vertices[0].position;
-  if (originY === undefined) return undefined;
-  let width = 1;
-  while (vertices[width]?.position[1] === originY) width++;
-  const height = vertices.length / width;
-  if (!Number.isInteger(height) || !vertices.every(({ position: [x, y, ...extra] }, id) =>
-    Math.abs(x - originX - id % width) < 1e-8 && Math.abs(y - originY - Math.floor(id / width)) < 1e-8
-    && extra.every((value, axis) => value === remaining[axis]))) return undefined;
-  return [width, height];
-}
-
 export function graph(definition: GraphDefinition): BoardGraph {
   if (!Array.isArray(definition?.vertices) || definition.vertices.length === 0) {
     throw new Error("A board needs at least one vertex.");
@@ -71,31 +58,4 @@ export function graph(definition: GraphDefinition): BoardGraph {
   const edges = neighbors.flatMap((row, first) =>
     row.filter(second => second > first).map(second => [first, second] as const));
   return { vertices, edges, neighbors };
-}
-
-export function fileLabel(index: number): string {
-  let label = "";
-  for (let value = index + 1; value > 0; value = Math.floor((value - 1) / 26)) {
-    label = String.fromCharCode(65 + (value - 1) % 26) + label;
-  }
-  return label;
-}
-
-export function rectangularBoard(width: number, height: number, wrap = false): EmbeddedGraph {
-  if (!Number.isInteger(width) || !Number.isInteger(height) || width < 1 || height < 1) {
-    throw new Error("Board width and height must be positive integers.");
-  }
-  const vertices: Vertex[] = [];
-  const edges: [number, number][] = [];
-  for (let y = 0; y < height; y++) {
-    for (let x = 0; x < width; x++) {
-      const vertex = y * width + x;
-      vertices.push({ label: `${fileLabel(x)}${y + 1}`, position: [x, y] });
-      if (x > 0) edges.push([vertex - 1, vertex]);
-      if (y > 0) edges.push([vertex - width, vertex]);
-      if (wrap && x === width - 1 && width > 2) edges.push([vertex - x, vertex]);
-      if (wrap && y === height - 1 && height > 2) edges.push([x, vertex]);
-    }
-  }
-  return { vertices, edges };
 }

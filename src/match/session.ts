@@ -133,8 +133,10 @@ export class MatchSession {
   rewind(expected: number, target: NodeId, now = Date.now()): NodeId {
     this.check(expected);
     if (this.expireClock(now)) return this.head;
+    const wasFinished = this.game.view(this.head).result !== null;
     this.position = this.game.rewind(this.position, target);
-    this.advanceClock(now);
+    if (wasFinished) this.startClock(now);
+    else this.advanceClock(now);
     this.version++;
     return this.position;
   }

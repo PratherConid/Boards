@@ -1,6 +1,7 @@
-import { graph, rectangularBoard } from "../../core/board.js";
+import { graph } from "../../core/board.js";
 import { enumeratedInput, option, vertices, type Move, type MoveChoice, type OptionSelection, type VertexList } from "../../core/move.js";
 import type { GameResult, PositionView, Rules } from "../../core/rules.js";
+import { rectangularBoard } from "../../core/topologies.js";
 import { hasNonKing, matingPossibilities } from "./adjudication.js";
 import type { ChessVariant } from "./castling.js";
 import { hexagonalBoard, startingHexagonalChess } from "./hexagonal.js";
@@ -56,7 +57,7 @@ const chessPalette = [
 ];
 
 function board({ width, height, wrapFiles }: ChessDimensions): ReturnType<typeof graph> {
-  const definition = rectangularBoard(width, height, wrapFiles);
+  const definition = rectangularBoard(width, height, { wrapX: wrapFiles });
   return graph({
     ...definition,
     vertices: definition.vertices.map((vertex, i) => ({ ...vertex, label: squareName(i, width) })),
