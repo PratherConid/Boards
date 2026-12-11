@@ -20,6 +20,13 @@ export function boardLayout(
   marginInSpacings: number,
   projection = defaultProjection(vertices[0].position.length),
 ): BoardLayout {
+  const dimensions = vertices[0].position.length;
+  if (!Array.isArray(projection) || projection.length !== 3) throw new Error("A board projection needs three rows.");
+  for (const row of projection) {
+    if (!Array.isArray(row) || row.length !== dimensions || !Array.from(row).every(Number.isFinite)) {
+      throw new Error(`Every projection row needs ${dimensions} finite coefficients.`);
+    }
+  }
   let divisor = 0;
   for (const { position } of vertices) {
     for (const value of position) divisor = Math.max(divisor, Math.abs(value));

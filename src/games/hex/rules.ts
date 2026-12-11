@@ -42,7 +42,9 @@ const seats = ["Player 1", "Player 2"] as const;
 const palette = [{ id: "swap", label: "Swap colors" }] as const;
 const colorNames = ["Red", "Blue"] as const;
 
-export function hexRules(size = 11, swap = true): Rules<Position> {
+export const hexDefaults = { size: 11, swap: true } as const;
+
+export function hexRules(size: number = hexDefaults.size, swap: boolean = hexDefaults.swap): Rules<Position> {
   if (!Number.isInteger(size) || size < 3 || size > 19) throw new Error("Hex supports board widths from 3 to 19.");
   if (typeof swap !== "boolean") throw new Error("The Hex swap setting must be true or false.");
   const board = graph(hexBoard(size, size));

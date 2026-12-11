@@ -120,6 +120,20 @@ export function prepareGo(config: GoConfig) {
 
 export type GoSettings = ReturnType<typeof prepareGo>;
 
+export function resolvedGoConfig(settings: GoSettings): GoConfig {
+  const {
+    board: { vertices, edges }, seats, stones, turns, owners, playerLimits, globalLimits,
+    komi, scoreRule, koRule, setup, forcedPassOnly, allowSuicide, maxPlies, forbiddenGroupSize,
+  } = settings;
+  return {
+    board: { vertices, edges }, seats, stones, stoneOwners: owners,
+    turns: turns.map(turn => ({ ...turn, protected: [...turn.protected], friendly: [...turn.friendly] })),
+    playerLimits, globalLimits, komi, scoreRule, koRule, setup,
+    forcedPassOnly, allowSuicide, maxPlies,
+    ...(forbiddenGroupSize !== undefined && { forbiddenGroupSize }),
+  };
+}
+
 export function standardGoOptions(): GoOptions {
   return {
     seats: ["Black", "White"],

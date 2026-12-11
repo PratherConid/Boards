@@ -68,3 +68,4 @@ export const boardPresetNames = [
 ] as const;
 
 export type BoardPresetName = typeof boardPresetNames[number];
+export const boardPresetUrl = (name: string) => `/board_presets/${encodeURIComponent(name)}.cleg`;

@@ -1,11 +1,11 @@
 import { rectangularDimensions, type BoardGraph } from "../../../core/board.js";
 import { shape } from "../../board/primitives.js";
-import type { BoardPresenter } from "../../board/scene.js";
+import type { PrepareBoard } from "../../board/scene.js";
 import { graphStone, intersectionTarget } from "../shared/pieces.js";
 import { graphEdges } from "../shared/surfaces.js";
 import { vertexScene } from "../shared/vertex-scene.js";
 
-export const presentGo: BoardPresenter = (info, projection) => {
+export const presentGo: PrepareBoard = (info, projection) => {
   const board = graphEdges(info.board, { vertexDots: false, projection });
   const stars = starPoints(info.board);
   const { spacing } = board.layout;

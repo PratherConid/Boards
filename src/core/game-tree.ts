@@ -138,7 +138,7 @@ export class GameTree<Position> {
     return this.rules.board.vertices.length + this.rules.palette.length;
   }
 
-  branch(parent: NodeId, decision: Move | readonly ActionId[]): NodeId {
+  branch(parent: NodeId, decision: Move | readonly ActionId[], { reuseContinuation = false } = {}): NodeId {
     const { position } = this.at(parent);
     const actor = this.view(parent).actor;
     if (actor === null) throw new Error("This game has ended.");
@@ -148,7 +148,29 @@ export class GameTree<Position> {
     const move = Array.isArray(decision)
       ? this.rules.input.decode(position, decision).move
       : decision as Move;
-    return this.atomic(() => this.settle(this.restore(parent, { kind: "move", actor, move })));
+    const recorded = reuseContinuation ? this.recordedContinuation(parent, move) : undefined;
+    return this.atomic(() => this.settle(recorded ?? this.restore(parent, { kind: "move", actor, move })));
+  }
+
+  private recordedContinuation(parent: NodeId, move: Move): NodeId | undefined {
+    const children = this.at(parent).children;
+    if (!children.length) return undefined;
+    const key = moveKey(move);
+    const recorded = children.find(id => {
+      const event = this.at(id).event;
+      return event?.kind === "move" && !event.automatic && moveKey(event.move) === key;
+    });
+    if (recorded === undefined) return undefined;
+
+    let head = recorded;
+    for (;;) {
+      const next = this.at(head).children.find(id => {
+        const event = this.at(id).event;
+        return event?.kind === "chance" || (event?.kind === "move" && event.automatic);
+      });
+      if (next === undefined) return head;
+      head = next;
+    }
   }
 
   resign(parent: NodeId, actor: number): NodeId {

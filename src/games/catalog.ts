@@ -1,42 +1,14 @@
-import { GameTree, type TreeRecord } from "../core/game-tree.js";
+import type { TreeRecord } from "../core/game-tree.js";
 import { actionVersion } from "../core/move.js";
-import { amazonsRules } from "./amazons/rules.js";
-import { checkersRules, type CheckersGameConfig } from "./checkers/rules.js";
-import { chessRules, type ChessGameConfig } from "./chess/rules.js";
-import type { DotsGameConfig } from "./dots/board.js";
-import { dotsRules } from "./dots/rules.js";
-import type { GoGameConfig } from "./go/config.js";
-import { goRules } from "./go/rules.js";
-import { gomokuRules, type GomokuGameConfig } from "./gomoku/rules.js";
-import { hexRules, type HexGameConfig } from "./hex/rules.js";
-import { othelloRules, type OthelloGameConfig } from "./othello/rules.js";
-import { quantumRules, type QuantumGoGameConfig } from "./quantum/rules.js";
+import { prepareGame, type GameConfig, type OpenGame } from "./definition.js";
 
-export type GameConfig =
-  | { readonly game: "amazons" }
-  | CheckersGameConfig
-  | ChessGameConfig
-  | DotsGameConfig
-  | GoGameConfig
-  | GomokuGameConfig
-  | HexGameConfig
-  | OthelloGameConfig
-  | QuantumGoGameConfig;
+export { gameConfigKey, prepareGame, type GameConfig, type OpenGame } from "./definition.js";
 
-export function openGame(config: GameConfig, tree?: TreeRecord) {
-  if (config.game === "chess") return new GameTree(chessRules(config.fen, config.dimensions, config), tree);
-  if (config.game === "go") return new GameTree(goRules(config.rules), tree);
-  if (config.game === "amazons") return new GameTree(amazonsRules(), tree);
-  if (config.game === "othello") return new GameTree(othelloRules(config.dimensions), tree);
-  if (config.game === "checkers") return new GameTree(checkersRules(undefined, 1, config.variant, config.dimensions), tree);
-  if (config.game === "gomoku") return new GameTree(gomokuRules(config.variant, config.size), tree);
-  if (config.game === "hex") return new GameTree(hexRules(config.size, config.swap), tree);
-  if (config.game === "dots") return new GameTree(dotsRules(config), tree);
-  if (config.game === "quantum-go") return new GameTree(quantumRules(config.size, config.maxWorlds), tree);
-  throw new Error("Unknown game.");
+export function openGame(config: GameConfig, tree?: TreeRecord): OpenGame {
+  const { game } = prepareGame(config);
+  if (tree) game.synchronize(tree);
+  return game;
 }
-
-export type OpenGame = ReturnType<typeof openGame>;
 
 export interface SavedGame {
   readonly version: 1;
@@ -56,10 +28,14 @@ export function validateVersions(game: OpenGame, saved: Pick<SavedGame, "rulesVe
 }
 
 export function restoreGame(save: SavedGame): OpenGame {
-  if (save.version !== 1 || !Array.isArray(save.tree?.nodes)) throw new Error("Unknown game record format.");
   const game = openGame(save.config);
+  restoreGameState(game, save);
+  return game;
+}
+
+export function restoreGameState(game: OpenGame, save: Omit<SavedGame, "title" | "config">): void {
+  if (save.version !== 1 || !Array.isArray(save.tree?.nodes)) throw new Error("Unknown game record format.");
   validateVersions(game, save);
   game.synchronize(save.tree);
   game.describe(save.head);
-  return game;
 }

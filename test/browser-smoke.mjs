@@ -205,8 +205,9 @@ try {
   assert.ok((await boardBounds())[2] > desktopBoard[2], "fullscreen widens the canvas");
   assert.ok(await evaluate(`[".app-header", "#games-panel", "#game-panel", ".game-header", ".game-controls-bottom", ".command-area"]
     .every(selector => getComputedStyle(document.querySelector(selector)).display === "none")`));
-  assert.ok(await evaluate('document.querySelector("#fullscreen-actions #resign-game")?.getClientRects().length === 1'));
-  await click("#resign-game");
+  assert.ok(await evaluate('document.querySelector("#fullscreen-actions #fullscreen-resign")?.getClientRects().length === 1'));
+  assert.ok(await evaluate('Boolean(document.querySelector("#more-menu #resign-game"))'));
+  await click("#fullscreen-resign");
   assert.equal(resignationPrompt, "Resign this game?");
   assert.equal(await evaluate('document.fullscreenElement?.id === "main-area"'), browserFullscreen);
   assert.ok(await evaluate('document.body.classList.contains("board-fullscreen")'));
@@ -239,7 +240,11 @@ try {
   assert.deepEqual(await historyState(), { rows: [[0], [1, 2], [3, 4]], path: [0, 2, 3], viewed: 2 });
   await click("#next-node");
   assert.equal(await evaluate(viewedNode), "3");
-  await historyNode(4);
+  await historyNode(2);
+  await square("g8");
+  await square("f6");
+  await waitFor(`${viewedNode} === "4"`);
+  assert.deepEqual(await historyState(), { rows: [[0], [1, 2], [3, 4], [5]], path: [0, 2, 4, 5], viewed: 4 });
   await click("#first-node");
   assert.deepEqual(await historyState(), { rows: [[0], [1, 2], [3, 4], [5]], path: [0, 2, 4, 5], viewed: 0 });
   await click("#last-node");
@@ -282,6 +287,16 @@ try {
   assert.equal(await evaluate('document.getElementById("go-board-preset").options.length'), 67);
   assert.equal(await evaluate('document.getElementById("go-board-preset").value'), "rect_9_9");
   await waitFor(`${clearColor("setup-preview-board")} === "229,178,76,255"`);
+  assert.ok(await evaluate(`(() => {
+    const source = document.getElementById("go-cleg-source");
+    source.value = "rectB(7, 7);";
+    source.dispatchEvent(new InputEvent("input", { bubbles: true }));
+    document.getElementById("setup-form").requestSubmit();
+    return document.getElementById("setup-submit").disabled && document.getElementById("setup-dialog").open;
+  })()`));
+  await waitFor('document.getElementById("setup-preview").textContent.startsWith("49 vertices")');
+  await setupFields({ "go-board-preset": "rect_9_9" });
+  await waitFor('document.getElementById("setup-preview").textContent.startsWith("81 vertices")');
   await submitSetup();
   await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=E5]")?.style.left && document.querySelectorAll("#board .board-vertex").length === 81');
   assert.equal(await evaluate(clearColor("board")), "229,178,76,255");

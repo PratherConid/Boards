@@ -20,7 +20,7 @@ export const installDotsSetup: InstallGameSetup = (host, changed) => {
   const constructor = installBoardConstructor(panel, { game: "dots", preset: "rect_5_5", source: "rectB(5, 5);" }, changed);
   const selector = element<HTMLTextAreaElement>("dots-shape-selector");
   let selection: { board: EmbeddedGraph; source: string; faces: ReturnType<typeof selectClegFaces> } | undefined;
-  selector.addEventListener("change", changed);
+  selector.addEventListener("change", () => changed());
   return {
     fields: panel,
     begin: constructor.begin,

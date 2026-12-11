@@ -1,6 +1,6 @@
 import { enumeratedInput, option, pass, vertex, type MoveChoice } from "../../core/move.js";
 import type { GameResult, Rules } from "../../core/rules.js";
-import { prepareGo, type GoConfig, type GoPosition } from "./config.js";
+import { prepareGo, type GoConfig, type GoPosition, type GoSettings } from "./config.js";
 import { goPlacements, type Placement } from "./movement.js";
 import { advanceGo, initialGo } from "./position.js";
 import { scoreGo } from "./scoring.js";
@@ -14,7 +14,10 @@ interface Available extends MoveChoice {
 }
 
 export function goRules(config: GoConfig): Rules<GoPosition> {
-  const settings = prepareGo(config);
+  return goRulesFromSettings(prepareGo(config));
+}
+
+export function goRulesFromSettings(settings: GoSettings): Rules<GoPosition> {
   const { board, stones, seats, turns, maxPlies } = settings;
   const initial = initialGo(settings);
   const turn = (position: GoPosition) => turns[position.ply % turns.length];

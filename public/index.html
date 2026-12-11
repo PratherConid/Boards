@@ -66,6 +66,7 @@
             <button type="button" id="cancel-move" class="quiet" hidden>Cancel</button>
             <button type="button" id="finish-move" class="primary" hidden>Finish</button>
             <div class="fullscreen-actions" id="fullscreen-actions" hidden>
+              <button type="button" id="fullscreen-resign" data-match-action="resign">Resign</button>
               <button type="button" id="exit-fullscreen">Exit fullscreen</button>
             </div>
           </div>
@@ -99,7 +100,7 @@
               <summary>More</summary>
               <div class="tool-popover">
                 <button id="rewind-node" type="button">Rewind to viewed position</button>
-                <button id="resign-game" type="button">Resign</button>
+                <button id="resign-game" type="button" data-match-action="resign">Resign</button>
                 <button id="draw-game" type="button" hidden>Agree to a draw</button>
                 <button id="copy-position" type="button" hidden>Play from this position locally</button>
                 <button id="export-game" type="button" data-export-format="json">Export game</button>

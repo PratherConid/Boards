@@ -33,7 +33,9 @@ function lineLength(stones: readonly number[], at: number, width: number, dx: nu
   return length;
 }
 
-export function gomokuRules(variant: GomokuVariant = "freestyle", width = 15): Rules<GomokuPosition> {
+export const gomokuDefaults = { variant: "freestyle", size: 15 } as const;
+
+export function gomokuRules(variant: GomokuVariant = gomokuDefaults.variant, width: number = gomokuDefaults.size): Rules<GomokuPosition> {
   if (!["freestyle", "exact-five", "swap2"].includes(variant)
       || !Number.isInteger(width) || width < 5 || width > 30) {
     throw new Error("Choose a Gomoku variant and a square board from 5 to 30 intersections wide.");

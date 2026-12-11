@@ -1,5 +1,5 @@
 import { hexagonalBoard, hexagonalCellColor } from "../../../games/chess/hexagonal.js";
-import type { BoardPresenter } from "../../board/scene.js";
+import type { PrepareBoard } from "../../board/scene.js";
 import { disc } from "../shared/pieces.js";
 import { hexTiles, squareTiles } from "../shared/surfaces.js";
 import { vertexScene } from "../shared/vertex-scene.js";
@@ -9,7 +9,7 @@ const glyphs: Readonly<Record<string, string>> = {
 };
 const tilePalette = ["#eadbb9", "#a5b3a1", "#738b78"];
 
-export const presentChess: BoardPresenter = info => {
+export const presentChess: PrepareBoard = info => {
   const hexagonal = info.board === hexagonalBoard;
   const board = hexagonal
     ? hexTiles(info, "flat", info.board.vertices.map((_, id) => tilePalette[hexagonalCellColor(id)]))

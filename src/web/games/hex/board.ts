@@ -1,9 +1,9 @@
 import { lift, shape } from "../../board/primitives.js";
-import type { BoardPresenter } from "../../board/scene.js";
+import type { PrepareBoard } from "../../board/scene.js";
 import { hexTiles } from "../shared/surfaces.js";
 import { vertexScene } from "../shared/vertex-scene.js";
 
-export const presentHex: BoardPresenter = info => {
+export const presentHex: PrepareBoard = info => {
   const board = hexTiles(info, "point");
   const s = board.layout.spacing;
   return {

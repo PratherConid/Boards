@@ -1,11 +1,11 @@
-import type { BoardPresenter } from "../../board/scene.js";
+import type { PrepareBoard } from "../../board/scene.js";
 import { disc } from "../shared/pieces.js";
 import { squareTiles } from "../shared/surfaces.js";
 import { vertexScene } from "../shared/vertex-scene.js";
 
 const crown = "\u2726";
 
-export const presentCheckers: BoardPresenter = info => {
+export const presentCheckers: PrepareBoard = info => {
   const board = squareTiles(info.board);
   return {
     ...board,

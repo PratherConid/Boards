@@ -1,7 +1,6 @@
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { uniformIndex, type RandomIndex } from "../core/chance.js";
-import type { GameConfig } from "../games/catalog.js";
 import type { TimeControl } from "../match/clock.js";
 import type { MatchUpdate, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
 import { MatchSession } from "../match/session.js";
@@ -18,7 +17,7 @@ function newSession(title: string, input: unknown, clock: unknown): MatchSession
   validateOnlineGame(config);
   try {
     const timer = clock === undefined ? undefined : asObject(clock) as unknown as TimeControl;
-    return new MatchSession(config as unknown as GameConfig, title, undefined, timer);
+    return new MatchSession(config, title, undefined, timer);
   } catch (error) {
     throw new HttpError(400, (error as Error).message);
   }

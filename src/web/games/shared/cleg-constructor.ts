@@ -1,7 +1,8 @@
 import { uniformIndex } from "../../../core/chance.js";
-import { boardPresetNames, type BoardPresetName } from "../../../core/cleg/board-presets.js";
+import { boardPresetNames, boardPresetUrl, type BoardPresetName } from "../../../assets/cleg-presets.js";
 import { compileClegBoard } from "../../../core/cleg/index.js";
 import { withBrowserClegFonts } from "../../cleg-files.js";
+import type { SetupChanged } from "../setup-fields.js";
 
 interface ConstructorOptions {
   readonly game: string;
@@ -14,7 +15,7 @@ function presetLabel(name: string): string {
   return rectangle ? `${rectangle[1]}×${rectangle[2]}` : name.replaceAll("_", " ");
 }
 
-export function installBoardConstructor(host: HTMLElement, options: ConstructorOptions, changed: () => void) {
+export function installBoardConstructor(host: HTMLElement, options: ConstructorOptions, changed: SetupChanged) {
   const fields = document.createElement("fieldset");
   fields.className = "cleg-constructor";
   fields.innerHTML = `
@@ -35,29 +36,25 @@ export function installBoardConstructor(host: HTMLElement, options: ConstructorO
   let boardSeed: number | undefined;
   let generation = 0;
   let pendingPreset: Promise<void> | undefined;
-  let previewTimer: ReturnType<typeof setTimeout> | undefined;
   let cached: { source: string; seed: number; board: ReturnType<typeof buildBoard> } | undefined;
 
   function buildBoard(source: string, seed: number) {
     return withBrowserClegFonts(() => compileClegBoard(source, seed));
   }
 
-  function edit(immediate: boolean) {
+  function edit(delayMs: number) {
     generation++;
     pendingPreset = undefined;
     select.value = "";
-    clearTimeout(previewTimer);
-    if (immediate) changed();
-    else previewTimer = setTimeout(changed, 220);
+    changed(delayMs);
   }
 
-  program.addEventListener("input", () => edit(false));
-  program.addEventListener("change", () => edit(true));
+  program.addEventListener("input", () => edit(220));
+  program.addEventListener("change", () => edit(0));
   select.addEventListener("change", () => {
-    clearTimeout(previewTimer);
     const request = ++generation;
     const name = select.value;
-    pendingPreset = name ? fetch(`/board_presets/${encodeURIComponent(name)}.cleg`).then(async response => {
+    pendingPreset = name ? fetch(boardPresetUrl(name)).then(async response => {
       if (!response.ok) throw new Error(`Could not load Cleg preset '${name}'.`);
       const source = await response.text();
       if (request === generation) program.value = source;

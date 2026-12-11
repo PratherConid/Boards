@@ -1,12 +1,12 @@
 import { lift, shape } from "../../board/primitives.js";
-import type { BoardPresenter } from "../../board/scene.js";
+import type { PrepareBoard } from "../../board/scene.js";
 import { graphStone, intersectionTarget } from "../shared/pieces.js";
 import { graphEdges } from "../shared/surfaces.js";
 import { vertexScene } from "../shared/vertex-scene.js";
 
 const sectorColors = [[.15, .16, .16], [.98, .96, .91]] as const;
 
-export const presentQuantumGo: BoardPresenter = (info, projection) => {
+export const presentQuantumGo: PrepareBoard = (info, projection) => {
   const board = graphEdges(info.board, { projection });
   const s = board.layout.spacing;
   return {

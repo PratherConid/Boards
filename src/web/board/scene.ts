@@ -40,7 +40,6 @@ export interface BoardBase {
   readonly layout: BoardLayout;
   readonly base: readonly BoardInstance[];
   readonly pointName: "squares" | "cells" | "vertices";
-  readonly projection?: ProjectionMatrix;
 }
 
 export interface PreparedBoard extends BoardBase {
@@ -51,4 +50,9 @@ export interface PreparedBoard extends BoardBase {
   describePiece?(piece: PieceView): string | undefined;
 }
 
-export type BoardPresenter = (info: BoardInfo, projection?: ProjectionMatrix) => PreparedBoard;
+export type PrepareBoard = (info: BoardInfo, projection?: ProjectionMatrix) => PreparedBoard;
+
+export interface BoardPresenter {
+  readonly prepare: PrepareBoard;
+  readonly editableProjection?: true;
+}

@@ -2,6 +2,7 @@ import type { ActionView } from "../core/move.js";
 import type { OpenGame } from "../games/catalog.js";
 import { matchExportFormats } from "../match/files.js";
 import { ProjectionEditor } from "./board/projection-editor.js";
+import type { BoardInfo, BoardPresenter } from "./board/scene.js";
 import type { BoardSurface } from "./board/surface.js";
 import { updateClocks } from "./clock.js";
 import { button, element, label } from "./dom.js";
@@ -23,13 +24,19 @@ export class PlayroomView {
   private exportedGame?: OpenGame;
   private renderedBoard?: { game: OpenGame; node: number };
   private readonly projectionEditor: ProjectionEditor;
+  private activeBoard?: { info: BoardInfo; presenter: BoardPresenter };
+  private readonly resignButtons = document.querySelectorAll<HTMLButtonElement>('[data-match-action="resign"]');
 
   constructor(
     private readonly board: BoardSurface,
     private readonly select: (action: number) => void,
     private readonly go: (node: number) => void,
+    resign: () => void,
   ) {
-    this.projectionEditor = new ProjectionEditor(board);
+    this.projectionEditor = new ProjectionEditor(matrix => {
+      if (this.activeBoard) this.board.setGame(this.activeBoard.info, this.activeBoard.presenter, matrix);
+    });
+    for (const button of this.resignButtons) button.addEventListener("click", resign);
   }
 
   render({ match, viewed, path, busy, draft, actions }: PlayroomViewState): void {
@@ -48,8 +55,10 @@ export class PlayroomView {
       ? `${position.result.reason} · ${outcome}`
       : position.actor === null ? position.notice ?? "Resolving position"
         : `${names?.[position.actor] || info.seats[position.actor]} to move${position.notice ? " · " + position.notice : ""}`;
-    this.board.setGame(info, boardPresenter(info.id), this.projectionEditor.preference(match.id));
-    this.projectionEditor.show(match.id);
+    const presenter = boardPresenter(info.id);
+    const dimensions = presenter.editableProjection ? info.board.vertices[0].position.length : undefined;
+    this.activeBoard = { info, presenter };
+    this.board.setGame(info, presenter, this.projectionEditor.show(match.id, dimensions));
     this.board.setPending(busy);
     if (!busy || this.renderedBoard?.game !== game || this.renderedBoard.node !== viewed) {
       const preview = game.preview(viewed, draft);
@@ -98,7 +107,8 @@ export class PlayroomView {
     finish.textContent = actions.finishLabel;
     element("cancel-move").hidden = !draft.length;
     element<HTMLButtonElement>("rewind-node").disabled = !match.canRewind() || !earlierOnLiveLine;
-    element<HTMLButtonElement>("resign-game").disabled = !live || !match.canResign();
+    const canResign = live && match.canResign();
+    for (const button of this.resignButtons) button.disabled = !canResign;
     const draw = element<HTMLButtonElement>("draw-game");
     draw.hidden = !match.agreeDraw || !info.allowAgreedDraw;
     draw.disabled = !live || position.actor === null;

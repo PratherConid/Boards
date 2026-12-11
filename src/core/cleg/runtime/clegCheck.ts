@@ -2,11 +2,8 @@
  * cleg's static type checker - see shared/clegBase.ts's own top comment for the cleg language
  * itself (grammar, semantics, the four-file split this is one part of).
  *
- * Imports BUILTIN_FUNCTIONS from shared/clegEval.ts for its own `checkCall` half (see
- * BuiltinFunction's own doc comment there for why checkCall/call are bundled together) - this is a
- * real (non-type-only) circular import (clegEval.ts imports typecheckCleg back from this file to
- * re-validate before running a program), safe because every use on both sides is deferred to inside
- * a function body - see clegEval.ts's own top comment for the full explanation.
+ * The caller supplies the builtin signatures. The checker uses the same definitions
+ * as the evaluator without importing its implementation.
  */
 
 import {
@@ -14,11 +11,14 @@ import {
     type Block, type Stmt, type Expr, type ClegProgram,
 } from './clegBase.js';
 import { unparseAssignTarget } from './clegParser.js';
-import { BUILTIN_FUNCTIONS, EGR_TYPE } from './clegEval.js';
 
 // ── Type checking ──────────────────────────────────────────────────────────────
 
-interface TypeEnv { vars: Map<string, ClegType>; parent: TypeEnv | null; }
+export type BuiltinSignatures = Readonly<Record<string, {
+    checkCall(callee: string, argTypes: ClegType[]): ClegType;
+}>>;
+
+interface TypeEnv { vars: Map<string, ClegType>; parent: TypeEnv | null; builtins: BuiltinSignatures; }
 function lookupVarType(env: TypeEnv, name: string): ClegType | undefined {
     for (let e: TypeEnv | null = env; e; e = e.parent) { const t = e.vars.get(name); if (t) return t; }
     return undefined;
@@ -80,16 +80,16 @@ function checkPartialApplication(callee: string, args: Expr[], refParams: ClegTy
  * a function whose body falls off the end without one is only caught at evaluation time (see
  * shared/clegEval.ts's own callUserFunction), not here.
  */
-export function typecheckCleg(program: ClegProgram): ClegType {
+export function typecheckCleg(program: ClegProgram, builtins: BuiltinSignatures): ClegType {
     const funcs: FuncTable = Object.create(null);
     for (const fn of program.functions) {
-        if (funcs[fn.name] || BUILTIN_FUNCTIONS[fn.name])
+        if (funcs[fn.name] || builtins[fn.name])
             throw new Error(`cleg: function '${fn.name}' is declared more than once (or shadows a builtin function)`);
         funcs[fn.name] = { params: fn.params.map(p => p.type), returnType: fn.returnType };
     }
 
     for (const fn of program.functions) {
-        const env: TypeEnv = { vars: new Map(fn.params.map(p => [p.name, p.type])), parent: null };
+        const env: TypeEnv = { vars: new Map(fn.params.map(p => [p.name, p.type])), parent: null, builtins };
         checkBlock(fn.body, env, funcs, fn.returnType, false);
     }
 
@@ -100,19 +100,19 @@ export function typecheckCleg(program: ClegProgram): ClegType {
 
     // One env shared across every top-level TopStmt (never passed into a function call's own env -
     // see ClegProgram's own doc comment on why a function can't see these). checkStmt's own
-    // returnType param is never actually read here - a TopStmt is never a ReturnStmt - EGR_TYPE is
+    // returnType is never read here because a TopStmt cannot be a ReturnStmt. The egr type is
     // just a harmless placeholder.
-    const env: TypeEnv = { vars: new Map(), parent: null };
+    const env: TypeEnv = { vars: new Map(), parent: null, builtins };
     let resultType: ClegType | null = null;
     for (const stmt of program.stmts) {
         if (stmt.kind === 'ExprStmt') resultType = checkExpr(stmt.expr, env, funcs);
-        else checkStmt(stmt, env, funcs, EGR_TYPE, false);
+        else checkStmt(stmt, env, funcs, { kind: 'egr' }, false);
     }
     return resultType!;
 }
 
 function checkBlock(block: Block, parent: TypeEnv, funcs: FuncTable, returnType: ClegType, inLoop: boolean): void {
-    const env: TypeEnv = { vars: new Map(), parent };
+    const env: TypeEnv = { vars: new Map(), parent, builtins: parent.builtins };
     for (const stmt of block.stmts) checkStmt(stmt, env, funcs, returnType, inLoop);
 }
 
@@ -171,7 +171,7 @@ function checkStmt(stmt: Stmt, env: TypeEnv, funcs: FuncTable, returnType: ClegT
             // A fresh scope for init's own declared variable (if any), enclosing cond/update/body -
             // NOT the same scope as body's own (checkBlock below gives body its own further-nested
             // scope, same as every other BLOCK) - see ForStmt's own doc comment.
-            const loopEnv: TypeEnv = { vars: new Map(), parent: env };
+            const loopEnv: TypeEnv = { vars: new Map(), parent: env, builtins: env.builtins };
             if (stmt.init) checkStmt(stmt.init, loopEnv, funcs, returnType, inLoop);
             if (stmt.cond) {
                 const condType = checkExpr(stmt.cond, loopEnv, funcs);
@@ -225,7 +225,7 @@ function checkExpr(expr: Expr, env: TypeEnv, funcs: FuncTable): ClegType {
             // generic "undeclared variable" below.
             const fn = funcs[expr.name];
             if (fn) return { kind: 'func', params: fn.params, returnType: fn.returnType };
-            if (BUILTIN_FUNCTIONS[expr.name])
+            if (env.builtins[expr.name])
                 throw new Error(
                     `cleg: builtin function '${expr.name}' cannot be used as a function pointer - only a ` +
                     `cleg-declared function can`);
@@ -268,7 +268,7 @@ function checkExpr(expr: Expr, env: TypeEnv, funcs: FuncTable): ClegType {
                     const holeParams = checkPartialApplication(expr.callee, expr.args, varType.params, env, funcs);
                     return { kind: 'func', params: holeParams, returnType: varType.returnType };
                 }
-                if (BUILTIN_FUNCTIONS[expr.callee])
+                if (env.builtins[expr.callee])
                     throw new Error(
                         `cleg: partial application ('#') is only supported for a cleg-declared function or a ` +
                         `func-typed variable, not builtin '${expr.callee}'`);
@@ -278,7 +278,7 @@ function checkExpr(expr: Expr, env: TypeEnv, funcs: FuncTable): ClegType {
                 return { kind: 'func', params: holeParams, returnType: sig.returnType };
             }
             const argTypes = expr.args.map(a => checkExpr(a, env, funcs));
-            const builtin = BUILTIN_FUNCTIONS[expr.callee];
+            const builtin = env.builtins[expr.callee];
             if (builtin) return builtin.checkCall(expr.callee, argTypes);
             // A local variable (almost always a parameter) of func type shadows a same-named
             // top-level function here - the whole point of passing a comparator by name is to call

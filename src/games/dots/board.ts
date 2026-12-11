@@ -8,6 +8,7 @@ export interface DotsConfig {
 }
 
 export type DotsGameConfig = { readonly game: "dots" } & DotsConfig;
+export const dotsDefaults = { columns: 4, rows: 4 } as const;
 
 export const edgeKey = (first: number, second: number): string =>
   first < second ? `${first}/${second}` : `${second}/${first}`;
@@ -25,7 +26,7 @@ function gridFaces(columns: number, rows: number): number[][] {
 }
 
 export function dotsBoard(config: DotsConfig) {
-  const { columns = 4, rows = 4 } = config;
+  const { columns = dotsDefaults.columns, rows = dotsDefaults.rows } = config;
   if (!config.board && ![columns, rows].every(size => Number.isInteger(size) && size >= 1 && size <= 12)) {
     throw new Error("Choose one to twelve boxes along each side.");
   }

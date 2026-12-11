@@ -1,6 +1,5 @@
 import { element, label } from "../dom.js";
-import type { ProjectionMatrix } from "./layout.js";
-import type { BoardSurface } from "./surface.js";
+import { defaultProjection, type ProjectionMatrix } from "./layout.js";
 
 export class ProjectionEditor {
   private readonly details = element("board-projection");
@@ -8,29 +7,36 @@ export class ProjectionEditor {
   private readonly rows = element("projection-rows");
   private readonly error = element("projection-error");
   private readonly matrices = new Map<string, ProjectionMatrix>();
-  private matchId = "";
-  private dimensions = 0;
+  private active?: { id: string; defaults: ProjectionMatrix };
 
-  constructor(private readonly board: BoardSurface) {
+  constructor(private readonly change: (matrix: ProjectionMatrix) => void) {
     element("reset-projection").addEventListener("click", () => {
-      this.matrices.delete(this.matchId);
-      this.board.setProjection();
-      if (this.board.projection) this.renderMatrix(this.board.projection);
+      if (!this.active) return;
+      const { id, defaults } = this.active;
+      this.matrices.delete(id);
+      this.change(defaults);
+      this.renderMatrix(defaults);
     });
   }
 
-  preference(matchId: string): ProjectionMatrix | undefined {
-    return this.matrices.get(matchId);
+  show(matchId: string, dimensions?: number): ProjectionMatrix | undefined {
+    this.details.hidden = dimensions === undefined;
+    if (dimensions === undefined) {
+      this.active = undefined;
+      return undefined;
+    }
+    if (this.active?.id === matchId && this.active.defaults[0].length === dimensions) {
+      return this.currentMatrix();
+    }
+    if (this.matrices.get(matchId)?.[0].length !== dimensions) this.matrices.delete(matchId);
+    this.active = { id: matchId, defaults: defaultProjection(dimensions) };
+    const matrix = this.currentMatrix()!;
+    this.renderMatrix(matrix);
+    return matrix;
   }
 
-  show(matchId: string): void {
-    const matrix = this.board.projection;
-    const dimensions = matrix?.[0].length ?? 0;
-    if (matchId === this.matchId && dimensions === this.dimensions) return;
-    this.matchId = matchId;
-    this.dimensions = dimensions;
-    this.details.hidden = !matrix;
-    if (matrix) this.renderMatrix(matrix);
+  private currentMatrix(): ProjectionMatrix | undefined {
+    return this.active && (this.matrices.get(this.active.id) ?? this.active.defaults);
   }
 
   private renderMatrix(matrix: ProjectionMatrix): void {
@@ -62,7 +68,8 @@ export class ProjectionEditor {
             this.commit(field, axis, dimension);
           } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
             event.preventDefault();
-            const current = coefficient(field.value) ?? this.board.projection![axis][dimension];
+            const current = coefficient(field.value) ?? this.currentMatrix()?.[axis][dimension];
+            if (current === undefined) return;
             const step = event.key === "ArrowUp" ? .05 : -.05;
             field.value = String(Number((current + step).toFixed(2)));
             this.commit(field, axis, dimension);
@@ -77,8 +84,8 @@ export class ProjectionEditor {
   }
 
   private commit(field: HTMLInputElement, axis: number, dimension: number): void {
-    const matrix = this.board.projection;
-    if (!matrix) return;
+    const matrix = this.currentMatrix();
+    if (!matrix || !this.active) return;
     const value = coefficient(field.value);
     const previous = matrix[axis][dimension];
     field.value = String(value ?? previous);
@@ -92,8 +99,8 @@ export class ProjectionEditor {
     const row = [...matrix[axis]];
     row[dimension] = value;
     next[axis] = row;
-    this.board.setProjection(next);
-    this.matrices.set(this.matchId, next);
+    this.change(next);
+    this.matrices.set(this.active.id, next);
   }
 
   private feedback(text: string): void {

@@ -13,7 +13,8 @@ export interface GameSetup {
   read(): GameSetupSelection | Promise<GameSetupSelection>;
 }
 
-export type InstallGameSetup = (host: HTMLElement, changed: () => void) => GameSetup;
+export type SetupChanged = (delayMs?: number) => void;
+export type InstallGameSetup = (host: HTMLElement, changed: SetupChanged) => GameSetup;
 
 export function mountSetupFields(host: HTMLElement, markup: string): HTMLFieldSetElement {
   const fields = document.createElement("fieldset");
@@ -32,7 +33,7 @@ export function setting(id: string): string {
 export function basicSetup(markup: string, readConfig: () => GameConfig): InstallGameSetup {
   return (host, changed) => {
     const fields = mountSetupFields(host, markup);
-    fields.addEventListener("change", changed);
+    fields.addEventListener("change", () => changed());
     return { fields, read: () => ({ config: readConfig() }) };
   };
 }

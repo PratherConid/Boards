@@ -1,10 +1,10 @@
-import { openGame, type GameConfig, type OpenGame } from "../games/catalog.js";
+import { prepareGame, type GameConfig, type OpenGame } from "../games/catalog.js";
 import type { TimeControl } from "../match/clock.js";
 import { onlineRestriction } from "../match/game-modes.js";
 import { BoardSurface } from "./board/surface.js";
 import { element } from "./dom.js";
 import { boardPresenter } from "./games/board-presenters.js";
-import { setting, type GameSetup } from "./games/setup-fields.js";
+import { setting, type GameSetup, type SetupChanged } from "./games/setup-fields.js";
 import { gameSetups } from "./games/setup-registry.js";
 
 export interface SetupRequest {
@@ -33,14 +33,16 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
   let onlineAvailable = false;
   let started = false;
   let submitting = false;
-  let previewReady = false;
+  let prepared: Pick<SetupRequest, "config" | "title"> | undefined;
+  let awaitingChange = false;
   let generation = 0;
-  let cached: { key: string; game: OpenGame } | undefined;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let cached: { key: string; definition: ReturnType<typeof prepareGame> } | undefined;
 
-  function open(definition: GameConfig): OpenGame {
-    const key = JSON.stringify(definition);
-    if (cached?.key !== key) cached = { key, game: openGame(definition) };
-    return cached.game;
+  function open(config: GameConfig): ReturnType<typeof prepareGame> {
+    const key = JSON.stringify(config);
+    if (cached?.key !== key) cached = { key, definition: prepareGame(config) };
+    return cached.definition;
   }
 
   function showPreview(start: OpenGame, detail?: string): void {
@@ -58,8 +60,14 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     if (previous === "spectator" || (previous && Number(previous) < seats.length)) selectSeat.value = previous;
   }
 
-  async function update() {
-    const request = ++generation;
+  function invalidate(): number {
+    clearTimeout(timer);
+    prepared = undefined;
+    submit.disabled = true;
+    return ++generation;
+  }
+
+  async function update(request: number) {
     const setup = setups.get(game.value)!;
     for (const item of setups.values()) {
       if (item.fields) item.fields.hidden = item.fields.disabled = item !== setup;
@@ -67,14 +75,13 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     online.disabled = !onlineAvailable || Boolean(onlineRestriction(game.value));
     if (online.disabled && mode.value === "online") mode.value = "local";
     element("setup-online").hidden = mode.value !== "online";
-    previewReady = false;
-    submit.disabled = true;
     try {
-      const { config, previewDetail } = await setup.read();
+      const { config, title, previewDetail } = await setup.read();
       if (request !== generation) return;
-      showPreview(open(config), previewDetail);
+      const start = open(config);
+      showPreview(start.game, previewDetail);
       error.textContent = "";
-      previewReady = true;
+      prepared = { config: start.config, title: title || start.game.info.title };
       submit.disabled = submitting;
     } catch (failure) {
       if (request !== generation) return;
@@ -84,15 +91,28 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     }
   }
 
-  const refresh = () => { void update(); };
+  const refresh: SetupChanged = (delayMs = 0) => {
+    awaitingChange = false;
+    const request = invalidate();
+    if (delayMs) timer = setTimeout(() => { void update(request); }, delayMs);
+    else void update(request);
+  };
   const fieldsHost = element("setup-game-fields");
   for (const [id, entry] of Object.entries(gameSetups)) {
     game.append(new Option(entry.title, id));
     setups.set(id, entry.install(fieldsHost, refresh));
   }
-  for (const item of [game, mode, randomized]) item.addEventListener("change", refresh);
+  fieldsHost.addEventListener("input", () => {
+    awaitingChange = true;
+    invalidate();
+  }, true);
+  fieldsHost.addEventListener("focusout", () => {
+    if (awaitingChange) refresh();
+  });
+  for (const item of [game, mode, randomized]) item.addEventListener("change", () => refresh());
   dialog.addEventListener("close", () => {
-    generation++;
+    if (dialog.open) return;
+    invalidate();
     const focus = started
       ? document.querySelector<HTMLElement>('#board [tabindex="0"]') : element("new-game");
     (focus && !focus.closest("[inert]") && focus.getClientRects().length ? focus : element("games-toggle"))
@@ -101,7 +121,8 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
 
   form.addEventListener("submit", async event => {
     event.preventDefault();
-    if (submit.disabled || submitting) return;
+    const selection = prepared;
+    if (!selection || submit.disabled || submitting) return;
     submitting = true;
     submit.disabled = true;
     error.textContent = "";
@@ -113,10 +134,8 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     const clock = setting("setup-clock");
     const [minutes, seconds] = clock.split("+").map(Number);
     try {
-      const { config, title } = await setups.get(game.value)!.read();
-      const start = open(config);
       await create({
-        config, title: name || title || start.info.title,
+        config: selection.config, title: name || selection.title,
         mode: playMode, seat, randomizeSeats, listed,
         ...(clock && { clock: { initialMs: minutes * 60_000, incrementMs: seconds * 1000 } }),
       });
@@ -126,7 +145,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
       error.textContent = (failure as Error).message;
     } finally {
       submitting = false;
-      submit.disabled = !previewReady;
+      submit.disabled = !prepared;
     }
   });
   return (onlineAllowed: boolean, preferred = "local") => {

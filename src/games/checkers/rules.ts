@@ -19,6 +19,13 @@ export const checkersPresets = {
   international: { label: "International draughts", width: 10, height: 10 },
 } as const;
 
+export function resolveCheckersConfig({ variant = "english", dimensions }: CheckersGameConfig) {
+  if (variant !== "english" && variant !== "international") throw new Error("Unknown checkers variant.");
+  const size = dimensions === undefined ? checkersPresets[variant] : dimensions;
+  checkGridDimensions(size, 3);
+  return { game: "checkers", variant, dimensions: { width: size.width, height: size.height } } as const;
+}
+
 interface CheckersPosition {
   readonly squares: readonly number[];
   readonly side: CheckerSide;
@@ -50,11 +57,8 @@ function pieces(squares: readonly number[]) {
 export function checkersRules(
   setup?: readonly number[], side: CheckerSide = 1, variant: CheckersVariant = "english", dimensions?: GridDimensions,
 ): Rules<CheckersPosition> {
-  if (variant !== "english" && variant !== "international") throw new Error("Unknown checkers variant.");
+  const { dimensions: { width, height } } = resolveCheckersConfig({ game: "checkers", variant, dimensions });
   const international = variant === "international";
-  const size = dimensions === undefined ? checkersPresets[variant] : dimensions;
-  checkGridDimensions(size, 3);
-  const { width, height } = size;
   const style = { width, height, international };
   const count = width * height;
   const squares = setup ?? startingPieces(width, height);

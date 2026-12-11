@@ -15,6 +15,40 @@ const square = (label: string) => parseSquare(label)!;
 const chessMove = (from: string, to: string) => ({ fields: { squares: vertices(square(from), square(to)) } });
 const goMove = (at: number, stone: number) => ({ fields: { at: vertex(at), stone: option(`stone-${stone}`) } });
 
+test("repeating a move follows its recorded chance outcome in review and after a rewind", () => {
+  const session = new MatchSession({ game: "quantum-go", size: 3, maxWorlds: 1 }, "Quantum Go");
+  const finish = session.game.actions(0).finish;
+  const measured = session.submit(0, [0, 1, finish]);
+  assert.equal(session.game.record().nodes.at(-1)?.event.kind, "chance");
+  const live = session.submit(session.revision, [finish]);
+  const snapshot = session.snapshot();
+
+  assert.equal(session.variation(0, [1, 0, finish]), measured);
+  assert.deepEqual(session.snapshot(), snapshot);
+  assert.equal(session.head, live);
+
+  session.rewind(session.revision, 0);
+  assert.equal(session.submit(session.revision, [1, 0, finish]), measured);
+  assert.deepEqual(session.game.record(), snapshot.tree);
+});
+
+test("full snapshots synchronize only against a matching resolved game definition", () => {
+  const dimensions = { width: 8, height: 8 };
+  const session = new MatchSession({ game: "othello", dimensions }, "Othello");
+  dimensions.height = 9;
+  const legacy = { ...session.snapshot(), config: { game: "othello" } as const };
+  assert.ok(session.synchronize(legacy));
+  assert.deepEqual(session.config, { game: "othello", dimensions: { width: 8, height: 8 } });
+  assert.ok(Object.isFrozen(session.config));
+
+  const rectangle = new MatchSession({ game: "othello", dimensions: { width: 5, height: 9 } }, session.title);
+  rectangle.submit(0, [27, rectangle.game.actions(0).finish]);
+  assert.equal(session.synchronize(rectangle.snapshot()), false);
+  assert.equal(session.head, 0);
+  assert.equal(session.revision, 0);
+  assert.equal(session.game.info.board.vertices.length, 64);
+});
+
 function perft(position: ChessBoard, depth: number): number {
   if (depth === 0) return 1;
   return legalChessMoves(position).reduce((sum, move) => sum + perft(advanceChess(position, move), depth - 1), 0);

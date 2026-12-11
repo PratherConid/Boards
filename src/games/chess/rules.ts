@@ -21,6 +21,19 @@ export interface ChessGameConfig {
   readonly number?: number;
 }
 
+export function resolveChessConfig(config: ChessGameConfig): ChessGameConfig {
+  const { variant = "standard", dimensions = { ...standardDimensions, wrapFiles: false }, fen, number = 518 } = config;
+  const { width, height, wrapFiles = false } = dimensions;
+  const board = { width, height, wrapFiles };
+  const startingPosition = variant === "hexagonal" ? fen
+    : fen ?? (variant === "chess960" ? startingFen960(number) : startingFen(board));
+  if (startingPosition !== undefined && typeof startingPosition !== "string") throw new Error("Invalid Chess starting FEN.");
+  return {
+    game: "chess", variant, dimensions: board,
+    ...(startingPosition !== undefined && { fen: startingPosition.trim() }),
+  };
+}
+
 type AvailableMove = MoveChoice & { readonly native?: ChessMove };
 interface Status {
   readonly result: GameResult | null;

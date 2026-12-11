@@ -19,7 +19,7 @@ export class BoardSurface {
   private info?: BoardInfo;
   private presenter?: BoardPresenter;
   private prepared?: PreparedBoard;
-  private projectionPreference?: ProjectionMatrix;
+  private appliedProjection?: ProjectionMatrix;
   private view?: BoardView;
   private anchors: readonly Vec3[] = [];
   private displayed: (Point | undefined)[] = [];
@@ -62,41 +62,32 @@ export class BoardSurface {
   }
 
   setGame(info: BoardInfo, presenter: BoardPresenter, projection?: ProjectionMatrix): void {
-    if (this.info?.board === info.board && this.presenter === presenter) {
-      this.setProjection(projection);
-      return;
-    }
-    const prepared = presenter(info, projection);
+    const current = this.info;
+    const sameBoard = current?.board === info.board && current.title === info.title && current.seats === info.seats
+      && current.colors === info.colors && current.markers === info.markers && this.presenter === presenter;
+    if (sameBoard && this.appliedProjection === projection) return;
+    if (projection !== undefined && !presenter.editableProjection) throw new Error("This board does not offer an editable projection.");
+    const prepared = presenter.prepare(info, projection);
     this.info = info;
     this.presenter = presenter;
     this.prepared = prepared;
-    this.projectionPreference = projection;
-    this.view = undefined;
+    this.appliedProjection = projection;
     this.animating = false;
-    this.anchors = prepared.layout.points;
-    this.displayed = [];
-    this.camera.reset();
-    this.frame.setAttribute("aria-label", `${info.title} ${this.select ? "board" : "board preview"}`);
     this.frame.style.backgroundColor = prepared.backgroundColor ?? "";
     this.renderer.setBase(prepared.base, prepared.glyphs);
-    this.renderer.setState([]);
-    this.rebuildControls(info);
+    if (!sameBoard) {
+      this.view = undefined;
+      this.anchors = prepared.layout.points;
+      this.displayed = [];
+      this.camera.reset();
+      this.frame.setAttribute("aria-label", `${info.title} ${this.select ? "board" : "board preview"}`);
+      this.renderer.setState([]);
+      this.rebuildControls(info);
+    }
     this.invalidate();
   }
 
   get pointName(): PreparedBoard["pointName"] { return this.prepared?.pointName ?? "vertices"; }
-
-  get projection(): ProjectionMatrix | undefined { return this.prepared?.projection; }
-
-  setProjection(projection?: ProjectionMatrix): void {
-    if (!this.info || !this.presenter || !this.prepared?.projection || projection === this.projectionPreference) return;
-    const prepared = this.presenter(this.info, projection);
-    this.prepared = prepared;
-    this.projectionPreference = projection;
-    this.animating = false;
-    this.renderer.setBase(prepared.base, prepared.glyphs);
-    this.invalidate();
-  }
 
   private rebuildControls(info: BoardInfo): void {
     for (const node of this.nodes) node.remove();

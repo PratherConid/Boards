@@ -11,15 +11,15 @@ import { presentOthello } from "./othello/board.js";
 import { presentQuantumGo } from "./quantum-go/board.js";
 
 const presenters: Record<GameConfig["game"], BoardPresenter> = {
-  amazons: presentAmazons,
-  checkers: presentCheckers,
-  chess: presentChess,
-  dots: presentDots,
-  go: presentGo,
-  gomoku: presentGomoku,
-  hex: presentHex,
-  othello: presentOthello,
-  "quantum-go": presentQuantumGo,
+  amazons: { prepare: presentAmazons },
+  checkers: { prepare: presentCheckers },
+  chess: { prepare: presentChess },
+  dots: { prepare: presentDots, editableProjection: true },
+  go: { prepare: presentGo, editableProjection: true },
+  gomoku: { prepare: presentGomoku, editableProjection: true },
+  hex: { prepare: presentHex },
+  othello: { prepare: presentOthello },
+  "quantum-go": { prepare: presentQuantumGo, editableProjection: true },
 };
 
 export function boardPresenter(id: string): BoardPresenter {

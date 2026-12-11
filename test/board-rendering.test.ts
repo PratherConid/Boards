@@ -49,7 +49,7 @@ test("all game boards provide selectable WebGL geometry at the fitted camera pos
   ];
   for (const config of games) {
     const game = openGame(config);
-    const board = boardPresenter(game.info.id)(game.info);
+    const board = boardPresenter(game.info.id).prepare(game.info);
     const { layout } = board;
     const state = board.frame({ position: game.view(0), enabled: [], selected: [] }, 0);
     const instances = [...board.base, ...state.instances];
@@ -72,7 +72,7 @@ test("Go uses the same geometry and picking targets across embeddings", () => {
   const scene = (embed: (position: readonly number[], id: number) => readonly number[]) => {
     const board = { ...grid, vertices: grid.vertices.map((vertex, id) => ({ ...vertex, position: embed(vertex.position, id) })) };
     const game = openGame({ game: "go", rules: { ...standardGo(9, board), setup } });
-    const prepared = boardPresenter(game.info.id)(game.info);
+    const prepared = boardPresenter(game.info.id).prepare(game.info);
     const { layout, base } = prepared;
     const view = { position: game.view(0), enabled: [], selected: [marked] };
     const state = prepared.frame(view, 0);
@@ -104,9 +104,11 @@ test("Go uses the same geometry and picking targets across embeddings", () => {
 
 test("a graph projection remaps higher dimensions for drawing and picking", () => {
   const game = openGame({ game: "go", rules: standardGo(2, compileClegBoard("hcubB(4, [2, 2, 2, 2]);")) });
-  const present = boardPresenter(game.info.id);
+  const present = boardPresenter(game.info.id).prepare;
   const standard = present(game.info);
   const projected = present(game.info, [[1, 0, 0, 0], [0, 1, 0, 1], [0, 0, 1, 0]]);
+  assert.throws(() => present(game.info, [[1, 0, 0, 1], [0], [0, 0, 1, 0]]), /projection row needs 4 finite coefficients/);
+  assert.throws(() => present(game.info, [[1, 0, 0, 1], [0, 1, 0, 0], [0, 0, Infinity, 0]]), /projection row needs 4 finite coefficients/);
   const [first, ninth] = [0, 8]; // These vertices differ only in the fourth dimension.
   assert.ok(standard.layout.points[first][0] < standard.layout.points[ninth][0]);
   assert.equal(projected.layout.points[first][0], projected.layout.points[ninth][0]);
@@ -118,7 +120,7 @@ test("a graph projection remaps higher dimensions for drawing and picking", () =
 
 test("Othello presenters animate disc flips independently for each board surface", () => {
   const game = openGame({ game: "othello" });
-  const present = boardPresenter(game.info.id);
+  const present = boardPresenter(game.info.id).prepare;
   const board = present(game.info), preview = present(game.info);
   const from = game.view(0), move = game.actions(0).vertices[0];
   const to = game.view(game.branch(0, [move, game.actions(0, [move]).finish]));

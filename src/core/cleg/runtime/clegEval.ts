@@ -4,17 +4,8 @@
  * uses - see shared/clegBase.ts's own top comment for the cleg language itself (grammar, semantics,
  * the four-file split this is one part of).
  *
- * A BuiltinFunction (see its own doc comment below) bundles a `checkCall` (static type-checking)
- * alongside its `call` (runtime evaluation) in one object, by original design (see BuiltinFunction's
- * own doc comment) - so this file, alongside every builtin's actual runtime behavior, also owns
- * `checkCall`, and shared/clegCheck.ts imports BUILTIN_FUNCTIONS from here for that half. This is a
- * real (non-type-only) circular import - shared/clegCheck.ts's own typecheckCleg is imported back
- * into this file (typecheckClegAsBoard/runClegProgram re-typecheck before running) - safe here
- * because every use on both sides happens inside a function body, never at module-top-level
- * evaluation time, so by the time either is actually called both modules have already finished
- * initializing (see shared/types.ts's own top comment for this codebase's general policy on
- * avoiding circular imports, and why a deferred-use cycle like this one doesn't run into the hazard
- * that policy is about).
+ * Each builtin supplies a signature check alongside its runtime implementation.
+ * The entry points pass the table to the checker before evaluating a program.
  */
 
 import {
@@ -71,8 +62,6 @@ function valueToBoardArgEntry(argType: BoardArgType, val: ClegValue): BoardArgEn
     }
 }
 
-export interface FunctionSignature { params: ClegType[]; returnType: ClegType; }
-
 /**
  * A callable built into the language itself, as opposed to one of `program`'s own function
  * declarations (which always have a fixed FunctionSignature - see shared/clegCheck.ts's own
@@ -114,7 +103,7 @@ function fixedSignature(params: ClegType[], returnType: ClegType): BuiltinFuncti
     };
 }
 
-export const BUILTIN_FUNCTIONS: Record<string, BuiltinFunction> = Object.create(null);
+const BUILTIN_FUNCTIONS: Record<string, BuiltinFunction> = Object.create(null);
 
 // One builtin per shared/boardConfig.ts's own PrescribedBoardMap/PrescribedBoardFns entry, named
 // after PrescribedBoardMap's own cleg-name field (e.g. "mengerB", "rectB" - already carrying its own
@@ -371,10 +360,7 @@ function resolveSelectorArg(
 
 const NUMBER_TYPE: ClegType = { kind: 'number' };
 const STRING_TYPE: ClegType = { kind: 'string' };
-// Exported for shared/clegCheck.ts's own typecheckCleg, which needs a harmless placeholder
-// ClegType to pass as checkStmt's own `returnType` param while checking a TopStmt (never actually
-// read there, since a TopStmt is never a ReturnStmt).
-export const EGR_TYPE: ClegType = { kind: 'egr' };
+const EGR_TYPE: ClegType = { kind: 'egr' };
 // The one ClegType for a simp value of any arity - see its own doc comment (shared/clegBase.ts) on
 // why it carries no `n`. Shared by mkTri/mkSimp/selectTriangle/selectSimp below.
 const SIMP_TYPE: ClegType = { kind: 'simp' };
@@ -2137,7 +2123,7 @@ function callUserFunction(fn: FunctionDecl, args: ClegValue[], globals: GlobalIn
  * hand-built or tampered with since it was last checked.
  */
 export function runClegProgram(program: ClegProgram, seed: number): ClegValue {
-    typecheckCleg(program);
+    typecheckCleg(program, BUILTIN_FUNCTIONS);
     return withinClegBudget(() => evaluateProgram(program, seed));
 }
 
@@ -2167,7 +2153,7 @@ export function runCleg(source: string, seed: number): ClegValue {
  * `egr` - the shape every GameConfig.boardDescr must satisfy. Throws (with a message naming the
  * actual result type) if `program` type-checks but doesn't produce an `egr`. */
 export function typecheckClegAsBoard(program: ClegProgram): void {
-    const t = typecheckCleg(program);
+    const t = typecheckCleg(program, BUILTIN_FUNCTIONS);
     if (t.kind !== 'egr') throw new Error(`cleg: a board description must produce an egr, got ${typeToString(t)}`);
 }
 

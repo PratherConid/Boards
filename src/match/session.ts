@@ -1,6 +1,6 @@
 import type { NodeId, RecordedNode, TreeRecord } from "../core/game-tree.js";
 import { actionVersion, type ActionId, type Move } from "../core/move.js";
-import { openGame, restoreGame, validateVersions, type GameConfig, type OpenGame, type SavedGame } from "../games/catalog.js";
+import { gameConfigKey, prepareGame, restoreGameState, validateVersions, type GameConfig, type OpenGame, type SavedGame } from "../games/catalog.js";
 import { clockDeadline, initialClock, readClock, switchClock, type ClockSnapshot, type TimeControl } from "./clock.js";
 
 export type Decision = Move | readonly ActionId[];
@@ -13,6 +13,7 @@ export interface MatchSnapshot extends SavedGame {
 export type MatchHeader = Omit<MatchSnapshot, "tree">;
 
 type SessionRecord = Pick<SavedGame, "rulesVersion" | "actionVersion"> & {
+  version?: SavedGame["version"];
   tree: TreeRecord; head: NodeId; revision?: number; clock?: ClockSnapshot;
 };
 
@@ -25,18 +26,23 @@ export class MatchSession {
   private position: NodeId;
   private version: number;
   private timing?: ClockSnapshot;
+  private readonly definitionKey: string;
+  readonly config: GameConfig;
   readonly game: OpenGame;
 
-  constructor(readonly config: GameConfig, readonly title: string, saved?: SessionRecord, clock?: TimeControl) {
+  constructor(config: unknown, readonly title: string, saved?: SessionRecord, clock?: TimeControl) {
+    const definition = prepareGame(config);
+    this.config = definition.config;
+    this.game = definition.game;
+    this.definitionKey = gameConfigKey(this.config);
     if (saved) {
-      this.game = restoreGame({
-        version: 1, title, config, tree: saved.tree, head: saved.head,
+      restoreGameState(this.game, {
+        version: saved.version ?? 1, tree: saved.tree, head: saved.head,
         rulesVersion: saved.rulesVersion, actionVersion: saved.actionVersion,
       });
       this.position = saved.head;
       this.version = revision(saved.revision ?? 0);
     } else {
-      this.game = openGame(config);
       this.position = this.game.settlePending(0);
       this.version = 0;
     }
@@ -98,7 +104,7 @@ export class MatchSession {
     this.check(expected);
     if (this.expireClock(now)) return this.head;
     const actor = this.timing?.running?.seat;
-    this.position = this.game.branch(this.position, decision);
+    this.position = this.game.branch(this.position, decision, { reuseContinuation: true });
     this.advanceClock(now, actor);
     this.version++;
     return this.position;
@@ -132,7 +138,7 @@ export class MatchSession {
   }
 
   variation(parent: NodeId, decision: Decision): NodeId {
-    return this.game.branch(parent, decision);
+    return this.game.branch(parent, decision, { reuseContinuation: true });
   }
 
   invalidate(expected: number): void {
@@ -141,10 +147,16 @@ export class MatchSession {
   }
 
   synchronize(saved: MatchSnapshot): boolean {
+    if (saved.version !== 1 || saved.title !== this.title || !Array.isArray(saved.tree?.nodes)) return false;
+    if (gameConfigKey(saved.config) !== this.definitionKey) {
+      const incoming = prepareGame(saved.config);
+      if (gameConfigKey(incoming.config) !== this.definitionKey) return false;
+    }
     return this.synchronizeAfter(saved, 0, saved.tree.nodes);
   }
 
   synchronizeAfter(saved: Omit<MatchHeader, "title" | "config">, start: NodeId, nodes: readonly RecordedNode[]): boolean {
+    if (saved.version !== 1) return false;
     const nextRevision = revision(saved.revision);
     if (nextRevision < this.revision) return true;
     validateVersions(this.game, saved);

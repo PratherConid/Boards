@@ -1,12 +1,12 @@
 import { lift } from "../../board/primitives.js";
-import type { BoardPresenter } from "../../board/scene.js";
+import type { PrepareBoard } from "../../board/scene.js";
 import { disc } from "../shared/pieces.js";
 import { squareTiles } from "../shared/surfaces.js";
 import { vertexScene } from "../shared/vertex-scene.js";
 
 const flipDuration = 180;
 
-export const presentOthello: BoardPresenter = info => {
+export const presentOthello: PrepareBoard = info => {
   const board = squareTiles(info.board, ["#4a8c67", "#5b9d79"]);
   const s = board.layout.spacing;
   const flips = new Map<number, { before: number; started: number }>();

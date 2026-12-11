@@ -1,6 +1,6 @@
 import { rectangularDimensions, type BoardGraph } from "../../../core/board.js";
 import { add, length, sub } from "../../board/geometry.js";
-import { boardLayout, defaultProjection, type BoardLayout, type ProjectionMatrix } from "../../board/layout.js";
+import { boardLayout, type BoardLayout, type ProjectionMatrix } from "../../board/layout.js";
 import { lift, line, shape, text } from "../../board/primitives.js";
 import type { BoardBase, BoardInfo, BoardInstance } from "../../board/scene.js";
 
@@ -45,9 +45,7 @@ export function hexTiles(info: BoardInfo, orientation: "flat" | "point", fills?:
 export function graphEdges(
   board: BoardGraph, { vertexDots = true, projection }: { vertexDots?: boolean; projection?: ProjectionMatrix } = {},
 ): BoardBase {
-  const dimensions = board.vertices[0].position.length;
-  const matrix = projection?.[0].length === dimensions ? projection : defaultProjection(dimensions);
-  const layout = boardLayout(board, .72, matrix);
+  const layout = boardLayout(board, .72, projection);
   const { points, spacing: s } = layout, base: BoardInstance[] = [];
   for (const [a, b] of board.edges) {
     if (length(sub(points[a], points[b])) > 1e-7) base.push(line(points[a], points[b], .024 * s, ink));
@@ -57,7 +55,7 @@ export function graphEdges(
     for (const [id, at] of points.entries()) base.push(shape("rod", at, size, size, size, ink, id));
   }
   base.push(...gridLabels(board, layout, false));
-  return { layout, base, pointName: "vertices", projection: matrix };
+  return { layout, base, pointName: "vertices" };
 }
 
 function gridLabels(board: BoardGraph, { points, spacing: s }: BoardLayout, square: boolean): BoardInstance[] {

@@ -40,7 +40,7 @@ export function exportPgn(
     ["Event", title || "?"], ["Site", "?"], ["Date", "????.??.??"], ["Round", "?"],
     ["White", players?.[0] ?? "?"], ["Black", players?.[1] ?? "?"], ["Result", result],
   ];
-  if (fen) tags.push(["SetUp", "1"], ["FEN", fen.trim()]);
+  if (fen && (randomized || fen.trim() !== startFen)) tags.push(["SetUp", "1"], ["FEN", fen.trim()]);
   if (randomized) tags.push(["Variant", "Chess960"]);
   if (finish?.reason.toLowerCase().includes("time")) tags.push(["Termination", "time forfeit"]);
 

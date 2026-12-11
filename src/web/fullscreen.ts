@@ -4,9 +4,6 @@ export function installBoardFullscreen(main: HTMLElement, changed: (active: bool
   const toggle = element("fullscreen-toggle");
   const actions = element("fullscreen-actions");
   const exit = element("exit-fullscreen");
-  const resign = element("resign-game");
-  const resignMenu = resign.parentElement!;
-  const nextItem = resign.nextSibling;
   let active = false;
   let native = false;
 
@@ -17,8 +14,6 @@ export function installBoardFullscreen(main: HTMLElement, changed: (active: bool
     document.body.classList.toggle("board-fullscreen", active);
     actions.hidden = !active;
     toggle.setAttribute("aria-pressed", String(active));
-    if (active) actions.prepend(resign);
-    else resignMenu.insertBefore(resign, nextItem);
     changed(active);
     (active ? exit : toggle).focus({ preventScroll: true });
   }

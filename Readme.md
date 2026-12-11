@@ -85,7 +85,7 @@ The main design choice is to share one rules implementation across live play, re
 
 The human-play implementation starts in the game catalog. Games implement `Rules` and provide a `MoveInput` adapter for building a `Move` from stable numbered selections. `GameTree` stores those moves and resolved rule events. `MatchSession` adds the live cursor, revision, and clock. The browser depends on `MatchAccess` for local and online play. The Node server uses the same session and keeps authorization, storage, and the network stream in separate modules. [Game catalog](src/games/catalog.ts) · [Rules API](src/core/rules.ts) · [Move input](src/core/move.ts) · [Game tree](src/core/game-tree.ts) · [Match session](src/match/session.ts) · [Browser match interface](src/web/match-access.ts)
 
-The shared setup dialog owns match settings such as clocks and online seat assignment. Each game's setup adapter reads its own fields and returns a typed game configuration for the shared preview and match creation. Game record formats, terminal glyphs, and online configuration limits likewise live in adapters for the games that supply them. [Setup contract](src/web/games/setup-fields.ts) · [Go setup](src/web/games/go/setup.ts) · [Record format contract](src/games/record-format.ts) · [Terminal game adapters](src/terminal/games/) · [Online validation](src/server/games/)
+The shared setup dialog owns match settings such as clocks and online seat assignment. Each game's setup adapter reads its own fields and returns a typed game configuration. The dialog prepares one validated configuration for the preview and Start, and invalidates it as soon as a game field changes. Game record formats, terminal glyphs, and online configuration limits likewise live in adapters for the games that supply them. [Setup contract](src/web/games/setup-fields.ts) · [Go setup](src/web/games/go/setup.ts) · [Record format contract](src/games/record-format.ts) · [Terminal game adapters](src/terminal/games/) · [Online validation](src/server/games/)
 
 ### Module boundaries
 
@@ -100,6 +100,8 @@ The shared setup dialog owns match settings such as clocks and online seat assig
 | App and adapters | Board editor and rendering, local hosting, network transport, accounts, bot workers, and storage | Configured entry points for local play, online play, and headless runs. |
 
 Board constructors and presets can carry forward Goes' programmable topology. Construction runs before a match begins and yields a fixed vertex table for that match. A game definition pins the resolved board, ruleset ID and version, validated rules options, and move-input version. Seat assignment, time controls, and hosting policy belong to match setup. Persist the resolved board or a versioned constructor and seed that reproduce its exact vertex ordering.
+
+The game catalog resolves defaults and freezes an owned copy of the match configuration. Older records with omitted defaults use the same resolver. A full snapshot must match that definition and the recorded rules and action versions before it can update an existing session. [Game definitions](src/games/definition.ts) · [Match session](src/match/session.ts)
 
 A ruleset validates its board requirements at setup. The Go family can share liberty, capture, and history code on general graphs. Tetris Go can add its group-size legality check to that family. Quantum Go can use applicable Go mechanics while storing alternative positions and defining its own measurements. Chess can require the standard square set and rank/file metadata. Keep reusable mechanics close to the games that share them, and extract a shared contract when their semantics agree. [Goes configuration and gameplay](../Goes/Readme.md)
 
@@ -122,6 +124,12 @@ flowchart LR
 
 Arrows point from a caller to the contract it uses. The application selects and wires the concrete ruleset, move input, and optional evaluator. AI and match hosting can use the game runtime in the same process or through an adapter. Self-play uses the same runtime and agent contracts in a headless runner.
 
+### Repository layout and interfaces
+
+- **Keep dependencies directed toward the rules and runtime.** The core owns portable contracts and utilities. Game modules depend on the core. Browser, server, and terminal adapters use those public contracts and keep DOM, HTTP, storage, and terminal concerns in their own layers.
+- **Group code by responsibility and game.** Keep each game's rules and configuration under `src/games/<game>` and its client or host adapters in the layer that uses them. Use the same game identifier across those layers. Registries select implementations. Shared helpers belong at the narrowest layer where callers use the same behavior.
+- **Give state one owner.** Use typed values and explicit operations across module boundaries. Validate external inputs at their entry points, and keep versioned game definitions stable for saved records and reconnects. When changing an interface across layers, identify its owner, callers, compatibility needs, and a test for the handoff.
+
 ### Board presentation
 
 Rules expose the graph, the viewer's position, and the available actions. In the browser, setup previews and live play select a board presenter from the same registry. The presenter prepares the static geometry and any glyphs for that board. For each position, it uses the visible pieces, available vertices, draft, and focus to produce a world-space scene. Rendered objects can carry a vertex ID for picking, and the presenter can supply game-specific accessibility descriptions. [Rules API](src/core/rules.ts) · [Presenter registry](src/web/games/board-presenters.ts) · [Scene and presenter contracts](src/web/board/scene.ts)
@@ -129,6 +137,8 @@ Rules expose the graph, the viewer's position, and the available actions. In the
 Each game keeps its presentation in `src/web/games/<game>/board.ts`. Go owns intersection spheres and star points, Chess owns piece glyphs, and Othello owns disc flips. Presenters compose shared functions in `src/web/games/shared/` for graph edges, square and hex tiles, piece meshes, and vertex highlights. Hexagonal Chess uses the same tile helper as Hex. [Go presenter](src/web/games/go/board.ts) · [Othello presenter](src/web/games/othello/board.ts) · [Shared presentation functions](src/web/games/shared/)
 
 The shared board layer in `src/web/board/` owns camera and input handling, accessibility controls, WebGL drawing, and depth-based picking. It receives the selected presenter from the browser and draws the scene it prepares. A click or tap returns a vertex ID to the existing move-input flow. The surface schedules animation frames, and each presenter defines its own transitions. [Board surface](src/web/board/surface.ts) · [WebGL renderer](src/web/board/webgl.ts)
+
+Presenters declare whether their geometry supports an editable projection. The projection editor owns the matrix for each match in the tab. Layout validates all three rows against the graph's embedding dimension before using the matrix for geometry and picking. [Presenter contract](src/web/board/scene.ts) · [Projection editor](src/web/board/projection-editor.ts) · [Board layout](src/web/board/layout.ts)
 
 ### Design rationale
 
@@ -204,8 +214,8 @@ A game can expose rule-visible control transitions alongside `play`, such as a r
 Store each game as a rooted tree. The root holds the initial game definition. Each child has a stable node ID, one parent, and the decision or rule transition that reached it, including any resolved chance outcome. A node can have multiple children. For example, the chess position after `1. e4` can have children for both `1…e5` and `1…c5`. Further decisions extend either child independently.
 
 - **Read and replay.** `position(nodeId)` reconstructs a node by following its root-to-node history, optionally from a cached rules snapshot. `children(nodeId)` lists available continuations. Two nodes with the same board layout can have different superko history, repetition counts, or castling rights. Give each node its own history identity.
-- **Create a variation.** `addVariation(parentNodeId, decision)` validates the decision against the parent and gives the new child its own ID. Preserve existing siblings. The same decision can produce distinct children in a stochastic game when different outcomes are recorded. The record can identify hypothetical variations for review.
-- **Play a live line.** A match points at one live node in the tree. A successful submission adds a continuation and advances that match's pointer. Reviewing or exploring a variation leaves the live pointer alone. Multiple live matches can continue from different nodes with their own seats, clocks, and revisions.
+- **Create a variation.** Playing a different move from a reviewed position adds a child and preserves its siblings. Repeating a move follows its existing child and any recorded forced moves or chance outcomes. If an imported record has several matching children, play follows the first in tree order.
+- **Play a live line.** A match points at one live node in the tree. A successful submission advances that pointer along an existing or new continuation. Reviewing or exploring a variation leaves the live pointer alone. Multiple live matches can continue from different nodes with their own seats, clocks, and revisions.
 
 A path through a saved game tree is a line. The AI can analyze any permitted node using its position and history. Search can create temporary branches or share equivalent positions internally. Saving a variation is an explicit game-record operation.
 

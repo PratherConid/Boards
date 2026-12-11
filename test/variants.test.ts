@@ -20,7 +20,7 @@ import { convertGoes } from "../src/games/go/goes-record.js";
 import { goRules } from "../src/games/go/rules.js";
 import { hexRules } from "../src/games/hex/rules.js";
 import { othelloRules } from "../src/games/othello/rules.js";
-import { quantumRules } from "../src/games/quantum/rules.js";
+import { quantumRules } from "../src/games/quantum-go/rules.js";
 import { amazonsRules } from "../src/games/amazons/rules.js";
 
 test("checkers keeps a double jump in the draft and settles the full capture at Finish", () => {

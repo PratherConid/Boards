@@ -1,11 +1,11 @@
 import { cross, faceTriangles, length, sub, unit } from "../../board/geometry.js";
 import { lift, line } from "../../board/primitives.js";
-import type { BoardInstance, BoardPresenter } from "../../board/scene.js";
+import type { BoardInstance, PrepareBoard } from "../../board/scene.js";
 import { intersectionTarget } from "../shared/pieces.js";
 import { graphEdges } from "../shared/surfaces.js";
 import { vertexScene } from "../shared/vertex-scene.js";
 
-export const presentDots: BoardPresenter = (info, projection) => {
+export const presentDots: PrepareBoard = (info, projection) => {
   const board = graphEdges(info.board, { projection });
   const { points, spacing: s } = board.layout;
   return {

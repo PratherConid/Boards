@@ -33,7 +33,9 @@ function count(position: QuantumPosition): QuantumPosition {
   return { ...position, result: { winners, reason: "Five consecutive passes" }, pending: null };
 }
 
-export function quantumRules(size = 9, maxWorlds = 128): Rules<QuantumPosition> {
+export const quantumDefaults = { size: 9, maxWorlds: 128 } as const;
+
+export function quantumRules(size: number = quantumDefaults.size, maxWorlds: number = quantumDefaults.maxWorlds): Rules<QuantumPosition> {
   if (!Number.isInteger(size) || size < 3 || size > 19 || !Number.isInteger(maxWorlds) || maxWorlds < 1 || maxWorlds > 512) {
     throw new Error("Quantum Go supports boards from 3×3 to 19×19 and a limit of 1–512 realities.");
   }
