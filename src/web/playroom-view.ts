@@ -25,18 +25,20 @@ export class PlayroomView {
   private renderedBoard?: { game: OpenGame; node: number };
   private readonly projectionEditor: ProjectionEditor;
   private activeBoard?: { info: BoardInfo; presenter: BoardPresenter };
+  private readonly rewindButtons = document.querySelectorAll<HTMLButtonElement>('[data-match-action="rewind"]');
   private readonly resignButtons = document.querySelectorAll<HTMLButtonElement>('[data-match-action="resign"]');
 
   constructor(
     private readonly board: BoardSurface,
     private readonly select: (action: number) => void,
     private readonly go: (node: number) => void,
-    resign: () => void,
+    matchActions: { rewind: () => void; resign: () => void },
   ) {
     this.projectionEditor = new ProjectionEditor(matrix => {
       if (this.activeBoard) this.board.setGame(this.activeBoard.info, this.activeBoard.presenter, matrix);
     });
-    for (const button of this.resignButtons) button.addEventListener("click", resign);
+    for (const button of this.rewindButtons) button.addEventListener("click", matchActions.rewind);
+    for (const button of this.resignButtons) button.addEventListener("click", matchActions.resign);
   }
 
   render({ match, viewed, path, busy, draft, actions }: PlayroomViewState): void {
@@ -106,7 +108,8 @@ export class PlayroomView {
     finish.hidden = !actions.canFinish;
     finish.textContent = actions.finishLabel;
     element("cancel-move").hidden = !draft.length;
-    element<HTMLButtonElement>("rewind-node").disabled = !match.canRewind() || !earlierOnLiveLine;
+    const canRewind = earlierOnLiveLine && match.canRewind();
+    for (const button of this.rewindButtons) button.disabled = !canRewind;
     const canResign = live && match.canResign();
     for (const button of this.resignButtons) button.disabled = !canResign;
     const draw = element<HTMLButtonElement>("draw-game");

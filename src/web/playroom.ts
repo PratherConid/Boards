@@ -12,7 +12,10 @@ const hideAction: ActionView = { vertices: [], options: [], finish: 0, canFinish
 export class Playroom {
   private readonly board = new BoardSurface(element("board"), id => { void this.select(id); });
   private readonly view = new PlayroomView(
-    this.board, action => { void this.select(action); }, node => this.go(node), () => { void this.run(() => this.resign()); },
+    this.board, action => { void this.select(action); }, node => this.go(node), {
+      rewind: () => { void this.run(() => this.rewind()); },
+      resign: () => { void this.run(() => this.resign()); },
+    },
   );
   private current?: MatchAccess;
   private viewed = 0;
@@ -35,7 +38,6 @@ export class Playroom {
     });
     this.when("cancel-move", () => this.cancel());
     this.when("finish-move", () => this.finish());
-    this.when("rewind-node", () => this.rewind());
     this.when("draw-game", () => this.draw());
     this.when("reset-view", () => this.board.reset());
     this.when("zoom-in", () => this.board.changeZoom(1.25));

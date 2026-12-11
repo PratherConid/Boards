@@ -21,8 +21,8 @@ body.board-fullscreen { overflow: hidden; }
 .board-fullscreen .board-area { grid-area: 1 / 1; min-height: 0; padding: 0; }
 .board-fullscreen .visual-board { max-width: none; max-height: none; }
 .board-fullscreen .game-controls { grid-area: 2 / 1; align-self: stretch; border: 0; border-radius: 0; }
-.board-fullscreen .game-controls-top { justify-content: flex-end; }
-.board-fullscreen .move-options { margin-left: 0; max-height: 35dvh; overflow: auto; }
+.board-fullscreen :is(.game-controls-top, .primary-controls, .move-options) { justify-content: center; }
+.board-fullscreen .move-options { flex-basis: 100%; margin-left: 0; max-height: 35dvh; overflow: auto; }
 .board-fullscreen .move-options:empty { display: none; }
 .board-fullscreen .turn-status {
   position: absolute;
@@ -32,4 +32,4 @@ body.board-fullscreen { overflow: hidden; }
   clip-path: inset(50%);
   white-space: nowrap;
 }
-.fullscreen-actions { display: flex; align-items: center; gap: 4px; }
+.fullscreen-actions { display: contents; }

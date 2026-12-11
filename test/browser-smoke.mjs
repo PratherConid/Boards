@@ -134,6 +134,19 @@ try {
     const { x, y, width, height } = document.getElementById("board").getBoundingClientRect();
     resolve([x, y, width, height]);
   })))`);
+  const fullscreenControlsCentered = () => evaluate(`(() => {
+    const controls = document.querySelector(".primary-controls");
+    const { left, right } = controls.parentElement.getBoundingClientRect();
+    const rows = new Map();
+    for (const button of controls.querySelectorAll("button")) {
+      const rect = button.getBoundingClientRect();
+      if (!rect.height) continue;
+      const row = rows.get(rect.top) ?? [rect.left, rect.right];
+      rows.set(rect.top, [Math.min(row[0], rect.left), Math.max(row[1], rect.right)]);
+    }
+    return rows.size > 0 && [...rows.values()].every(([start, end]) =>
+      start >= left && end <= right && Math.abs(start + end - left - right) < 2);
+  })()`);
   const viewport = (width, height, mobile = false) =>
     send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
   const setupFields = options => evaluate(`(() => {
@@ -205,6 +218,8 @@ try {
   assert.ok((await boardBounds())[2] > desktopBoard[2], "fullscreen widens the canvas");
   assert.ok(await evaluate(`[".app-header", "#games-panel", "#game-panel", ".game-header", ".game-controls-bottom", ".command-area"]
     .every(selector => getComputedStyle(document.querySelector(selector)).display === "none")`));
+  assert.ok(await fullscreenControlsCentered(), "fullscreen buttons are horizontally centered on desktop");
+  assert.ok(await evaluate('document.getElementById("fullscreen-rewind").disabled'));
   assert.ok(await evaluate('document.querySelector("#fullscreen-actions #fullscreen-resign")?.getClientRects().length === 1'));
   assert.ok(await evaluate('Boolean(document.querySelector("#more-menu #resign-game"))'));
   await click("#fullscreen-resign");
@@ -275,12 +290,22 @@ try {
   await click("#fullscreen-toggle");
   await waitFor('document.body.classList.contains("board-fullscreen") && !document.fullscreenElement');
   assert.ok((await boardBounds())[3] > mobileBoard[3], "the in-page fallback expands the phone canvas");
+  assert.ok(await fullscreenControlsCentered(), "fullscreen buttons are horizontally centered on mobile");
   await click("#cancel-move");
   assert.equal(await evaluate('document.getElementById("cancel-move").hidden'), true);
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await waitFor('!document.body.classList.contains("board-fullscreen")');
-  await evaluate('delete document.getElementById("main-area").requestFullscreen');
   assert.deepEqual(await boardBounds(), mobileBoard, "canceling the selection keeps the phone board still");
+  await click("#previous-node");
+  await waitFor(`${viewedNode} === "2" && !document.getElementById("rewind-node").disabled`);
+  await click("#fullscreen-toggle");
+  await waitFor('document.body.classList.contains("board-fullscreen") && !document.getElementById("fullscreen-rewind").disabled');
+  await tap("#fullscreen-rewind");
+  await waitFor(`${viewedNode} === "2" && document.getElementById("game-mode").textContent.endsWith("Live")
+    && document.getElementById("fullscreen-rewind").disabled`);
+  await tap("#exit-fullscreen");
+  await waitFor('!document.body.classList.contains("board-fullscreen")');
+  await evaluate('delete document.getElementById("main-area").requestFullscreen');
   await click("#games-toggle");
   await click("#new-game");
   await setupFields({ "setup-game": "go" });
