@@ -1,4 +1,4 @@
-import { cross, point, sub, unit, type Vec3 } from "./geometry.js";
+import { cross, faceTriangles, point, sub, unit, type Point, type Vec3 } from "./geometry.js";
 
 interface Vertex {
   readonly at: Vec3;
@@ -20,6 +20,25 @@ class Mesh {
     this.triangle(a, c, d);
   }
   finish(): Float32Array { return new Float32Array(this.data); }
+}
+
+/** Extrudes a counterclockwise outline between z = -1 and z = 1. */
+export function outlinePrism(outline: readonly Point[]): Float32Array {
+  const mesh = new Mesh();
+  const upper = outline.map(([x, y]) => point(x, y, 1));
+  const lower = outline.map(([x, y]) => point(x, y, -1));
+  const down: Vec3 = [0, 0, -1];
+  const bottom = ([x, y]: Vec3) => vertex(point(x, y, -1), down);
+  for (const [a, b, c] of faceTriangles(upper)) {
+    mesh.triangle(vertex(a, top), vertex(b, top), vertex(c, top));
+    mesh.triangle(bottom(c), bottom(b), bottom(a));
+  }
+  for (let i = 0; i < upper.length; i++) {
+    const next = (i + 1) % upper.length;
+    const normal = unit(cross(sub(upper[next], upper[i]), top));
+    mesh.quad(vertex(lower[i], normal), vertex(lower[next], normal), vertex(upper[next], normal), vertex(upper[i], normal));
+  }
+  return mesh.finish();
 }
 
 function prism(sides: number, start: number, radius = 1, bevel = 0): Float32Array {
@@ -84,3 +103,4 @@ export const boardMeshes = {
 };
 
 export type MeshName = keyof typeof boardMeshes;
+export type BoardMesh = MeshName | Float32Array;

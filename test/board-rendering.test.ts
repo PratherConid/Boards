@@ -65,6 +65,46 @@ test("all game boards provide selectable WebGL geometry at the fitted camera pos
   }
 });
 
+test("Chess uses image-derived prisms and matching top artwork on square and hexagonal boards", () => {
+  const meshes = new Map<string, Float32Array>();
+  for (const variant of ["standard", "hexagonal"] as const) {
+    const game = openGame({ game: "chess", variant });
+    const prepared = boardPresenter(game.info.id).prepare(game.info);
+    const position = game.view(0);
+    const frame = prepared.frame({ position, enabled: [], selected: [] }, 0);
+    const bodies = frame.instances.filter(instance => !instance.overlay);
+    const tops = frame.instances.filter(instance => instance.overlay);
+    assert.equal(bodies.length, position.pieces.filter(Boolean).length);
+    assert.equal(tops.length, bodies.length);
+    for (const [index, { mesh, vertex, at, axes }] of bodies.entries()) {
+      assert.ok(mesh instanceof Float32Array && vertex !== undefined);
+      const piece = position.pieces[vertex]!;
+      const key = `${piece.kind}/${piece.color}`;
+      assert.ok(!meshes.has(key) || meshes.get(key) === mesh);
+      assert.ok(at[2] - axes[2][2] > prepared.layout.points[vertex][2]);
+      const top = tops[index];
+      assert.deepEqual(top.at.slice(0, 2), at.slice(0, 2));
+      assert.ok(top.at[2] > at[2] + axes[2][2]);
+      assert.equal(top.vertex, undefined);
+      assert.ok(top.graphic && typeof top.graphic !== "string" && prepared.graphics?.includes(top.graphic));
+      meshes.set(key, mesh);
+    }
+  }
+  assert.equal(new Set(meshes.values()).size, 12);
+  for (const mesh of meshes.values()) {
+    const normals = { top: 0, bottom: 0, wall: 0 };
+    for (let i = 0; i < mesh.length; i += 8) {
+      const z = mesh[i + 2], nz = mesh[i + 5];
+      assert.ok(z === 1 || z === -1);
+      if (nz === 1 && z === 1) normals.top++;
+      else if (nz === -1 && z === -1) normals.bottom++;
+      else if (nz === 0) normals.wall++;
+      else assert.fail("The prism needs a flat cap at each end and vertical walls.");
+    }
+    assert.ok(normals.top > 0 && normals.top === normals.bottom && normals.wall > 0);
+  }
+});
+
 test("Go uses the same geometry and picking targets across embeddings", () => {
   const grid = rectangularBoard(9, 9);
   const marked = 40;

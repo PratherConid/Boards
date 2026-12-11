@@ -9,7 +9,7 @@ const prepare: PrepareBoard = info => {
   const board = squareTiles(info.board);
   return {
     ...board,
-    glyphs: [crown],
+    graphics: [crown],
     frame: view => vertexScene(board.layout, view, (at, id, piece) => piece
       ? disc(at, id, board.layout.spacing, info.colors[piece.color],
         { glyph: piece.kind === "king-disc" ? crown : undefined, ink: "#d8a954" })

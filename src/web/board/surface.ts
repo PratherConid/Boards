@@ -74,7 +74,7 @@ export class BoardSurface {
     this.appliedProjection = projection;
     this.animating = false;
     this.frame.style.backgroundColor = prepared.backgroundColor ?? "";
-    this.renderer.setBase(prepared.base, prepared.glyphs);
+    this.renderer.setBase(prepared.base, prepared.graphics);
     if (!sameBoard) {
       this.view = undefined;
       this.anchors = prepared.layout.points;

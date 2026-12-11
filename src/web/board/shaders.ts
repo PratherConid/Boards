@@ -8,13 +8,13 @@ layout(location=5) in vec3 aY;
 layout(location=6) in vec3 aZ;
 layout(location=7) in vec3 aColor;
 layout(location=8) in float aVertex;
-layout(location=9) in vec4 aGlyph;
+layout(location=9) in vec4 aGraphic;
 layout(location=10) in vec2 aFractions;
 layout(location=11) in vec3 aSecondColor;
 uniform mat4 uCamera;
 flat out vec3 vColor;
 flat out int vVertex;
-flat out vec4 vGlyph;
+flat out vec4 vGraphic;
 flat out vec2 vFractions;
 flat out vec3 vSecondColor;
 out vec3 vNormal;
@@ -26,7 +26,7 @@ void main() {
   vNormal = axes * (aNormal / vec3(dot(aX, aX), dot(aY, aY), dot(aZ, aZ)));
   vColor = aColor;
   vVertex = int(aVertex);
-  vGlyph = aGlyph;
+  vGraphic = aGraphic;
   vFractions = aFractions;
   vSecondColor = aSecondColor;
   vUV = aUV;
@@ -38,10 +38,10 @@ export const boardFragmentShader = `#version 300 es
 precision highp float;
 precision highp int;
 uniform bool uPick;
-uniform sampler2D uGlyphs;
+uniform sampler2D uArtwork;
 flat in vec3 vColor;
 flat in int vVertex;
-flat in vec4 vGlyph;
+flat in vec4 vGraphic;
 flat in vec2 vFractions;
 flat in vec3 vSecondColor;
 in vec3 vNormal;
@@ -59,10 +59,10 @@ void main() {
     fragment = vec4(vec3(vVertex & 255, (vVertex >> 8) & 255, (vVertex >> 16) & 255) / 255., 1.);
     return;
   }
-  if (vGlyph.z > 0.) {
-    float alpha = texture(uGlyphs, vGlyph.xy + vUV * vGlyph.zw).a;
-    if (alpha < .35) discard;
-    fragment = vec4(color, alpha);
+  if (vGraphic.z > 0.) {
+    vec4 artwork = texture(uArtwork, vGraphic.xy + vUV * vGraphic.zw);
+    if (artwork.a < .35) discard;
+    fragment = vec4(color * artwork.rgb, artwork.a);
     return;
   }
   vec3 light = normalize(vec3(-.42, -.35, .83));

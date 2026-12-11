@@ -2,21 +2,28 @@ import type { VertexId } from "../../core/board.js";
 import type { PieceView, PositionView, Rules } from "../../core/rules.js";
 import type { Vec3 } from "./geometry.js";
 import type { BoardLayout, ProjectionMatrix } from "./layout.js";
-import type { MeshName } from "./meshes.js";
+import type { BoardMesh } from "./meshes.js";
 
 export type BoardInfo = Pick<Rules<unknown>, "title" | "board" | "seats" | "colors" | "markers">;
 export type BoardPosition = PositionView & { readonly lastVertices: readonly VertexId[] };
 type Rgb = readonly [number, number, number];
 
+export interface BoardBitmap {
+  readonly size: number;
+  readonly pixels: Uint8ClampedArray<ArrayBuffer>;
+}
+
+export type BoardGraphic = string | BoardBitmap;
+
 export interface BoardInstance {
-  readonly mesh: MeshName;
+  readonly mesh: BoardMesh;
   readonly at: Vec3;
   readonly axes: readonly [Vec3, Vec3, Vec3];
   readonly color: string;
   readonly vertex?: VertexId;
   readonly onlyPick?: boolean;
   readonly overlay?: boolean;
-  readonly glyph?: string;
+  readonly graphic?: BoardGraphic;
   readonly sectors?: {
     readonly fractions: readonly [number, number];
     readonly colors: readonly [Rgb, Rgb];
@@ -44,7 +51,7 @@ export interface BoardBase {
 
 export interface PreparedBoard extends BoardBase {
   readonly backgroundColor?: string;
-  readonly glyphs?: readonly string[];
+  readonly graphics?: readonly BoardGraphic[];
   frame(view: BoardView, now: number): BoardFrame;
   positionChanged?(previous: BoardPosition | undefined, current: BoardPosition, now: number): void;
   describePiece?(piece: PieceView): string | undefined;

@@ -15,8 +15,10 @@
     "start": "npm run build && node dist/src/server/main.js"
   },
   "devDependencies": {
+    "@resvg/resvg-js": "2.6.2",
     "@types/node": "24.13.3",
     "@types/opentype.js": "1.3.10",
+    "d3-contour": "4.0.3",
     "esbuild": "0.28.2",
     "typescript": "5.9.3"
   },

@@ -9,7 +9,7 @@ const prepare: PrepareBoard = info => {
   const board = squareTiles(info.board);
   return {
     ...board,
-    glyphs: Object.values(glyphs),
+    graphics: Object.values(glyphs),
     describePiece: piece => piece.kind === "arrow" ? "blocked by an arrow" : undefined,
     frame: view => vertexScene(board.layout, view, (at, id, piece) => piece
       ? disc(at, id, board.layout.spacing, info.colors[piece.color], {

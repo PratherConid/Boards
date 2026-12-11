@@ -1,6 +1,6 @@
-import { boardGlyphAtlas, type GlyphRect } from "./glyphs.js";
-import { boardMeshes, type MeshName } from "./meshes.js";
-import type { BoardInstance } from "./scene.js";
+import { boardArtworkAtlas, type AtlasRect } from "./artwork.js";
+import { boardMeshes, type BoardMesh } from "./meshes.js";
+import type { BoardGraphic, BoardInstance } from "./scene.js";
 import { boardFragmentShader, boardVertexShader } from "./shaders.js";
 
 interface Batch {
@@ -13,6 +13,7 @@ interface Batch {
 }
 
 type GL = WebGL2RenderingContext;
+type DrawMode = "pick" | "visible" | "both";
 const instanceAttributes = [3, 3, 3, 3, 3, 1, 4, 2, 3] as const;
 const instanceStride = 25;
 
@@ -20,13 +21,13 @@ class BoardContext {
   private readonly program: WebGLProgram;
   private readonly camera: WebGLUniformLocation | null;
   private readonly pickMode: WebGLUniformLocation | null;
-  private readonly meshBuffers = new Map<MeshName, WebGLBuffer>();
-  private readonly glyphTexture: WebGLTexture;
+  private readonly meshBuffers = new WeakMap<Float32Array, WebGLBuffer>();
+  private readonly artworkTexture: WebGLTexture;
   private readonly pickTarget: WebGLFramebuffer;
   private readonly pickColor: WebGLTexture;
   private readonly pickDepth: WebGLRenderbuffer;
   private readonly pixel = new Uint8Array(4);
-  private glyphs: ReadonlyMap<string, GlyphRect> = new Map();
+  private artwork: ReadonlyMap<BoardGraphic, AtlasRect> = new Map();
   private base: Batch[] = [];
   private state: Batch[] = [];
   private pickSize = "";
@@ -46,7 +47,7 @@ class BoardContext {
     this.program = program;
     this.camera = gl.getUniformLocation(program, "uCamera");
     this.pickMode = gl.getUniformLocation(program, "uPick");
-    this.glyphTexture = gl.createTexture()!;
+    this.artworkTexture = gl.createTexture()!;
     this.pickTarget = gl.createFramebuffer()!;
     this.pickColor = gl.createTexture()!;
     this.pickDepth = gl.createRenderbuffer()!;
@@ -55,8 +56,8 @@ class BoardContext {
     gl.disable(gl.DITHER);
   }
 
-  setBase(instances: readonly BoardInstance[], glyphs: readonly string[]): void {
-    this.glyphs = boardGlyphAtlas(this.gl, this.glyphTexture, instances, glyphs);
+  setBase(instances: readonly BoardInstance[], graphics: readonly BoardGraphic[]): void {
+    this.artwork = boardArtworkAtlas(this.gl, this.artworkTexture, instances, graphics);
     this.base = this.upload(this.base, instances);
   }
 
@@ -70,26 +71,37 @@ class BoardContext {
       gl.deleteVertexArray(input);
       gl.deleteBuffer(buffer);
     }
-    const groups = new Map<string, BoardInstance[]>();
+    const groups = new Map<BoardMesh, Map<DrawMode, BoardInstance[]>>();
+    const batches: BoardInstance[][] = [];
     for (const instance of instances) {
-      const key = `${instance.mesh}/${instance.onlyPick ? "pick" : instance.overlay ? "visible" : "both"}`;
-      const group = groups.get(key);
+      let modes = groups.get(instance.mesh);
+      if (!modes) {
+        modes = new Map();
+        groups.set(instance.mesh, modes);
+      }
+      const mode = instance.onlyPick ? "pick" : instance.overlay ? "visible" : "both";
+      const group = modes.get(mode);
       if (group) group.push(instance);
-      else groups.set(key, [instance]);
+      else {
+        const group = [instance];
+        modes.set(mode, group);
+        batches.push(group);
+      }
     }
-    return Array.from(groups.values(), group => this.batch(group));
+    return batches.map(group => this.batch(group));
   }
 
   private batch(instances: readonly BoardInstance[]): Batch {
     const { gl } = this, { mesh, onlyPick, overlay } = instances[0];
     const input = gl.createVertexArray()!, buffer = gl.createBuffer()!;
     gl.bindVertexArray(input);
-    let vertices = this.meshBuffers.get(mesh);
+    const geometry = typeof mesh === "string" ? boardMeshes[mesh] : mesh;
+    let vertices = this.meshBuffers.get(geometry);
     if (!vertices) {
       vertices = gl.createBuffer()!;
-      this.meshBuffers.set(mesh, vertices);
+      this.meshBuffers.set(geometry, vertices);
       gl.bindBuffer(gl.ARRAY_BUFFER, vertices);
-      gl.bufferData(gl.ARRAY_BUFFER, boardMeshes[mesh], gl.STATIC_DRAW);
+      gl.bufferData(gl.ARRAY_BUFFER, geometry, gl.STATIC_DRAW);
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, vertices);
     for (const [attribute, size, offset] of [[0, 3, 0], [1, 3, 3], [2, 2, 6]]) {
@@ -105,8 +117,8 @@ class BoardContext {
       data.set(instance.axes[2], from + 9);
       data.set(instance.sectors?.colors[0] ?? rgb(instance.color), from + 12);
       data[from + 15] = (instance.vertex ?? -1) + 1;
-      const glyph = instance.glyph && this.glyphs.get(instance.glyph);
-      if (glyph) data.set(glyph, from + 16);
+      const graphic = instance.graphic && this.artwork.get(instance.graphic);
+      if (graphic) data.set(graphic, from + 16);
       data.set(instance.sectors?.fractions ?? [-1, 0], from + 20);
       if (instance.sectors) data.set(instance.sectors.colors[1], from + 22);
     }
@@ -121,7 +133,7 @@ class BoardContext {
       offset += size;
     }
     gl.bindVertexArray(null);
-    return { input, buffer, vertices: boardMeshes[mesh].length / 8, count: instances.length,
+    return { input, buffer, vertices: geometry.length / 8, count: instances.length,
       visible: !onlyPick, pick: !overlay };
   }
 
@@ -129,7 +141,7 @@ class BoardContext {
     const { gl } = this;
     gl.bindFramebuffer(gl.FRAMEBUFFER, picking ? this.pickTarget : null);
     gl.viewport(0, 0, width, height);
-    gl.bindTexture(gl.TEXTURE_2D, this.glyphTexture);
+    gl.bindTexture(gl.TEXTURE_2D, this.artworkTexture);
     if (picking) {
       gl.clearColor(0, 0, 0, 0);
       gl.disable(gl.BLEND);
@@ -203,7 +215,7 @@ export class WebGLBoard {
   private context?: BoardContext;
   private base: readonly BoardInstance[] = [];
   private state: readonly BoardInstance[] = [];
-  private glyphs: readonly string[] = [];
+  private graphics: readonly BoardGraphic[] = [];
 
   constructor(private readonly canvas: HTMLCanvasElement, report: (message?: string) => void) {
     const create = () => {
@@ -211,7 +223,7 @@ export class WebGLBoard {
         const gl = canvas.getContext("webgl2", { alpha: false, antialias: true });
         if (!gl) { report("This browser needs WebGL 2 to display the board."); return; }
         this.context = new BoardContext(gl);
-        this.context.setBase(this.base, this.glyphs);
+        this.context.setBase(this.base, this.graphics);
         this.context.setState(this.state);
         report();
       } catch (error) {
@@ -229,10 +241,10 @@ export class WebGLBoard {
     create();
   }
 
-  setBase(instances: readonly BoardInstance[], glyphs: readonly string[] = []): void {
+  setBase(instances: readonly BoardInstance[], graphics: readonly BoardGraphic[] = []): void {
     this.base = instances;
-    this.glyphs = glyphs;
-    this.context?.setBase(instances, glyphs);
+    this.graphics = graphics;
+    this.context?.setBase(instances, graphics);
   }
 
   setState(instances: readonly BoardInstance[]): void {
