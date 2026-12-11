@@ -37,7 +37,8 @@ try {
   service.server.listen(0, "127.0.0.1");
   await once(service.server, "listening");
   processHandle = spawn(chrome, [
-    "--headless", "--disable-gpu", "--remote-debugging-port=0", "--remote-allow-origins=*",
+    "--headless", "--use-angle=swiftshader", "--enable-unsafe-swiftshader",
+    "--remote-debugging-port=0", "--remote-allow-origins=*",
     "--no-first-run", `--user-data-dir=${profile}`, "about:blank",
   ], { windowsHide: true, stdio: "ignore" });
   processHandle.on("error", error => { launchFailure = error; });
@@ -93,11 +94,28 @@ try {
   }
   const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
   const square = name => click(`#board [data-label="${name}"]`);
-  const tap = async selector => {
-    const point = await evaluate(`(() => {
+  const historyNode = node => click(`#move-tree [data-node="${node}"]`);
+  const viewedNode = 'document.querySelector("#move-tree [aria-current=step]")?.dataset.node';
+  const historyState = () => evaluate(`(() => {
+    const tree = document.getElementById("move-tree");
+    return {
+      rows: Array.from(tree.children, row => Array.from(row.children, item => Number(item.dataset.node))),
+      path: Array.from(tree.querySelectorAll("[aria-pressed=true]"), item => Number(item.dataset.node)),
+      viewed: Number(${viewedNode}),
+    };
+  })()`);
+  const center = selector => evaluate(`(() => {
       const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
-    })()`);
+  })()`);
+  const boardCenter = name => center(`#board [data-label="${name}"]`);
+  const mouseClick = async name => {
+    const at = await boardCenter(name);
+    await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", buttons: 1, clickCount: 1 });
+    await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", clickCount: 1 });
+  };
+  const tap = async selector => {
+    const point = await center(selector);
     await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
     await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   };
@@ -107,6 +125,18 @@ try {
   })))`);
   const viewport = (width, height, mobile = false) =>
     send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
+  const startGame = async (game, options = {}) => {
+    await click("#new-game");
+    await evaluate(`(() => {
+      for (const [id, value] of Object.entries(${JSON.stringify({ "setup-game": game, ...options })})) {
+        const field = document.getElementById(id);
+        field.value = value;
+        field.dispatchEvent(new Event("change"));
+      }
+    })()`);
+    await click("#setup-submit");
+    await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board .board-vertex")?.style.left');
+  };
 
   await send("Runtime.enable");
   await send("Page.enable");
@@ -126,6 +156,10 @@ try {
   })()` });
   await send("Page.navigate", { url: origin });
   await waitFor('document.querySelectorAll("#board .board-vertex").length === 64');
+  assert.ok(await evaluate(`[...document.querySelectorAll("#board canvas, #setup-preview-board canvas")].every(canvas => {
+    const gl = canvas.getContext("webgl2");
+    return gl && gl.isEnabled(gl.DEPTH_TEST) && gl.getError() === gl.NO_ERROR;
+  })`));
   assert.equal(await evaluate('document.getElementById("game-title").textContent'), "Chess");
   assert.equal(await evaluate("window.countStorageAccesses()"), 0);
   const legacySave = await evaluate("window.readLegacySave()");
@@ -138,22 +172,53 @@ try {
   await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
   assert.equal(await evaluate('document.getElementById("command-input").value'), "play e2 e4 ");
   await evaluate('document.getElementById("command-input").value=""');
+  const chessAtReset = await boardCenter("a1");
+  await click("#zoom-in");
+  await waitFor(`document.querySelector('#board [data-label="a1"]').getBoundingClientRect().x < ${chessAtReset.x - 2}`);
+  await click("#reset-view");
   const desktopBoard = await boardBounds();
-  await square("e2");
+  await mouseClick("e2");
+  await waitFor('!document.getElementById("cancel-move").hidden');
   assert.deepEqual(await boardBounds(), desktopBoard, "selecting a Chess piece keeps the desktop board still");
-  await square("e4");
+  await mouseClick("e4");
   await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
   await click("#first-node");
   await click("#variation-mode");
   await square("d2");
   await square("d4");
-  await waitFor('document.querySelectorAll("#move-tree button").length === 3');
+  await waitFor(`${viewedNode} === "2"`);
+  await square("d7");
+  await square("d5");
+  await waitFor(`${viewedNode} === "3"`);
+  await historyNode(2);
+  await click("#variation-mode");
+  await square("g8");
+  await square("f6");
+  await waitFor(`${viewedNode} === "4"`);
+  await square("c2");
+  await square("c4");
+  await waitFor(`${viewedNode} === "5"`);
+  assert.deepEqual(await historyState(), { rows: [[0], [1, 2], [3, 4], [5]], path: [0, 2, 4, 5], viewed: 5 });
+  assert.ok(await evaluate(`(() => {
+    const [left, right] = [3, 4].map(id => document.querySelector("#move-tree [data-node='" + id + "']").getBoundingClientRect());
+    return left.top === right.top && left.right <= right.left;
+  })()`));
+  await historyNode(2);
+  assert.deepEqual(await historyState(), { rows: [[0], [1, 2], [3, 4]], path: [0, 2, 3], viewed: 2 });
+  await click("#next-node");
+  assert.equal(await evaluate(viewedNode), "3");
+  await historyNode(4);
+  await click("#first-node");
+  assert.deepEqual(await historyState(), { rows: [[0], [1, 2], [3, 4], [5]], path: [0, 2, 4, 5], viewed: 0 });
+  await click("#last-node");
+  assert.equal(await evaluate(viewedNode), "5");
   await click("#first-node");
   assert.equal(await evaluate('document.getElementById("branch-select").options.length'), 3);
   await click("#live-node");
+  assert.deepEqual(await historyState(), { rows: [[0], [1, 2]], path: [0, 1], viewed: 1 });
   assert.match(await evaluate('document.querySelector("#board [data-label=e4]").getAttribute("aria-label")'), /pawn/);
   await click("#first-node");
-  await evaluate('(()=>{const select=document.getElementById("branch-select"); select.value="2"; select.dispatchEvent(new Event("change"));})()');
+  await historyNode(2);
   await click("#more-menu summary");
   await click("#copy-position");
   await waitFor('document.querySelector("#board [data-label=d4]").getAttribute("aria-label").includes("pawn")');
@@ -175,9 +240,21 @@ try {
   await click("#new-game");
   await evaluate('(()=>{const game=document.getElementById("setup-game"); game.value="go"; game.dispatchEvent(new Event("change"));})()');
   await click("#setup-submit");
-  await waitFor('document.querySelectorAll("#board .graph-node").length === 81 && !document.getElementById("setup-dialog").open');
+  await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=E5]")?.style.left && document.querySelectorAll("#board .board-vertex").length === 81');
   await tap('#board [data-label="E5"]');
   await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
+  const beforePinch = await boardCenter("A1");
+  const middle = await center("#board canvas");
+  await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [
+    { x: middle.x - 20, y: middle.y, id: 1 }, { x: middle.x + 20, y: middle.y, id: 2 },
+  ] });
+  await send("Input.dispatchTouchEvent", { type: "touchMove", touchPoints: [
+    { x: middle.x - 36, y: middle.y, id: 1 }, { x: middle.x + 36, y: middle.y, id: 2 },
+  ] });
+  await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  await boardBounds();
+  assert.ok((await boardCenter("A1")).x < beforePinch.x - 10, "pinching changes the mobile Go camera");
+  assert.equal(await evaluate('document.getElementById("ply-number").textContent'), "Ply 1");
   await viewport(844, 390, true);
   await waitFor("window.innerWidth === 844");
   assert.ok(await evaluate('document.getElementById("command-input").getBoundingClientRect().bottom <= 392'));
@@ -210,8 +287,8 @@ try {
     }
   })()`);
   await click("#setup-submit");
-  await waitFor('!document.getElementById("setup-dialog").open && document.querySelectorAll("#board .graph-node").length === 64');
-  const firstVertex = 'document.querySelector("#board .graph-node").style.left';
+  await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board .board-vertex")?.style.left && document.querySelectorAll("#board .board-vertex").length === 64');
+  const firstVertex = 'document.querySelector("#board .board-vertex").style.left';
   const beforeOrbit = await evaluate(firstVertex);
   const start = await evaluate(`(() => {
     const r = document.querySelector("#board .board-frame").getBoundingClientRect();
@@ -220,11 +297,53 @@ try {
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...start });
   await send("Input.dispatchMouseEvent", { type: "mousePressed", ...start, button: "left", buttons: 1, clickCount: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: start.x, y: start.y + 4, buttons: 1 });
+  await waitFor(`${firstVertex} !== ${JSON.stringify(beforeOrbit)}`);
+  const afterThreshold = await evaluate(firstVertex);
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: start.x + 35, y: start.y + 8, buttons: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: start.x + 35, y: start.y + 8, button: "left", clickCount: 1 });
-  await waitFor(`${firstVertex} !== ${JSON.stringify(beforeOrbit)}`);
+  await waitFor(`${firstVertex} !== ${JSON.stringify(afterThreshold)}`);
   assert.equal(await evaluate('document.getElementById("ply-number").textContent'), "Ply 0");
   assert.equal(await evaluate('document.querySelector("#board canvas").dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true }))'), false);
+
+  await click("#new-game");
+  await evaluate(`(() => {
+    const field = document.getElementById("go-board");
+    field.value = "custom";
+    field.dispatchEvent(new Event("change"));
+    const graph = document.getElementById("setup-graph");
+    graph.value = JSON.stringify({
+      vertices: [{ label: "Near", position: [0, 0, 1] }, { label: "Far", position: [0, 0, -1] },
+        { label: "Left", position: [-.45, 0, 0] }, { label: "Right", position: [.45, 0, 0] }],
+      edges: [[0, 2], [1, 3], [2, 3]],
+    });
+    graph.dispatchEvent(new Event("change"));
+  })()`);
+  await click("#setup-submit");
+  await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=Near]")?.style.left');
+  const [near, far] = await Promise.all([boardCenter("Near"), boardCenter("Far")]);
+  assert.ok(Math.hypot(near.x - far.x, near.y - far.y) < 1, "the two vertices overlap in screen space");
+  await mouseClick("Near");
+  await waitFor('document.querySelector("#board [data-label=Near]").getAttribute("aria-label").includes("Black stone")');
+  assert.match(await evaluate('document.querySelector("#board [data-label=Far]").getAttribute("aria-label")'), /empty/);
+
+  await startGame("chess", { "chess-geometry": "hexagonal" });
+  assert.equal(await evaluate('document.querySelectorAll("#board .board-vertex").length'), 91);
+  await startGame("quantum-go");
+  await mouseClick("A1");
+  await mouseClick("C3");
+  await click("#finish-move");
+  await waitFor('document.querySelector("#board [data-label=A1]").getAttribute("aria-label").includes("black 50%")');
+  await startGame("hex");
+  const contextStatus = 'document.querySelector("#board .board-status").hidden';
+  await evaluate(`(() => {
+    window.boardContext = document.querySelector("#board canvas").getContext("webgl2").getExtension("WEBGL_lose_context");
+    window.boardContext.loseContext();
+  })()`);
+  await waitFor(`!(${contextStatus})`);
+  await evaluate("window.boardContext.restoreContext()");
+  await waitFor(contextStatus);
+  await mouseClick("A1");
+  await waitFor('document.querySelector("#board [data-label=A1]").getAttribute("aria-label").includes("Red stone")');
 
   assert.equal(await evaluate("window.countStorageAccesses()"), 0);
   await send("Page.reload");
@@ -259,7 +378,7 @@ try {
   await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
   assert.ok(streamRequests >= 2);
   assert.deepEqual(exceptions, []);
-  console.log("Browser smoke passed for tab-only local games, Chess branches, touch Go, 3D rotation, and online reconnect.");
+  console.log("Browser smoke passed for Chess branches, touch Go, overlapping vertices, hex boards, Quantum Go, WebGL recovery, and online reconnect.");
 } finally {
   socket?.close();
   processHandle?.kill();

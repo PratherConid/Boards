@@ -1,0 +1,68 @@
+export const boardVertexShader = `#version 300 es
+layout(location=0) in vec3 aPoint;
+layout(location=1) in vec3 aNormal;
+layout(location=2) in vec2 aUV;
+layout(location=3) in vec3 aCenter;
+layout(location=4) in vec3 aX;
+layout(location=5) in vec3 aY;
+layout(location=6) in vec3 aZ;
+layout(location=7) in vec3 aColor;
+layout(location=8) in float aVertex;
+layout(location=9) in vec4 aGlyph;
+layout(location=10) in vec2 aFractions;
+uniform mat4 uCamera;
+flat out vec3 vColor;
+flat out int vVertex;
+flat out vec4 vGlyph;
+flat out vec2 vFractions;
+out vec3 vNormal;
+out vec2 vUV;
+out vec2 vLocal;
+void main() {
+  mat3 axes = mat3(aX, aY, aZ);
+  gl_Position = uCamera * vec4(aCenter + axes * aPoint, 1.);
+  vNormal = axes * (aNormal / vec3(dot(aX, aX), dot(aY, aY), dot(aZ, aZ)));
+  vColor = aColor;
+  vVertex = int(aVertex);
+  vGlyph = aGlyph;
+  vFractions = aFractions;
+  vUV = aUV;
+  vLocal = aPoint.xy;
+}
+`;
+
+export const boardFragmentShader = `#version 300 es
+precision highp float;
+precision highp int;
+uniform bool uPick;
+uniform sampler2D uGlyphs;
+flat in vec3 vColor;
+flat in int vVertex;
+flat in vec4 vGlyph;
+flat in vec2 vFractions;
+in vec3 vNormal;
+in vec2 vUV;
+in vec2 vLocal;
+out vec4 fragment;
+void main() {
+  vec3 color = vColor;
+  if (vFractions.x >= 0.) {
+    float sector = fract(atan(vLocal.x, vLocal.y) / 6.2831853 + 1.);
+    if (sector > vFractions.x + vFractions.y) discard;
+    color = sector < vFractions.x ? vec3(.15, .16, .16) : vec3(.98, .96, .91);
+  }
+  if (uPick) {
+    fragment = vec4(vec3(vVertex & 255, (vVertex >> 8) & 255, (vVertex >> 16) & 255) / 255., 1.);
+    return;
+  }
+  if (vGlyph.z > 0.) {
+    float alpha = texture(uGlyphs, vGlyph.xy + vUV * vGlyph.zw).a;
+    if (alpha < .35) discard;
+    fragment = vec4(color, alpha);
+    return;
+  }
+  vec3 light = normalize(vec3(-.42, -.35, .83));
+  float diffuse = max(0., dot(normalize(vNormal), light));
+  fragment = vec4(color * (.62 + .38 * diffuse), 1.);
+}
+`;

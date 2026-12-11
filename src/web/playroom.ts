@@ -1,8 +1,9 @@
 import type { ActionView } from "../core/move.js";
+import type { OpenGame } from "../games/catalog.js";
 import { BoardSurface } from "./board.js";
 import { updateClocks } from "./clock.js";
 import { element } from "./dom.js";
-import { preferredChild } from "./history.js";
+import { branchPath } from "./history.js";
 import type { MatchAccess } from "./match-access.js";
 import { PlayroomView } from "./playroom-view.js";
 
@@ -18,12 +19,13 @@ export class Playroom {
   private draft: number[] = [];
   private exploring = false;
   private readonly pending = new Set<MatchAccess>();
-  private preferred = new Map<number, number>();
+  private lineAnchor = 0;
+  private line?: { game: OpenGame; anchor: number; size: number; path: readonly number[] };
 
   constructor(private readonly changed: () => void) {
     this.when("previous-node", () => this.navigateParent());
     this.when("next-node", () => this.navigateChild());
-    this.when("first-node", () => this.go(0));
+    this.when("first-node", () => this.show(0));
     this.when("last-node", () => this.navigateEnd());
     this.when("live-node", () => this.live());
     element<HTMLSelectElement>("branch-select").addEventListener("change", event => {
@@ -36,7 +38,6 @@ export class Playroom {
     this.when("rewind-node", () => this.rewind());
     this.when("resign-game", () => this.resign());
     this.when("draw-game", () => this.draw());
-    this.when("flip-board", () => this.board.flip());
     this.when("reset-view", () => this.board.reset());
     this.when("zoom-in", () => this.board.changeZoom(1.25));
     this.when("zoom-out", () => this.board.changeZoom(.8));
@@ -89,8 +90,7 @@ export class Playroom {
 
   open(access: MatchAccess): void {
     this.current = access;
-    this.preferred.clear();
-    this.lastHead = this.viewed = access.session.head;
+    this.lineAnchor = this.lastHead = this.viewed = access.session.head;
     this.lastRevision = access.session.revision;
     this.draft = [];
     this.exploring = false;
@@ -103,7 +103,9 @@ export class Playroom {
     if (!this.current) return;
     const { head, revision } = this.current.session;
     if (revision !== this.lastRevision) {
-      if (this.viewed === this.lastHead && !this.exploring) this.viewed = head;
+      if (this.viewed === this.lastHead && !this.exploring && head !== this.lastHead) {
+        this.lineAnchor = this.viewed = head;
+      }
       this.lastRevision = revision;
       this.lastHead = head;
       this.draft = [];
@@ -113,12 +115,12 @@ export class Playroom {
   }
 
   go(node: number): void {
-    const { game } = this.ready().session;
-    let entry = game.describe(node);
-    while (entry.parent !== null) {
-      this.preferred.set(entry.parent, entry.id);
-      entry = game.describe(entry.parent);
-    }
+    this.ready().session.game.describe(node);
+    this.lineAnchor = node;
+    this.show(node);
+  }
+
+  private show(node: number): void {
     this.viewed = node;
     this.draft = [];
     this.exploring = false;
@@ -129,20 +131,25 @@ export class Playroom {
 
   navigateParent(): void {
     const { game } = this.ready().session;
-    this.go(game.describe(this.viewed).parent ?? this.viewed);
+    this.show(game.describe(this.viewed).parent ?? this.viewed);
   }
 
   navigateChild(): void {
-    const { game, head } = this.ready().session;
-    this.go(preferredChild(game, this.viewed, this.preferred, head) ?? this.viewed);
+    const path = this.historyPath();
+    this.show(path[path.indexOf(this.viewed) + 1] ?? this.viewed);
   }
 
   navigateEnd(): void {
-    const { game, head } = this.ready().session;
-    let end = this.viewed;
-    for (let child = preferredChild(game, end, this.preferred, head); child !== undefined;
-      child = preferredChild(game, end, this.preferred, head)) end = child;
-    this.go(end);
+    this.show(this.historyPath().at(-1)!);
+  }
+
+  private historyPath(): readonly number[] {
+    const { game } = this.ready().session;
+    const anchor = this.lineAnchor;
+    if (this.line?.game !== game || this.line.anchor !== anchor || this.line.size !== game.size) {
+      this.line = { game, anchor, size: game.size, path: branchPath(game, anchor) };
+    }
+    return this.line.path;
   }
 
   cancel(): void { this.draft = []; this.render(); }
@@ -202,8 +209,7 @@ export class Playroom {
       if (variation) {
         const next = await match.vary(from, decision);
         if (match === this.current && this.viewed === from) {
-          this.preferred.set(from, next);
-          this.viewed = next;
+          this.lineAnchor = this.viewed = next;
         }
       } else await match.submit(revision, decision);
     });
@@ -257,7 +263,7 @@ export class Playroom {
   private render(): void {
     if (!this.current) return;
     this.view.render({
-      match: this.current, viewed: this.viewed, exploring: this.exploring, busy: this.busy,
+      match: this.current, viewed: this.viewed, path: this.historyPath(), exploring: this.exploring, busy: this.busy,
       draft: this.draft, actions: this.actions(),
     });
   }

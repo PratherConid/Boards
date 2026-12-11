@@ -1,56 +1,71 @@
-import type { Point } from "./board-geometry.js";
+import type { Point } from "./board-camera.js";
+
+const dragThreshold = 4;
 
 export function boardGestures(
-  frame: HTMLElement,
-  options: { enabled(): boolean; drag(dx: number, dy: number): void; pinch(factor: number): void },
-): () => boolean {
-  const page = frame.ownerDocument;
+  canvas: HTMLCanvasElement,
+  options: {
+    enabled(): boolean;
+    drag(dx: number, dy: number, pan: boolean): void;
+    zoom(factor: number): void;
+    tap(x: number, y: number): void;
+  },
+): void {
+  const page = canvas.ownerDocument;
   const pointers = new Map<number, Point>();
-  let distance = 0;
-  let suppressClick = false;
-  frame.addEventListener("dragstart", event => {
-    if (frame.classList.contains("graph")) event.preventDefault();
-  });
-  frame.addEventListener("pointerdown", event => {
-    if (!options.enabled() || event.button !== 0 || !(event.target instanceof Element)) return;
+  let origin: Point = [0, 0];
+  let moved = false;
+  let pan = false;
+  canvas.addEventListener("dragstart", event => event.preventDefault());
+  canvas.addEventListener("pointerdown", event => {
+    if (event.button !== 0) return;
+    const at: Point = [event.clientX, event.clientY];
     if (!pointers.size) {
-      distance = 0;
-      suppressClick = false;
+      origin = at;
+      moved = false;
+      pan = event.shiftKey;
+    } else {
+      moved = true;
+      pan = true;
     }
-    pointers.set(event.pointerId, [event.clientX, event.clientY]);
-    // Keep tracking across the board edge, and leave taps targeted at the pressed square.
-    event.target.setPointerCapture(event.pointerId);
-    if (pointers.size > 1) {
-      suppressClick = true;
-      for (const pointer of pointers.keys()) frame.setPointerCapture(pointer);
-    }
+    pointers.set(event.pointerId, at);
+    canvas.setPointerCapture(event.pointerId);
   });
-  const release = (event: PointerEvent) => {
-    if (!pointers.delete(event.pointerId)) return;
-    if (event.type === "pointercancel") suppressClick = true;
-    if (!pointers.size) setTimeout(() => { if (!pointers.size) suppressClick = false; }, 0);
-  };
-  // Continue a gesture even if the browser targets the area outside the board.
   page.addEventListener("pointermove", event => {
     const previous = pointers.get(event.pointerId);
     if (!previous) return;
-    if (!(event.buttons & 1)) { release(event); return; }
-    const dx = event.clientX - previous[0], dy = event.clientY - previous[1];
+    if (!(event.buttons & 1)) { pointers.delete(event.pointerId); return; }
+    const x = event.clientX, y = event.clientY;
+    pointers.set(event.pointerId, [x, y]);
     const other = [...pointers].find(([id]) => id !== event.pointerId)?.[1];
-    pointers.set(event.pointerId, [event.clientX, event.clientY]);
     if (other) {
+      if (!options.enabled()) return;
       const before = Math.hypot(previous[0] - other[0], previous[1] - other[1]);
-      if (before > 12) options.pinch(Math.hypot(event.clientX - other[0], event.clientY - other[1]) / before);
+      const after = Math.hypot(x - other[0], y - other[1]);
+      options.drag((x - previous[0]) / 2, (y - previous[1]) / 2, true);
+      if (before > 12 && after > 12) options.zoom(after / before);
       return;
     }
-    distance += Math.hypot(dx, dy);
-    if (distance < 6) return;
-    if (!frame.hasPointerCapture(event.pointerId)) frame.setPointerCapture(event.pointerId);
-    suppressClick = true;
-    options.drag(dx, dy);
+    if (!moved && Math.hypot(x - origin[0], y - origin[1]) < dragThreshold) return;
+    moved = true;
+    if (options.enabled()) options.drag(x - previous[0], y - previous[1], pan);
   });
-  page.addEventListener("pointerup", release);
-  page.addEventListener("pointercancel", release);
-  page.defaultView?.addEventListener("blur", () => { pointers.clear(); suppressClick = false; });
-  return () => suppressClick;
+  page.addEventListener("pointerup", event => {
+    if (!pointers.delete(event.pointerId) || moved) return;
+    if (Math.hypot(event.clientX - origin[0], event.clientY - origin[1]) < dragThreshold) {
+      options.tap(event.clientX, event.clientY);
+    }
+  });
+  page.addEventListener("pointercancel", event => { pointers.delete(event.pointerId); moved = true; });
+  canvas.addEventListener("lostpointercapture", event => {
+    if (pointers.delete(event.pointerId)) moved = true;
+  });
+  page.defaultView?.addEventListener("blur", () => pointers.clear());
+  canvas.addEventListener("wheel", event => {
+    if (!options.enabled() || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    const unit = event.deltaMode === WheelEvent.DOM_DELTA_LINE ? 16
+      : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? canvas.clientHeight : 1;
+    options.zoom(Math.exp(Math.max(-.6, Math.min(.6, -event.deltaY * unit * .0016))));
+  }, { passive: false });
 }

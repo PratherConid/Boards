@@ -10,6 +10,7 @@ import type { MatchAccess } from "./match-access.js";
 interface PlayroomViewState {
   readonly match: MatchAccess;
   readonly viewed: number;
+  readonly path: readonly number[];
   readonly exploring: boolean;
   readonly busy: boolean;
   readonly draft: readonly number[];
@@ -17,7 +18,7 @@ interface PlayroomViewState {
 }
 
 export class PlayroomView {
-  private history?: { game: OpenGame; viewed: number; head: number; size: number };
+  private history?: { game: OpenGame; viewed: number; head: number; path: readonly number[] };
   private exportedGame?: OpenGame;
   private renderedBoard?: { game: OpenGame; node: number };
 
@@ -27,7 +28,7 @@ export class PlayroomView {
     private readonly go: (node: number) => void,
   ) {}
 
-  render({ match, viewed, exploring, busy, draft, actions }: PlayroomViewState): void {
+  render({ match, viewed, path, exploring, busy, draft, actions }: PlayroomViewState): void {
     const { session, online, names } = match;
     const { game, head, title } = session;
     const info = game.info;
@@ -109,8 +110,7 @@ export class PlayroomView {
     element<HTMLButtonElement>("next-node").disabled = !node.children.length;
     element<HTMLButtonElement>("last-node").disabled = !node.children.length;
     element<HTMLButtonElement>("live-node").disabled = live;
-    for (const id of ["zoom-in", "zoom-out"]) element<HTMLButtonElement>(id).disabled = info.boardStyle === "squares";
-    this.renderHistory(game, viewed, head, node.children);
+    this.renderHistory(game, path, viewed, head, node.children);
     element("game-summary").replaceChildren(
       label("p", `Rules · ${info.title}`, "panel-stat"),
       label("p", `Board · ${info.board.vertices.length} ${type}`, "panel-stat"),
@@ -131,23 +131,22 @@ export class PlayroomView {
     return roster;
   }
 
-  private renderHistory(game: OpenGame, viewed: number, head: number, continuations: readonly number[]): void {
+  private renderHistory(game: OpenGame, path: readonly number[], viewed: number, head: number, continuations: readonly number[]): void {
     const previous = this.history;
-    const total = game.size;
-    if (previous?.game === game && previous.viewed === viewed && previous.head === head && previous.size === total) return;
+    const samePath = previous?.game === game && previous.path === path;
+    if (samePath && previous.viewed === viewed && previous.head === head) return;
     const choices = element<HTMLSelectElement>("branch-select");
     element("branch-choice").hidden = continuations.length < 2;
     if (continuations.length > 1) {
       choices.replaceChildren(new Option("Continuations", ""), ...continuations.map(child =>
         new Option(game.describe(child).label, String(child))));
     }
-    this.history = { game, viewed, head, size: total };
+    this.history = { game, viewed, head, path };
     const tree = element("move-tree");
-    if (previous?.game === game && previous.size === total) updateHistorySelection(tree, game, viewed, head, previous);
+    if (samePath) updateHistorySelection(tree, viewed, head, previous);
     else {
-      renderHistory(tree, game, viewed, head, this.go);
-      element("history-count").textContent = `${total} ${total === 1 ? "position" : "positions"}`;
+      renderHistory(tree, game, path, viewed, head, this.go);
+      element("history-count").textContent = `${path.length} ${path.length === 1 ? "position" : "positions"} on line`;
     }
-    element("history-note").textContent = continuations.length > 1 ? "Choose a continuation below this position." : "Select a position to review it.";
   }
 }

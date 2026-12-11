@@ -1,54 +1,59 @@
 import type { OpenGame } from "../games/catalog.js";
 import { button, label } from "./dom.js";
 
-export function preferredChild(game: OpenGame, node: number, path: ReadonlyMap<number, number>, live: number): number | undefined {
-  const children = game.describe(node).children;
-  if (children.length < 2) return children[0];
-  const chosen = path.get(node);
-  if (chosen !== undefined && children.includes(chosen)) return chosen;
-  let at = game.describe(live);
-  while (at.parent !== null && at.parent !== node) at = game.describe(at.parent);
-  return at.parent === node ? at.id : children[0];
+export function branchPath(game: OpenGame, node: number): number[] {
+  const chosen = game.describe(node);
+  const path = [node];
+  for (let parent = chosen.parent; parent !== null; parent = game.describe(parent).parent) path.push(parent);
+  path.reverse();
+  for (let child = chosen.children[0]; child !== undefined; child = game.describe(child).children[0]) path.push(child);
+  return path;
 }
 
-function styleRow(row: HTMLButtonElement, id: number, viewed: number, live: number, children: number): void {
-  row.classList.toggle("selected", id === viewed);
-  row.setAttribute("aria-current", id === viewed ? "step" : "false");
-  const old = row.querySelector(".tree-indicator");
-  const text = id === live ? "Live" : children > 1 ? `${children} lines` : "";
-  if (old && text) old.textContent = text;
-  else if (old) old.remove();
-  else if (text) row.append(label("span", text, "tree-indicator"));
+function stylePosition(item: HTMLButtonElement, id: number, viewed: number, live: number): void {
+  if (id === viewed) item.setAttribute("aria-current", "step");
+  else item.removeAttribute("aria-current");
+  const badge = item.querySelector(".tree-indicator");
+  if (id === live && !badge) item.append(label("span", "Live", "tree-indicator"));
+  else if (id !== live) badge?.remove();
 }
 
 export function renderHistory(
-  host: HTMLElement, game: OpenGame, viewed: number, live: number, choose: (node: number) => void,
+  host: HTMLElement, game: OpenGame, path: readonly number[], viewed: number, live: number, choose: (node: number) => void,
 ): void {
-  const focused = (document.activeElement as HTMLElement | null)?.dataset.node;
-  const stack = [{ node: 0, indent: 0 }];
+  const focused = host.querySelector<HTMLButtonElement>(":focus")?.dataset.node;
   const rows = document.createDocumentFragment();
-  while (stack.length) {
-    const { node, indent } = stack.pop()!;
-    const entry = game.describe(node);
-    const child = button(entry.label, () => choose(node));
-    child.dataset.node = String(node);
-    child.title = `Position ${node}`;
-    child.style.setProperty("--branch-indent", String(Math.min(indent, 4)));
-    styleRow(child, node, viewed, live, entry.children.length);
-    rows.append(child);
-    for (const [index, child] of [...entry.children.entries()].reverse()) {
-      stack.push({ node: child, indent: indent + (index > 0 ? 1 : 0) });
+  const selected: HTMLButtonElement[] = [];
+  let alternatives: readonly number[] = [0];
+  for (const node of path) {
+    const row = label("li", "", "move-tree-row");
+    for (const id of alternatives) {
+      const item = button(game.describe(id).label, () => choose(id));
+      item.dataset.node = String(id);
+      item.title = `Position ${id}`;
+      item.setAttribute("aria-pressed", String(id === node));
+      stylePosition(item, id, viewed, live);
+      row.append(item);
+      if (id === node && alternatives.length > 1) selected.push(item);
     }
+    rows.append(row);
+    alternatives = game.describe(node).children;
   }
   host.replaceChildren(rows);
+  for (const item of selected) {
+    const row = item.parentElement!;
+    if (item.offsetLeft + item.offsetWidth > row.clientWidth) {
+      row.scrollLeft = item.offsetLeft + item.offsetWidth - row.clientWidth;
+    }
+  }
   if (focused) host.querySelector<HTMLButtonElement>(`[data-node="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 
 export function updateHistorySelection(
-  host: HTMLElement, game: OpenGame, viewed: number, live: number, previous: { viewed: number; head: number },
+  host: HTMLElement, viewed: number, live: number, previous: { viewed: number; head: number },
 ): void {
   for (const id of new Set([viewed, live, previous.viewed, previous.head])) {
-    const row = host.querySelector<HTMLButtonElement>(`[data-node="${id}"]`);
-    if (row) styleRow(row, id, viewed, live, game.describe(id).children.length);
+    const item = host.querySelector<HTMLButtonElement>(`[data-node="${id}"]`);
+    if (item) stylePosition(item, id, viewed, live);
   }
 }

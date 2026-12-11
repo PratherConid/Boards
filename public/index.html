@@ -82,12 +82,12 @@
             <details class="tool-menu" id="view-menu">
               <summary>View</summary>
               <div class="tool-popover">
-                <button id="flip-board" type="button">Flip board</button>
                 <button id="zoom-in" type="button">Zoom in</button>
                 <button id="zoom-out" type="button">Zoom out</button>
                 <button id="reset-view" type="button">Reset view</button>
                 <button id="lock-view" type="button" aria-pressed="false">Lock board view</button>
-                <button id="find-vertex" type="button">Find a square</button>
+                <button id="find-vertex" type="button">Find on board</button>
+                <p class="view-gestures">Drag to orbit. Shift+drag or two fingers to pan. Scroll or pinch to zoom.</p>
               </div>
             </details>
             <details class="tool-menu" id="more-menu">
@@ -131,8 +131,8 @@
           <h3>Move tree</h3>
           <span id="history-count" class="small-meta"></span>
         </div>
-        <div id="move-tree" class="move-tree"></div>
-        <p class="panel-note" id="history-note">Select a position to review it.</p>
+        <ol id="move-tree" class="move-tree" role="list" aria-label="Move tree"></ol>
+        <p class="panel-note">Highlighted positions form the line. Select any position to review it.</p>
       </section>
       <section id="game-tab" class="panel-content" role="tabpanel" aria-labelledby="game-tab-button" hidden>
         <div id="game-summary"></div>
@@ -416,7 +416,7 @@
 
   <dialog id="square-dialog" aria-labelledby="square-heading">
     <form id="square-form" class="dialog-grid">
-      <div class="dialog-heading"><h2 id="square-heading">Find a square</h2><button type="button" class="quiet dialog-close" aria-label="Close square picker">×</button></div>
+      <div class="dialog-heading"><h2 id="square-heading">Find on board</h2><button type="button" class="quiet dialog-close" aria-label="Close board finder">×</button></div>
       <label>Square or vertex label<input id="square-label" required spellcheck="false"></label>
       <p id="square-error" class="error" role="alert"></p>
       <button class="primary dialog-submit" type="submit">Focus square</button>
