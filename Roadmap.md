@@ -49,9 +49,10 @@ Keep Boards' branching rewinds, server restart recovery, and separate board, rul
 
 ## Code quality
 
-- **Keep module interfaces clear.** Give each module ownership of its state and behavior. Keep game rules behind the rules API and route UI and server operations through the public entry points.
+- **Pre-production.** Edits may break backward compatibility with earlier Boards versions, including saved games, databases, APIs, and network protocols.
+- **Keep code maintainable and module interfaces clear.** Give each module ownership of its state and behavior. Keep game rules behind the rules API and route UI and server operations through the public entry points.
 - **Keep repository layout predictable.** Give each game a directory for its rules and host adapters. Keep shared utilities and registries with their hosts. Portable rules depend on the core, and adapters depend on the rules and their host's contracts. [Repository layout and interfaces](Architecture.md#repository-layout-and-interfaces)
-- **Review changes that cross module boundaries.** Identify the owner of the state and contract, the callers that change, and how saved games and reconnects remain compatible. Add a focused check for the affected handoff.
+- **Review changes that cross module boundaries.** Identify the owner of the state and contract, update its callers together, and add a focused check for the handoff.
 - **Look for duplication.** Reuse code when callers need the same behavior. Small duplication is acceptable when sharing it would obscure the logic or couple unrelated modules.
 - **Keep files focused.** Split files when they accumulate distinct responsibilities or become hard to navigate. Group related types and functions so each public entry point is easy to follow.
 - **Keep tests selective.** Favor rule edge cases and integration tests that exercise real module boundaries. Use a small number of cases with strong assertions.

@@ -78,27 +78,27 @@ test("Go uses the same geometry and picking targets across embeddings", () => {
     const state = prepared.frame(view, 0);
     const visible = [...base, ...state.instances].filter(instance => instance.vertex !== undefined && !instance.onlyPick);
     const targets = state.instances.filter(instance => instance.onlyPick);
-    assert.equal(visible.length, layout.points.length);
-    assert.equal(targets.length, layout.points.length - 1);
-    for (const [id, marker] of visible.entries()) {
-      assert.equal(marker.vertex, id);
+    assert.deepEqual(targets.map(target => target.vertex), layout.points.map((_, id) => id).filter(id => id !== marked));
+    for (const marker of visible) {
+      const id = marker.vertex!;
       assert.equal(marker.mesh, "sphere");
       assert.deepEqual(marker.at, layout.points[id]);
-      if (id !== marked) assert.ok(marker.axes[0][0] < visible[marked].axes[0][0] / 3);
+      assert.equal(marker.axes[0][0], (id === marked ? .41 : .09) * layout.spacing);
     }
     for (const target of targets) {
       const id = target.vertex!;
-      assert.notEqual(id, marked);
-      assert.deepEqual(target.at, visible[id].at);
-      assert.ok(target.axes[0][0] > visible[id].axes[0][0]);
+      assert.equal(target.mesh, "pickSphere");
+      assert.deepEqual(target.at, layout.points[id]);
     }
     assert.deepEqual(prepared.frame({ ...view, enabled: [0] }, 0), state);
     assert.deepEqual(state.instances.find(instance => instance.mesh === "ring")?.at, layout.points[marked]);
-    return { base, ...state };
+    return { base, ...state, visibleVertices: visible.map(marker => marker.vertex) };
   };
   const gridScene = scene(position => position);
+  assert.deepEqual(gridScene.visibleVertices, [20, 24, marked, 56, 60]);
   assert.deepEqual(scene(position => [...position, 0]), gridScene);
   const raised = scene((position, id) => [...position, id === marked ? .5 : 0]);
+  assert.deepEqual(raised.visibleVertices, [marked]);
   assert.ok(raised.anchors[marked][2] > raised.anchors[marked - 1][2]);
 });
 
@@ -115,6 +115,7 @@ test("a graph projection remaps higher dimensions for drawing and picking", () =
   assert.ok(projected.layout.points[first][1] < projected.layout.points[ninth][1]);
   const frame = projected.frame({ position: game.view(0), enabled: [], selected: [] }, 0);
   assert.deepEqual(frame.anchors, projected.layout.points);
+  assert.ok(frame.instances.every(instance => instance.onlyPick));
   assert.deepEqual(frame.instances.find(instance => instance.vertex === ninth && instance.onlyPick)?.at, frame.anchors[ninth]);
 });
 

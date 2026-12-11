@@ -9,16 +9,16 @@ const prepare: PrepareBoard = (info, projection) => {
   const board = graphEdges(info.board, { vertexDots: false, projection });
   const stars = starPoints(info.board);
   const { spacing } = board.layout;
+  const hoshiRadius = .09 * spacing;
   return {
     ...board,
     backgroundColor: "#e5b24c",
     frame: view => vertexScene(board.layout, view, (at, id, piece) => {
       if (piece) return [graphStone(at, id, spacing, info.colors[piece.color])];
-      const radius = (stars.has(id) ? .09 : .06) * spacing;
-      return [
-        shape("sphere", at, radius, radius, radius, "#594932", id),
-        intersectionTarget(at, id, spacing),
-      ];
+      const target = intersectionTarget(at, id, spacing);
+      return stars.has(id)
+        ? [shape("sphere", at, hoshiRadius, hoshiRadius, hoshiRadius, "#594932", id), target]
+        : [target];
     }, { ringLift: 0, showLegal: false }),
   };
 };

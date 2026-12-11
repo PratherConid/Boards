@@ -327,8 +327,8 @@ try {
   await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=E5]")?.style.left && document.querySelectorAll("#board .board-vertex").length === 81');
   assert.equal(await evaluate(clearColor("board")), "229,178,76,255");
   assert.ok(await evaluate('document.querySelector("#export-sgf")?.dataset.exportFormat === "sgf"'));
-  await tap('#board [data-label="E5"]', 3);
-  await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
+  await tap('#board [data-label="E4"]', 3);
+  await waitFor('document.querySelector("#board [data-label=E4]").getAttribute("aria-label").includes("Black stone")');
   const beforePinch = await boardCenter("A1");
   const middle = await center("#board canvas");
   await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [
