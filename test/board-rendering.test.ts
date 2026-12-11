@@ -4,10 +4,9 @@ import { rectangularBoard } from "../src/core/board.js";
 import { latticeBoard } from "../src/core/topologies.js";
 import { openGame, type GameConfig } from "../src/games/catalog.js";
 import { standardGo } from "../src/games/go/config.js";
-import { BoardCamera, cross, project, sub, type Vec3 } from "../src/web/board-camera.js";
-import { boardLayout } from "../src/web/board-layout.js";
-import { faceTriangles } from "../src/web/board-meshes.js";
-import { boardBase, boardState } from "../src/web/board-scene.js";
+import { BoardCamera, project } from "../src/web/board/camera.js";
+import { cross, faceTriangles, sub, type Vec3 } from "../src/web/board/geometry.js";
+import { boardPresenter } from "../src/web/games/board-presenters.js";
 
 test("the camera starts and resets directly overhead with the board axes aligned to the screen", () => {
   const camera = new BoardCamera();
@@ -49,9 +48,11 @@ test("all game boards provide selectable WebGL geometry at the fitted camera pos
     { game: "go", rules: standardGo() }, { game: "go", rules: standardGo(3, latticeBoard([3, 3, 3, 2])) },
   ];
   for (const config of games) {
-    const game = openGame(config), layout = boardLayout(game.info);
-    const state = boardState(game.info, layout, { position: game.view(0), enabled: [], selected: [] });
-    const instances = [...boardBase(game.info, layout), ...state.instances];
+    const game = openGame(config);
+    const board = boardPresenter(game.info.id)(game.info);
+    const { layout } = board;
+    const state = board.frame({ position: game.view(0), enabled: [], selected: [] }, 0);
+    const instances = [...board.base, ...state.instances];
     const vertices = new Set(instances.filter(instance => !instance.overlay).map(instance => instance.vertex));
     const camera = new BoardCamera();
     camera.fit(layout.bounds, layout.spacing, .8);
@@ -66,20 +67,54 @@ test("all game boards provide selectable WebGL geometry at the fitted camera pos
 
 test("Go uses the same geometry and picking targets across embeddings", () => {
   const grid = rectangularBoard(9, 9);
-  const setup = grid.vertices.map((_, id) => id === 40 ? 1 : 0);
+  const marked = 40;
+  const setup = grid.vertices.map((_, id) => id === marked ? 1 : 0);
   const scene = (embed: (position: readonly number[], id: number) => readonly number[]) => {
     const board = { ...grid, vertices: grid.vertices.map((vertex, id) => ({ ...vertex, position: embed(vertex.position, id) })) };
     const game = openGame({ game: "go", rules: { ...standardGo(9, board), setup } });
-    const layout = boardLayout(game.info);
-    const state = boardState(game.info, layout, { position: game.view(0), enabled: [], selected: [] });
-    return { base: boardBase(game.info, layout), ...state };
+    const prepared = boardPresenter(game.info.id)(game.info);
+    const { layout, base } = prepared;
+    const view = { position: game.view(0), enabled: [], selected: [marked] };
+    const state = prepared.frame(view, 0);
+    const targets = [...base, ...state.instances].filter(instance => instance.vertex !== undefined);
+    const axes = targets[marked].axes;
+    assert.equal(targets.length, layout.points.length);
+    for (const [id, target] of targets.entries()) {
+      assert.equal(target.vertex, id);
+      assert.equal(target.mesh, "sphere");
+      assert.equal(target.onlyPick, undefined);
+      assert.deepEqual(target.at, layout.points[id]);
+      assert.deepEqual(target.axes, axes);
+    }
+    assert.notEqual(targets[0].color, targets[marked].color);
+    assert.deepEqual(prepared.frame({ ...view, enabled: [0] }, 0), state);
+    assert.deepEqual(state.instances.find(instance => instance.mesh === "ring")?.at, layout.points[marked]);
+    return { base, ...state };
   };
   const gridScene = scene(position => position);
   assert.deepEqual(scene(position => [...position, 0]), gridScene);
-  const raised = scene((position, id) => [...position, id === 40 ? .5 : 0]);
-  const model = ({ at, ...instance }: typeof gridScene.instances[number]) => instance;
-  assert.deepEqual(raised.instances.map(model), gridScene.instances.map(model));
-  assert.ok(raised.anchors[40][2] > raised.anchors[39][2]);
+  const raised = scene((position, id) => [...position, id === marked ? .5 : 0]);
+  const geometry = ({ mesh, axes, vertex }: typeof gridScene.instances[number]) => ({ mesh, axes, vertex });
+  assert.deepEqual(raised.instances.map(geometry), gridScene.instances.map(geometry));
+  assert.ok(raised.anchors[marked][2] > raised.anchors[marked - 1][2]);
+});
+
+test("Othello presenters animate disc flips independently for each board surface", () => {
+  const game = openGame({ game: "othello" });
+  const present = boardPresenter(game.info.id);
+  const board = present(game.info), preview = present(game.info);
+  const from = game.view(0), move = game.actions(0).vertices[0];
+  const to = game.view(game.branch(0, [move, game.actions(0, [move]).finish]));
+  const flipped = from.pieces.findIndex((piece, id) => piece && piece.color !== to.pieces[id]?.color);
+  assert.ok(flipped >= 0);
+  const view = { position: to, enabled: [], selected: [] };
+  board.positionChanged?.(from, to, 0);
+  const during = board.frame(view, 90);
+  const stable = preview.frame(view, 90);
+  assert.equal(during.animating, true);
+  assert.equal(stable.animating, false);
+  assert.notDeepEqual(during.anchors[flipped], stable.anchors[flipped]);
+  assert.deepEqual(board.frame(view, 180), stable);
 });
 
 test("concave graph faces render without covering the cutout", () => {

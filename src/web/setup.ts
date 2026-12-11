@@ -3,8 +3,9 @@ import { uniformIndex } from "../core/chance.js";
 import type { CheckersVariant } from "../games/checkers/rules.js";
 import type { GomokuVariant } from "../games/gomoku/rules.js";
 import type { TimeControl } from "../match/clock.js";
-import { BoardSurface } from "./board.js";
+import { BoardSurface } from "./board/surface.js";
 import { element } from "./dom.js";
+import { boardPresenter } from "./games/board-presenters.js";
 import { installGoSetup } from "./setup-go.js";
 
 export interface SetupRequest {
@@ -94,11 +95,10 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
       const start = open(config());
       const info = start.info;
       const board = info.board.vertices.length;
-      const type = info.boardStyle === "squares" ? "squares" : info.boardStyle === "hexes" ? "cells" : "vertices";
-      const summary = `${board} ${type} · ${info.seats.length} seats`;
+      preview.setGame(info, boardPresenter(info.id));
+      const summary = `${board} ${preview.pointName} · ${info.seats.length} seats`;
       holder.hidden = false;
-      holder.setAttribute("aria-label", `${info.title} board preview with ${board} ${type}`);
-      preview.setGame(info);
+      holder.setAttribute("aria-label", `${info.title} board preview with ${board} ${preview.pointName}`);
       preview.update(start.view(0), [], []);
       element("setup-preview").textContent = summary;
       const previous = selectSeat.value;

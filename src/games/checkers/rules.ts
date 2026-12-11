@@ -81,7 +81,7 @@ export function checkersRules(setup?: readonly number[], side: CheckerSide = 1, 
   }, (_, move) => move.fields.squares?.kind === "vertices" ? move.fields.squares.ids : []);
 
   return {
-    id: "checkers", version: 1, title: international ? "International draughts" : "Checkers", boardStyle: "squares", board,
+    id: "checkers", version: 1, title: international ? "International draughts" : "Checkers", board,
     seats: international ? ["White", "Black"] : ["Red", "White"],
     colors: international ? ["#fff8e4", "#282929"] : ["#a5403b", "#fff8e4"], palette: [], initial: () => initial, input,
     view(position) {

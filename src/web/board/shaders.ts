@@ -10,11 +10,13 @@ layout(location=7) in vec3 aColor;
 layout(location=8) in float aVertex;
 layout(location=9) in vec4 aGlyph;
 layout(location=10) in vec2 aFractions;
+layout(location=11) in vec3 aSecondColor;
 uniform mat4 uCamera;
 flat out vec3 vColor;
 flat out int vVertex;
 flat out vec4 vGlyph;
 flat out vec2 vFractions;
+flat out vec3 vSecondColor;
 out vec3 vNormal;
 out vec2 vUV;
 out vec2 vLocal;
@@ -26,6 +28,7 @@ void main() {
   vVertex = int(aVertex);
   vGlyph = aGlyph;
   vFractions = aFractions;
+  vSecondColor = aSecondColor;
   vUV = aUV;
   vLocal = aPoint.xy;
 }
@@ -40,6 +43,7 @@ flat in vec3 vColor;
 flat in int vVertex;
 flat in vec4 vGlyph;
 flat in vec2 vFractions;
+flat in vec3 vSecondColor;
 in vec3 vNormal;
 in vec2 vUV;
 in vec2 vLocal;
@@ -49,7 +53,7 @@ void main() {
   if (vFractions.x >= 0.) {
     float sector = fract(atan(vLocal.x, vLocal.y) / 6.2831853 + 1.);
     if (sector > vFractions.x + vFractions.y) discard;
-    color = sector < vFractions.x ? vec3(.15, .16, .16) : vec3(.98, .96, .91);
+    color = sector < vFractions.x ? color : vSecondColor;
   }
   if (uPick) {
     fragment = vec4(vec3(vVertex & 255, (vVertex >> 8) & 255, (vVertex >> 16) & 255) / 255., 1.);

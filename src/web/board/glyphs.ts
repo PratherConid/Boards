@@ -1,11 +1,13 @@
-import { pieceGlyphs, type BoardInstance } from "./board-scene.js";
+import type { BoardInstance } from "./scene.js";
 
 export type GlyphRect = readonly [number, number, number, number];
 
-export function boardGlyphAtlas(gl: WebGL2RenderingContext, texture: WebGLTexture, instances: readonly BoardInstance[]) {
-  const glyphs = new Set(Object.values(pieceGlyphs));
+export function boardGlyphAtlas(
+  gl: WebGL2RenderingContext, texture: WebGLTexture, instances: readonly BoardInstance[], declared: readonly string[],
+) {
+  const glyphs = new Set(declared);
   for (const instance of instances) if (instance.glyph) glyphs.add(instance.glyph);
-  const cell = 64, columns = Math.min(16, glyphs.size), rows = Math.ceil(glyphs.size / columns);
+  const cell = 64, columns = Math.max(1, Math.min(16, glyphs.size)), rows = Math.max(1, Math.ceil(glyphs.size / columns));
   const atlas = document.createElement("canvas");
   atlas.width = columns * cell;
   atlas.height = rows * cell;

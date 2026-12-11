@@ -62,7 +62,7 @@ export function othelloRules(): Rules<OthelloPosition> {
   const input = enumeratedInput(count, [], (position: OthelloPosition) => viewState(position).choices);
 
   return {
-    id: "othello", version: 1, title: "Othello", boardStyle: "squares", board, seats: ["Black", "White"], palette: [],
+    id: "othello", version: 1, title: "Othello", board, seats: ["Black", "White"], palette: [],
     colors: ["#26302c", "#fff8e4"], initial: () => initial, input,
     view(position) {
       const { result, scores } = viewState(position);

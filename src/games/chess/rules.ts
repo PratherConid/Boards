@@ -3,7 +3,7 @@ import { enumeratedInput, option, vertices, type Move, type MoveChoice } from ".
 import type { GameResult, PositionView, Rules } from "../../core/rules.js";
 import { hasNonKing, matingPossibilities } from "./adjudication.js";
 import type { ChessVariant } from "./castling.js";
-import { hexagonalBoard, hexagonalTileColors, startingHexagonalChess } from "./hexagonal.js";
+import { hexagonalBoard, startingHexagonalChess } from "./hexagonal.js";
 import { advanceChess, inCheck, legalChessMoves, promotionKinds, repetitionKey } from "./movement.js";
 import { algebraicMove, checkSuffix, normalizeAlgebraic } from "./notation.js";
 import { bishop, knight, opposite, pieceNames, queen, rook, seat } from "./pieces.js";
@@ -121,8 +121,7 @@ export function chessRules(
   const title = hexagonal ? "Hexagonal Chess" : first.variant === "chess960" ? "Chess960" : first.wrapFiles ? "Cylinder Chess"
     : isStandardBoard(first) ? "Chess" : `Chess · ${first.width}×${first.height}`;
   return {
-    id: "chess", version: 1, title, boardStyle: hexagonal ? "hexes" : "squares", board: resolved,
-    ...(hexagonal && { hexTiles: { orientation: "flat", colors: hexagonalTileColors } }),
+    id: "chess", version: 1, title, board: resolved,
     seats: ["White", "Black"], colors: ["#f5f4ee", "#262a33", "#2e6956"], palette: chessPalette,
     ...(first.wrapFiles && { markers: [{
       vertices: first.squares.flatMap((_, i) => i % first.width === 0 || i % first.width === first.width - 1 ? [i] : []),

@@ -1,6 +1,6 @@
 import type { ActionView } from "../core/move.js";
 import type { OpenGame } from "../games/catalog.js";
-import { BoardSurface } from "./board.js";
+import { BoardSurface } from "./board/surface.js";
 import { updateClocks } from "./clock.js";
 import { element } from "./dom.js";
 import { branchPath } from "./history.js";

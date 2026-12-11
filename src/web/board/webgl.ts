@@ -1,7 +1,7 @@
-import { boardGlyphAtlas, type GlyphRect } from "./board-glyphs.js";
-import { boardMeshes, type MeshName } from "./board-meshes.js";
-import type { BoardInstance } from "./board-scene.js";
-import { boardFragmentShader, boardVertexShader } from "./board-shaders.js";
+import { boardGlyphAtlas, type GlyphRect } from "./glyphs.js";
+import { boardMeshes, type MeshName } from "./meshes.js";
+import type { BoardInstance } from "./scene.js";
+import { boardFragmentShader, boardVertexShader } from "./shaders.js";
 
 interface Batch {
   readonly input: WebGLVertexArrayObject;
@@ -13,8 +13,8 @@ interface Batch {
 }
 
 type GL = WebGL2RenderingContext;
-const instanceAttributes = [3, 3, 3, 3, 3, 1, 4, 2] as const;
-const instanceStride = 22;
+const instanceAttributes = [3, 3, 3, 3, 3, 1, 4, 2, 3] as const;
+const instanceStride = 25;
 
 class BoardContext {
   private readonly program: WebGLProgram;
@@ -55,8 +55,8 @@ class BoardContext {
     gl.disable(gl.DITHER);
   }
 
-  setBase(instances: readonly BoardInstance[]): void {
-    this.glyphs = boardGlyphAtlas(this.gl, this.glyphTexture, instances);
+  setBase(instances: readonly BoardInstance[], glyphs: readonly string[]): void {
+    this.glyphs = boardGlyphAtlas(this.gl, this.glyphTexture, instances, glyphs);
     this.base = this.upload(this.base, instances);
   }
 
@@ -103,11 +103,12 @@ class BoardContext {
       data.set(instance.axes[0], from + 3);
       data.set(instance.axes[1], from + 6);
       data.set(instance.axes[2], from + 9);
-      data.set(rgb(instance.color), from + 12);
+      data.set(instance.sectors?.colors[0] ?? rgb(instance.color), from + 12);
       data[from + 15] = (instance.vertex ?? -1) + 1;
       const glyph = instance.glyph && this.glyphs.get(instance.glyph);
       if (glyph) data.set(glyph, from + 16);
-      data.set(instance.fractions ?? [-1, 0], from + 20);
+      data.set(instance.sectors?.fractions ?? [-1, 0], from + 20);
+      if (instance.sectors) data.set(instance.sectors.colors[1], from + 22);
     }
     gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
     gl.bufferData(gl.ARRAY_BUFFER, data, gl.STATIC_DRAW);
@@ -201,6 +202,7 @@ export class WebGLBoard {
   private context?: BoardContext;
   private base: readonly BoardInstance[] = [];
   private state: readonly BoardInstance[] = [];
+  private glyphs: readonly string[] = [];
 
   constructor(private readonly canvas: HTMLCanvasElement, report: (message?: string) => void) {
     const create = () => {
@@ -208,7 +210,7 @@ export class WebGLBoard {
         const gl = canvas.getContext("webgl2", { alpha: false, antialias: true });
         if (!gl) { report("This browser needs WebGL 2 to display the board."); return; }
         this.context = new BoardContext(gl);
-        this.context.setBase(this.base);
+        this.context.setBase(this.base, this.glyphs);
         this.context.setState(this.state);
         report();
       } catch (error) {
@@ -226,9 +228,10 @@ export class WebGLBoard {
     create();
   }
 
-  setBase(instances: readonly BoardInstance[]): void {
+  setBase(instances: readonly BoardInstance[], glyphs: readonly string[] = []): void {
     this.base = instances;
-    this.context?.setBase(instances);
+    this.glyphs = glyphs;
+    this.context?.setBase(instances, glyphs);
   }
 
   setState(instances: readonly BoardInstance[]): void {

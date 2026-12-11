@@ -1,15 +1,4 @@
-export type Point = readonly [number, number];
-export type Vec3 = readonly [number, number, number];
-
-export const point = (x: number, y: number, z: number): Vec3 => [x, y, z];
-export const add = (a: Vec3, b: Vec3): Vec3 => [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
-export const sub = (a: Vec3, b: Vec3): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]];
-export const scale = (a: Vec3, factor: number): Vec3 => [a[0] * factor, a[1] * factor, a[2] * factor];
-export const dot = (a: Vec3, b: Vec3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-export const cross = (a: Vec3, b: Vec3): Vec3 =>
-  [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
-export const length = (a: Vec3): number => Math.hypot(...a);
-export const unit = (a: Vec3): Vec3 => scale(a, 1 / (length(a) || 1));
+import { add, cross, dot, length, scale, type Point, type Vec3 } from "./geometry.js";
 
 const lens = Math.tan(Math.PI / 8);
 const orbitRadiansPerPixel = Math.PI / 600;

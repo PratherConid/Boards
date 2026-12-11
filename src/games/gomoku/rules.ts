@@ -54,7 +54,7 @@ export function gomokuRules(variant: GomokuVariant = "freestyle", width = 15): R
   });
 
   return {
-    id: "gomoku", version: 1, title: variant === "swap2" ? "Gomoku · Swap2" : "Gomoku", boardStyle: "graph", board,
+    id: "gomoku", version: 1, title: variant === "swap2" ? "Gomoku · Swap2" : "Gomoku", board,
     seats: variant === "swap2" ? ["Player 1", "Player 2"] : ["Black", "White"],
     colors: ["#282929", "#f9f5e8"], palette, initial: () => initial, input,
     view(position) {

@@ -1,18 +1,13 @@
-import type { PieceView } from "../core/rules.js";
-import type { BoardPosition, GameInfo } from "./board-layout.js";
+import type { PieceView } from "../../core/rules.js";
+import type { BoardInfo, BoardView, PreparedBoard } from "./scene.js";
 
-function describePiece(piece: PieceView | null, seats: readonly string[]): string {
+function describePiece(piece: PieceView | null, seats: readonly string[], custom?: PreparedBoard["describePiece"]): string {
   if (!piece) return "empty";
-  if (piece.kind === "arrow") return "blocked by an arrow";
-  if (piece.proportions) {
-    const [black, white] = piece.proportions;
-    return `black ${Math.round(black * 100)}%, white ${Math.round(white * 100)}%`;
-  }
   const color = piece.label ?? seats[piece.color] ?? `color ${piece.color + 1}`;
-  return `${color} ${piece.kind}`;
+  return custom?.(piece) ?? `${color} ${piece.kind}`;
 }
 
-function annotations(info: GameInfo, position: BoardPosition): ReadonlyMap<number, string[]> {
+function annotations(info: BoardInfo, position: BoardView["position"]): ReadonlyMap<number, string[]> {
   const labels = new Map<number, string[]>();
   const attach = (vertex: number, label: string) => {
     const entries = labels.get(vertex);
@@ -33,12 +28,12 @@ function annotations(info: GameInfo, position: BoardPosition): ReadonlyMap<numbe
 }
 
 export function describeBoard(
-  info: GameInfo, nodes: readonly HTMLButtonElement[], position: BoardPosition,
-  enabled: readonly number[], selected: readonly number[],
+  info: BoardInfo, nodes: readonly HTMLButtonElement[], { position, enabled, selected }: BoardView,
+  custom?: PreparedBoard["describePiece"],
 ): void {
   const available = new Set(enabled), draft = new Set(selected), labels = annotations(info, position);
   for (const [id, node] of nodes.entries()) {
-    const text = [info.board.vertices[id].label, describePiece(position.pieces[id], info.seats), ...(labels.get(id) ?? [])].join(", ");
+    const text = [info.board.vertices[id].label, describePiece(position.pieces[id], info.seats, custom), ...(labels.get(id) ?? [])].join(", ");
     if (node.getAttribute("aria-label") !== text) node.setAttribute("aria-label", text);
     const disabled = String(!available.has(id)), pressed = String(draft.has(id));
     if (node.getAttribute("aria-disabled") !== disabled) node.setAttribute("aria-disabled", disabled);

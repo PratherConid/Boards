@@ -1,4 +1,4 @@
-import { add, cross, point, sub, unit, type Vec3 } from "./board-camera.js";
+import { cross, point, sub, unit, type Vec3 } from "./geometry.js";
 
 interface Vertex {
   readonly at: Vec3;
@@ -68,27 +68,6 @@ function triangle(): Float32Array {
   const mesh = new Mesh();
   mesh.triangle(vertex([0, 0, 0], top), vertex([1, 0, 0], top), vertex([0, 1, 0], top));
   return mesh.finish();
-}
-
-export function faceTriangles(corners: readonly Vec3[]): (readonly [Vec3, Vec3, Vec3])[] {
-  const normal = corners.reduce<Vec3>((sum, at, index) => add(sum, cross(at, corners[(index + 1) % corners.length])), [0, 0, 0]);
-  const axis = Math.abs(normal[0]) > Math.abs(normal[1]) ? 0 : 1;
-  const primary = Math.abs(normal[axis]) > Math.abs(normal[2]) ? axis : 2;
-  const sign = Math.sign(normal[primary]);
-  const turn = (a: Vec3, b: Vec3, c: Vec3) => sign * cross(sub(b, a), sub(c, a))[primary];
-  const boundary = [...corners], triangles: (readonly [Vec3, Vec3, Vec3])[] = [];
-  while (boundary.length > 3) {
-    const ear = boundary.findIndex((b, index) => {
-      const a = boundary.at(index - 1)!, c = boundary[(index + 1) % boundary.length];
-      return turn(a, b, c) > 1e-10 && !boundary.some(p => p !== a && p !== b && p !== c
-        && turn(a, b, p) >= 0 && turn(b, c, p) >= 0 && turn(c, a, p) >= 0);
-    });
-    if (ear < 0) break;
-    triangles.push([boundary.at(ear - 1)!, boundary[ear], boundary[(ear + 1) % boundary.length]]);
-    boundary.splice(ear, 1);
-  }
-  for (let i = 1; i + 1 < boundary.length; i++) triangles.push([boundary[0], boundary[i], boundary[i + 1]]);
-  return triangles;
 }
 
 export const boardMeshes = {

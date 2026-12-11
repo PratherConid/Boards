@@ -30,7 +30,7 @@ Go includes Tetris Go, multi-seat and multi-color presets, and a graph builder w
 
 Online Go supports up to 4,096 vertices, 12 seats, and 16 colors. The local board editor can generate graphs of up to 16,384 vertices.
 
-All boards and setup previews use WebGL 2 and open with the camera directly overhead. **Reset view** returns to that angle. Go uses the same 3D scene for every board graph, with stones centered on their vertices. Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. The **View** menu also has zoom, camera lock, and a square or vertex finder. Arrow keys move focus across the board, and Enter selects the focused point.
+All boards and setup previews use WebGL 2 and open with the camera directly overhead. **Reset view** returns to that angle. Every Go intersection is a sphere centered on its vertex. Occupied intersections take the stone's color. Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. The **View** menu also has zoom, camera lock, and a square or vertex finder. Arrow keys move focus across the board, and Enter selects the focused point.
 
 Choose a clock in **New game** for timed play. Online clocks start when all seats are filled and pause while a rewind vote is pending. An accepted rewind preserves time already spent. The host records timeouts in game history so they replay with the rest of the match. In Chess and draughts, use the **Game** panel to offer or accept a draw online.
 
@@ -105,6 +105,14 @@ flowchart LR
 ```
 
 Arrows point from a caller to the contract it uses. The application selects and wires the concrete ruleset, move input, and optional evaluator. AI and match hosting can use the game runtime in the same process or through an adapter. Self-play uses the same runtime and agent contracts in a headless runner.
+
+### Board presentation
+
+Rules expose the graph, the viewer's position, and the available actions. In the browser, setup previews and live play select a board presenter from the same registry. The presenter prepares the static geometry and any glyphs for that board. For each position, it uses the visible pieces, available vertices, draft, and focus to produce a world-space scene. Rendered objects can carry a vertex ID for picking, and the presenter can supply game-specific accessibility descriptions. [Rules API](src/core/rules.ts) · [Presenter registry](src/web/games/board-presenters.ts) · [Scene and presenter contracts](src/web/board/scene.ts)
+
+Each game keeps its presentation in `src/web/games/<game>/board.ts`. Go owns intersection spheres and star points, Chess owns piece glyphs, and Othello owns disc flips. Presenters compose shared functions in `src/web/games/shared/` for graph edges, square and hex tiles, piece meshes, and vertex highlights. Hexagonal Chess uses the same tile helper as Hex. [Go presenter](src/web/games/go/board.ts) · [Othello presenter](src/web/games/othello/board.ts) · [Shared presentation functions](src/web/games/shared/)
+
+The shared board layer in `src/web/board/` owns camera and input handling, accessibility controls, WebGL drawing, and depth-based picking. It receives the selected presenter from the browser and draws the scene it prepares. A click or tap returns a vertex ID to the existing move-input flow. The surface schedules animation frames, and each presenter defines its own transitions. [Board surface](src/web/board/surface.ts) · [WebGL renderer](src/web/board/webgl.ts)
 
 ### Design rationale
 

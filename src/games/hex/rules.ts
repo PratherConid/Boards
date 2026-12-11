@@ -65,7 +65,7 @@ export function hexRules(size = 11, swap = true): Rules<Position> {
     return choices;
   });
   return {
-    id: "hex", version: 1, title: "Hex", boardStyle: "hexes", board, seats, colors, palette,
+    id: "hex", version: 1, title: "Hex", board, seats, colors, palette,
     markers: goals.map(({ first, last }, color) => ({ vertices: [...first, ...last], label: `${colorNames[color]} goal edge`, color })),
     initial: () => initial, input,
     view(position) {

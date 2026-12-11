@@ -42,8 +42,8 @@ export class GameTree<Position> {
   }
 
   get info() {
-    const { id, version, title, boardStyle, board, seats, colors, markers, hexTiles, settings, agreeDraw } = this.rules;
-    return { id, version, title, boardStyle, board, seats, colors, markers, hexTiles, settings, allowAgreedDraw: Boolean(agreeDraw) };
+    const { id, version, title, board, seats, colors, markers, settings, agreeDraw } = this.rules;
+    return { id, version, title, board, seats, colors, markers, settings, allowAgreedDraw: Boolean(agreeDraw) };
   }
 
   private at(id: NodeId): Node<Position> {

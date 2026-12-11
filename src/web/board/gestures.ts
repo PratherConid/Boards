@@ -1,4 +1,4 @@
-import type { Point } from "./board-camera.js";
+import type { Point } from "./geometry.js";
 
 const dragThreshold = 4;
 

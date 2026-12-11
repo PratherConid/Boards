@@ -1,9 +1,10 @@
 import type { ActionView } from "../core/move.js";
 import type { OpenGame } from "../games/catalog.js";
 import { matchExportFormats } from "../match/files.js";
-import type { BoardSurface } from "./board.js";
+import type { BoardSurface } from "./board/surface.js";
 import { updateClocks } from "./clock.js";
 import { button, element, label } from "./dom.js";
+import { boardPresenter } from "./games/board-presenters.js";
 import { renderHistory, updateHistorySelection } from "./history.js";
 import type { MatchAccess } from "./match-access.js";
 
@@ -36,7 +37,6 @@ export class PlayroomView {
     const node = game.describe(viewed);
     const live = viewed === head && !exploring;
     const canContinue = game.isDecision(viewed);
-    const type = info.boardStyle === "squares" ? "squares" : info.boardStyle === "hexes" ? "cells" : "vertices";
     const winners = position.result?.winners ?? [];
     const outcome = winners.length === 1 ? names?.[winners[0]] || info.seats[winners[0]]
       : winners.length ? `${winners.length} tied for first` : "Draw";
@@ -44,7 +44,7 @@ export class PlayroomView {
       ? `${position.result.reason} · ${outcome}`
       : position.actor === null ? position.notice ?? "Resolving position"
         : `${names?.[position.actor] || info.seats[position.actor]} to move${position.inCheck ? " · Check" : ""}${position.notice ? " · " + position.notice : ""}`;
-    this.board.setGame(info);
+    this.board.setGame(info, boardPresenter(info.id));
     this.board.setPending(busy);
     if (!busy || this.renderedBoard?.game !== game || this.renderedBoard.node !== viewed) {
       const preview = game.preview(viewed, draft);
@@ -113,7 +113,7 @@ export class PlayroomView {
     this.renderHistory(game, path, viewed, head, node.children);
     element("game-summary").replaceChildren(
       label("p", `Rules · ${info.title}`, "panel-stat"),
-      label("p", `Board · ${info.board.vertices.length} ${type}`, "panel-stat"),
+      label("p", `Board · ${info.board.vertices.length} ${this.board.pointName}`, "panel-stat"),
       label("p", `Viewing position ${viewed} · Live position ${head}`, "panel-stat"),
       ...(manySeats ? [label("p", title, "panel-stat"), this.seatRoster(players)] : []),
       ...(info.settings ?? []).map(setting => label("p", `${setting.label} · ${setting.value}`, "panel-stat")),

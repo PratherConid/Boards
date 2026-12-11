@@ -85,7 +85,7 @@ export function amazonsRules(): Rules<Position> {
   }, (_, move) => selections(move));
 
   return {
-    id: "amazons", version: 1, title: "Amazons", boardStyle: "squares", board, input,
+    id: "amazons", version: 1, title: "Amazons", board, input,
     seats: ["White", "Black"], colors: ["#f5f4ee", "#262a33", "#673e32"], palette: [],
     initial: () => initial,
     view(position) {

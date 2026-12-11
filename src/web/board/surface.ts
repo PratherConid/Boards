@@ -1,12 +1,11 @@
-import { describeBoard } from "./board-accessibility.js";
-import { BoardCamera, project, type Point, type Vec3 } from "./board-camera.js";
-import { boardGestures } from "./board-gestures.js";
-import { boardLayout, type BoardLayout, type BoardPosition, type GameInfo } from "./board-layout.js";
-import { boardBase, boardState, type BoardView, type DiscFlip } from "./board-scene.js";
-import { WebGLBoard } from "./board-webgl.js";
+import { describeBoard } from "./accessibility.js";
+import { BoardCamera, project } from "./camera.js";
+import type { Point, Vec3 } from "./geometry.js";
+import { boardGestures } from "./gestures.js";
+import type { BoardInfo, BoardPosition, BoardPresenter, BoardView, PreparedBoard } from "./scene.js";
+import { WebGLBoard } from "./webgl.js";
 
 const directions: Record<string, Point> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
-const flipDuration = 180;
 
 export class BoardSurface {
   private readonly frame = document.createElement("div");
@@ -16,9 +15,9 @@ export class BoardSurface {
   private readonly renderer: WebGLBoard;
   private readonly nodes: HTMLButtonElement[] = [];
   private readonly reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
-  private readonly flips = new Map<number, { before: number; started: number }>();
-  private info?: GameInfo;
-  private layout?: BoardLayout;
+  private info?: BoardInfo;
+  private presenter?: BoardPresenter;
+  private prepared?: PreparedBoard;
   private view?: BoardView;
   private anchors: readonly Vec3[] = [];
   private displayed: (Point | undefined)[] = [];
@@ -27,6 +26,7 @@ export class BoardSurface {
   private locked = false;
   private queued = false;
   private dirty = true;
+  private animating = false;
 
   constructor(private readonly root: HTMLElement, private readonly holder: HTMLElement, private readonly select?: (vertex: number) => void) {
     this.frame.className = "board-frame";
@@ -44,7 +44,7 @@ export class BoardSurface {
     new ResizeObserver(() => this.fit()).observe(holder);
     if (select) {
       boardGestures(this.canvas, {
-        enabled: () => Boolean(this.layout) && !this.locked,
+        enabled: () => Boolean(this.prepared) && !this.locked,
         drag: (dx, dy, pan) => {
           if (pan) this.camera.pan(dx, dy, this.frame.clientHeight);
           else this.camera.orbit(dx, dy);
@@ -59,21 +59,28 @@ export class BoardSurface {
     }
   }
 
-  setGame(info: GameInfo): void {
-    if (this.info?.board === info.board && this.info.id === info.id) return;
+  setGame(info: BoardInfo, presenter: BoardPresenter): void {
+    if (this.info?.board === info.board && this.presenter === presenter) return;
+    const prepared = presenter(info);
     this.info = info;
-    this.layout = boardLayout(info);
+    this.presenter = presenter;
+    this.prepared = prepared;
     this.view = undefined;
-    this.flips.clear();
+    this.animating = false;
+    this.anchors = prepared.layout.points;
+    this.displayed = [];
     this.camera.reset();
     this.frame.setAttribute("aria-label", `${info.title} ${this.select ? "board" : "board preview"}`);
-    this.renderer.setBase(boardBase(info, this.layout));
+    this.renderer.setBase(prepared.base, prepared.glyphs);
+    this.renderer.setState([]);
     this.rebuildControls(info);
     this.fit();
     this.invalidate();
   }
 
-  private rebuildControls(info: GameInfo): void {
+  get pointName(): PreparedBoard["pointName"] { return this.prepared?.pointName ?? "vertices"; }
+
+  private rebuildControls(info: BoardInfo): void {
     for (const node of this.nodes) node.remove();
     this.nodes.length = 0;
     this.roving = 0;
@@ -105,17 +112,10 @@ export class BoardSurface {
   }
 
   update(position: BoardPosition, enabled: readonly number[], selected: readonly number[]): void {
-    if (!this.info) return;
-    if (this.info.id === "othello" && !this.reducedMotion.matches && this.view?.position.ply !== position.ply) {
-      for (const [id, current] of position.pieces.entries()) {
-        const prior = this.view?.position.pieces[id];
-        if (prior?.kind === "disc" && current?.kind === "disc" && prior.color !== current.color) {
-          this.flips.set(id, { before: prior.color, started: performance.now() });
-        }
-      }
-    }
+    if (!this.info || !this.prepared) return;
+    if (!this.reducedMotion.matches) this.prepared.positionChanged?.(this.view?.position, position, performance.now());
     this.view = { position, enabled, selected };
-    if (this.select) describeBoard(this.info, this.nodes, position, enabled, selected);
+    if (this.select) describeBoard(this.info, this.nodes, this.view, this.prepared.describePiece);
     this.invalidate();
   }
 
@@ -144,32 +144,28 @@ export class BoardSurface {
 
   private syncCamera(): boolean {
     const width = this.frame.clientWidth, height = this.frame.clientHeight;
-    if (!width || !height || !this.layout) return false;
+    const layout = this.prepared?.layout;
+    if (!width || !height || !layout) return false;
     const ratio = Math.min(2, window.devicePixelRatio || 1);
     const pixelsWide = Math.max(1, Math.round(width * ratio)), pixelsHigh = Math.max(1, Math.round(height * ratio));
     if (this.canvas.width !== pixelsWide) this.canvas.width = pixelsWide;
     if (this.canvas.height !== pixelsHigh) this.canvas.height = pixelsHigh;
-    this.camera.fit(this.layout.bounds, this.layout.spacing, width / height);
+    this.camera.fit(layout.bounds, layout.spacing, width / height);
     this.matrix = this.camera.matrix(width / height);
     return true;
   }
 
   private paint(now: number): void {
-    if (!this.info || !this.layout || !this.syncCamera()) return;
-    if (this.dirty || this.flips.size) {
-      const flips = new Map<number, DiscFlip>();
-      for (const [id, flip] of this.flips) {
-        const progress = Math.max(0, (now - flip.started) / flipDuration);
-        if (progress >= 1) this.flips.delete(id);
-        else flips.set(id, { before: flip.before, progress });
-      }
+    if (!this.prepared || !this.syncCamera()) return;
+    if (this.view && (this.dirty || this.animating)) {
       const active = this.nodes[this.roving];
       const focus = active === document.activeElement && active?.matches(":focus-visible") ? this.roving : undefined;
-      const { instances, anchors } = boardState(this.info, this.layout, this.view, focus, flips);
+      const { instances, anchors, animating = false } = this.prepared.frame({ ...this.view, focus }, now);
       this.anchors = anchors;
       this.renderer.setState(instances);
       this.dirty = false;
-      if (this.flips.size) this.schedule();
+      this.animating = animating;
+      if (this.animating) this.schedule();
     }
     this.renderer.draw(this.matrix);
     if (!this.select) return;
@@ -226,7 +222,7 @@ export class BoardSurface {
   focus(id: number): void {
     const [x, y] = this.displayed[id] ?? [-1, -1];
     if (x < 14 || y < 14 || x > this.frame.clientWidth - 14 || y > this.frame.clientHeight - 14) {
-      const at = this.anchors[id] ?? this.layout?.points[id];
+      const at = this.anchors[id];
       if (at) this.camera.center(at);
       this.schedule();
     }
@@ -235,7 +231,7 @@ export class BoardSurface {
   }
 
   changeZoom(factor: number): void {
-    if (!this.layout || this.locked) return;
+    if (!this.prepared || this.locked) return;
     this.camera.zoom(factor);
     this.schedule();
   }

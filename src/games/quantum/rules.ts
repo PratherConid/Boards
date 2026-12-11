@@ -81,7 +81,7 @@ export function quantumRules(size = 9, maxWorlds = 128): Rules<QuantumPosition> 
   }
 
   return {
-    id: "quantum-go", version: 1, title: "Quantum Go", boardStyle: "graph", board, seats, palette: [], colors: stones.map(stone => stone.color),
+    id: "quantum-go", version: 1, title: "Quantum Go", board, seats, palette: [], colors: stones.map(stone => stone.color),
     initial: () => initial, input,
     chance: {
       outcomes: position => outcomes(position.worlds, position.pending),

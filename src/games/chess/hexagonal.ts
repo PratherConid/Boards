@@ -55,19 +55,17 @@ const mirrored = (square: number) => {
 };
 const whitePawns = new Set(pawnLabels.map(label => at.get(label)!));
 const blackPawns = new Set([...whitePawns].map(mirrored));
-const tile = (square: number) => {
+export function hexagonalCellColor(square: number): number {
   const [q, r] = cells[square];
   return (15 + q - r) % 3;
-};
-const shades = ["#eadbb9", "#a5b3a1", "#738b78"];
-export const hexagonalTileColors = spots.map((_, square) => shades[tile(square)]);
+}
 
 const geometry: ChessGeometry = {
   orthogonal: nearest, diagonal: diagonals, compass: [...nearest, ...diagonals], knightLeaps,
   rays: rayAttacks(nearest, diagonals), reach: radius * 2, offset,
   pawnCaptures: side => side === white ? whiteCaptures : blackCaptures,
   pawnStart: (square, side) => (side === white ? whitePawns : blackPawns).has(square),
-  cellColor: tile,
+  cellColor: hexagonalCellColor,
 };
 
 export function startingHexagonalChess(): ChessBoard {

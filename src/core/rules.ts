@@ -46,13 +46,11 @@ export interface Rules<Position> {
   readonly id: string;
   readonly version: number;
   readonly title: string;
-  readonly boardStyle: "squares" | "graph" | "hexes";
   readonly board: BoardGraph;
   readonly seats: readonly string[];
   readonly colors: readonly string[];
   readonly palette: readonly MoveOption[];
   readonly markers?: readonly VertexMarker[];
-  readonly hexTiles?: { readonly orientation: "point" | "flat"; readonly colors?: readonly string[] };
   readonly settings?: readonly { readonly label: string; readonly value: string }[];
   initial(): Position;
   view(position: Position): PositionView;
