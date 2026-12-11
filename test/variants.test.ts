@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { compileClegBoard } from "../src/core/cleg/index.js";
 import { GameTree } from "../src/core/game-tree.js";
 import { vertex } from "../src/core/move.js";
 import { chessRules } from "../src/games/chess/rules.js";
@@ -12,7 +13,7 @@ import { restoreGame } from "../src/games/catalog.js";
 import { dotsRules } from "../src/games/dots/rules.js";
 import { gomokuRules } from "../src/games/gomoku/rules.js";
 import { standardGo } from "../src/games/go/config.js";
-import { goesBoard, importGoesPreset } from "../src/games/go/goes-import.js";
+import { importGoesPreset } from "../src/games/go/goes-import.js";
 import { convertGoes } from "../src/games/go/goes-record.js";
 import { goRules } from "../src/games/go/rules.js";
 import { hexRules } from "../src/games/hex/rules.js";
@@ -130,8 +131,8 @@ test("a Goes twisted-square preset imports and Tetris Go filters exactly four co
   const rules = importGoesPreset(preset);
   assert.equal(rules.board.vertices.length, 16);
   assert.equal(rules.board.edges.length, 20);
-  assert.equal(goesBoard("gtsqB(2, 2, 2);").vertices.length, 12);
-  assert.equal(goesBoard("rectdB(5, 5, 2);").edges.length, 48);
+  assert.equal(compileClegBoard("gtsqB(2, 2, 2);").vertices.length, 12);
+  assert.equal(compileClegBoard("rectdB(5, 5, 2);").edges.length, 48);
   const saved = convertGoes({ config: preset, moves: [{ pos: 0, stone: 1 }], resigns: [[1, [2]]] }, "Sample");
   const restored = restoreGame(saved);
   assert.equal(restored.view(saved.head).pieces[0]?.color, 0);

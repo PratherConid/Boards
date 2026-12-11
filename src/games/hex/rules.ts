@@ -3,6 +3,12 @@ import { enumeratedInput, option, vertex, type MoveChoice } from "../../core/mov
 import type { GameResult, Rules } from "../../core/rules.js";
 import { hexBoard } from "../../core/topologies.js";
 
+export interface HexGameConfig {
+  readonly game: "hex";
+  readonly size?: number;
+  readonly swap?: boolean;
+}
+
 interface Position {
   readonly cells: readonly number[];
   readonly actor: number;

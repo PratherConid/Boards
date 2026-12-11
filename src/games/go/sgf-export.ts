@@ -6,14 +6,15 @@ import { sgfCoordinates } from "./sgf.js";
 
 function sgfBoard(board: BoardGraph) {
   const points = board.vertices.map(({ position }) => position);
-  if (!points.every(point => point.length === 2 && point.every(Number.isSafeInteger))) return undefined;
-  const files = points.map(([x]) => x), ranks = points.map(([, y]) => y);
-  const left = Math.min(...files), top = Math.max(...ranks);
-  const width = Math.max(...files) - left + 1, height = top - Math.min(...ranks) + 1;
+  if (!points.every(point => point.length === 2)) return undefined;
+  const left = Math.min(...points.map(([x]) => x)), top = Math.max(...points.map(([, y]) => y));
+  const files = points.map(([x]) => x - left), ranks = points.map(([, y]) => top - y);
+  if (!files.every(Number.isSafeInteger) || !ranks.every(Number.isSafeInteger)) return undefined;
+  const width = Math.max(...files) + 1, height = Math.max(...ranks) + 1;
   if (width > 52 || height > 52 || width * height !== points.length) return undefined;
   if (board.edges.length !== (width - 1) * height + width * (height - 1) || board.edges.some(([a, b]) =>
     Math.abs(files[a] - files[b]) + Math.abs(ranks[a] - ranks[b]) !== 1)) return undefined;
-  const labels = points.map(([x, y]) => sgfCoordinates[x - left] + sgfCoordinates[top - y]);
+  const labels = files.map((file, id) => sgfCoordinates[file] + sgfCoordinates[ranks[id]]);
   return new Set(labels).size === labels.length ? { width, height, labels } : undefined;
 }
 

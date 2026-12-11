@@ -8,30 +8,14 @@ import { MatchSession } from "../match/session.js";
 import type { User } from "./accounts.js";
 import { transaction } from "./database.js";
 import { asObject, HttpError, nonnegativeInteger, requiredString } from "./errors.js";
+import { validateOnlineGame } from "./games/online.js";
 import { applyMatchMutation } from "./match-mutation.js";
 import { MatchStore } from "./match-store.js";
 import { Room } from "./room.js";
 
 function newSession(title: string, input: unknown, clock: unknown): MatchSession {
   const config = asObject(input);
-  if (config.game === "quantum-go") throw new HttpError(400, "Quantum Go is available in local games.");
-  if (config.game === "go") {
-    const rules = asObject(config.rules);
-    const board = asObject(rules.board);
-    if (!Array.isArray(board.vertices) || board.vertices.length > 4096 || !Array.isArray(board.edges) || board.edges.length > 32768
-        || !Array.isArray(rules.seats) || rules.seats.length > 12
-        || !Array.isArray(rules.stones) || rules.stones.length > 16
-        || !Array.isArray(rules.turns) || rules.turns.length > 128) {
-      throw new HttpError(400, "This Go board or rules configuration exceeds the online limits.");
-    }
-  }
-  if (config.game === "dots" && config.board !== undefined) {
-    const board = asObject(config.board);
-    if (!Array.isArray(board.vertices) || board.vertices.length > 4096 || !Array.isArray(board.edges) || board.edges.length > 32768
-        || !Array.isArray(config.faces) || config.faces.length > 4096) {
-      throw new HttpError(400, "This custom board exceeds the online limits.");
-    }
-  }
+  validateOnlineGame(config);
   try {
     const timer = clock === undefined ? undefined : asObject(clock) as unknown as TimeControl;
     return new MatchSession(config as unknown as GameConfig, title, undefined, timer);

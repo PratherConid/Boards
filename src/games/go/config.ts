@@ -1,4 +1,5 @@
-import { graph, rectangularBoard, type GraphDefinition } from "../../core/board.js";
+import { graph, type GraphDefinition } from "../../core/board.js";
+import { compileClegBoard } from "../../core/cleg/index.js";
 import type { GoHistory } from "./repetition.js";
 
 export type ScoreRule = "stone" | "territoryonly" | "area" | "territory";
@@ -30,6 +31,11 @@ export interface GoConfig {
 }
 
 export type GoOptions = Omit<GoConfig, "board">;
+
+export interface GoGameConfig {
+  readonly game: "go";
+  readonly rules: GoConfig;
+}
 
 export function defaultStoneOwners(options: GoOptions): readonly (readonly number[])[] {
   return options.stoneOwners ?? options.stones.map((_, color) => [color % options.seats.length]);
@@ -123,6 +129,13 @@ export function standardGoOptions(): GoOptions {
   };
 }
 
-export function standardGo(size = 9, board: GraphDefinition = rectangularBoard(size, size)): GoConfig {
+export function standardGo(size = 9, board: GraphDefinition = goRectangle(size, size)): GoConfig {
   return { ...standardGoOptions(), board };
+}
+
+export function goRectangle(width: number, height: number): GraphDefinition {
+  if (![width, height].every(size => Number.isSafeInteger(size) && size > 0)) {
+    throw new Error("Board width and height must be positive integers.");
+  }
+  return compileClegBoard(`rectB(${width}, ${height});`);
 }

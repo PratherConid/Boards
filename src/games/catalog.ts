@@ -1,34 +1,27 @@
 import { GameTree, type TreeRecord } from "../core/game-tree.js";
 import { actionVersion } from "../core/move.js";
 import { amazonsRules } from "./amazons/rules.js";
-import { chessRules } from "./chess/rules.js";
-import type { ChessVariant } from "./chess/castling.js";
-import type { ChessDimensions } from "./chess/position.js";
-import { checkersRules, type CheckersVariant } from "./checkers/rules.js";
-import { gomokuRules, type GomokuVariant } from "./gomoku/rules.js";
-import type { DotsConfig } from "./dots/board.js";
+import { checkersRules, type CheckersGameConfig } from "./checkers/rules.js";
+import { chessRules, type ChessGameConfig } from "./chess/rules.js";
+import type { DotsGameConfig } from "./dots/board.js";
 import { dotsRules } from "./dots/rules.js";
+import type { GoGameConfig } from "./go/config.js";
 import { goRules } from "./go/rules.js";
-import type { GoConfig } from "./go/config.js";
-import { hexRules } from "./hex/rules.js";
+import { gomokuRules, type GomokuGameConfig } from "./gomoku/rules.js";
+import { hexRules, type HexGameConfig } from "./hex/rules.js";
 import { othelloRules } from "./othello/rules.js";
-import { quantumRules } from "./quantum/rules.js";
+import { quantumRules, type QuantumGoGameConfig } from "./quantum/rules.js";
 
-export type GameConfig = {
-  readonly game: "chess";
-  readonly fen?: string;
-  readonly dimensions?: ChessDimensions;
-  readonly variant?: ChessVariant;
-  readonly number?: number;
-}
-  | { readonly game: "go"; readonly rules: GoConfig }
-  | { readonly game: "othello" }
+export type GameConfig =
   | { readonly game: "amazons" }
-  | { readonly game: "checkers"; readonly variant?: CheckersVariant }
-  | { readonly game: "gomoku"; readonly variant?: GomokuVariant; readonly size?: number }
-  | { readonly game: "hex"; readonly size?: number; readonly swap?: boolean }
-  | ({ readonly game: "dots" } & DotsConfig)
-  | { readonly game: "quantum-go"; readonly size?: number; readonly maxWorlds?: number };
+  | { readonly game: "othello" }
+  | CheckersGameConfig
+  | ChessGameConfig
+  | DotsGameConfig
+  | GoGameConfig
+  | GomokuGameConfig
+  | HexGameConfig
+  | QuantumGoGameConfig;
 
 export function openGame(config: GameConfig, tree?: TreeRecord) {
   if (config.game === "chess") return new GameTree(chessRules(config.fen, config.dimensions, config), tree);

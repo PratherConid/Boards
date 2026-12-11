@@ -7,6 +7,11 @@ import { movePaths } from "./move-paths.js";
 
 export type CheckersVariant = "english" | "international";
 
+export interface CheckersGameConfig {
+  readonly game: "checkers";
+  readonly variant?: CheckersVariant;
+}
+
 interface CheckersPosition {
   readonly squares: readonly number[];
   readonly side: CheckerSide;

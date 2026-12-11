@@ -114,8 +114,9 @@ try {
     await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", buttons: 1, clickCount: 1 });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", clickCount: 1 });
   };
-  const tap = async selector => {
-    const point = await center(selector);
+  const tap = async (selector, offset = 0) => {
+    const { x, y } = await center(selector);
+    const point = { x: x + offset, y: y + offset };
     await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
     await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   };
@@ -125,16 +126,21 @@ try {
   })))`);
   const viewport = (width, height, mobile = false) =>
     send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
+  const setupFields = options => evaluate(`(() => {
+    for (const [id, value] of Object.entries(${JSON.stringify(options)})) {
+      const field = document.getElementById(id);
+      field.value = value;
+      field.dispatchEvent(new Event("change", { bubbles: true }));
+    }
+  })()`);
+  const submitSetup = async () => {
+    await waitFor('!document.getElementById("setup-submit").disabled');
+    await click("#setup-submit");
+  };
   const startGame = async (game, options = {}) => {
     await click("#new-game");
-    await evaluate(`(() => {
-      for (const [id, value] of Object.entries(${JSON.stringify({ "setup-game": game, ...options })})) {
-        const field = document.getElementById(id);
-        field.value = value;
-        field.dispatchEvent(new Event("change"));
-      }
-    })()`);
-    await click("#setup-submit");
+    await setupFields({ "setup-game": game, ...options });
+    await submitSetup();
     await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board .board-vertex")?.style.left');
   };
 
@@ -156,6 +162,7 @@ try {
   })()` });
   await send("Page.navigate", { url: origin });
   await waitFor('document.querySelectorAll("#board .board-vertex").length === 64');
+  assert.ok(await evaluate('document.querySelector("#export-pgn")?.dataset.exportFormat === "pgn"'));
   assert.ok(await evaluate(`[...document.querySelectorAll("#board canvas, #setup-preview-board canvas")].every(canvas => {
     const gl = canvas.getContext("webgl2");
     return gl && gl.isEnabled(gl.DEPTH_TEST) && gl.getError() === gl.NO_ERROR;
@@ -238,10 +245,13 @@ try {
   assert.deepEqual(await boardBounds(), mobileBoard, "canceling the selection keeps the phone board still");
   await click("#games-toggle");
   await click("#new-game");
-  await evaluate('(()=>{const game=document.getElementById("setup-game"); game.value="go"; game.dispatchEvent(new Event("change"));})()');
-  await click("#setup-submit");
+  await setupFields({ "setup-game": "go" });
+  assert.equal(await evaluate('document.getElementById("go-board-preset").options.length'), 66);
+  assert.equal(await evaluate('document.getElementById("go-board-preset").value'), "rect_9_9");
+  await submitSetup();
   await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=E5]")?.style.left && document.querySelectorAll("#board .board-vertex").length === 81');
-  await tap('#board [data-label="E5"]');
+  assert.ok(await evaluate('document.querySelector("#export-sgf")?.dataset.exportFormat === "sgf"'));
+  await tap('#board [data-label="E5"]', 3);
   await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
   const beforePinch = await boardCenter("A1");
   const middle = await center("#board canvas");
@@ -269,7 +279,7 @@ try {
     rules.dispatchEvent(new Event("change"));
     document.getElementById("setup-title").value = "Custom Go with twelve named seats and a long title";
   })()`);
-  await click("#setup-submit");
+  await submitSetup();
   await waitFor('!document.getElementById("setup-dialog").open && document.querySelectorAll(".seat-roster .seat-chip").length === 12');
   await viewport(480, 320, true);
   await waitFor("window.innerWidth === 480");
@@ -278,15 +288,7 @@ try {
   await viewport(1366, 768);
   await send("Emulation.setTouchEmulationEnabled", { enabled: false });
   await waitFor("window.innerWidth === 1366");
-  await click("#new-game");
-  await evaluate(`(() => {
-    for (const [id, value] of [["go-preset", "standard"], ["go-board", "cube"]]) {
-      const field = document.getElementById(id);
-      field.value = value;
-      field.dispatchEvent(new Event("change"));
-    }
-  })()`);
-  await click("#setup-submit");
+  await startGame("go", { "go-preset": "standard", "go-cleg-source": "cublatB(4, 4, 4);" });
   await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board .board-vertex")?.style.left && document.querySelectorAll("#board .board-vertex").length === 64');
   const firstVertex = 'document.querySelector("#board .board-vertex").style.left';
   const beforeOrbit = await evaluate(firstVertex);
@@ -305,28 +307,33 @@ try {
   assert.equal(await evaluate('document.getElementById("ply-number").textContent'), "Ply 0");
   assert.equal(await evaluate('document.querySelector("#board canvas").dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true }))'), false);
 
-  await click("#new-game");
-  await evaluate(`(() => {
-    const field = document.getElementById("go-board");
-    field.value = "custom";
-    field.dispatchEvent(new Event("change"));
-    const graph = document.getElementById("setup-graph");
-    graph.value = JSON.stringify({
-      vertices: [{ label: "Near", position: [0, 0, 1] }, { label: "Far", position: [0, 0, -1] },
-        { label: "Left", position: [-.45, 0, 0] }, { label: "Right", position: [.45, 0, 0] }],
-      edges: [[0, 2], [1, 3], [2, 3]],
-    });
-    graph.dispatchEvent(new Event("change"));
-  })()`);
-  await click("#setup-submit");
-  await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=Near]")?.style.left');
-  const [near, far] = await Promise.all([boardCenter("Near"), boardCenter("Far")]);
+  await startGame("go", { "go-cleg-source": `
+    bool keep(number[] p) { return abs(p[0]) + abs(p[2]) == 1; }
+    number[][] neighbors(number[] p) { return [[-p[2], 0, -p[0]]]; }
+    subHcublatB([[-1, 1], [0, 0], [-1, 1]], keep, neighbors);
+  ` });
+  const [near, far] = await Promise.all([boardCenter("V4"), boardCenter("V1")]);
   assert.ok(Math.hypot(near.x - far.x, near.y - far.y) < 1, "the two vertices overlap in screen space");
-  await mouseClick("Near");
-  await waitFor('document.querySelector("#board [data-label=Near]").getAttribute("aria-label").includes("Black stone")');
-  assert.match(await evaluate('document.querySelector("#board [data-label=Far]").getAttribute("aria-label")'), /empty/);
+  await mouseClick("V4");
+  await waitFor('document.querySelector("#board [data-label=V4]").getAttribute("aria-label").includes("Black stone")');
+  assert.match(await evaluate('document.querySelector("#board [data-label=V1]").getAttribute("aria-label")'), /empty/);
+
+  await click("#new-game");
+  await setupFields({ "go-board-preset": "rect_13_13" });
+  await waitFor('document.getElementById("setup-preview").textContent.startsWith("169 vertices")');
+  assert.equal(await evaluate('document.getElementById("go-cleg-source").value.trim()'), "rectB(13, 13);");
+  await setupFields({ "go-cleg-source": "1 + 2;" });
+  await waitFor('document.getElementById("setup-error").textContent.includes("must produce an egr")');
+  assert.equal(await evaluate('document.getElementById("setup-submit").disabled'), true);
+  await setupFields({ "go-cleg-source": 'string message = "GO"; strB(message, "OpenSans-Bold", 12, 12);' });
+  await waitFor('!document.getElementById("setup-submit").disabled && document.getElementById("go-board-preset").value === ""');
+  const clegVertices = await evaluate('parseInt(document.getElementById("setup-preview").textContent, 10)');
+  assert.ok(clegVertices > 10);
+  await submitSetup();
+  await waitFor(`!document.getElementById("setup-dialog").open && document.querySelectorAll("#board .board-vertex").length === ${clegVertices}`);
 
   await startGame("chess", { "chess-geometry": "hexagonal" });
+  assert.equal(await evaluate('document.getElementById("chess-hex-help").hidden'), false);
   assert.equal(await evaluate('document.querySelectorAll("#board .board-vertex").length'), 91);
   await startGame("quantum-go");
   await mouseClick("A1");

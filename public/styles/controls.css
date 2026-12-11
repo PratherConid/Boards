@@ -37,6 +37,7 @@
   gap: 3px;
 }
 .tool-popover button { text-align: left; white-space: normal; }
+#game-exports { display: contents; }
 .view-gestures { max-width: 185px; padding: 5px; font-size: .78rem; color: var(--muted); }
 .command-area { padding-top: 8px; min-width: 0; }
 .command-form { display: flex; gap: 7px; align-items: center; }
@@ -64,7 +65,7 @@ input:not([type="checkbox"], [type="file"]), textarea, select {
   color: var(--ink);
 }
 textarea { resize: vertical; }
-#command-input, #setup-rules, #setup-graph, #setup-fen { font-family: ui-monospace, Consolas, monospace; }
+.code-input { font-family: ui-monospace, Consolas, monospace; }
 
 .panel-tabs { display: flex; gap: 2px; border-bottom: 1px solid var(--divider); margin-top: 9px; }
 .panel-tabs button { padding: 7px 10px; min-height: 36px; background: transparent; border-color: transparent; font-size: .88rem; }
@@ -123,17 +124,10 @@ dialog::backdrop { background: #2638317a; }
 .dialog-grid label.choice { display: flex; align-items: center; margin-top: 7px; }
 .dialog-grid details { margin-top: 7px; }
 .dialog-grid details label { margin-top: 5px; }
-.dialog-grid .graph-generator label { flex: 1 1 105px; min-width: 0; }
+.game-setup-fields { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .rule-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 5px 12px; }
 .rule-fields fieldset { min-width: 0; margin: 0; padding: 5px 8px; border: 1px solid var(--divider); border-radius: 6px; }
 .rule-fields legend { color: var(--muted); font-size: .84rem; padding: 0 4px; }
-#go-turns > details { background: var(--paper); border-radius: 7px; padding: 6px 8px; }
-#go-turns .rule-fields, #go-turns .inline-actions, #go-add-turn { margin-top: 6px; }
-#go-stones { display: grid; gap: 7px; margin: 8px 0; }
-#go-stones > fieldset { min-width: 0; border: 1px solid var(--divider); border-radius: 7px; }
-#go-stones input[type="color"] { min-width: 52px; padding: 3px; }
-#go-stones .rule-fields { margin: 5px 0; }
-#go-add-seat { margin-top: 7px; }
 .setup-preview { position: relative; height: clamp(100px, 24dvh, 190px); overflow: hidden; border-radius: 8px; background: var(--paper); }
 .dialog-submit { justify-self: end; min-width: 125px; }
 .inline-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 7px; }

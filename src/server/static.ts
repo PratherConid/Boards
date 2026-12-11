@@ -5,6 +5,8 @@ import { extname, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
+import { clegFontNames } from "../core/cleg/font-names.js";
+import { goBoardPresetNames } from "../games/go/board-presets.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const types: Record<string, string> = {
@@ -12,6 +14,8 @@ const types: Record<string, string> = {
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
   ".map": "application/json; charset=utf-8",
+  ".ttf": "font/ttf",
+  ".cleg": "text/plain; charset=utf-8",
 };
 const compress = promisify(gzip);
 const files = new Map([
@@ -20,6 +24,8 @@ const files = new Map([
   ["/styles.css.map", "dist/browser/styles.css.map"],
   ["/build/main.js", "dist/browser/main.js"],
   ["/build/main.js.map", "dist/browser/main.js.map"],
+  ...clegFontNames.map(font => [`/fonts/cleg/${font}.ttf`, `public/fonts/cleg/${font}.ttf`] as const),
+  ...goBoardPresetNames.map(name => [`/board_presets/${encodeURIComponent(name)}.cleg`, `public/board_presets/${name}.cleg`] as const),
 ]);
 
 interface Asset {

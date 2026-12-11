@@ -1,5 +1,5 @@
-import type { GoOptions, GoTurn } from "../games/go/config.js";
-import { button, element, label } from "./dom.js";
+import type { GoOptions, GoTurn } from "../../../games/go/config.js";
+import { button, element, label } from "../../dom.js";
 
 const groups = [
   ["stones", "Offered"],

@@ -1,12 +1,14 @@
-import type { GoConfig, GoOptions } from "../games/go/config.js";
-import { goBoardPreset, goRulesPreset } from "../games/go/presets.js";
-import { element } from "./dom.js";
-import { installGraphEditor } from "./setup-graph-editor.js";
-import { installGoSeats } from "./setup-go-seats.js";
-import { installGoTurns } from "./setup-go-turns.js";
+import type { GoOptions } from "../../../games/go/config.js";
+import { goRulesPreset } from "../../../games/go/presets.js";
+import { element } from "../../dom.js";
+import { mountSetupFields, type InstallGameSetup } from "../setup-fields.js";
+import { installClegEditor } from "./cleg-editor.js";
+import { fields as markup } from "./setup-fields.js";
+import { installGoSeats } from "./setup-seats.js";
+import { installGoTurns } from "./setup-turns.js";
 
-export function installGoSetup(changed: () => void) {
-  const boardPreset = element<HTMLSelectElement>("go-board");
+export const installGoSetup: InstallGameSetup = (host, changed) => {
+  const fields = mountSetupFields(host, markup);
   const rulePreset = element<HTMLSelectElement>("go-preset");
   const ruleField = element<HTMLTextAreaElement>("setup-rules");
   const scoring = element<HTMLSelectElement>("go-scoring");
@@ -16,7 +18,7 @@ export function installGoSetup(changed: () => void) {
   const suicide = element<HTMLInputElement>("go-suicide");
   const plies = element<HTMLInputElement>("go-plies");
   const forbidden = element<HTMLInputElement>("go-forbidden");
-  const graphEditor = installGraphEditor(changed);
+  const editor = installClegEditor(changed);
   const settings = (): GoOptions => {
     const rules = JSON.parse(ruleField.value) as GoOptions;
     if (!rules || Array.isArray(rules) || typeof rules !== "object") throw new Error("Go rules must be a JSON object.");
@@ -77,21 +79,19 @@ export function installGoSetup(changed: () => void) {
     fillControls(rules);
     renderSeats();
     renderTurns();
-    changed();
   };
-  rulePreset.addEventListener("change", loadPreset);
-  boardPreset.addEventListener("change", () => {
-    const custom = boardPreset.value === "custom";
-    element("graph-editor").hidden = !custom;
-    if (custom) graphEditor.initialize(goBoardPreset("custom"));
+  rulePreset.addEventListener("change", () => {
+    loadPreset();
     changed();
   });
+  loadPreset();
   return {
-    initialize: loadPreset,
-    read: (): GoConfig => ({
-      ...settings(),
-      board: boardPreset.value === "custom" ? graphEditor.read() : goBoardPreset(boardPreset.value),
-    }),
-    title: () => `${rulePreset.selectedOptions[0].text} · ${boardPreset.selectedOptions[0].text}`,
+    fields,
+    async read() {
+      const board = await editor.read();
+      const rules = settings();
+      const title = `${rulePreset.selectedOptions[0].text} · ${editor.title()}`;
+      return { config: { game: "go", rules: { ...rules, board } }, title };
+    },
   };
-}
+};

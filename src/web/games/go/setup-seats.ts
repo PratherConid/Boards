@@ -1,6 +1,6 @@
-import { defaultStoneOwners, type GoOptions } from "../games/go/config.js";
-import { addGoSeat, addGoStone, removeGoSeat, removeGoStone } from "../games/go/setup-options.js";
-import { button, element, label } from "./dom.js";
+import { defaultStoneOwners, type GoOptions } from "../../../games/go/config.js";
+import { addGoSeat, addGoStone, removeGoSeat, removeGoStone } from "../../../games/go/setup-options.js";
+import { button, element, label } from "../../dom.js";
 
 const newColors = ["#b65852", "#438670", "#dab052", "#526eaa", "#8a59a2", "#ba7542"];
 

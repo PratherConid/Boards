@@ -38,7 +38,7 @@
       <div class="library-footer">
         <button type="button" id="import-game" class="quiet">Import game or preset</button>
         <button type="button" id="open-help" class="quiet">Command reference</button>
-        <input id="import-file" type="file" accept=".json,.cleg,.sgf,.pgn,application/json" hidden>
+        <input id="import-file" type="file" hidden>
       </div>
     </aside>
 
@@ -97,9 +97,8 @@
                 <button id="resign-game" type="button">Resign</button>
                 <button id="draw-game" type="button" hidden>Agree to a draw</button>
                 <button id="copy-position" type="button" hidden>Play from this position locally</button>
-                <button id="export-game" type="button">Export game</button>
-                <button id="export-pgn" type="button" hidden>Export PGN</button>
-                <button id="export-sgf" type="button" hidden>Export SGF</button>
+                <button id="export-game" type="button" data-export-format="json">Export game</button>
+                <div id="game-exports"></div>
               </div>
             </details>
           </div>
@@ -108,7 +107,7 @@
       <section class="command-area" aria-label="Command entry">
         <form id="command-form" class="command-form">
           <label for="command-input">Command</label>
-          <input id="command-input" name="command" type="text" placeholder="Type a command, e.g. help" spellcheck="false" autocomplete="off">
+          <input id="command-input" class="code-input" name="command" type="text" placeholder="Type a command, e.g. help" spellcheck="false" autocomplete="off">
           <button type="submit">Run</button>
         </form>
         <output id="command-output" class="command-output" aria-live="polite"></output>
@@ -158,12 +157,7 @@
         <button type="button" class="quiet dialog-close" aria-label="Close setup">×</button>
       </div>
       <label>Game
-        <select id="setup-game">
-          <option value="chess">Chess</option><option value="go">Go</option>
-          <option value="checkers">Checkers</option><option value="othello">Othello</option><option value="gomoku">Gomoku</option>
-          <option value="hex">Hex</option><option value="dots">Dots and Boxes</option><option value="quantum-go">Quantum Go</option>
-          <option value="amazons">Amazons</option>
-        </select>
+        <select id="setup-game"></select>
       </label>
       <label>Game name<input id="setup-title" maxlength="80" autocomplete="off"></label>
       <label id="setup-mode-label">Play mode
@@ -178,179 +172,7 @@
           <option value="15+10">15 minutes + 10 seconds per move</option>
         </select>
       </label>
-      <section id="chess-setup">
-        <label>Board
-          <select id="chess-geometry">
-            <option value="standard">Standard 8×8</option>
-            <option value="960">Chess960</option>
-            <option value="hexagonal">Experimental hexagonal chess</option>
-            <option value="8x10">Experimental 8×10</option>
-            <option value="10x8">Experimental 10×8</option>
-            <option value="cylinder">Experimental cylinder 8×8</option>
-          </select>
-        </label>
-        <p id="chess-wrap-help" class="panel-note" hidden>The a and h files are adjacent. Play uses the usual ranks and omits castling.</p>
-        <p id="chess-hex-help" class="panel-note" hidden>Play on 91 cells with three bishops per side. Pawns capture into neighboring files.</p>
-        <div id="chess-960-setup" hidden>
-          <div class="inline-actions">
-            <label>Starting position number<input id="chess-960-number" type="number" min="0" max="959" step="1" value="518" required></label>
-            <button id="chess-960-random" type="button">Randomize</button>
-          </div>
-          <p class="panel-note">To castle, select the king and then its rook.</p>
-        </div>
-        <details id="chess-fen-setup">
-          <summary>Custom starting position</summary>
-          <label>FEN<textarea id="setup-fen" rows="2" spellcheck="false"></textarea></label>
-        </details>
-      </section>
-      <section id="go-setup" hidden>
-        <label>Board
-          <select id="go-board">
-            <option value="9">9×9</option>
-            <option value="13">13×13</option>
-            <option value="19">19×19</option>
-            <option value="triangle">Triangular grid</option>
-            <option value="torus">Toroidal grid</option>
-            <option value="twist">Twisted squares</option>
-            <option value="cube">Cubical lattice</option>
-            <option value="four-d">Four-dimensional lattice</option>
-            <option value="custom">Custom graph</option>
-          </select>
-        </label>
-        <label>Rules preset
-          <select id="go-preset">
-            <option value="standard">Go</option>
-            <option value="forced">Forced-pass-only Go</option>
-            <option value="two-ply">Two-ply Go</option>
-            <option value="three">Three-player Go</option>
-            <option value="four">Four-color Go</option>
-            <option value="friend">3 Friend Go</option>
-            <option value="coin">3 Coin Go</option>
-            <option value="tetris">Tetris Go</option>
-          </select>
-        </label>
-        <div id="graph-editor" hidden>
-          <details open>
-            <summary>Build graph</summary>
-            <div class="inline-actions graph-generator">
-              <label>Shape
-                <select id="graph-shape">
-                  <option value="rectangle">Rectangle</option><option value="triangle">Triangle</option>
-                  <option value="diagonal">Rectangle with diagonals</option>
-                  <option value="torus">Torus</option><option value="twist">Twisted squares</option>
-                  <option value="glued">Corner-joined twisted squares</option>
-                  <option value="hex">Hexagonal grid</option>
-                  <option value="lattice">Lattice</option>
-                </select>
-              </label>
-              <label>Dimensions <input id="graph-dimensions" value="5, 5" spellcheck="false" aria-describedby="graph-dimensions-help"></label>
-              <button id="graph-generate" type="button">Generate</button>
-            </div>
-            <p class="panel-note" id="graph-dimensions-help"></p>
-          </details>
-          <details>
-            <summary>Edit vertices and edges</summary>
-            <div class="inline-actions">
-              <label>Vertex label<input id="graph-vertex-name" list="graph-labels" maxlength="48" spellcheck="false"></label>
-              <label>Coordinates<input id="graph-position" placeholder="0, 0" spellcheck="false"></label>
-              <button id="graph-set-vertex" type="button">Set vertex</button>
-              <button id="graph-remove-vertex" type="button">Remove vertex</button>
-            </div>
-            <div class="inline-actions">
-              <label>First vertex<input id="graph-edge-start" list="graph-labels" spellcheck="false"></label>
-              <label>Second vertex<input id="graph-edge-end" list="graph-labels" spellcheck="false"></label>
-              <button id="graph-toggle-edge" type="button">Toggle edge</button>
-            </div>
-            <datalist id="graph-labels"></datalist>
-          </details>
-          <details>
-            <summary>Graph JSON</summary>
-            <label>Vertices and edges<textarea id="setup-graph" rows="5" spellcheck="false"></textarea></label>
-            <p class="panel-note">Omit all coordinates to arrange the vertices in a circle.</p>
-          </details>
-          <details>
-            <summary>Goes board constructor</summary>
-            <label>Cleg<textarea id="graph-cleg-source" rows="2" spellcheck="false" placeholder="rectB(9, 9);"></textarea></label>
-            <button id="graph-cleg-generate" type="button">Build board</button>
-          </details>
-          <p id="graph-error" class="error" role="alert"></p>
-        </div>
-        <details>
-          <summary>Rule settings</summary>
-          <div class="rule-fields">
-            <label>Scoring
-              <select id="go-scoring">
-                <option value="area">Area</option><option value="territory">Territory and captures</option>
-                <option value="stone">Stones only</option><option value="territoryonly">Territory only</option>
-              </select>
-            </label>
-            <label>Ko rule
-              <select id="go-ko">
-                <option value="situational">Situational superko</option><option value="positional">Positional superko</option>
-                <option value="simple">Simple ko</option>
-              </select>
-            </label>
-            <label>Komi by seat<input id="go-komi" placeholder="0, 7.5" spellcheck="false"></label>
-            <label>Ply limit<input id="go-plies" type="number" min="0" step="1" placeholder="Unlimited"></label>
-            <label>Forbidden group size<input id="go-forbidden" type="number" min="2" step="1" placeholder="None"></label>
-            <label class="choice"><input id="go-forced" type="checkbox"> Pass only when forced</label>
-            <label class="choice"><input id="go-suicide" type="checkbox"> Allow self-capture</label>
-          </div>
-          <details id="go-seat-editor">
-            <summary>Seats and stone colors</summary>
-            <div id="go-seats"></div>
-            <button id="go-add-seat" type="button">Add seat</button>
-            <div id="go-stones"></div>
-            <button id="go-add-stone" type="button">Add color</button>
-            <p id="go-seat-error" class="error" role="alert"></p>
-          </details>
-          <details id="go-turn-editor">
-            <summary>Turn schedule</summary>
-            <div id="go-turns"></div>
-            <p id="go-turn-error" class="error" role="alert"></p>
-            <button id="go-add-turn" type="button">Add turn</button>
-          </details>
-          <details>
-            <summary>Advanced rules JSON</summary>
-            <label>Rules<textarea id="setup-rules" rows="8" spellcheck="false"></textarea></label>
-          </details>
-        </details>
-      </section>
-      <section id="gomoku-setup" hidden>
-        <label>Rules
-          <select id="gomoku-variant">
-            <option value="freestyle">Freestyle (at least five)</option>
-            <option value="exact-five">Exactly five</option>
-            <option value="swap2">Swap2 opening</option>
-          </select>
-        </label>
-        <label>Board width<input id="gomoku-size" type="number" min="5" max="30" value="15"></label>
-      </section>
-      <section id="checkers-setup" hidden>
-        <label>Rules
-          <select id="checkers-variant">
-            <option value="english">English checkers · 8×8</option>
-            <option value="international">International draughts · 10×10</option>
-          </select>
-        </label>
-      </section>
-      <section id="quantum-setup" hidden>
-        <label>Board width<input id="quantum-size" type="number" min="3" max="19" value="9"></label>
-        <label>Reality limit<input id="quantum-limit" type="number" min="1" max="512" value="128"></label>
-        <p class="panel-note">Select two or three alternative intersections, then Finish. Quantum Go is available in local play.</p>
-      </section>
-      <section id="hex-setup" hidden>
-        <label>Board width<input id="hex-size" type="number" min="3" max="19" value="11"></label>
-        <label class="choice"><input id="hex-swap" type="checkbox" checked> Allow the second player to swap colors</label>
-        <p class="panel-note">Connect the two red edges or the two blue edges.</p>
-      </section>
-      <section id="dots-setup" hidden>
-        <div class="rule-fields">
-          <label>Columns of boxes<input id="dots-columns" type="number" min="1" max="12" value="4"></label>
-          <label>Rows of boxes<input id="dots-rows" type="number" min="1" max="12" value="4"></label>
-        </div>
-        <p class="panel-note">Select two neighboring dots to draw a line. Close a box to play again.</p>
-      </section>
+      <div id="setup-game-fields"></div>
       <div id="setup-preview-holder" class="setup-preview" role="img" aria-label="Board preview">
         <div id="setup-preview-board" class="visual-board"></div>
       </div>

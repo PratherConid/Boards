@@ -1,6 +1,6 @@
-import type { BoardGraph } from "../../../core/board.js";
+import { rectangularDimensions, type BoardGraph } from "../../../core/board.js";
 import { add, length, sub } from "../../board/geometry.js";
-import { boardLayout, rectangularDimensions, type BoardLayout } from "../../board/layout.js";
+import { boardLayout, type BoardLayout } from "../../board/layout.js";
 import { lift, line, shape, text } from "../../board/primitives.js";
 import type { BoardBase, BoardInfo, BoardInstance } from "../../board/scene.js";
 

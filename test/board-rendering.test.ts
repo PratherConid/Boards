@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { rectangularBoard } from "../src/core/board.js";
-import { latticeBoard } from "../src/core/topologies.js";
+import { compileClegBoard } from "../src/core/cleg/index.js";
 import { openGame, type GameConfig } from "../src/games/catalog.js";
 import { standardGo } from "../src/games/go/config.js";
 import { BoardCamera, project } from "../src/web/board/camera.js";
@@ -45,7 +45,7 @@ test("all game boards provide selectable WebGL geometry at the fitted camera pos
   const games: GameConfig[] = [
     { game: "chess" }, { game: "chess", variant: "hexagonal" }, { game: "checkers" }, { game: "othello" },
     { game: "amazons" }, { game: "hex" }, { game: "dots" }, { game: "gomoku" }, { game: "quantum-go" },
-    { game: "go", rules: standardGo() }, { game: "go", rules: standardGo(3, latticeBoard([3, 3, 3, 2])) },
+    { game: "go", rules: standardGo() }, { game: "go", rules: standardGo(3, compileClegBoard("hcubB(4, [3, 3, 3, 2]);")) },
   ];
   for (const config of games) {
     const game = openGame(config);
@@ -76,17 +76,22 @@ test("Go uses the same geometry and picking targets across embeddings", () => {
     const { layout, base } = prepared;
     const view = { position: game.view(0), enabled: [], selected: [marked] };
     const state = prepared.frame(view, 0);
-    const targets = [...base, ...state.instances].filter(instance => instance.vertex !== undefined);
-    const axes = targets[marked].axes;
-    assert.equal(targets.length, layout.points.length);
-    for (const [id, target] of targets.entries()) {
-      assert.equal(target.vertex, id);
-      assert.equal(target.mesh, "sphere");
-      assert.equal(target.onlyPick, undefined);
-      assert.deepEqual(target.at, layout.points[id]);
-      assert.deepEqual(target.axes, axes);
+    const visible = [...base, ...state.instances].filter(instance => instance.vertex !== undefined && !instance.onlyPick);
+    const targets = state.instances.filter(instance => instance.onlyPick);
+    assert.equal(visible.length, layout.points.length);
+    assert.equal(targets.length, layout.points.length - 1);
+    for (const [id, marker] of visible.entries()) {
+      assert.equal(marker.vertex, id);
+      assert.equal(marker.mesh, "sphere");
+      assert.deepEqual(marker.at, layout.points[id]);
+      if (id !== marked) assert.ok(marker.axes[0][0] < visible[marked].axes[0][0] / 3);
     }
-    assert.notEqual(targets[0].color, targets[marked].color);
+    for (const target of targets) {
+      const id = target.vertex!;
+      assert.notEqual(id, marked);
+      assert.deepEqual(target.at, visible[id].at);
+      assert.ok(target.axes[0][0] > visible[id].axes[0][0]);
+    }
     assert.deepEqual(prepared.frame({ ...view, enabled: [0] }, 0), state);
     assert.deepEqual(state.instances.find(instance => instance.mesh === "ring")?.at, layout.points[marked]);
     return { base, ...state };
@@ -94,8 +99,6 @@ test("Go uses the same geometry and picking targets across embeddings", () => {
   const gridScene = scene(position => position);
   assert.deepEqual(scene(position => [...position, 0]), gridScene);
   const raised = scene((position, id) => [...position, id === marked ? .5 : 0]);
-  const geometry = ({ mesh, axes, vertex }: typeof gridScene.instances[number]) => ({ mesh, axes, vertex });
-  assert.deepEqual(raised.instances.map(geometry), gridScene.instances.map(geometry));
   assert.ok(raised.anchors[marked][2] > raised.anchors[marked - 1][2]);
 });
 

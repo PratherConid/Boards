@@ -22,6 +22,19 @@ export interface BoardGraph extends EmbeddedGraph {
   readonly neighbors: readonly (readonly VertexId[])[];
 }
 
+export function rectangularDimensions({ vertices }: Pick<EmbeddedGraph, "vertices">): readonly [number, number] | undefined {
+  if (!vertices.length) return undefined;
+  const [originX, originY, ...remaining] = vertices[0].position;
+  if (originY === undefined) return undefined;
+  let width = 1;
+  while (vertices[width]?.position[1] === originY) width++;
+  const height = vertices.length / width;
+  if (!Number.isInteger(height) || !vertices.every(({ position: [x, y, ...extra] }, id) =>
+    Math.abs(x - originX - id % width) < 1e-8 && Math.abs(y - originY - Math.floor(id / width)) < 1e-8
+    && extra.every((value, axis) => value === remaining[axis]))) return undefined;
+  return [width, height];
+}
+
 export function graph(definition: GraphDefinition): BoardGraph {
   if (!Array.isArray(definition?.vertices) || definition.vertices.length === 0) {
     throw new Error("A board needs at least one vertex.");
@@ -81,22 +94,6 @@ export function rectangularBoard(width: number, height: number, wrap = false): E
       if (y > 0) edges.push([vertex - width, vertex]);
       if (wrap && x === width - 1 && width > 2) edges.push([vertex - x, vertex]);
       if (wrap && y === height - 1 && height > 2) edges.push([x, vertex]);
-    }
-  }
-  return { vertices, edges };
-}
-
-export function triangularBoard(size: number): EmbeddedGraph {
-  if (!Number.isInteger(size) || size < 1) throw new Error("Triangle size must be a positive integer.");
-  const vertices: Vertex[] = [];
-  const edges: [number, number][] = [];
-  for (let row = 0; row < size; row++) {
-    for (let column = 0; column <= row; column++) {
-      const vertex = vertices.length;
-      vertices.push({ label: `${fileLabel(column)}${row + 1}`, position: [column - row / 2, -row * Math.sqrt(3) / 2] });
-      if (column > 0) edges.push([vertex - 1, vertex]);
-      if (column < row) edges.push([vertex - row, vertex]);
-      if (column > 0) edges.push([vertex - row - 1, vertex]);
     }
   }
   return { vertices, edges };

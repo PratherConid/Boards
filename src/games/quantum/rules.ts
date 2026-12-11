@@ -5,6 +5,12 @@ import { advanceGo, initialGo } from "../go/position.js";
 import { encodeQuantum, quantumInputChoices } from "./input.js";
 import { measurementResult, outcomes, possibilities, type Measurement, type ObservedCapture } from "./worlds.js";
 
+export interface QuantumGoGameConfig {
+  readonly game: "quantum-go";
+  readonly size?: number;
+  readonly maxWorlds?: number;
+}
+
 const percent = new Intl.NumberFormat("en", { style: "percent", maximumFractionDigits: 1 });
 
 interface QuantumPosition {

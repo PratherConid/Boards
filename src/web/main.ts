@@ -1,5 +1,6 @@
-import { readMatchFile, writeMatchFile } from "../match/files.js";
+import { matchFileAccept, readMatchFile, writeMatchFile } from "../match/files.js";
 import { MatchSession } from "../match/session.js";
+import { withBrowserClegFonts } from "./cleg-files.js";
 import { installCommandBar } from "./command-bar.js";
 import { button, element, label } from "./dom.js";
 import { installLayout } from "./layout.js";
@@ -47,18 +48,23 @@ const openSetup = installSetup(async request => {
 });
 element("new-game").addEventListener("click", () => openSetup(online.isSignedIn, playroom.match?.online ? "online" : "local"));
 element("open-help").addEventListener("click", () => element<HTMLDialogElement>("help-dialog").showModal());
-element("import-game").addEventListener("click", () => element<HTMLInputElement>("import-file").click());
-element<HTMLInputElement>("import-file").addEventListener("change", event => {
+const importFile = element<HTMLInputElement>("import-file");
+importFile.accept = matchFileAccept();
+element("import-game").addEventListener("click", () => importFile.click());
+importFile.addEventListener("change", event => {
   void playroom.run(async () => {
     const input = event.target as HTMLInputElement;
     const file = input.files?.[0];
     input.value = "";
     if (!file) return;
-    addLocal(readMatchFile(file.name, await file.text()));
+    const source = await file.text();
+    addLocal(await withBrowserClegFonts(() => readMatchFile(file.name, source)));
   });
 });
-for (const [id, extension] of [["export-game", "json"], ["export-sgf", "sgf"], ["export-pgn", "pgn"]] as const) {
-  element(id).addEventListener("click", () => { void playroom.run(() => {
+element("more-menu").addEventListener("click", event => {
+  const extension = (event.target as Element).closest<HTMLButtonElement>("button[data-export-format]")?.dataset.exportFormat;
+  if (!extension) return;
+  void playroom.run(() => {
     const current = playroom.match;
     if (!current) throw new Error("Open a game to export it.");
     const filename = (current.session.title.replace(/[^a-z0-9]+/ig, "-").replace(/^-|-$/g, "") || "boards-game") + `.${extension}`;
@@ -69,8 +75,8 @@ for (const [id, extension] of [["export-game", "json"], ["export-sgf", "sgf"], [
     link.download = filename;
     link.click();
     setTimeout(() => URL.revokeObjectURL(url), 1000);
-  }); });
-}
+  });
+});
 element("copy-position").addEventListener("click", () => { void playroom.run(() => {
   const current = playroom.match;
   if (!current || !current.session.game.isDecision(playroom.node)) throw new Error("Choose a playable position.");

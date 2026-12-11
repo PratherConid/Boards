@@ -13,6 +13,14 @@ import {
 } from "./position.js";
 import { startingFen960 } from "./starting-960.js";
 
+export interface ChessGameConfig {
+  readonly game: "chess";
+  readonly fen?: string;
+  readonly dimensions?: ChessDimensions;
+  readonly variant?: ChessVariant;
+  readonly number?: number;
+}
+
 type AvailableMove = MoveChoice & { readonly native?: ChessMove };
 interface Status {
   readonly result: GameResult | null;
@@ -65,7 +73,7 @@ function drawClaimAvailable(position: ChessPosition, key = repetitionKey(positio
 }
 
 export function chessRules(
-  fen?: string, dimensions: ChessDimensions = standardDimensions, opening: { variant?: ChessVariant; number?: number } = {},
+  fen?: string, dimensions: ChessDimensions = standardDimensions, opening: Pick<ChessGameConfig, "variant" | "number"> = {},
 ): Rules<ChessPosition> {
   const { variant, number } = opening;
   const hexagonal = variant === "hexagonal";
@@ -131,7 +139,8 @@ export function chessRules(
     view(position): PositionView {
       const { result } = status(position);
       return {
-        actor: result ? null : seat(position.side), ply: position.ply, result, inCheck: inCheck(position),
+        actor: result ? null : seat(position.side), ply: position.ply, result,
+        ...(inCheck(position) && { notice: "Check" }),
         pieces: position.squares.map(piece => piece ? { kind: pieceNames[Math.abs(piece)], color: piece > 0 ? 0 : 1 } : null),
         ...(hexagonal && result?.reason === "Stalemate" && { scores: position.side > 0 ? [.25, .75] : [.75, .25] }),
       };

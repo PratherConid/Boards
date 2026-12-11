@@ -40,15 +40,3 @@ export function boardLayout({ vertices, edges }: BoardGraph, marginInSpacings: n
     bounds: [half[0] / extent + margin, half[1] / extent + margin, half[2] / extent + spacing * .45],
   };
 }
-
-export function rectangularDimensions({ vertices }: BoardGraph): readonly [number, number] | undefined {
-  const [originX, originY, ...remaining] = vertices[0].position;
-  if (originY === undefined) return undefined;
-  let width = 1;
-  while (vertices[width]?.position[1] === originY) width++;
-  const height = vertices.length / width;
-  if (!Number.isInteger(height) || !vertices.every(({ position: [x, y, ...extra] }, id) =>
-    Math.abs(x - originX - id % width) < 1e-8 && Math.abs(y - originY - Math.floor(id / width)) < 1e-8
-    && extra.every((value, axis) => value === remaining[axis]))) return undefined;
-  return [width, height];
-}

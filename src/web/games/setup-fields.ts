@@ -1,0 +1,36 @@
+import type { GameConfig } from "../../games/catalog.js";
+import { element } from "../dom.js";
+
+export interface GameSetupSelection {
+  readonly config: GameConfig;
+  readonly title?: string;
+}
+
+export interface GameSetup {
+  readonly fields?: HTMLFieldSetElement;
+  read(): GameSetupSelection | Promise<GameSetupSelection>;
+}
+
+export type InstallGameSetup = (host: HTMLElement, changed: () => void) => GameSetup;
+
+export function mountSetupFields(host: HTMLElement, markup: string): HTMLFieldSetElement {
+  const fields = document.createElement("fieldset");
+  fields.className = "game-setup-fields";
+  fields.hidden = true;
+  fields.disabled = true;
+  fields.innerHTML = markup;
+  host.append(fields);
+  return fields;
+}
+
+export function setting(id: string): string {
+  return element<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(id).value;
+}
+
+export function basicSetup(markup: string, readConfig: () => GameConfig): InstallGameSetup {
+  return (host, changed) => {
+    const fields = mountSetupFields(host, markup);
+    fields.addEventListener("change", changed);
+    return { fields, read: () => ({ config: readConfig() }) };
+  };
+}

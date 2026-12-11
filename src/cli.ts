@@ -3,37 +3,21 @@ import { basename } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { parseCommand } from "./core/commands.js";
-import type { GameConfig } from "./games/catalog.js";
-import type { CheckersVariant } from "./games/checkers/rules.js";
-import { standardGo } from "./games/go/config.js";
 import { readMatchFile, writeMatchFile } from "./match/files.js";
 import { MatchSession } from "./match/session.js";
-
-function config(game: string, argument?: string): GameConfig {
-  switch (game) {
-    case "chess": return { game, fen: argument };
-    case "chess960": return { game: "chess", variant: "chess960", number: Number(argument ?? 518) };
-    case "hex-chess": return { game: "chess", variant: "hexagonal" };
-    case "go": return { game, rules: standardGo(Number(argument ?? 9)) };
-    case "checkers": return { game, ...(argument && { variant: argument as CheckersVariant }) };
-    case "othello": return { game };
-    case "amazons": return { game };
-    case "dots": return { game };
-    case "gomoku":
-    case "hex":
-    case "quantum-go": return { game, ...(argument && { size: Number(argument) }) };
-    default: throw new Error("Choose chess, chess960, hex-chess, go, checkers, othello, gomoku, hex, dots, amazons, quantum-go, or record.");
-  }
-}
+import { terminalBoard } from "./terminal/board.js";
+import { withNodeClegFonts } from "./terminal/cleg-files.js";
+import { terminalConfig, terminalPresentation } from "./terminal/games.js";
 
 async function readGame(path?: string): Promise<MatchSession> {
   if (!path) throw new Error("Supply the path to a game record.");
-  return readMatchFile(basename(path), await readFile(path, "utf8"));
+  const source = await readFile(path, "utf8");
+  return withNodeClegFonts(() => readMatchFile(basename(path), source));
 }
 
 const [, , requested = "chess", argument] = process.argv;
 let session = requested === "record"
-  ? await readGame(argument) : new MatchSession(config(requested, argument), requested);
+  ? await readGame(argument) : new MatchSession(terminalConfig(requested, argument), requested);
 let viewed = session.head;
 let draft: number[] = [];
 const reader = createInterface({ input: stdin, output: stdout });
@@ -42,34 +26,7 @@ function display() {
   const { game } = session;
   const { board, seats, id } = game.info;
   const view = game.view(viewed);
-  const symbols = { pawn: "P", king: "K", queen: "Q", rook: "R", bishop: "B", knight: "N", amazon: "A", arrow: "X" };
-  const rows = new Map<number, string[]>();
-  const grid = board.vertices.every(({ position }) => position.length === 2 && position.every(Number.isInteger));
-  if (view.decoration) {
-    const lines = board.edges.flatMap(([a, b], id) => {
-      const color = view.decoration!.edgeColors[id];
-      return color === null ? [] : [`${board.vertices[a].label}–${board.vertices[b].label} ${seats[color]}`];
-    });
-    console.log(lines.length ? lines.join(" · ") : "No edges claimed");
-    console.log(`Score ${view.scores?.join("–") ?? ""}`);
-  } else if (grid) {
-    for (const [index, { position: [, row] }] of board.vertices.entries()) {
-      const piece = view.pieces[index];
-      let symbol = piece ? (symbols[piece.kind as keyof typeof symbols] ?? String(piece.color + 1)) : ".";
-      if (piece?.color === 1 && (id === "chess" || id === "amazons")) symbol = symbol.toLowerCase();
-      const line = rows.get(row) ?? [];
-      line.push(symbol);
-      rows.set(row, line);
-    }
-    for (const [row, figures] of [...rows.entries()].sort(([a], [b]) => b - a)) {
-      console.log(`${row + 1}  ${figures.join(" ")}`);
-    }
-  } else {
-    const occupied = view.pieces.flatMap((piece, at) => piece ? [
-      `${board.vertices[at].label} ${piece.label ?? piece.kind} (${piece.color + 1})`,
-    ] : []);
-    console.log(occupied.length ? occupied.join(" · ") : "Empty board");
-  }
+  for (const line of terminalBoard(board, seats, view, terminalPresentation(id))) console.log(line);
   const result = view.result
     ? `${view.result.reason}. ${view.result.winners.map(seat => seats[seat]).join(", ") || "Draw"}`
     : view.actor === null ? view.notice ?? "Resolving position" : `${seats[view.actor]} to move`;

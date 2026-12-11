@@ -27,7 +27,6 @@ export interface PositionView {
   readonly scores?: readonly number[];
   readonly captures?: readonly number[];
   readonly territory?: readonly number[];
-  readonly inCheck?: boolean;
   readonly resigned?: readonly number[];
   readonly seatColors?: readonly number[];
   readonly notice?: string;

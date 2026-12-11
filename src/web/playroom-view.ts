@@ -43,7 +43,7 @@ export class PlayroomView {
     const status = position.result
       ? `${position.result.reason} · ${outcome}`
       : position.actor === null ? position.notice ?? "Resolving position"
-        : `${names?.[position.actor] || info.seats[position.actor]} to move${position.inCheck ? " · Check" : ""}${position.notice ? " · " + position.notice : ""}`;
+        : `${names?.[position.actor] || info.seats[position.actor]} to move${position.notice ? " · " + position.notice : ""}`;
     this.board.setGame(info, boardPresenter(info.id));
     this.board.setPending(busy);
     if (!busy || this.renderedBoard?.game !== game || this.renderedBoard.node !== viewed) {
@@ -101,9 +101,15 @@ export class PlayroomView {
     element("copy-position").hidden = !canContinue || (live && !online);
     if (this.exportedGame !== game) {
       this.exportedGame = game;
-      const formats = matchExportFormats(session);
-      element("export-sgf").hidden = !formats.sgf;
-      element("export-pgn").hidden = !formats.pgn;
+      const exports = matchExportFormats(session).map(({ extension, label }) => {
+        const control = document.createElement("button");
+        control.type = "button";
+        control.id = `export-${extension}`;
+        control.dataset.exportFormat = extension;
+        control.textContent = label;
+        return control;
+      });
+      element("game-exports").replaceChildren(...exports);
     }
     element<HTMLButtonElement>("previous-node").disabled = node.parent === null;
     element<HTMLButtonElement>("first-node").disabled = node.parent === null;

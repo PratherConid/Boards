@@ -1,0 +1,12 @@
+import { asObject, HttpError } from "../errors.js";
+import { fitsOnlineGraph } from "./board-limits.js";
+
+export function validateOnlineGo(config: Record<string, unknown>): void {
+  const rules = asObject(config.rules);
+  if (!fitsOnlineGraph(asObject(rules.board))
+      || !Array.isArray(rules.seats) || rules.seats.length > 12
+      || !Array.isArray(rules.stones) || rules.stones.length > 16
+      || !Array.isArray(rules.turns) || rules.turns.length > 128) {
+    throw new HttpError(400, "This Go board or rules configuration exceeds the online limits.");
+  }
+}

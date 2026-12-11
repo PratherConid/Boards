@@ -1,18 +1,23 @@
-import type { BoardGraph } from "../../../core/board.js";
-import { rectangularDimensions } from "../../board/layout.js";
+import { rectangularDimensions, type BoardGraph } from "../../../core/board.js";
+import { shape } from "../../board/primitives.js";
 import type { BoardPresenter } from "../../board/scene.js";
-import { graphStone } from "../shared/pieces.js";
+import { graphStone, intersectionTarget } from "../shared/pieces.js";
 import { graphEdges } from "../shared/surfaces.js";
 import { vertexScene } from "../shared/vertex-scene.js";
 
 export const presentGo: BoardPresenter = info => {
   const board = graphEdges(info.board, { vertexDots: false });
   const stars = starPoints(info.board);
+  const { spacing } = board.layout;
   return {
     ...board,
     frame: view => vertexScene(board.layout, view, (at, id, piece) => {
-      const color = piece ? info.colors[piece.color] : stars.has(id) ? "#9e9588" : "#bcb6aa";
-      return [graphStone(at, id, board.layout.spacing, color)];
+      if (piece) return [graphStone(at, id, spacing, info.colors[piece.color])];
+      const radius = (stars.has(id) ? .09 : .06) * spacing;
+      return [
+        shape("sphere", at, radius, radius, radius, "#594932", id),
+        intersectionTarget(at, id, spacing),
+      ];
     }, { ringLift: 0, showLegal: false }),
   };
 };

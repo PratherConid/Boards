@@ -1,20 +1,4 @@
-import { rectangularBoard, triangularBoard, type GraphDefinition } from "../../core/board.js";
-import { latticeBoard, twistedSquareBoard } from "../../core/topologies.js";
 import { standardGoOptions, type GoOptions } from "./config.js";
-
-export function goBoardPreset(name: string): GraphDefinition {
-  switch (name) {
-    case "triangle": return triangularBoard(11);
-    case "torus": return rectangularBoard(9, 9, true);
-    case "twist": return twistedSquareBoard(5, 5, 2);
-    case "cube": return latticeBoard([4, 4, 4]);
-    case "four-d": return latticeBoard([3, 3, 3, 3], 1);
-    default: {
-      const size = name === "custom" ? 5 : Number(name);
-      return rectangularBoard(size, size);
-    }
-  }
-}
 
 export function goRulesPreset(name: string): GoOptions {
   const base = standardGoOptions();

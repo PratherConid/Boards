@@ -7,6 +7,8 @@ export interface DotsConfig {
   readonly faces?: readonly (readonly number[])[];
 }
 
+export type DotsGameConfig = { readonly game: "dots" } & DotsConfig;
+
 export const edgeKey = (first: number, second: number): string =>
   first < second ? `${first}/${second}` : `${second}/${first}`;
 

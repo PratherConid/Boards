@@ -1,4 +1,3 @@
-import type { GraphDefinition } from "../../core/board.js";
 import type { RecordedNode } from "../../core/game-tree.js";
 import { option, pass, vertex } from "../../core/move.js";
 import type { SavedGame } from "../catalog.js";
@@ -39,10 +38,10 @@ function readSeed(value: unknown): number | null {
   return value;
 }
 
-export function convertGoes(value: unknown, title: string, board?: GraphDefinition): SavedGame {
+export function convertGoes(value: unknown, title: string): SavedGame {
   const source = goesData(value);
   if (!source) throw new Error("Expected a Goes game preset or finished game.");
-  const rules = importGoesPreset(source.preset, board);
+  const rules = importGoesPreset(source.preset, source.seed ?? (source.record ? null : 0));
   const entries: RecordedNode[] = [];
   const record = source.record;
   if (record) {

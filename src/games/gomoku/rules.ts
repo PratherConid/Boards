@@ -6,6 +6,12 @@ import { openingChoices, openingSelections, swapOptions, type OpeningPhase } fro
 
 export type GomokuVariant = "freestyle" | "exact-five" | "swap2";
 
+export interface GomokuGameConfig {
+  readonly game: "gomoku";
+  readonly variant?: GomokuVariant;
+  readonly size?: number;
+}
+
 interface GomokuPosition {
   readonly stones: readonly number[];
   readonly actor: number;

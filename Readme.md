@@ -26,11 +26,11 @@ International draughts uses maximum captures and flying kings. Hex offers the sw
 
 In Amazons, each turn selects an amazon, its landing square, and the square to block with an arrow. The board previews the relocation before the arrow is chosen. [Amazons rules](https://nestorgames.com/rulebooks/AMAZONS_EN.pdf)
 
-Go includes Tetris Go, multi-seat and multi-color presets, and a graph builder with a board preview. Choose the board and rules independently. The editor can generate and edit graphs, set ko and scoring options, and configure seats, stone colors, placement limits, and turn order. Advanced rules are editable as JSON. Experimental Quantum Go supports local play, double and triple moves, and replay of recorded measurements. [Quantum Go rules, version 1.6](https://quantumgo.net/quantum_go_v1.6.pdf)
+Go includes Tetris Go, multi-seat and multi-color presets, and a **Goes board constructor** with a board preview. Pick a Cleg preset or edit its program directly. Choose rules independently and configure seats, stone colors, scoring, limits, and turn order. Advanced rules are editable as JSON. Experimental Quantum Go supports local play, double and triple moves, and replay of recorded measurements. [Quantum Go rules, version 1.6](https://quantumgo.net/quantum_go_v1.6.pdf)
 
-Online Go supports up to 4,096 vertices, 12 seats, and 16 colors. The local board editor can generate graphs of up to 16,384 vertices.
+Online Go supports up to 4,096 vertices, 12 seats, and 16 colors. The Cleg constructor can generate graphs of up to 16,384 vertices for local play.
 
-All boards and setup previews use WebGL 2 and open with the camera directly overhead. **Reset view** returns to that angle. Every Go intersection is a sphere centered on its vertex. Occupied intersections take the stone's color. Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. The **View** menu also has zoom, camera lock, and a square or vertex finder. Arrow keys move focus across the board, and Enter selects the focused point.
+All boards and setup previews use WebGL 2 and open with the camera directly overhead. **Reset view** returns to that angle. Go draws small spheres at empty intersections and full-size stones at occupied intersections. Both are centered on the vertex. Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. The **View** menu also has zoom, camera lock, and a square or vertex finder. Arrow keys move focus across the board, and Enter selects the focused point.
 
 Choose a clock in **New game** for timed play. Online clocks start when all seats are filled and pause while a rewind vote is pending. An accepted rewind preserves time already spent. The host records timeouts in game history so they replay with the rest of the match. In Chess and draughts, use the **Game** panel to offer or accept a draw online.
 
@@ -56,12 +56,16 @@ Use **More** to export PGN from standard Chess or Chess960 and SGF from compatib
 
 ### Import from Goes
 
-**Import game or preset** accepts Boards JSON records, Goes presets and finished games, and simple Cleg board files. The browser supports `rectB`, `rectdB`, `triB`, `twsqB`, `gtsqB`, `cublatB`, and `hcubB`. For other Cleg programs, use the command below with a trusted local Goes checkout. The converter writes a Boards record with the resolved vertices and edges. Import that JSON into the browser. A finished game with a programmable board needs its original `boardSeed` to reproduce moves on the same vertices.
+**Import game or preset** accepts Boards JSON records, Goes presets and finished games, and Cleg board files. In Go setup, the **Goes board constructor** offers all 65 Goes board presets and one editable Cleg program. Changes update the board preview. Boards ships the Goes parser, type checker, and evaluator for both setup and imports. Programs can define functions and compose board constructors and modifiers. Text boards load their fonts from the Boards server. [Cleg entry point](src/core/cleg/index.ts) · [Go board presets](public/board_presets/)
+
+The command-line importer writes a Boards record with resolved vertices and edges. Standalone Cleg files use seed `0`. Goes records use the recorded `boardSeed`, and replay of a randomized finished game requires that seed.
 
 ```sh
-npm run import:goes -- board.cleg board.json ../Goes
-npm run import:goes -- finished-game.json boards-game.json ../Goes
+npm run import:goes -- board.cleg board.json
+npm run import:goes -- finished-game.json boards-game.json
 ```
+
+The Cleg runtime in `src/core/cleg/runtime/` is adapted from Goes revision `515d8d00ff6efa280737ee9cd841b2baeb34ecd7`. Cleg programs can also use the Boards constructors `torusB(w, h)` and `hexGridB(w, h)`. Evaluation has a work budget and supports boards of up to 16,384 vertices. [Goes Cleg source](../Goes/shared/clegEval.ts) · [Bundled font licenses](public/fonts/cleg/)
 
 ## Architecture
 
@@ -70,6 +74,8 @@ Goes provides a reference for the capabilities Boards should support. A user can
 The main design choice is to share one rules implementation across live play, replay, and AI simulation. A game module supplies the rules, move selection schema, and player views. Board construction, match hosting, rendering, search, and model training use those contracts.
 
 The human-play implementation starts in the game catalog. Games implement `Rules` and provide a `MoveInput` adapter for building a `Move` from stable numbered selections. `GameTree` stores those moves and resolved rule events. `MatchSession` adds the live cursor, revision, and clock. The browser depends on `MatchAccess` for local and online play. The Node server uses the same session and keeps authorization, storage, and the network stream in separate modules. [Game catalog](src/games/catalog.ts) · [Rules API](src/core/rules.ts) · [Move input](src/core/move.ts) · [Game tree](src/core/game-tree.ts) · [Match session](src/match/session.ts) · [Browser match interface](src/web/match-access.ts)
+
+The shared setup dialog owns match settings such as clocks and online seat assignment. Each game's setup adapter reads its own fields and returns a typed game configuration for the shared preview and match creation. Game record formats, terminal glyphs, and online configuration limits likewise live in adapters for the games that supply them. [Setup contract](src/web/games/setup-fields.ts) · [Go setup](src/web/games/go/setup.ts) · [Record format contract](src/games/record-format.ts) · [Terminal game adapters](src/terminal/games/) · [Online validation](src/server/games/)
 
 ### Module boundaries
 
