@@ -1,13 +1,13 @@
 /**
  * Dimension-agnostic convex hull utilities, built on a single linear-programming feasibility
- * primitive. Used by rectify() in boardConfig.ts to find, for the mid-edge points around one
+ * primitive. Used by rectify() in boards/transforms.ts to find, for the mid-edge points around one
  * original vertex, which pairs are connected by an edge on the surface of their convex hull -
  * this works uniformly in any embedding dimension, unlike a facet-enumeration approach (whose
  * facet triangulations would need to be resolved recursively, dimension by dimension, to recover
  * the true 1-skeleton without introducing spurious "diagonal" edges).
  *
  * All computations use floating point with an epsilon tolerance (EPS below); this file (unlike
- * boardConfig.ts) does not assume integer input coordinates.
+ * boards/transforms.ts) does not assume integer input coordinates.
  */
 
 const EPS = 1e-7;

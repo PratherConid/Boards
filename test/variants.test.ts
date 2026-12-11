@@ -11,7 +11,8 @@ import { hexagonalBoard, startingHexagonalChess } from "../src/games/chess/hexag
 import { formatFen, parseFen, parseSquare, startingFen } from "../src/games/chess/position.js";
 import { startingFen960 } from "../src/games/chess/starting-960.js";
 import { checkersRules } from "../src/games/checkers/rules.js";
-import { gameRecordHeader, openGame, restoreGame } from "../src/games/catalog.js";
+import { gameRecordHeader, openGame, prepareGame, restoreGame } from "../src/games/catalog.js";
+import { dotsDefaults } from "../src/games/dots/board.js";
 import { dotsRules } from "../src/games/dots/rules.js";
 import { gomokuRules } from "../src/games/gomoku/rules.js";
 import { importGoesPreset } from "../src/games/go/goes-import.js";
@@ -34,7 +35,7 @@ test("checkers keeps a double jump in the draft and settles the full capture at 
   assert.equal(tree.preview(0, [9, 27])?.[27]?.color, 0);
   assert.equal(tree.view(0).pieces[18]?.color, 1, "the draft leaves the parent intact");
   const last = tree.branch(0, [9, 27, 45, intermediate.finish]);
-  assert.deepEqual(tree.view(last).result, { winners: [0], reason: "No legal moves" });
+  assert.deepEqual(tree.view(last).result, { kind: "no-moves", winners: [0], reason: "No legal moves" });
 });
 
 test("international draughts requires maximum capture and crowns only after the final landing", () => {
@@ -134,12 +135,13 @@ test("Hex assigns a winning connection to the seat that owns its color after a s
   assert.equal(tree.view(swapped).pieces[0]?.color, 0);
   assert.equal(tree.view(first).actor, 1);
   const end = [3, 1, 4, 2, 5].reduce((node, at) => tree.branch(node, [at, finish]), swapped);
-  assert.deepEqual(tree.view(end).result, { winners: [0], reason: "Connected opposite edges" });
+  assert.deepEqual(tree.view(end).result, { kind: "goal", winners: [0], reason: "Connected opposite edges" });
   assert.deepEqual(tree.view(end).highlighted, [5, 4, 3]);
 });
 
 test("Dots and Boxes can claim two faces with one edge and grants the same player another turn", () => {
-  const tree = new GameTree(dotsRules({ columns: 3, rows: 1 }));
+  const board = compileClegBoard("rectB(4, 2);");
+  const tree = new GameTree(dotsRules({ board, faces: selectClegFaces(board, "(all quad)", 0) }));
   const finish = tree.actions(0).finish;
   const apply = (node: number, edge: number[]) => tree.branch(node, [...edge, finish]);
   const before = [[0, 1], [0, 4], [4, 5], [1, 2], [2, 6], [5, 6]].reduce(apply, 0);
@@ -152,7 +154,19 @@ test("Dots and Boxes can claim two faces with one edge and grants the same playe
   assert.equal(tree.view(shared).decoration?.faces.length, 2);
   assert.deepEqual(tree.view(before).scores, [0, 0]);
   const end = [[2, 3], [3, 7], [6, 7]].reduce(apply, shared);
-  assert.deepEqual(tree.view(end).result, { winners: [0], reason: "All edges claimed" });
+  assert.deepEqual(tree.view(end).result, { kind: "score", winners: [0], reason: "All edges claimed" });
+});
+
+test("Dots defaults persist the same graph and faces as browser setup", () => {
+  const board = compileClegBoard(dotsDefaults.source, 42);
+  const faces = selectClegFaces(board, dotsDefaults.selector, 42);
+  const request = { game: "dots", board, faces };
+  const { config } = prepareGame({ game: "dots" });
+  assert.deepEqual(config, prepareGame(request).config);
+  assert.equal(faces.length, 16);
+  assert.throws(() => prepareGame({ ...request, columns: 4, rows: 4 }), /dimensions/);
+  assert.throws(() => prepareGame({ game: "dots", faces }), /both/);
+  assert.throws(() => prepareGame({ game: "dots", board }), /both/);
 });
 
 test("Dots and Boxes awards only the faces chosen by a Cleg selector", () => {
@@ -248,8 +262,12 @@ test("Hexagonal Chess follows Gliński's opening count and published short check
   const advance = (node: number, [from, to]: string[]) => tree.branch(node, [id(from), id(to), finish]);
   assert.equal(squares.length, 91);
   assert.equal(legalChessMoves(startingHexagonalChess()).length, 51);
+  const stalemate = rules.view({
+    ...rules.initial(), ending: { kind: "stalemate", winners: [1], reason: "No available moves" },
+  });
+  assert.deepEqual(stalemate.scores, [.25, .75]);
   const mate = [["e1", "c3"], ["e10", "c6"], ["b1", "b2"], ["b7", "b6"], ["f3", "b1"], ["e7", "e6"], ["c3", "f9"]];
-  assert.deepEqual(tree.view(mate.reduce(advance, 0)).result, { winners: [0], reason: "Checkmate" });
+  assert.deepEqual(tree.view(mate.reduce(advance, 0)).result, { kind: "checkmate", winners: [0], reason: "Checkmate" });
   const passant = [["b1", "b3"], ["k7", "k6"], ["b3", "b4"], ["e7", "e6"], ["b4", "b5"], ["c7", "c5"], ["b5", "c6"]];
   const captured = tree.view(passant.reduce(advance, 0));
   assert.equal(captured.pieces[id("c5")], null);
@@ -272,7 +290,7 @@ test("Amazons requires the arrow, previews the move, and detects a trapped playe
     ["j4", "j1", "j2"], ["h2", "h1", "h2"], ["g1", "c1", "d1"], ["h1", "i1", "i2"],
   ];
   const head = opening.reduce((node, move) => game.branch(node, [...game.selectLabels(node, [], move), finish]), 0);
-  assert.deepEqual(game.view(head).result, { winners: [1], reason: "No legal move" });
+  assert.deepEqual(game.view(head).result, { kind: "no-moves", winners: [1], reason: "No legal move" });
 });
 
 test("Quantum Go saves measured branches and replays outcomes without re-sampling", () => {

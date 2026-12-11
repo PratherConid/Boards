@@ -7,6 +7,7 @@ export interface MatchAccess {
   readonly session: MatchSession;
   readonly names?: readonly (string | null)[];
   readonly notice?: string;
+  readonly pendingRewindTarget?: NodeId;
   clockTime(): number;
   tick?(): boolean;
   canPlay(seat: number): boolean;
@@ -15,7 +16,8 @@ export interface MatchAccess {
   canVary(): boolean;
   submit(revision: number, decision: Decision): Promise<void>;
   vary(parent: NodeId, decision: Decision): Promise<NodeId>;
-  rewind(revision: number, target: NodeId): Promise<void>;
+  /** A completed rewind returns its settled node. A pending vote has no node yet. */
+  rewind(revision: number, target: NodeId): Promise<NodeId | undefined>;
   resign(revision: number): Promise<void>;
   agreeDraw?(revision: number): Promise<void>;
 }
@@ -43,8 +45,8 @@ export class LocalMatch implements MatchAccess {
     return this.session.variation(parent, decision);
   }
 
-  async rewind(revision: number, target: NodeId): Promise<void> {
-    this.session.rewind(revision, target);
+  async rewind(revision: number, target: NodeId): Promise<NodeId> {
+    return this.session.rewind(revision, target);
   }
 
   async resign(revision: number): Promise<void> {

@@ -33,8 +33,11 @@ export function writeMatchFile(filename: string, match: MatchSession, options?: 
   players?: readonly (string | null)[];
   pauseClockAt?: number;
 }): string {
-  const exporter = formats.get(extensionOf(filename) ?? "")?.export;
-  if (exporter) return exporter.write(match.game, match.header(), options?.players);
+  const format = formats.get(extensionOf(filename) ?? "");
+  if (format) {
+    if (!format.export) throw new Error(`.${format.extension} is an import-only format. Save the match as .json instead.`);
+    return format.export.write(match.game, match.header(), options?.players);
+  }
   const snapshot = match.snapshot();
   const clock = snapshot.clock && options?.pauseClockAt !== undefined
     ? switchClock(snapshot.clock, null, options.pauseClockAt) : snapshot.clock;

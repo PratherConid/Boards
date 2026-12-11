@@ -67,7 +67,7 @@ function ruleAction<T>(action: () => T): T {
 
 function requestRewind(room: Room, actor: User, revision: number, target: number, now: number): number | undefined {
   const { session } = room;
-  if (!session.game.isAncestor(target, session.head)) throw new HttpError(400, "Choose an earlier position on the live line.");
+  if (!session.game.canRewind(session.head, target)) throw new HttpError(400, "Choose an earlier playable position on the live line.");
   const resigned = session.game.view(session.head).resigned ?? [];
   const remaining = room.slots.flatMap((slot, i) => slot.user && slot.user.key !== actor.key && !resigned.includes(i) ? [slot.user] : []);
   room.draw = null;

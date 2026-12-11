@@ -1,27 +1,14 @@
 /**
- * CLEG - "Construction Language for Embedded Graphs": a small typed language for describing
- * boards, built on top of shared/boardConfig.ts's own board-construction functions. This is the
- * first, deliberately minimal version, with a "deliberately C++-like" design brief throughout
- * (std::vector-style value containers rather than shared references, C++-style loops/precedence,
- * ...) - see each section below for where that shows up concretely.
- *
- * ## File layout
- *
- * The language is implemented across four files, in dependency order:
- *   - shared/clegBase.ts (this file) - the data-structure declarations shared by all three below:
- *     ClegType/ClegValue and their small set of pure operations, the binary-operator overload
- *     table, and the AST node types.
- *   - shared/clegParser.ts - the lexer, recursive-descent parser (source text -> AST), and the
- *     unparser (AST -> source text, the inverse).
- *   - shared/clegCheck.ts - the static type checker (typecheckCleg and friends).
- *   - shared/clegEval.ts - the builtin-function table (BUILTIN_FUNCTIONS) and the tree-walking
- *     evaluator, plus the runCleg/buildBoardFromCleg-style entry points.
+ * Cleg (Construction Language for Embedded Graphs) describes boards with typed expressions,
+ * value containers and C++-style control flow. This module defines values, operators and the AST.
+ * clegParser.ts builds the AST, clegCheck.ts validates types and clegEval.ts runs the program.
+ * builtins/registry.ts supplies the same function definitions to the checker and interpreter.
  *
  * ## Control flow
  *
  * The language has two C++-style loop constructs - `for` (see ForStmt below) and a plain pretest
  * `while` (see WhileStmt below, equivalent to a `for` with empty init/update clauses) - each with
- * its own `break`/`continue` (BreakStmt/ContinueStmt, rejected outside a loop by shared/clegCheck.ts's
+ * its own `break`/`continue` (BreakStmt/ContinueStmt, rejected outside a loop by clegCheck.ts's
  * own checkStmt) - recursion is otherwise still the only other way to repeat anything. Since
  * comparison operators produce `bool` (see "Operators" below), `if`/`for` conditions are not limited
  * to bare literals - `if (x < 10) { ... }` works exactly as it looks.
@@ -35,12 +22,12 @@
  * time (not statically knowable). An AssignStmt's own left-hand side may carry zero or more of these
  * same `[...]` indices (`arr[i] = x;`, `arr[i][j] = x;`, ... - see AssignStmt's own doc comment),
  * mutating one element of an already-declared array IN PLACE rather than rebinding `arr` itself to a
- * whole new value (shared/clegCheck.ts's own checkStmt AssignStmt case walks one `array` level per
+ * whole new value (clegCheck.ts's own checkStmt AssignStmt case walks one `array` level per
  * index, requiring `name`'s own declared type to be nested at least that deep).
  *
  * Arrays are VALUE types, not references, despite this in-place mutation - assigning an array to
  * another variable, or passing one as a function argument, always copies it first
- * (shared/clegEval.ts's own cloneArrayValue, called at every VarDecl init / whole-value AssignStmt /
+ * (clegEval.ts's own cloneArrayValue, called at every VarDecl init / whole-value AssignStmt /
  * function-argument binding site), so `b = a; b[0] = 9;` can never affect `a` even though nothing in
  * cleg's own AST distinguishes "the same array" from "an equal-looking copy" - this is the one place
  * evaluation performs a defensive copy that TS's own object-reference semantics wouldn't otherwise
@@ -54,14 +41,14 @@
  * param/return for a higher-order function). A bare reference to one of `program`'s own top-level
  * functions by name (not immediately followed by `(`, which would instead call it directly) IS a
  * value of this type - the whole mechanism riding entirely on Identifier/CallExpr's EXISTING
- * resolution logic (see shared/clegCheck.ts's checkExpr and shared/clegEval.ts's evalExpr, their own
+ * resolution logic (see clegCheck.ts's checkExpr and clegEval.ts's evalExpr, their own
  * cases) rather than needing new AST nodes: passing `cmp` where a `(number, number) -> bool` is
  * expected, then later calling `cmp(a, b)` inside that function's own body, both already worked once
  * Identifier could resolve to a function and CallExpr could dispatch through a local variable of func
  * type.
  *
  * Only a cleg-declared function can be referenced this way - a builtin can't, since BUILTIN_FUNCTIONS'
- * own checkCall/call pair (shared/clegEval.ts) has no single static signature for the
+ * own checkCall/call pair (builtins/types.ts) has no single static signature for the
  * generic/overloaded ones (`+`, `len`, ...) to describe as a `func` ClegType. A bare Identifier
  * reference to a top-level function names it by itself - see ClegValue's own 'func' variant - there
  * is no way to construct a `func` value from an arbitrary expression, only to name an existing
@@ -69,7 +56,7 @@
  *
  * A trailing `[]` on a bare FUNCTYPE binds to its return type, not the whole thing (`(number) ->
  * bool[]` is a function returning `bool[]`) - wrapping it in an extra pair of parens first
- * (`((number) -> bool)[]`, shared/clegParser.ts's own parseType grouping alternative for a func type
+ * (`((number) -> bool)[]`, clegParser.ts's own parseType grouping alternative for a func type
  * specifically, see parseParenType) makes the array apply to the func type as a whole instead, an
  * array of comparator-shaped functions (a func type can never have a `{}` set suffix either way - it
  * isn't one of SET_ELEM_KINDS, same as `egr`).
@@ -95,7 +82,7 @@
  * ## Operators
  *
  * The five arithmetic operators (`+ - * / %`), six comparison operators (`== != < > <= >=`), and two
- * logical operators (`&& ||`, both short-circuiting - see shared/clegEval.ts's own evalExpr BinaryExpr
+ * logical operators (`&& ||`, both short-circuiting - see clegEval.ts's own evalExpr BinaryExpr
  * case) are supported, with `()` for grouping/precedence. Each is resolved against a small overload
  * table (BINARY_OPERATOR_OVERLOADS below) rather than being hardcoded to one signature, so operators
  * can be polymorphic:
@@ -119,18 +106,18 @@
  * short-circuit exactly like C++/JS (the right operand is only evaluated if the left doesn't already
  * determine the result) - relevant since a right operand can have visible effects (e.g.
  * `randRmN`/`randRmP`'s RNG draw). Besides operators, the only other way to combine or inspect values
- * is by calling a function (either a builtin, see BUILTIN_FUNCTIONS in shared/clegEval.ts, or another
+ * is by calling a function (either a builtin, see BUILTIN_FUNCTIONS in builtins/registry.ts, or another
  * cleg function).
  *
  * ## Types
  *
- * Three basic types mirror shared/types.ts's own board primitives: `edge`, `simp` (a clique of any
+ * Three basic types mirror types.ts's own board primitives: `edge`, `simp` (a clique of any
  * arity - unlike `edge`/`quad`, carries NO arity at the type level, see its own doc comment below
  * for why; `tri` is accepted everywhere as an older spelling of the exact same type), and `quad`
  * (wrapping a BoardEdge/BoardSimplex/BoardQuad respectively), built via the `mkEdge(n1, n2)`,
  * `mkSimp(n1, ..., nK)` (K >= 3, any arity - `mkTri(n1, n2, n3)` is kept as fixed-3-argument sugar
  * for it), `mkQuad(n1, n2, n3, n4)` builtins. `mkSimp`/`mkTri`/`mkQuad` canonicalize their arguments
- * the same way shared/types.ts's own makeBoardSimplex/makeBoardQuad do (`mkQuad`'s arguments must
+ * the same way types.ts's own makeBoardSimplex/makeBoardQuad do (`mkQuad`'s arguments must
  * already be in cycle order, exactly like makeBoardQuad's own) - there is no way yet to read the
  * node indices back out of one of these values (no field access of any kind exists), so for now
  * they're only useful as opaque values to pass to a selector/modifier builtin.
@@ -143,13 +130,13 @@
  * set's own element type is restricted. A set literal `{x1, ..., xn}` (SetLit) duplicate-collapses
  * its elements by value (so `{1, 1, 2}` is the same set as `{1, 2}`) - see makeClegSet.
  *
- * One more basic type, `sel`, wraps a real shared/types.ts Selector - built via `mkSel(X)`, where
- * `X` is either a `string`, parsed exactly as shared/selector.ts's own grammar/semantics define (see
+ * One more basic type, `sel`, wraps a real types.ts Selector - built via `mkSel(X)`, where
+ * `X` is either a `string`, parsed exactly as selectors/parse.ts's own grammar/semantics define (see
  * that file's own top comment) via its one context-free parseSelector - whichever kind the text
  * itself turns out to be, bottom-up, is `sel`'s own kind, so unlike the old design `mkSel` no longer
  * needs to be told separately what kind to parse X as - or a `set` of number/edge/simp/quad, wrapped
  * directly into a `raw` Selector with no parsing at all, its own kind read off the set's own element
- * type (see resolveAnyKindSelectorArg in shared/clegEval.ts, also used by `psBase` for the same
+ * type (see resolveAnyKindSelectorArg in builtins/selector-args.ts, also used by `psBase` for the same
  * kind-from-the-value-itself resolution). `sel` itself carries no kind at the type level - the kind a
  * given `mkSel(X)` call actually produces depends on X's own runtime value, not something the type
  * checker can see ahead of a call - so two `sel`-typed locals can hold selectors of two different
@@ -158,51 +145,51 @@
  * value's contents back out - it's passed straight through to whichever consuming builtin's own
  * selector-shaped argument resolves it (`nis`/`eis`/`triangleForm`/`quadForm`/`quadCentralize`/
  * `quadCentering`/`quadOctarize`/`simpCentralize`/`simpCentering`/`triCentralize`/`triCentering`/
- * `mkFormSel`/`mkLRS` - see resolveSelectorArg/resolveAnyKindSelectorArg in shared/clegEval.ts).
+ * `mkFormSel`/`mkLRS` - see resolveSelectorArg/resolveAnyKindSelectorArg in builtins/selector-args.ts).
  *
- * One more basic type rounds out the board-modifier builtins: `mod` wraps a real shared/types.ts
+ * One more basic type rounds out the board-modifier builtins: `mod` wraps a real types.ts
  * BoardModifier - one flat type covering every kind (`Rectify`, `EdgeSplit`, `TriangleForm`, `Form`,
  * ...), built by whichever of the modifier-constructor builtins below matches. Opaque the same way
  * `sel`/`edge`/`simp`/`quad` are - no literal syntax, no way to read fields back out.
  *
- * `formsel` wraps a real shared/types.ts FormSelector - a selected face paired with which KIND
+ * `formsel` wraps a real types.ts FormSelector - a selected face paired with which KIND
  * genericForm should build a lattice for (see that type's own doc comment). Built by
  * `mkFormSel(typeStr, selArg?)` below - `typeStr` names the branch directly (one of the 2
  * FormSelector `kind` tags themselves, lowercase-first - "triForm"/"quadForm") - and consumed only
  * by `form(w, formsel[])`, the one builtin that turns an array of `formsel` values (plus `w`) into
  * the actual `Form`-kind `mod`. Opaque the same way `sel`/`mod`/`psel` are.
  *
- * `lrs` wraps a real shared/types.ts LocalReplaceSelector - a selected face paired with which local
+ * `lrs` wraps a real types.ts LocalReplaceSelector - a selected face paired with which local
  * shape to replace it with (see that type's own doc comment for why a bare `sel` can't say this on
  * its own: a `quad` selection alone no longer determines a unique replacement, since QuadCentralize's
  * pyramid and QuadOctarize's octahedron both consume one). Built by `mkLRS(typeStr, selArg?)` below -
  * `typeStr` names the branch directly (one of the 5 LocalReplaceSelector `kind` tags themselves,
  * lowercase-first, `simp`'s own arity omitted since it's read off `selArg` at evaluation time instead
- * - see mkLRS's own doc comment, shared/clegEval.ts) - and consumed only by `localReplace(lrs[])`,
+ * - see mkLRS's own doc comment, builtins/modifiers.ts) - and consumed only by `localReplace(lrs[])`,
  * the one builtin that actually turns an array of `lrs` values into a `mod`. Opaque the same way
  * `sel`/`mod`/`psel` are.
  *
  * ## Builtins
  *
- * Besides the per-prescribed-board functions and `prod` (shared/boardConfig.ts's own product() - the
+ * Besides the per-prescribed-board functions and `prod` (boards/transforms.ts's own product() - the
  * graph/tensor product of two `egr`s, fixed-signature like `mkEdge`/`mkTri`/`mkQuad` above; `mkSimp`
  * is the one variadic exception, its own arity read off the argument count rather than fixed), there's
  * also a small set of generic built-ins whose result type depends on their actual argument types
- * rather than one fixed signature (BUILTIN_FUNCTIONS in shared/clegEval.ts covers both kinds under one
+ * rather than one fixed signature (BUILTIN_FUNCTIONS in builtins/registry.ts covers both kinds under one
  * interface):
  *   - `len` - an array's or set's length, as a `number`.
  *   - `has(x, e)` - whether `x`, a `T[]` or `T{}`, contains `e` - `T` restricted to SET_ELEM_KINDS, the
  *     same equality-bearing types a set's own elements are already restricted to, since nothing else
- *     in the language has a defined equality (see hasCheckCall in shared/clegEval.ts).
+ *     in the language has a defined equality (see hasCheckCall in builtins/collections.ts).
  *   - `randRmN`/`randRmP` - a set with elements removed uniformly at random, by count or by portion,
- *     mirroring shared/selector.ts's own `(rrmn <num> SEL)`/`(rrmp <num> SEL)`.
+ *     mirroring selectors/parse.ts's own `(rrmn <num> SEL)`/`(rrmp <num> SEL)`.
  *   - `randInt(a, b)` - an integer drawn uniformly from a..b inclusive.
  *
  * Every BoardModifier kind except `Prod`/`Repeat` (handled elsewhere) has its own constructor
  * builtin - `nis`, `eis`, `rectify`, `edgeSplit`, `mergeClose`, `triangleForm`, `quadForm`, `form`,
  * `localReplace`, `globalCentralize`, `scale` - each of which BUILDS a `mod` value (see "Types" above)
  * rather than applying it to a board immediately; `modify(mods, bc)` is the one builtin that actually
- * applies a whole `mod[]` list, in order, to a board (shared/boardConfig.ts's own applyModifiers()).
+ * applies a whole `mod[]` list, in order, to a board (boards/modifiers.ts's own applyModifiers()).
  * `mkFormSel(typeStr, selArg?)`/`mkLRS(typeStr, selArg?)` are one level down from that: each builds a
  * `formsel`/`lrs` (see "Types" above), not a `mod` directly - `form(w, formsel[])`/
  * `localReplace(lrs[])` are what turn one or more of those into the actual `Form`-/
@@ -216,13 +203,13 @@
  * `formsel`/`mkFormSel` existed). `quadCentering`/`simpCentering`/`triCentering` build the same
  * hub-and-spoke shape as `quadCentralize`/`simpCentralize`/`triCentralize`, except the selected
  * face's own original edges are dropped rather than kept (see LocalReplaceSelector's own doc
- * comment, shared/types.ts). `nis`/`eis`/`triangleForm`/`quadForm`/`quadCentralize`/`quadCentering`/
+ * comment, types.ts). `nis`/`eis`/`triangleForm`/`quadForm`/`quadCentralize`/`quadCentering`/
  * `quadOctarize`/`triCentralize`/`triCentering` each accept an optional `sel`, a `string`, or a `set`
  * of the matching element type, resolved via their one shared resolveSelectorArg against one fixed
  * wantKind (`simpCentralize`/`simpCentering` too, but against simp `n` specifically, `n` given as
  * their own first argument); `mkSel`/`mkFormSel`/`mkLRS`'s own `selArg` accept a `string` or `set`
  * too (not a `sel` - see `sel`'s own doc comment above), but (unlike those) have no fixed wantKind of
- * their own to resolve against, so they go through resolveAnyKindSelectorArg instead (also shared/clegEval.ts,
+ * their own to resolve against, so they go through resolveAnyKindSelectorArg instead (also builtins/selector-args.ts,
  * also used by `form`'s own variadic selector arguments and by `psBase`).
  *
  * `selectNode`/`selectEdge`/`selectTriangle`/`selectQuad`/`selectSimp` (X, bc) similarly each accept
@@ -241,7 +228,7 @@
  * A cleg program is a sequence of top-level items: function declarations, and TOPSTMTs (a VARDECL,
  * an ASSIGNSTMT, or a bare EXPRSTMT) - there is no `main` and no other designated entry-point
  * function. Every function must declare its own return type and always returns a value via `return
- * EXPR;` (there is no `void`). runCleg() (shared/clegEval.ts) runs every top-level TOPSTMT in order
+ * EXPR;` (there is no `void`). runCleg() (clegEval.ts) runs every top-level TOPSTMT in order
  * (function declarations aren't executed, just collected - order-independent, see ClegProgram's own
  * doc comment), sharing one flat scope across all of them (so a VARDECL near the top of the program is
  * visible to every TOPSTMT after it) - but that scope is entirely separate from every function's own
@@ -324,16 +311,16 @@ export type ClegType =
      * generalizes, `simp` carries NO arity at the type level - `mkTri(...)`/`mkSimp(...)` values of
      * any arity all share this one type, the same deliberately kind-erased design `sel` already
      * uses (see its own doc comment just below): a value's own actual arity is only ever known once
-     * it exists (`BoardSimplex.nodes.length`, see shared/types.ts), not from its static type alone.
+     * it exists (`BoardSimplex.nodes.length`, see types.ts), not from its static type alone.
      * This is what lets `selectSimp` (unlike the fixed-`n=2` `selectTriangle`) return a single
-     * `simp{}` regardless of which arity `X` selects - see shared/clegEval.ts's own doc comment on
+     * `simp{}` regardless of which arity `X` selects - see builtins/shapes.ts's own doc comment on
      * why a `selectSimp(n, X, egr)` general BUILTIN with a `simp`-of-exactly-`n` return type isn't
      * possible (`checkCall` can't see a runtime argument value), and this erasure is what sidesteps
      * that limitation entirely, at the cost of two sibling `simp` values no longer being statically
      * distinguishable by arity - a `{mkTri(...), mkSimp(...four nodes...)}` set literal, or passing
      * a wrong-arity set where a specific arity is expected (e.g. triangleForm's own sel), now only
      * fails at evaluation time (see resolveSelectorArg/resolveAnyKindSelectorArg's own runtime arity
-     * checks, shared/clegEval.ts) rather than at typecheck time. */
+     * checks, builtins/shapes.ts) rather than at typecheck time. */
     | { kind: 'simp' }
     | { kind: 'quad' }
     /** One flat type for a selector of any SelectorType kind (node/edge/simp N/quad) - unlike
@@ -343,25 +330,25 @@ export type ClegType =
      * type checker can know ahead of a call. ClegValue's own 'sel' variant carries the actual kind
      * (`selType`) at runtime instead. */
     | { kind: 'sel' }
-    /** Wraps a real shared/types.ts BoardModifier - built via one of the modifier-constructor
+    /** Wraps a real types.ts BoardModifier - built via one of the modifier-constructor
      * builtins below (`rectify`, `edgeSplit`, `triangleForm`, `form`, ...). One flat type covering
      * every BoardModifier kind, the same way `sel`/`egr` are each one flat type regardless of which
      * SelectorType/PrescribedBoard they actually hold. */
     | { kind: 'mod' }
-    /** Wraps a real shared/types.ts FormSelector - built via `mkFormSel(typeStr, selArg?)` below, and
+    /** Wraps a real types.ts FormSelector - built via `mkFormSel(typeStr, selArg?)` below, and
      * consumed only by `form(w, formsel[])`, which turns one or more into the actual `Form`-kind
      * `mod`. One flat type covering both FormSelector kinds, the same way `mod` covers every
      * BoardModifier kind. */
     | { kind: 'formsel' }
-    /** Wraps a real shared/types.ts LocalReplaceSelector - built via `mkLRS(typeStr, selArg?)`
+    /** Wraps a real types.ts LocalReplaceSelector - built via `mkLRS(typeStr, selArg?)`
      * below, and consumed only by `localReplace(lrs[])`, which turns one or more into the actual
      * `LocalReplace`-kind `mod`. One flat type covering every LocalReplaceSelector kind, the same
      * way `mod` covers every BoardModifier kind. */
     | { kind: 'lrs' }
     /** Wraps a ProdSelector (defined below, near ClegValue's own 'psel' variant) - a cleg-internal-
-     * only concept, unlike sel/mod (neither of which is exposed via shared/types.ts either, but each
+     * only concept, unlike sel/mod (neither of which is exposed via types.ts either, but each
      * wraps something a consumer OUTSIDE cleg's own files also builds/uses: a real
-     * Selector/BoardModifier) - nothing outside shared/clegEval.ts ever builds or consumes a
+     * Selector/BoardModifier) - only Cleg graph operations build or consume a
      * ProdSelector directly. */
     | { kind: 'psel' }
     | { kind: 'array'; elem: ClegType }
@@ -416,7 +403,7 @@ function typeToStringForSuffix(t: ClegType): string {
 
 /** A runtime cleg value, tagged with its own ClegType (same 'kind' discriminant convention as
  * ClegType itself, so a value's type is always `clegValueType(v)` without needing a separate
- * lookup). `egr` wraps a real shared/boardConfig.ts BoardConfig - the actual board a program
+ * lookup). `egr` wraps a real BoardConfig - the actual board a program
  * builds. */
 export type ClegValue =
     | { kind: 'egr'; value: BoardConfig }
@@ -447,7 +434,7 @@ export type ClegValue =
     /** A function-pointer value - a reference to one of `program`'s own top-level functions, held by
      * `name` (looked up in `funcs`/UserFuncTable again at call time - see evalExpr's own CallExpr
      * case) rather than a direct FunctionDecl reference: keeps this type free of any dependency on
-     * cleg's own AST shape, which matters for a future consumer (e.g. a Selector - shared/types.ts)
+     * cleg's own AST shape, which matters for a future consumer (e.g. a Selector - types.ts)
      * that needs to hold "a named callback to resolve later" as plain, evaluator-agnostic data,
      * without importing anything cleg-internal. `boundArgs` has one slot per entry of the ORIGINAL
      * function's own full parameter list - `null` at every still-uninstantiated ('#') position, the
@@ -470,25 +457,7 @@ export function clegValueType(v: ClegValue): ClegType {
     return { kind: v.kind };
 }
 
-// Denotes a subset of the FULL N-ary Cartesian product's own node space (fixed once per multiProd
-// call, from `boards`' own ORIGINAL, unrestricted sizes - see shared/clegEval.ts's own
-// FullProductIndex) - cleg-internal only (see ClegType's own 'psel' doc comment above), built by
-// psAll/psBase/psBaseNE/psUnion/psInter/psDiff and consumed only by multiProd's own
-// evalProdSelector (both in shared/clegEval.ts) - declared here, alongside ClegValue's own 'psel'
-// variant that carries it, rather than in clegEval.ts itself, purely so ClegValue doesn't need a
-// back-reference into a file that itself depends on this one. `base`'s own `sel` may syntactically
-// be any Selector - psBase itself doesn't check its SelectorType at all, only multiProd's own
-// evaluation does, once it actually needs to restrict a specific board (see
-// restrictBoardBySelector) - so a simp/quad selector parses/builds fine as an psBase argument and
-// only fails later, when actually evaluated. `baseNE` is `base`'s own two-selector variant: `nodeSel`
-// and `edgeSel` ARE fixed to node/edge respectively (unlike `base`'s own `sel`), since psBaseNE
-// itself resolves each against its own fixed wantKind (see shared/clegEval.ts's own resolveSelectorArg)
-// rather than accepting any kind the way psBase does - the restricted board keeps `edgeSel`'s own
-// edge-induced subgraph PLUS whichever extra nodes `nodeSel` selects (see
-// restrictBoardByNodeAndEdgeSelector/nodeEdgeInducedSubgraph), so a node from `nodeSel` alone
-// survives even with no kept incident edge. `all` is every original index, unrestricted - the same
-// universal set `psInter(nil(psel))` already denotes (the usual absorbing-element identity for an
-// empty intersection fold), just spelled directly rather than via that idiom.
+// Product selectors use the original, unrestricted size of each factor. See boards/products.ts.
 export type ProdSelector =
     | { op: 'all' }
     | { op: 'base'; number: number; sel: Selector }

@@ -1,6 +1,6 @@
 /**
  * cleg's lexer, recursive-descent parser (source text -> AST), and unparser (AST -> source text,
- * the inverse) - see shared/clegBase.ts's own top comment for the cleg language itself (grammar,
+ * the inverse) - see clegBase.ts's own top comment for the cleg language itself (grammar,
  * semantics, the four-file split this is one part of).
  */
 
@@ -19,7 +19,7 @@ interface Token { kind: TokenKind; text: string; pos: number; }
 const PUNCTUATION = '(){}[],;+-*/%!#';
 
 /** Splits `src` into tokens - identifiers (including keywords, disambiguated later by the parser,
- * same convention as shared/selector.ts's own tokenize()/parser split), unsigned integer/decimal
+ * same convention as selectors/parse.ts's own tokenize()/parser split), unsigned integer/decimal
  * number literals (negative numbers are the parser's unary '-' applied to one of these, see
  * parseUnary - the lexer itself never produces a signed number token), double-quoted string
  * literals (`\\`, `\"`, `\n`, `\t` escapes only), single-character punctuation (including the five
@@ -133,7 +133,7 @@ function parseType(c: TokenCursor): ClegType {
         if (!TYPE_KEYWORDS.has(base))
             throw new Error(`cleg: expected a type (egr/number/string/bool/edge/simp/quad/sel/mod/formsel/lrs), got '${base}'`);
         // 'tri' is just an older spelling of 'simp' (both erased, no arity - see
-        // shared/clegBase.ts's own top comment on ClegType's 'simp' variant), so both map to the
+        // clegBase.ts's own top comment on ClegType's 'simp' variant), so both map to the
         // same kind here.
         type = {
             kind: (base === 'tri' ? 'simp' : base) as
@@ -556,7 +556,7 @@ function parseAtom(c: TokenCursor): Expr {
 }
 
 /**
- * Parses a whole cleg program (see shared/clegBase.ts's own top comment for the grammar) - throws if
+ * Parses a whole cleg program (see clegBase.ts's own top comment for the grammar) - throws if
  * `source` doesn't follow it, or if anything is left over after the last top-level item. Each
  * top-level item is a FUNCDECL if it starts a function declaration (isFunctionDeclStart), a VARDECL
  * if it merely starts a type (isTypeStart) without being one, an ASSIGNSTMT if it starts an
@@ -583,12 +583,7 @@ export function parseCleg(source: string): ClegProgram {
 // ── Unparsing ────────────────────────────────────────────────────────────────
 
 /**
- * Regenerates cleg source text from `program` - the inverse of parseCleg, used so a value like
- * GameConfig.boardDescr (a ClegProgram, not source text - see that field's own doc comment) can
- * still be shown back to a user for editing (e.g. re-opening the Configure Board popup). Not a
- * pretty-printer in the sense of preserving the exact original formatting/comments (those aren't
- * part of the AST at all) - only that `parseCleg(unparseCleg(p))` produces a program equivalent to
- * `p` (same result type, same behavior). Every binary/unary sub-expression is always parenthesized
+ * Regenerates equivalent Cleg source from the AST, discarding formatting and comments. Every binary/unary sub-expression is always parenthesized
  * (`unparseExpr`'s own BinaryExpr/UnaryExpr cases) rather than re-deriving the parser's own
  * precedence rules to decide when parens are actually needed - always correct, just not minimal.
  * An ArrayLit/SetLit/CallExpr's own bracketed list (see unparseBracketed) is laid out one element
@@ -619,7 +614,7 @@ function unparseBlock(block: Block, indent: number): string {
 }
 
 // `name` followed by zero or more `[EXPR]` indices - shared by unparseStmt's and unparseForClause's
-// own AssignStmt cases. Exported for shared/clegCheck.ts's own use (a nicer error message than the
+// own AssignStmt cases. Exported for clegCheck.ts's own use (a nicer error message than the
 // bare variable name for an indexed-assignment type mismatch - see checkStmt's own AssignStmt case).
 export function unparseAssignTarget(stmt: AssignStmt, indent: number): string {
     return `${stmt.name}${stmt.indices.map(idx => `[${unparseExpr(idx, indent)}]`).join('')}`;

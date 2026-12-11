@@ -90,6 +90,11 @@ export class MatchStore {
     return rows.map(({ id }) => id);
   }
 
+  deferDeadline(id: string, now: number): void {
+    // Only reschedule the check. The session holds the actual clock and deadline.
+    this.db.prepare("UPDATE match_deadlines SET due = ? WHERE match_id = ? AND due <= ?").run(now + 30_000, id, now);
+  }
+
   listing(user?: User): MatchListing[] {
     const key = user?.key ?? null;
     const rows = this.db.prepare(`

@@ -15,9 +15,10 @@ function finish(game: OpenGame, head: number, result: PgnResult | undefined, ter
     if (calculated.winners.length === winners.length && calculated.winners[0] === winners[0]) return head;
     throw new Error("The PGN result conflicts with the final Chess position.");
   }
-  const reason = termination?.toLowerCase() === "time forfeit" ? "Recorded time forfeit"
+  const timedOut = termination?.toLowerCase() === "time forfeit";
+  const reason = timedOut ? "Recorded time forfeit"
     : winner === undefined ? "Recorded draw" : "Recorded win";
-  return game.recordResult(head, { winners, reason });
+  return game.recordResult(head, { kind: timedOut ? "timeout" : "recorded", winners, reason });
 }
 
 interface Line {

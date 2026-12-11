@@ -1,6 +1,8 @@
-import { incrementalInput, vertices, type MoveChoice } from "../../core/move.js";
+import { incrementalInput, vertices, type Move, type MoveChoice, type VertexList } from "../../core/move.js";
 import type { GameResult, Rules } from "../../core/rules.js";
 import { dotsBoard, type DotsConfig } from "./board.js";
+
+type EdgeChoice = MoveChoice<Move<{ edge: VertexList<readonly [number, number]> }>>;
 
 interface Position {
   readonly actor: number;
@@ -12,7 +14,7 @@ interface Position {
   readonly closed: number;
 }
 
-export function dotsRules(config: DotsConfig = {}): Rules<Position> {
+export function dotsRules(config: DotsConfig): Rules<Position, EdgeChoice> {
   const { board, faces, edgeFaces, edge } = dotsBoard(config);
   const verticesCount = board.vertices.length;
   const initial: Position = {
@@ -22,7 +24,7 @@ export function dotsRules(config: DotsConfig = {}): Rules<Position> {
   const emptyBoard = board.vertices.map(() => null);
   const targets = (position: Position, from: number) => (board.neighbors[from] ?? [])
     .filter(to => position.edgeColors[edge(from, to)!] === null);
-  const input = incrementalInput<Position>(verticesCount, [], (position, prefix) => {
+  const input = incrementalInput<Position, EdgeChoice>(verticesCount, [], (position, prefix) => {
     if (position.result || prefix.length > 2) return { next: [] };
     if (!prefix.length) return { next: board.vertices.flatMap((_, id) => targets(position, id).length ? [id] : []) };
     const [first, second] = prefix;
@@ -30,7 +32,7 @@ export function dotsRules(config: DotsConfig = {}): Rules<Position> {
     if (prefix.length === 1) return { next: options };
     if (!options.includes(second)) return { next: [] };
     const [a, b] = first < second ? [first, second] : [second, first];
-    const complete: MoveChoice = {
+    const complete: EdgeChoice = {
       move: { fields: { edge: vertices(a, b) } }, selections: [a, b],
       label: `${board.vertices[a].label}–${board.vertices[b].label}`,
     };
@@ -51,8 +53,8 @@ export function dotsRules(config: DotsConfig = {}): Rules<Position> {
         notice: !position.result && position.closed ? `${position.closed} claimed · Play again` : undefined,
       };
     },
-    play(position, move) {
-      const { selections: [first, second] } = input.validate(position, move);
+    play(position, { move }) {
+      const [first, second] = move.fields.edge.ids;
       const nextEdge = edge(first, second)!;
       const actor = position.actor;
       const edgeColors = [...position.edgeColors];
@@ -68,14 +70,14 @@ export function dotsRules(config: DotsConfig = {}): Rules<Position> {
       }
       scores[actor] += closed;
       const ply = position.ply + 1;
-      const result = ply === board.edges.length
-        ? { winners: scores[0] === scores[1] ? [] : [scores[0] > scores[1] ? 0 : 1], reason: "All edges claimed" } : null;
+      const result: GameResult | null = ply === board.edges.length
+        ? { kind: "score", winners: scores[0] === scores[1] ? [] : [scores[0] > scores[1] ? 0 : 1], reason: "All edges claimed" } : null;
       return { actor: closed ? actor : 1 - actor, ply, edgeColors, faceColors, scores, result, closed };
     },
     resign(position, actor) {
       if (position.result || (actor !== 0 && actor !== 1)) throw new Error("That seat cannot resign.");
-      return { ...position, result: { winners: [1 - actor], reason: "Resignation" } };
+      return { ...position, result: { kind: "resignation", winners: [1 - actor], reason: "Resignation" } };
     },
-    lastVertices(move) { return move.fields.edge?.kind === "vertices" ? move.fields.edge.ids : []; },
+    lastVertices(move) { return move.fields.edge.ids; },
   };
 }

@@ -1,37 +1,31 @@
-import { graph, rectangularBoard, type GraphDefinition } from "../../core/board.js";
+import { graph, type GraphDefinition } from "../../core/board.js";
+import { selectClegFaces } from "../../core/cleg/faces.js";
+import { compileClegBoard } from "../../core/cleg/index.js";
 
 export interface DotsConfig {
-  readonly columns?: number;
-  readonly rows?: number;
-  readonly board?: GraphDefinition;
-  readonly faces?: readonly (readonly number[])[];
+  readonly board: GraphDefinition;
+  readonly faces: readonly (readonly number[])[];
 }
 
-export type DotsGameConfig = { readonly game: "dots" } & DotsConfig;
-export const dotsDefaults = { columns: 4, rows: 4 } as const;
+export type DotsGameConfig = { readonly game: "dots" } & (DotsConfig | { board?: never; faces?: never });
+export const dotsDefaults = { preset: "rect_5_5", source: "rectB(5, 5);", selector: "(all quad)" } as const;
+
+export function resolveDotsConfig(config: DotsGameConfig): DotsConfig {
+  if ("columns" in config || "rows" in config) throw new Error("Use a board and faces instead of box dimensions.");
+  if ("board" in config || "faces" in config) {
+    if (!config.board || !config.faces) throw new Error("Supply both a board and faces.");
+    return { board: config.board, faces: config.faces };
+  }
+  const board = compileClegBoard(dotsDefaults.source);
+  return { board, faces: selectClegFaces(board, dotsDefaults.selector, 0) };
+}
 
 export const edgeKey = (first: number, second: number): string =>
   first < second ? `${first}/${second}` : `${second}/${first}`;
 
-function gridFaces(columns: number, rows: number): number[][] {
-  const faces: number[][] = [];
-  const stride = columns + 1;
-  for (let row = 0; row < rows; row++) {
-    for (let column = 0; column < columns; column++) {
-      const base = row * stride + column;
-      faces.push([base, base + 1, base + 1 + stride, base + stride]);
-    }
-  }
-  return faces;
-}
-
 export function dotsBoard(config: DotsConfig) {
-  const { columns = dotsDefaults.columns, rows = dotsDefaults.rows } = config;
-  if (!config.board && ![columns, rows].every(size => Number.isInteger(size) && size >= 1 && size <= 12)) {
-    throw new Error("Choose one to twelve boxes along each side.");
-  }
-  const board = graph(config.board ?? rectangularBoard(columns + 1, rows + 1));
-  const boundaries = config.board ? config.faces : gridFaces(columns, rows);
+  const board = graph(config.board);
+  const boundaries = config.faces;
   if (!Array.isArray(boundaries) || !boundaries.length) throw new Error("A custom board needs at least one face.");
   const index = new Map(board.edges.map(([a, b], id) => [edgeKey(a, b), id]));
   const edgeFaces: number[][] = board.edges.map(() => []);

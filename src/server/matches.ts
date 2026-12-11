@@ -33,7 +33,15 @@ export class Matches {
   expireClocks(): readonly string[] {
     const now = this.now();
     const changed: string[] = [];
-    for (const id of this.store.due(now)) if (this.edit(id, room => room.session.expireClock(now))) changed.push(id);
+    for (const id of this.store.due(now)) {
+      try {
+        if (this.edit(id, room => room.session.expireClock(now))) changed.push(id);
+      } catch (error) {
+        console.error(`Failed to expire clock for match ${id}.`, error);
+        try { this.store.deferDeadline(id, now); }
+        catch (retryError) { console.error(retryError); }
+      }
+    }
     return changed;
   }
 

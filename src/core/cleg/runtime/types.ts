@@ -1,5 +1,3 @@
-/** General-purpose runtime assertion, used throughout shared/ and beyond - unified here rather than
- * duplicated per-file (see git history). */
 export function assert(cond: boolean, msg: string): asserts cond {
     if (!cond) throw new Error(`Assertion failed: ${msg}`);
 }
@@ -19,7 +17,7 @@ export function makeBoardEdge(a: number, b: number): BoardEdge {
 /** One (n+1)-node simplex (n+1 pairwise-adjacent vertices - a clique) of a board's adjacency
  * graph, `nodes` always sorted ascending - see makeBoardSimplex - so the same simplex has a
  * unique representation regardless of which vertex was found first (matches
- * shared/topology.ts's findSimplices() own increasing-order convention). A simplex's full
+ * topology.ts's findSimplices() own increasing-order convention). A simplex's full
  * symmetry group (every permutation of its n+1 members is some relabeling of it) means a plain
  * ascending sort loses no information - unlike BoardQuad below, whose cycle structure a sort
  * would destroy. */
@@ -42,7 +40,7 @@ export function makeBoardSimplex(nodes: number[]): BoardSimplex {
  * cycle's 8 rotation/reflection-equivalent relabelings (see makeBoardQuad) is lexicographically
  * smallest - still giving every quad a unique representation regardless of which vertex/direction
  * it was found from (the same guarantee BoardSimplex/BoardEdge have), while
- * keeping n1-n2-n3-n4-n1 a genuine cycle (unlike shared/topology.ts's findQuads(), whose own
+ * keeping n1-n2-n3-n4-n1 a genuine cycle (unlike topology.ts's findQuads(), whose own
  * [a, b, c, d] is *a* valid cycle order, but not necessarily this canonical one). */
 export interface BoardQuad {
     n1: number;
@@ -52,7 +50,7 @@ export interface BoardQuad {
 }
 
 /** Builds a BoardQuad from four node indices already in cycle order (a-b-c-d-a, as
- * shared/topology.ts's findQuads() reports them) - normalizes to the lexicographically smallest of
+ * topology.ts's findQuads() reports them) - normalizes to the lexicographically smallest of
  * the cycle's own 8 rotation/reflection-equivalent relabelings (see BoardQuad's own doc comment),
  * NOT a plain sort of all 4 values. Since every rotation starts with a different one of the 4
  * (distinct) node indices, the smallest-starting rotation is unique - so only the 2 candidates
@@ -67,18 +65,7 @@ export function makeBoardQuad(a: number, b: number, c: number, d: number): Board
     return { n1, n2, n3, n4 };
 }
 
-/**
- * A board's node positions in their natural embedding dimension (embDim - 2 for most boards, 3 for
- * shared/boardConfig.ts's cubeLatticeBoard/tetrahedronBoard/dodecahedronBoard/icosahedronBoard,
- * arbitrary for hypercuboidBoard/sierpinskiSimplex/orthoplexBoard). The linear map that projects
- * these down to a 3D render position (x, y, z) is no longer part of this class - the client builds
- * that (a Viewport's own `projMat`, always `defaultProjMat(embDim)` - see src/camera.ts) once
- * per active game, not board construction time, since projection is purely a rendering concern
- * shared/boardConfig.ts's own board builders (and the server, and the C++ AI engine) never need.
- * Kept as its own class (rather than a bare number[][]) so geometric operations that care about real
- * dimensionality (e.g. shared/boardConfig.ts's convex-hull-based rectify()) still have `embDim`
- * alongside `pos` without recomputing it from `pos[0].length` every time.
- */
+/** Positions in their natural dimension. The browser projects them into the current view. */
 export class Embedding {
     embDim: number;
     pos: number[][];       // N x embDim
@@ -104,7 +91,7 @@ export enum BoardArgType { Number = 'Number', CommaSeparatedNumbers = 'CommaSepa
  * One parsed board-arg token, tagged with its own `BoardArgType` so callers never have to
  * separately track "which type produced this value" alongside a flattened, anonymous number -
  * this is the type every "list of board args" in this codebase is a list OF (`BoardModifier`'s own
- * `Prod.boardArgs`, shared/boardConfig.ts's `PrescribedBoardFns`' own rest
+ * `Prod.boardArgs`, boards/registry.ts's `PrescribedBoardFns`' own rest
  * args, ...): exactly one `BoardArgEntry` per POSITIONAL arg (never flattened), so `entries[i]`
  * always corresponds to `PrescribedBoardMap[pb][0][i]` (that positional arg's own declared
  * `BoardArgType`) for any board type `pb`. Earlier revisions of this design flattened every entry
@@ -145,18 +132,7 @@ export function boardArgList(e: BoardArgEntry): number[] {
     return e.values;
 }
 
-/**
- * Parses a single command-line token into the `BoardArgEntry` it represents, per `type` - see
- * `BoardArgType`'s own doc comment. Shared by shared/boardConfig.ts's `parseBoardTypeArgs`
- * (the `prod`/`beginprod` modifier syntax) and `src/renderer.ts`'s `'bd'` command, so there is
- * exactly one place that knows how to interpret a board-arg token - callers never sniff the token's
- * own shape (e.g. "does it contain a comma") themselves. `ZeroOneList` is the one case that
- * validates its own token eagerly (throwing on any non-`0`/`1` character) rather than leaving that
- * to the caller, since - unlike `Number`/`CommaSeparatedNumbers`, where "is this a valid integer" is
- * exactly what `Number.isInteger` already checks downstream - a malformed `ZeroOneList` token (e.g.
- * containing a stray letter or comma) would otherwise silently produce `NaN` entries with no clear
- * origin.
- */
+/** Parse a board argument, validating binary strings before converting each digit. */
 export function parseBoardArgToken(type: BoardArgType, token: string): BoardArgEntry {
     switch (type) {
         case BoardArgType.Number: return numArg(Number(token));
@@ -168,13 +144,7 @@ export function parseBoardArgToken(type: BoardArgType, token: string): BoardArgE
     }
 }
 
-/**
- * The exact inverse of `parseBoardArgToken` (modulo `CommaSeparatedNumbers`/`ZeroOneList`
- * distinguishing themselves only via separator, `,` vs none, on the way back out too) - reconstructs
- * the command-line token `e` was parsed from. Used wherever a `BoardArgEntry` needs to be rendered
- * back to displayable/re-parseable text (e.g. `src/sidePanel.ts`'s `fmtModifiers()`, for a `Prod`
- * modifier's own `boardArgs`).
- */
+/** Format an argument with the separator required by its declared type. */
 export function formatBoardArgEntry(e: BoardArgEntry): string {
     switch (e.kind) {
         case BoardArgType.Number: return String(e.value);
@@ -194,7 +164,7 @@ export function cloneBoardArgEntry(e: BoardArgEntry): BoardArgEntry {
 /** The kinds of object a Selector can denote: `node`, `edge`, `quad` (a fixed arity each), and
  * `` `simp${n}` `` for any integer n >= 2 (a complete (n+1)-node subgraph - `simp2` is what used
  * to be called `tri`, still accepted as sugar in selector/type-annotation text - see
- * shared/selector.ts's own top comment for the full grammar this drives). Use simpType(n)/simpN(t)
+ * selectors/parse.ts's own top comment for the full grammar this drives). Use simpType(n)/simpN(t)
  * below to build/read the simp case rather than string-templating '`simp${n}`' by hand. */
 export type SelectorType = 'node' | 'edge' | 'quad' | `simp${number}`;
 
@@ -210,10 +180,10 @@ export function simpN(t: SelectorType): number | null {
 
 /**
  * The literal, already-materialized payload of a `raw` Selector (see below) - one branch per
- * SelectorType, holding exactly what that kind's own shared/selector.ts evaluator (selectNode/
+ * SelectorType, holding exactly what that kind's own selectors/evaluate.ts evaluator (selectNode/
  * selectEdge/selectSimp/selectQuad) itself returns: a real `Set<number>` for nodes (numbers
  * have genuine equality, so a JS Set works as an actual set), plain arrays for edge/simp/quad
- * (which don't - see ClegValue's own 'set' variant in shared/clegBase.ts for why every other edge/
+ * (which don't - see ClegValue's own 'set' variant in clegBase.ts for why every other edge/
  * simp/quad collection in this codebase is a plain array, never a JS Set, deduplicated by a real key
  * function rather than reference equality).
  */
@@ -225,8 +195,8 @@ export type SelectedVals =
 
 /**
  * A tiny S-expression language for selecting a subset of a board's nodes, edges, simplices, or
- * quads (a "simplex"/"quad" here is exactly what shared/topology.ts's findSimplices()/
- * findQuads() finds - see BoardSimplex/BoardQuad above) - see shared/selector.ts for the full
+ * quads (a "simplex"/"quad" here is exactly what topology.ts's findSimplices()/
+ * findQuads() finds - see BoardSimplex/BoardQuad above) - see selectors/parse.ts for the full
  * grammar (`(union SEL...)` / `(inter SEL...)` / `(diff SEL SEL)` / `(compl SEL)` /
  * `(more [<num>] SEL)` /
  * `(all <node|edge|simp N|quad>)` / `(none <node|edge|simp N|quad>)` / `(deg <eq|gt|lt> <num>)` /
@@ -236,13 +206,13 @@ export type SelectedVals =
  * parsing (parseNodeSelector/
  * parseEdgeSelector/parseTriangleSelector/parseQuadSelector) and evaluation (selectNode/
  * selectEdge/selectSimp/selectQuad) functions. Every Selector carries its own `type` (which kind
- * it denotes) - inferred bottom-up by the one context-free parser (see shared/selector.ts's own
+ * it denotes) - inferred bottom-up by the one context-free parser (see selectors/parse.ts's own
  * top comment for why), then checked by whichever entry point was actually called.
  */
 export type Selector =
     // `union`/`inter` take a variadic list of operands - one or more, all the same kind (their own
     // `type`); a zero-operand `(union)`/`(inter)` isn't parseable (nothing to infer `type` from - see
-    // shared/selector.ts's own top comment), though this field-level type doesn't itself forbid a
+    // selectors/parse.ts's own top comment), though this field-level type doesn't itself forbid a
     // hand-built Selector with an empty `items`.
     | { op: 'union' | 'inter'; type: SelectorType; items: Selector[] }
     | { op: 'diff'; type: SelectorType; a: Selector; b: Selector }
@@ -261,7 +231,7 @@ export type Selector =
     // is exactly `convceq` with `n` 0 (zero NOT-selected associated - i.e. all of them are); `conve`
     // is exactly `convgt` with `n` 0 (more than zero selected) - kept as separate ops here rather
     // than folded into these anyway, since conva/conve's own same-kind-is-a-no-op shortcut doesn't
-    // generalize to an arbitrary `n` (see shared/selector.ts's own evaluators for why).
+    // generalize to an arbitrary `n` (see selectors/evaluate.ts's own evaluators for why).
     | { op: 'convlt' | 'conveq' | 'convgt' | 'convclt' | 'convceq' | 'convcgt'; type: SelectorType; from: SelectorType; n: number; a: Selector }
     | { op: 'rrmn'; type: SelectorType; count: number; a: Selector }
     | { op: 'rrmp'; type: SelectorType; frac: number; a: Selector }
@@ -278,7 +248,7 @@ export type Selector =
 
 /**
  * One selected face plus which kind genericForm should build a lattice for - see
- * shared/boardConfig.ts's genericForm() for the actual construction. A `tri`/`quad` selection is
+ * boards/forms.ts's genericForm() for the actual construction. A `tri`/`quad` selection is
  * already unambiguous on its own for genericForm's own purposes (unlike LocalReplaceSelector's own
  * situation just below, where a bare `quad` selection can't tell QuadCentralize/QuadCentering/
  * QuadOctarize apart), but FormSelector still tags the kind explicitly, for the same API shape
@@ -291,31 +261,31 @@ export type FormSelector =
     | { kind: 'QuadForm'; sel?: Selector }
     // QuadDiagForm: like QuadForm, but genericForm builds a diagonally-oriented square lattice for
     // each selected quad instead of a plain w-by-w grid - see genericForm's own doc comment
-    // (shared/boardConfig.ts) for the actual node/edge construction.
+    // (boards/forms.ts) for the actual node/edge construction.
     | { kind: 'QuadDiagForm'; sel?: Selector }
     // QuadKnightForm/QuadBishopForm: same w-by-w node grid as QuadForm, but genericForm connects
     // only nodes a knight's move apart (QuadKnightForm) or diagonally adjacent (QuadBishopForm,
     // same directions QuadDiagForm's own primary-to-center edges run in, but here directly between
     // grid nodes - no extra center nodes) instead of QuadForm's own axis-aligned grid edges - see
-    // genericForm's own doc comment (shared/boardConfig.ts) for the actual construction.
+    // genericForm's own doc comment (boards/forms.ts) for the actual construction.
     | { kind: 'QuadKnightForm'; sel?: Selector }
     | { kind: 'QuadBishopForm'; sel?: Selector };
 
 /**
- * One selected face plus which LOCAL shape to replace it with - see shared/boardConfig.ts's
+ * One selected face plus which LOCAL shape to replace it with - see boards/replacements.ts's
  * genericLocalReplace() for the actual construction. This exists (rather than a bare Selector, which
  * suffices for genericForm's own `sels`) because a `quad` selection alone no longer determines a
  * unique replacement: QuadCentralize's own single-hub "pyramid" and QuadOctarize's own two-apex
  * octahedron both consume a quad selector, so the branch itself has to say which one applies. `sel`,
  * on every branch, defaults the same way each single-kind thin wrapper below already documents its
  * own `sel?` parameter as defaulting (omitted = every object of the matching kind). No separate
- * TriCentralize branch - it's SimpCentralize's own n=2 case, same as shared/boardConfig.ts's/
- * shared/clegEval.ts's own triCentralize thin wrappers over simpCentralize(bc, 2, ...).
+ * TriCentralize branch - it's SimpCentralize's own n=2 case, same as boards/replacements.ts's/
+ * builtins/modifiers.ts's own triCentralize thin wrappers over simpCentralize(bc, 2, ...).
  */
 export type LocalReplaceSelector =
     | { kind: 'QuadCentralize'; sel?: Selector }
     // n: the simplex arity centralized (n+1 corners per hub) - sel, if given, must itself already
-    // be a simp `n` selector (checked at runtime by shared/boardConfig.ts's own genericLocalReplace).
+    // be a simp `n` selector (checked at runtime by boards/replacements.ts's own genericLocalReplace).
     | { kind: 'SimpCentralize'; n: number; sel?: Selector }
     | { kind: 'QuadOctarize'; sel?: Selector }
     // QuadCentering/SimpCentering: same hub-and-spoke construction as QuadCentralize/SimpCentralize
@@ -326,8 +296,8 @@ export type LocalReplaceSelector =
     | { kind: 'SimpCentering'; n: number; sel?: Selector };
 
 /**
- * A BoardConfig-transforming operation - see shared/boardConfig.ts's applyModifier()/
- * applyModifiers() for how these are built and applied. A `mod`-typed cleg value (shared/clegBase.ts)
+ * A BoardConfig-transforming operation - see boards/modifiers.ts's applyModifier()/
+ * applyModifiers() for how these are built and applied. A `mod`-typed cleg value (clegBase.ts)
  * always wraps one of these directly, built by whichever of cleg's own rectify()/edgeSplit()/.../
  * nis()/eis() builtins matches - cleg's own `prod(a, b)` combines two already-built boards directly
  * (no BoardModifier of its own involved), and has no `Repeat` equivalent at all (a cleg program just
@@ -345,10 +315,10 @@ export type BoardModifier =
     | { kind: 'QuadKnightForm'; w: number; sel?: Selector }
     | { kind: 'QuadBishopForm'; w: number; sel?: Selector }
     // sels: one FormSelector per face-and-kind to look for - see genericForm's own doc comment
-    // (shared/boardConfig.ts), which this wraps.
+    // (boards/forms.ts), which this wraps.
     | { kind: 'Form'; w: number; sels: FormSelector[] }
     // selectors: one LocalReplaceSelector per face-and-shape to replace - see genericLocalReplace's
-    // own doc comment (shared/boardConfig.ts). Folds what used to be five separate kinds here
+    // own doc comment (boards/replacements.ts). Folds what used to be five separate kinds here
     // (SimpCentralize/TriCentralize/QuadCentralize/Centralize/QuadOctarize) into one.
     | { kind: 'LocalReplace'; selectors: LocalReplaceSelector[] }
     | { kind: 'GlobalCentralize' }

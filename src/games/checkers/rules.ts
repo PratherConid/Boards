@@ -1,12 +1,17 @@
 import { graph, rectangularBoard } from "../../core/board.js";
 import { checkGridDimensions, type GridDimensions } from "../../core/grid.js";
-import { incrementalInput, vertices } from "../../core/move.js";
+import { incrementalInput, vertices, type Move, type MoveChoice, type VertexList } from "../../core/move.js";
 import type { GameResult, Rules } from "../../core/rules.js";
 import { endgameDeadline } from "./endgame.js";
 import { man, playable, type CheckerSide } from "./movement.js";
 import { movePaths } from "./move-paths.js";
 
 export type CheckersVariant = "english" | "international";
+
+interface CheckersChoice extends MoveChoice<Move<{ squares: VertexList }>> {
+  readonly after: readonly number[];
+  readonly capture: boolean;
+}
 
 export interface CheckersGameConfig {
   readonly game: "checkers";
@@ -56,7 +61,7 @@ function pieces(squares: readonly number[]) {
 
 export function checkersRules(
   setup?: readonly number[], side: CheckerSide = 1, variant: CheckersVariant = "english", dimensions?: GridDimensions,
-): Rules<CheckersPosition> {
+): Rules<CheckersPosition, CheckersChoice> {
   const { dimensions: { width, height } } = resolveCheckersConfig({ game: "checkers", variant, dimensions });
   const international = variant === "international";
   const style = { width, height, international };
@@ -80,20 +85,20 @@ export function checkersRules(
   }
   function result(position: CheckersPosition): GameResult | null {
     if (position.ending) return position.ending;
-    if (!options(position).choices.length) return { winners: [1 - player(position.side)], reason: "No legal moves" };
+    if (!options(position).choices.length) return { kind: "no-moves", winners: [1 - player(position.side)], reason: "No legal moves" };
     if (position.quiet >= (international ? 50 : 80)) {
-      return { winners: [], reason: international ? "Twenty-five king moves per player without a capture" : "Forty moves per player without progress" };
+      return { kind: "move-limit", winners: [], reason: international ? "Twenty-five king moves per player without a capture" : "Forty moves per player without progress" };
     }
     if (position.endgameDeadline !== undefined && position.ply >= position.endgameDeadline) {
-      return { winners: [], reason: "Endgame move limit reached" };
+      return { kind: "move-limit", winners: [], reason: "Endgame move limit reached" };
     }
     const key = position.repetitions.at(-1);
     if (position.repetitions.filter(previous => previous === key).length >= 3) {
-      return { winners: [], reason: "Threefold repetition" };
+      return { kind: "repetition", winners: [], reason: "Threefold repetition" };
     }
     return null;
   }
-  const input = incrementalInput<CheckersPosition>(count, [], (position, prefix) => {
+  const input = incrementalInput<CheckersPosition, CheckersChoice>(count, [], (position, prefix) => {
     if (result(position)) return { next: [] };
     const { choices, capture, follow } = options(position);
     if (!prefix.length) return { next: choices };
@@ -103,7 +108,10 @@ export function checkersRules(
     const notation = prefix.map(square => board.vertices[square].label).join(capture ? "×" : "–");
     return {
       next: trail.next,
-      complete: trail.complete ? { selections: prefix, label: notation, move: { fields: { squares: vertices(...prefix) } } } : undefined,
+      complete: trail.complete ? {
+        selections: prefix, label: notation, move: { fields: { squares: vertices(...prefix) } },
+        after: trail.squares, capture,
+      } : undefined,
     };
   }, (_, move) => move.fields.squares?.kind === "vertices" ? move.fields.squares.ids : []);
 
@@ -120,28 +128,25 @@ export function checkersRules(
       const trail = options(position).follow(prefix);
       return trail && pieces(trail.squares);
     },
-    play(position, move) {
-      const path = input.validate(position, move).selections;
-      const { capture, follow } = options(position);
-      const trail = follow(path)!;
+    play(position, { selections: path, after, capture }) {
       const side = position.side === 1 ? -1 : 1;
       const ply = position.ply + 1;
       return {
-        squares: trail.squares, side, ply, ending: null,
+        squares: after, side, ply, ending: null,
         quiet: capture || Math.abs(position.squares[path[0]]) === man ? 0 : position.quiet + 1,
-        repetitions: [...position.repetitions, positionKey(trail.squares, side)],
-        endgameDeadline: international ? endgameDeadline(trail.squares, ply, position.endgameDeadline) : undefined,
+        repetitions: [...position.repetitions, positionKey(after, side)],
+        endgameDeadline: international ? endgameDeadline(after, ply, position.endgameDeadline) : undefined,
       };
     },
     resign(position, actor) {
       if (result(position) || (actor !== 0 && actor !== 1)) throw new Error("That seat cannot resign.");
-      return { ...position, ending: { winners: [1 - actor], reason: "Resignation" } };
+      return { ...position, ending: { kind: "resignation", winners: [1 - actor], reason: "Resignation" } };
     },
     agreeDraw(position) {
-      return { ...position, ending: { winners: [], reason: "Draw by agreement" } };
+      return { ...position, ending: { kind: "agreement", winners: [], reason: "Draw by agreement" } };
     },
     lastVertices(move) {
-      return move.fields.squares?.kind === "vertices" ? move.fields.squares.ids : [];
+      return move.fields.squares.ids;
     },
   };
 }

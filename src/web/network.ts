@@ -32,6 +32,7 @@ export class RemoteMatch implements MatchAccess {
   get id(): string { return this.state.id; }
   get session(): MatchSession { return this.model; }
   get view(): MatchOverview { return this.state; }
+  get pendingRewindTarget(): NodeId | undefined { return this.state.rewind?.target; }
   get names(): readonly (string | null)[] | undefined {
     const { mode, randomizeSeats, seats } = this.state;
     return randomizeSeats && (mode === "waiting" || mode === "cancelled") ? undefined : seats.map(slot => slot.user);
@@ -158,8 +159,8 @@ export class RemoteMatch implements MatchAccess {
     if (node === undefined) throw new Error("The server did not return a variation.");
     return node;
   }
-  async rewind(revision: number, target: NodeId): Promise<void> {
-    await this.mutate(revision, { kind: "rewind", target });
+  rewind(revision: number, target: NodeId): Promise<NodeId | undefined> {
+    return this.mutate(revision, { kind: "rewind", target });
   }
   async resign(revision: number): Promise<void> {
     await this.mutate(revision, { kind: "resign" });

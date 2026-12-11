@@ -1,9 +1,10 @@
 import { GameTree } from "../core/game-tree.js";
+import type { MoveChoice } from "../core/move.js";
 import type { Rules } from "../core/rules.js";
 import { amazonsRules } from "./amazons/rules.js";
 import { checkersRules, resolveCheckersConfig, type CheckersGameConfig } from "./checkers/rules.js";
 import { chessRules, resolveChessConfig, type ChessGameConfig } from "./chess/rules.js";
-import { dotsDefaults, type DotsGameConfig } from "./dots/board.js";
+import { resolveDotsConfig, type DotsGameConfig } from "./dots/board.js";
 import { dotsRules } from "./dots/rules.js";
 import { prepareGo, resolvedGoConfig, type GoGameConfig } from "./go/config.js";
 import { goRulesFromSettings } from "./go/rules.js";
@@ -29,7 +30,7 @@ function freezeConfig(value: unknown): void {
   for (const child of Object.values(value)) freezeConfig(child);
 }
 
-function definition<Position>(config: GameConfig, rules: Rules<Position>) {
+function definition<Position, Choice extends MoveChoice>(config: GameConfig, rules: Rules<Position, Choice>) {
   const owned = structuredClone(config);
   freezeConfig(owned);
   return { config: owned, game: new GameTree(rules) };
@@ -68,13 +69,10 @@ export function prepareGame(input: unknown) {
       return definition({ game: "hex", size, swap }, hexRules(size, swap));
     }
     case "dots": {
-      const rules = dotsRules(config);
-      if (config.board) {
-        const { vertices, edges } = rules.board;
-        return definition({ game: "dots", board: { vertices, edges }, faces: config.faces }, rules);
-      }
-      const { columns = dotsDefaults.columns, rows = dotsDefaults.rows } = config;
-      return definition({ game: "dots", columns, rows }, rules);
+      const resolved = resolveDotsConfig(config);
+      const rules = dotsRules(resolved);
+      const { vertices, edges } = rules.board;
+      return definition({ game: "dots", board: { vertices, edges }, faces: resolved.faces }, rules);
     }
     case "quantum-go": {
       const { size = quantumDefaults.size, maxWorlds = quantumDefaults.maxWorlds } = config;

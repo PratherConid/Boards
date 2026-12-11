@@ -1,10 +1,12 @@
 import { graph, rectangularBoard } from "../../core/board.js";
 import { compass, gridOffset } from "../../core/grid.js";
-import { incrementalInput, vertex, vertices, type Move } from "../../core/move.js";
+import { incrementalInput, vertex, vertices, type Move, type MoveChoice, type VertexList, type VertexSelection } from "../../core/move.js";
 import type { GameResult, PieceView, Rules } from "../../core/rules.js";
 
 const width = 10;
 const blocker = 3;
+
+type AmazonChoice = MoveChoice<Move<{ route: VertexList<readonly [number, number]>; arrow: VertexSelection }>>;
 
 interface Position {
   readonly cells: readonly number[];
@@ -56,7 +58,7 @@ function pieces(cells: readonly number[]): (PieceView | null)[] {
     : piece ? { kind: "amazon", color: piece - 1 } : null);
 }
 
-export function amazonsRules(): Rules<Position> {
+export function amazonsRules(): Rules<Position, AmazonChoice> {
   const definition = rectangularBoard(width, width);
   const board = graph({ ...definition, vertices: definition.vertices.map(site => ({ ...site, label: site.label.toLowerCase() })) });
   const cells = Array<number>(width * width).fill(0);
@@ -66,7 +68,7 @@ export function amazonsRules(): Rules<Position> {
   }
   const initial = { cells, actor: 0, ply: 0 };
 
-  const input = incrementalInput<Position>(cells.length, [], (position, prefix) => {
+  const input = incrementalInput<Position, AmazonChoice>(cells.length, [], (position, prefix) => {
     if (position.ending || prefix.length > 3) return { next: [] };
     const [from, to, arrow] = prefix;
     if (!prefix.length) return { next: starts(position) };
@@ -89,23 +91,23 @@ export function amazonsRules(): Rules<Position> {
     seats: ["White", "Black"], colors: ["#f5f4ee", "#262a33", "#673e32"], palette: [],
     initial: () => initial,
     view(position) {
-      const result = position.ending ?? (starts(position).length ? null : { winners: [1 - position.actor], reason: "No legal move" });
+      const result: GameResult | null = position.ending ?? (starts(position).length ? null : { kind: "no-moves", winners: [1 - position.actor], reason: "No legal move" });
       return { actor: result ? null : position.actor, ply: position.ply, result, pieces: pieces(position.cells) };
     },
     preview(position, prefix) {
       if (prefix.length < 2 || !input.inspect(position, prefix.slice(0, 2)).vertices.length) return undefined;
       return pieces(shifted(position.cells, prefix[0], prefix[1]));
     },
-    play(position, move) {
-      const { selections: [from, to, arrow] } = input.validate(position, move);
+    play(position, { move: { fields } }) {
+      const [from, to] = fields.route.ids;
       const next = shifted(position.cells, from, to);
-      next[arrow] = blocker;
+      next[fields.arrow.id] = blocker;
       return { cells: next, actor: 1 - position.actor, ply: position.ply + 1 };
     },
     resign(position, actor) {
       if ((actor !== 0 && actor !== 1) || position.ending || !starts(position).length) throw new Error("This seat cannot resign.");
-      return { ...position, ending: { winners: [1 - actor], reason: "Resignation" } };
+      return { ...position, ending: { kind: "resignation", winners: [1 - actor], reason: "Resignation" } };
     },
-    lastVertices: selections,
+    lastVertices({ fields }) { return [...fields.route.ids, fields.arrow.id]; },
   };
 }

@@ -1,3 +1,4 @@
+import { outcomeOf } from "../../core/rules.js";
 import type { OpenGame, SavedGame } from "../catalog.js";
 import { exchangeLines } from "../record-lines.js";
 import type { PgnResult } from "./pgn.js";
@@ -35,14 +36,14 @@ export function exportPgn(
   const firstActor = initial.side === 1 ? 0 : 1;
   const lines = exchangeLines(game, head, event => event.kind === "move" && !event.move.fields.command);
   const finish = game.view(lines.terminal).result;
-  const result: PgnResult = !finish ? "*" : !finish.winners.length ? "1/2-1/2" : finish.winners[0] === 0 ? "1-0" : "0-1";
+  const result: PgnResult = !finish ? "*" : outcomeOf(finish) !== "win" ? "1/2-1/2" : finish.winners[0] === 0 ? "1-0" : "0-1";
   const tags = [
     ["Event", title || "?"], ["Site", "?"], ["Date", "????.??.??"], ["Round", "?"],
     ["White", players?.[0] ?? "?"], ["Black", players?.[1] ?? "?"], ["Result", result],
   ];
   if (fen && (randomized || fen.trim() !== startFen)) tags.push(["SetUp", "1"], ["FEN", fen.trim()]);
   if (randomized) tags.push(["Variant", "Chess960"]);
-  if (finish?.reason.toLowerCase().includes("time")) tags.push(["Termination", "time forfeit"]);
+  if (finish?.kind === "timeout") tags.push(["Termination", "time forfeit"]);
 
   const tokens: string[] = [];
   const first = lines.children(0)[0];

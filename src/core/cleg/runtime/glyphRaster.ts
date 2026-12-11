@@ -32,17 +32,7 @@ const opentype = (opentypeNs as unknown as { default?: typeof opentypeNs }).defa
 
 // ── font registry ────────────────────────────────────────────────────────────
 //
-// stringBoard()/strB (shared/boardConfig.ts, shared/clegEval.ts) resolve a font by plain string name
-// at cleg-eval time, but cleg evaluation is fully synchronous end to end and shared/ files never do
-// I/O themselves - so the actual font bytes have to be loaded (an inherently async operation, at
-// least in the browser) and registered here BEFORE any cleg program that might use them runs.
-// loadFont() below does the registering; loading the bytes themselves is each entry point's own job
-// (src/main.ts fetches public/fonts/<name>.ttf; server/src/index.ts fs.readFileSync's the same
-// files) - see BUNDLED_FONT_NAMES just below for the fixed list both of them load at startup.
-
-/** The fixed set of font names both app entry points (src/main.ts, server/src/index.ts) load from
- * public/fonts/<name>.ttf and register via loadFont() at their own startup - also the exact set of
- * `fontName` values strB()/stringBoard() can succeed with once that's done. */
+// Evaluation is synchronous. The host loads the requested font and retries the program.
 export class ClegFontRequired extends Error {
     constructor(readonly font: ClegFontName) { super(`Cleg needs the font '${font}'.`); }
 }
@@ -143,10 +133,7 @@ function windingNumber(segments: Segment[], px: number, py: number): number {
 const SUPERSAMPLE = 4;
 
 /**
- * Rasterizes `char` (a single character) from `fontData` (raw TrueType/OpenType file bytes - e.g.
- * from fs.readFileSync in Node, or fetch(...).then(r => r.arrayBuffer()) in the browser; loading the
- * bytes isn't this function's own concern, matching every other shared/ file's avoidance of direct
- * I/O) into a boolean grid, `grid[row][col]`, `row` 0 at the TOP - `true` where the glyph's own
+ * Rasterizes one character from the supplied font bytes into a boolean grid, `grid[row][col]`, `row` 0 at the TOP - `true` where the glyph's own
  * filled outline covers that cell (per its nonzero winding rule).
  *
  * `hScale`/`vScale` are cells-per-em (1 em = font.unitsPerEm font units), independently per axis -
@@ -213,7 +200,7 @@ export function rasterizeGlyph(fontData: ArrayBuffer, char: string, hScale: numb
  * row count and the same typesetting-origin convention (see rasterizeGlyph's own doc comment),
  * concatenating them this way reproduces ordinary left-to-right typesetting, including each
  * character's own natural spacing (already folded into its own column count) with no extra gap
- * logic needed here. shared/boardConfig.ts's own stringBoard() builds directly on this.
+ * logic needed here. boards/grids.ts's own stringBoard() builds directly on this.
  */
 export function rasterizeString(fontData: ArrayBuffer, str: string, hScale: number, vScale: number): boolean[][] {
     assert(str.length > 0, 'rasterizeString: str must be nonempty');

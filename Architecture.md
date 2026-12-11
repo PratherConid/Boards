@@ -22,7 +22,7 @@ The shared setup dialog owns match settings such as clocks and online seat assig
 
 Board constructors and presets can carry forward Goes' programmable topology. Construction runs before a match begins and yields a fixed vertex table for that match. A game definition pins the resolved board, ruleset ID and version, validated rules options, and move-input version. Seat assignment, time controls, and hosting policy belong to match setup. Persist the resolved board or a versioned constructor and seed that reproduce its exact vertex ordering.
 
-The Cleg runtime in `src/core/cleg/runtime/` is adapted from Goes revision `515d8d00ff6efa280737ee9cd841b2baeb34ecd7`. Boards ships the Goes parser, type checker, and evaluator for both setup and imports. Evaluation has a work budget and supports boards of up to 16,384 vertices. [Cleg entry point](src/core/cleg/index.ts) · [Goes Cleg source](../Goes/shared/clegEval.ts)
+The Cleg runtime in `src/core/cleg/runtime/` is adapted from Goes revision `515d8d00ff6efa280737ee9cd841b2baeb34ecd7`. Setup and imports use the same parser, type checker, and interpreter. The [built-in registry](src/core/cleg/runtime/builtins/registry.ts) pairs type checks with implementations. [Board constructors and modifiers](src/core/cleg/runtime/boards/), [fractal definitions](src/core/cleg/runtime/fractals/) and [shape selectors](src/core/cleg/runtime/selectors/) live in separate modules. Each run shares one seeded random stream. Evaluation has a work budget and supports boards of up to 16,384 vertices. [Cleg entry point](src/core/cleg/index.ts) · [Goes Cleg source](../Goes/shared/clegEval.ts)
 
 The game catalog resolves defaults and freezes an owned copy of the match configuration. Boards JSON records include the record, rules, and action versions. A full snapshot must match the resolved definition and supported versions before it can update an existing session. [Game definitions](src/games/definition.ts) · [Match session](src/match/session.ts)
 
@@ -80,6 +80,8 @@ Preserve behaviors such as turn-list-sensitive superko and permanent resignation
 
 ## Game and move input APIs
 
+Each game defines its structured move fields and the validated choice used by its rules. The tree calls `input.decode` for actions or `input.validate` for structured moves, including replay. Play and notation consume that same choice. Records store only the canonical move. The result kind drives scoring and export. Winners identify a sole winner, tied leaders, or a draw when empty. Display text can change independently of the kind and numeric margin.
+
 The following signatures describe responsibilities. Concrete state, observation, and configuration types come from the selected game.
 
 ```ts
@@ -112,11 +114,11 @@ type ActionView = {
   enabled: readonly ActionId[];
 };
 
-interface GameRules<Config, Position, Move, View, Outcome> {
+interface GameRules<Config, Position, Choice extends MoveChoice, View, Outcome> {
   initial(board: BoardDefinition, config: Config): Position;
   status(position: Position): Status;
   view(position: Position, viewer: Viewer): View;
-  play(position: Position, move: Move): PlayResult<Position>;
+  play(position: Position, choice: Choice): Position;
   control?(position: Position, command: RuleCommand): PlayResult<Position>;
   chance?: {
     sample(position: Position, random: RandomSource): Outcome;

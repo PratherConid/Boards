@@ -21,6 +21,7 @@ export class Playroom {
   private viewed = 0;
   private lastHead = 0;
   private lastRevision = 0;
+  private lastRewindTarget?: number;
   private draft: number[] = [];
   private readonly pending = new Set<MatchAccess>();
   private lineAnchor = 0;
@@ -78,6 +79,7 @@ export class Playroom {
     this.current = access;
     this.lineAnchor = this.lastHead = this.viewed = access.session.head;
     this.lastRevision = access.session.revision;
+    this.lastRewindTarget = access.pendingRewindTarget;
     this.draft = [];
     this.feedback("");
     this.render();
@@ -88,11 +90,13 @@ export class Playroom {
     if (!this.current) return;
     const { head, revision } = this.current.session;
     if (revision !== this.lastRevision) {
-      if (this.viewed === this.lastHead && head !== this.lastHead) {
+      const reviewingRewind = this.viewed === this.lastRewindTarget && this.current.pendingRewindTarget === undefined;
+      if ((this.viewed === this.lastHead || reviewingRewind) && head !== this.lastHead) {
         this.lineAnchor = this.viewed = head;
       }
       this.lastRevision = revision;
       this.lastHead = head;
+      this.lastRewindTarget = this.current.pendingRewindTarget;
       this.draft = [];
     }
     this.render();
@@ -220,10 +224,16 @@ export class Playroom {
 
   async rewind(): Promise<void> {
     const match = this.ready();
-    if (!match.canRewind() || !match.session.game.isAncestor(this.viewed, match.session.head)) {
-      throw new Error("Choose an earlier position on the live line.");
+    const target = this.viewed;
+    if (!match.canRewind() || !match.session.game.canRewind(match.session.head, target)) {
+      throw new Error("Choose an earlier playable position on the live line.");
     }
-    await this.transact(() => match.rewind(match.session.revision, this.viewed));
+    await this.transact(async () => {
+      const settled = await match.rewind(match.session.revision, target);
+      if (settled !== undefined && match === this.current && this.viewed === target) {
+        this.lineAnchor = this.viewed = settled;
+      }
+    });
   }
 
   private async transact(action: () => Promise<void>): Promise<void> {

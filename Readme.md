@@ -34,7 +34,7 @@ In Amazons, each turn selects an amazon, its landing square, and the square to b
 
 Go includes multi-seat and multi-color presets and a **Board Constructor** with a board preview. Pick a Cleg preset or edit its program directly. Choose rules independently and configure seats, stone colors, scoring, limits, and turn order. Advanced rules are editable as JSON. Experimental Quantum Go supports local play, double and triple moves, and replay of recorded measurements. [Quantum Go rules, version 1.6](https://quantumgo.net/quantum_go_v1.6.pdf)
 
-Dots and Boxes shares the **Board Constructor** and adds a **Shape Selector**. The default 5×5 grid of dots has 16 claimable boxes. Use `(all tri)` on a triangular board such as `triB(5);`, or `(rpkn 5 (all quad))` to keep five randomly chosen quadrilaterals. Cleg quads are four-edge cycles with neither diagonal present. The preview reports the number of claimable shapes. [Dots and Boxes rules](https://mathworld.wolfram.com/DotsandBoxes.html) · [Cleg selector syntax](src/core/cleg/runtime/selector.ts)
+Dots and Boxes shares the **Board Constructor** and adds a **Shape Selector**. The default 5×5 grid of dots has 16 claimable boxes. Use `(all tri)` on a triangular board such as `triB(5);`, or `(rpkn 5 (all quad))` to keep five randomly chosen quadrilaterals. Cleg quads are four-edge cycles with neither diagonal present. The preview reports the number of claimable shapes. [Dots and Boxes rules](https://mathworld.wolfram.com/DotsandBoxes.html) · [Cleg selector syntax](src/core/cleg/runtime/selectors/parse.ts)
 
 Online Go supports up to 4,096 vertices, 12 seats, and 16 colors. The Cleg constructor can generate graphs of up to 16,384 vertices for local play.
 
@@ -56,7 +56,7 @@ For a public deployment, serve Boards through an HTTPS reverse proxy and set `BO
 
 For terminal play, run `npm run cli -- chess` or `npm run cli -- go 9`. Run `npm run cli -- record game.json` to open a saved game. Type `help` to see the commands.
 
-Run `npm run test:browser -- /path/to/chromium` for a browser smoke test using a temporary local server. You can also set `BOARDS_CHROMIUM` to an executable path and run `npm run test:browser`. It covers WebGL camera controls and depth picking, Chess branches, keyboard command completion, mobile Go touch play, landscape command entry, and reconnect after a temporary server failure.
+Run `npm run test:browser -- /path/to/chromium` for a browser smoke test using a temporary local server. You can also set `BOARDS_CHROMIUM` to an executable path and run `npm run test:browser`. It covers WebGL camera controls and depth picking, Chess branches, keyboard command completion, mobile Go touch play, landscape command entry, and reconnect after a temporary server failure. Each scenario starts with a fresh browser profile and server. To run a subset, append one or more [scenario names](test/browser-smoke.mjs), as in `npm run test:browser -- /path/to/chromium mobile rewind`.
 
 ### Exchange Chess and Go records
 

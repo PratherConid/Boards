@@ -1,5 +1,5 @@
 /**
- * cleg's static type checker - see shared/clegBase.ts's own top comment for the cleg language
+ * cleg's static type checker - see clegBase.ts's own top comment for the cleg language
  * itself (grammar, semantics, the four-file split this is one part of).
  *
  * The caller supplies the builtin signatures. The checker uses the same definitions
@@ -72,13 +72,13 @@ function checkPartialApplication(callee: string, args: Expr[], refParams: ClegTy
  * to produce a value at all). Throws descriptively on the first error found; does not attempt to
  * collect more than one. Returns the checked type of `program`'s own LAST top-level statement - since
  * there's no branching at top level, this is always exactly the type runClegProgram will actually
- * produce, computable without evaluating anything (see shared/clegEval.ts's own
+ * produce, computable without evaluating anything (see clegEval.ts's own
  * typecheckClegAsBoard/buildBoardFromCleg, which use this to validate a program's result type before
  * ever running it).
  *
  * Simplification: does not check that every path through a function actually reaches a `return` -
  * a function whose body falls off the end without one is only caught at evaluation time (see
- * shared/clegEval.ts's own callUserFunction), not here.
+ * clegEval.ts's own callUserFunction), not here.
  */
 export function typecheckCleg(program: ClegProgram, builtins: BuiltinSignatures): ClegType {
     const funcs: FuncTable = Object.create(null);

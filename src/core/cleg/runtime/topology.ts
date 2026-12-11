@@ -66,7 +66,7 @@ export function findSimplices(adj: Uint8Array[], n: number): BoardSimplex[] {
  * Finds every "quad" - 4 distinct vertices `a, b, c, d` forming a cycle `a-b-c-d-a` (all 4 cycle
  * edges present) whose two diagonals `a-c` and `b-d` are BOTH absent (a proper induced 4-cycle, not
  * merely 4 vertices of a denser subgraph that happens to contain one) - each reported exactly once
- * as a BoardQuad, canonicalized via makeBoardQuad (see its own doc comment, shared/types.ts) from
+ * as a BoardQuad, canonicalized via makeBoardQuad (see its own doc comment, types.ts) from
  * the `p-r-q-s-p` cycle order this function itself discovers it in - that canonicalization is a
  * genuine relabeling (not necessarily `p, r, q, s` verbatim), unlike findSimplices' own free ride,
  * since a quad's own discovery order isn't already the lexicographically-least one in general.
@@ -108,7 +108,7 @@ export function findQuads(adj: Uint8Array[]): BoardQuad[] {
  * index, compressed to a dense `0..M-1` range (`M` = number of distinct classes) in ascending order
  * of each class's lowest original member - so the numbering depends only on which nodes end up
  * merged, never on the order `pairs` lists them in. Shared by mergeBoards() (below) and
- * boardConfig.ts's quotientBoard() - resolves every merge instruction at once, so a chain like
+ * boards/transforms.ts's quotientBoard() - resolves every merge instruction at once, so a chain like
  * `(0,3)~(1,5)` and `(1,5)~(2,7)` correctly collapses `(0,3)` and `(2,7)` into the same node too,
  * even though no single instruction names both directly.
  */
@@ -146,11 +146,11 @@ export function unionFindClasses(N: number, pairs: [number, number][]): number[]
  * position, but never inspected as one) simply carried along through the same merge as `adj`.
  *
  * `labels` (optional per board) is address-string -> that board's own local node index (see
- * shared/fractal.ts's own doc comment on addresses/`SubFlakeResult` for what an address is) -
+ * fractals/build.ts's own doc comment on addresses/`SubFlakeResult` for what an address is) -
  * carried through the SAME remapping as `pos`/`adj` and combined into one map keyed the same way,
- * used by fractal.ts's own node_edge_merge_flake_rec() to identify which merged node a given
+ * used by fractals/build.ts's own nodeEdgeMergeFlakeRec() to identify which merged node a given
  * address now resolves to. A board that omits `labels` simply contributes nothing to the combined
- * map (e.g. board_config.ts's own sierpinskiRec(), which has no use for addresses).
+ * map (e.g. boards/simplexes.ts's own sierpinskiRec(), which has no use for addresses).
  */
 export function mergeBoards(
     boards: { pos: number[][]; adj: Uint8Array[]; labels?: Map<string, number> }[],

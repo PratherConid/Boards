@@ -1,6 +1,8 @@
 import type { EmbeddedGraph, VertexId } from "../board.js";
 import { withinClegBudget } from "./runtime/limits.js";
-import { ClegRandom, parseSelector, selectQuad, selectTriangle } from "./runtime/selector.js";
+import { ClegRandom } from "./runtime/random.js";
+import { parseSelector } from "./runtime/selectors/parse.js";
+import { selectQuad, selectTriangle } from "./runtime/selectors/evaluate.js";
 import { zeroAdj } from "./runtime/topology.js";
 import { simpType } from "./runtime/types.js";
 

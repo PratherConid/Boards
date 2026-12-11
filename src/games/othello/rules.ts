@@ -1,6 +1,6 @@
 import { graph, rectangularBoard } from "../../core/board.js";
 import { checkGridDimensions, compass, gridOffset, type Direction, type GridDimensions } from "../../core/grid.js";
-import { enumeratedInput, pass, vertex, type MoveChoice } from "../../core/move.js";
+import { enumeratedInput, pass, vertex, type Move, type MoveChoice, type VertexSelection } from "../../core/move.js";
 import type { GameResult, Rules } from "../../core/rules.js";
 
 export interface OthelloGameConfig {
@@ -17,7 +17,9 @@ interface OthelloPosition {
   readonly ending: GameResult | null;
 }
 
-type OthelloMove = MoveChoice & { readonly target?: number; readonly flipped?: readonly number[] };
+type OthelloMove = MoveChoice<Move<{ at: VertexSelection }> | typeof pass> & {
+  readonly flipped?: readonly number[];
+};
 const black = 1;
 const white = 2;
 
@@ -41,7 +43,7 @@ function placements(discs: readonly number[], color: number, dimensions: GridDim
   });
 }
 
-export function othelloRules(dimensions = standardOthelloDimensions): Rules<OthelloPosition> {
+export function othelloRules(dimensions = standardOthelloDimensions): Rules<OthelloPosition, OthelloMove> {
   checkGridDimensions(dimensions, 2);
   const { width, height } = dimensions;
   const size = { width, height };
@@ -60,12 +62,12 @@ export function othelloRules(dimensions = standardOthelloDimensions): Rules<Othe
     const scores = [black, white].map(color => position.discs.filter(disc => disc === color).length);
     let result = position.ending;
     const choices: OthelloMove[] = available.map(move => ({
-      ...move, move: { fields: { at: vertex(move.target) } }, selections: [move.target],
+      flipped: move.flipped, move: { fields: { at: vertex(move.target) } }, selections: [move.target],
       label: `${position.next === black ? "Black" : "White"} ${board.vertices[move.target].label}`,
     }));
     if (!result && !choices.length) {
       if (placements(position.discs, 3 - position.next, size).length) choices.push({ move: pass, label: "Pass", selections: [] });
-      else result = { winners: scores.flatMap((score, seat) => score > scores[1 - seat] ? [seat] : []), reason: "Neither player can move" };
+      else result = { kind: "no-moves", winners: scores.flatMap((score, seat) => score > scores[1 - seat] ? [seat] : []), reason: "Neither player can move" };
     }
     const state = { result, choices, scores };
     cache.set(position, state);
@@ -83,22 +85,21 @@ export function othelloRules(dimensions = standardOthelloDimensions): Rules<Othe
         pieces: position.discs.map(disc => disc ? { kind: "disc", color: disc - 1 } : null),
       };
     },
-    play(position, move) {
-      const choice = input.validate(position, move);
+    play(position, { move, flipped }) {
       const discs = [...position.discs];
-      if (choice.target !== undefined) {
-        discs[choice.target] = position.next;
-        for (const square of choice.flipped ?? []) discs[square] = position.next;
+      if (move.fields.at) {
+        discs[move.fields.at.id] = position.next;
+        for (const square of flipped ?? []) discs[square] = position.next;
       }
       return { discs, next: 3 - position.next, ply: position.ply + 1, ending: null };
     },
     forcedMove(position) {
       const { choices } = viewState(position);
-      return choices.length === 1 && choices[0].target === undefined ? pass : undefined;
+      return choices.length === 1 && choices[0].move === pass ? pass : undefined;
     },
     resign(position, actor) {
       if (viewState(position).result || (actor !== 0 && actor !== 1)) throw new Error("That seat cannot resign.");
-      return { ...position, ending: { winners: [1 - actor], reason: "Resignation" } };
+      return { ...position, ending: { kind: "resignation", winners: [1 - actor], reason: "Resignation" } };
     },
     lastVertices(move) {
       const at = move.fields.at;

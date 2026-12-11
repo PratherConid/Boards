@@ -1,14 +1,14 @@
 import type { VertexId } from "./board.js";
 
-export type Selection =
-  | { readonly kind: "vertex"; readonly id: VertexId }
-  | { readonly kind: "vertices"; readonly ids: readonly VertexId[] }
-  | { readonly kind: "option"; readonly id: string };
+export type VertexSelection = { readonly kind: "vertex"; readonly id: VertexId };
+export type VertexList<Ids extends readonly VertexId[] = readonly VertexId[]> = { readonly kind: "vertices"; readonly ids: Ids };
+export type OptionSelection<Id extends string = string> = { readonly kind: "option"; readonly id: Id };
+export type Selection = VertexSelection | VertexList | OptionSelection;
 
 export type MoveFields = Readonly<Record<string, Selection>>;
 
 export interface Move<Fields extends MoveFields = MoveFields> {
-  readonly fields: Fields;
+  readonly fields: Readonly<Fields>;
 }
 
 export type ActionId = number;
@@ -19,8 +19,8 @@ export interface MoveOption {
   readonly label: string;
 }
 
-export interface MoveChoice {
-  readonly move: Move;
+export interface MoveChoice<Structured extends Move = Move> {
+  readonly move: Structured;
   readonly label: string;
   readonly selections: readonly ActionId[];
 }
@@ -40,10 +40,10 @@ export interface MoveInput<Position, Choice extends MoveChoice = MoveChoice> {
   validate(position: Position, move: Move): Choice;
 }
 
-export const pass: Move = { fields: {} };
-export const vertex = (id: VertexId) => ({ kind: "vertex", id } as const);
-export const vertices = (...ids: VertexId[]) => ({ kind: "vertices", ids } as const);
-export const option = (id: string) => ({ kind: "option", id } as const);
+export const pass: Move<Record<string, never>> = { fields: {} };
+export const vertex = (id: VertexId): VertexSelection => ({ kind: "vertex", id });
+export const vertices = <const Ids extends readonly VertexId[]>(...ids: Ids): VertexList<Ids> => ({ kind: "vertices", ids });
+export const option = <Id extends string>(id: Id): OptionSelection<Id> => ({ kind: "option", id });
 
 function selectionKey(selection: unknown): unknown {
   if (!selection || typeof selection !== "object" || Array.isArray(selection)) throw new Error("Invalid move selection.");
@@ -124,11 +124,11 @@ export function enumeratedInput<Position extends object, Choice extends MoveChoi
   };
 }
 
-export function incrementalInput<Position>(
+export function incrementalInput<Position, Choice extends MoveChoice>(
   vertexCount: number, palette: readonly MoveOption[],
-  continuations: (position: Position, prefix: readonly ActionId[]) => { next: readonly ActionId[]; complete?: MoveChoice; hint?: string },
+  continuations: (position: Position, prefix: readonly ActionId[]) => { next: readonly ActionId[]; complete?: Choice; hint?: string },
   selections: (position: Position, move: Move) => readonly ActionId[],
-): MoveInput<Position> {
+): MoveInput<Position, Choice> {
   return {
     inspect(position, prefix) {
       const { next, complete, hint } = continuations(position, prefix);

@@ -2,6 +2,44 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { readMatchFile, writeMatchFile } from "../src/match/files.js";
 
+test("played Go placements match both SGF and Goes records", () => {
+  const played = readMatchFile("start.sgf", "(;SZ[3])");
+  played.submit(0, [0, played.game.actions(0).finish]);
+  const sgf = readMatchFile("game.sgf", "(;SZ[3];B[ac])");
+  const goes = readMatchFile("game.json", JSON.stringify({
+    config: {
+      boardDescr: "rectB(3,3);", numPlayers: 2, numStones: 2,
+      turnList: [{ player: 1, stones: [1, 0] }, { player: 2, stones: [0, 1] }],
+    },
+    moves: [{ pos: 0, stone: 1 }],
+  }));
+  assert.deepEqual(sgf.game.record(), played.game.record());
+  assert.deepEqual(goes.game.record(), played.game.record());
+});
+
+test("recorded outcomes export independently of their display labels", () => {
+  for (const [name, source, expected] of [
+    ["score.sgf", "(;SZ[9]RE[B+2.5])", /RE\[B\+2\.5\]/],
+    ["clock.pgn", '[Termination "time forfeit"]\n1. e4 1-0', /Termination "time forfeit"/],
+  ] as const) {
+    const original = writeMatchFile("match.json", readMatchFile(name, source));
+    const renamed = original.replace(/Recorded (win by 2\.5 points|time forfeit)/, "Final result");
+    assert.notEqual(renamed, original);
+    const restored = readMatchFile("match.json", renamed);
+    assert.match(writeMatchFile(name, restored), expected);
+    assert.throws(() => readMatchFile("match.json", renamed.replace(/"kind":\s*"(score|timeout)"/, '"kind":"invalid"')), /Invalid recorded/);
+  }
+});
+
+test("a tied Go game round-trips as a draw and Cleg programs are read-only", () => {
+  const tied = readMatchFile("draw.sgf", "(;SZ[9]KM[0];B[];W[])");
+  const sgf = writeMatchFile("draw.sgf", tied);
+  assert.match(sgf, /RE\[0\]/);
+  const replay = readMatchFile("draw.sgf", sgf);
+  assert.deepEqual(replay.game.view(replay.head).result?.winners, []);
+  assert.throws(() => writeMatchFile("board.cleg", tied), /import-only.*\.json/);
+});
+
 test("PGN imports nested variations, canonical Chess notation, and a recorded result", () => {
   const source = `[Event "A study"]
 [Result "1-0"]
@@ -14,7 +52,7 @@ test("PGN imports nested variations, canonical Chess notation, and a recorded re
   const [, queensPawn] = game.describe(0).children;
   assert.deepEqual(game.describe(queensPawn).children.map(id => game.describe(id).label), ["d5", "Nf6"]);
   assert.equal(game.view(head).ply, 6);
-  assert.deepEqual(game.view(head).result, { winners: [0], reason: "Recorded win" });
+  assert.deepEqual(game.view(head).result, { kind: "recorded", winners: [0], reason: "Recorded win" });
   assert.equal(game.actions(head).canFinish, false);
   assert.throws(() => game.branch(head, [12, 28, game.actions(head).finish]), /has ended/);
   const replay = readMatchFile("exported.pgn", writeMatchFile("exported.pgn", imported));
@@ -45,7 +83,7 @@ test("SGF imports rectangular setup, both pass conventions, a variation, and the
   assert.deepEqual(game.describe(1).children.map(id => game.describe(id).label), ["Black D1", "Black E4"]);
   assert.deepEqual(game.history().map(node => node.label).slice(3, 5), ["Pass", "Pass"]);
   assert.equal(game.view(head).ply, 4);
-  assert.deepEqual(game.view(head).result, { winners: [1], reason: "Recorded win by 0.5 points" });
+  assert.deepEqual(game.view(head).result, { kind: "score", margin: 0.5, winners: [1], reason: "Recorded win by 0.5 points" });
   assert.throws(() => readMatchFile("wrong.sgf", "(;SZ[5];W[aa])"), /Unexpected SGF turn/);
   const replay = readMatchFile("exported.sgf", writeMatchFile("exported.sgf", decoded));
   assert.deepEqual(replay.game.history(), game.history());

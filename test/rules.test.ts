@@ -2,18 +2,37 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { rectangularBoard } from "../src/core/board.js";
 import { GameTree } from "../src/core/game-tree.js";
-import { option, pass, vertex, vertices } from "../src/core/move.js";
+import { option, pass, vertices } from "../src/core/move.js";
 import { advanceChess, legalChessMoves } from "../src/games/chess/movement.js";
 import { parseFen, parseSquare, startFen, type ChessBoard } from "../src/games/chess/position.js";
 import { chessRules } from "../src/games/chess/rules.js";
 import { MatchSession } from "../src/match/session.js";
 import { standardGo, type GoConfig } from "../src/games/go/config.js";
+import { placeStone } from "../src/games/go/move.js";
 import { goRules } from "../src/games/go/rules.js";
 import { addGoSeat, addGoStone, removeGoSeat, removeGoStone } from "../src/games/go/setup-options.js";
 
 const square = (label: string) => parseSquare(label)!;
 const chessMove = (from: string, to: string) => ({ fields: { squares: vertices(square(from), square(to)) } });
-const goMove = (at: number, stone: number) => ({ fields: { at: vertex(at), stone: option(`stone-${stone}`) } });
+
+test("actions, structured moves and replay each validate a Chess move once", t => {
+  const rules = chessRules();
+  const decode = t.mock.method(rules.input, "decode");
+  const validate = t.mock.method(rules.input, "validate");
+  const tree = new GameTree(rules);
+  const head = tree.branch(0, [12, 28, tree.actions(0).finish]);
+  assert.equal(tree.describe(head).label, "e4");
+  assert.equal(decode.mock.callCount(), 1);
+  assert.equal(validate.mock.callCount(), 0);
+  const direct = new GameTree(rules);
+  direct.branch(0, chessMove("e2", "e4"));
+  assert.equal(validate.mock.callCount(), 1);
+  assert.deepEqual(direct.record(), tree.record());
+  const restored = new GameTree(rules, tree.record());
+  assert.equal(validate.mock.callCount(), 2);
+  assert.equal(decode.mock.callCount(), 1);
+  assert.deepEqual(restored.history(), tree.history());
+});
 
 test("repeating a move follows its recorded chance outcome in review and after a rewind", () => {
   const session = new MatchSession({ game: "quantum-go", size: 3, maxWorlds: 1 }, "Quantum Go");
@@ -23,6 +42,9 @@ test("repeating a move follows its recorded chance outcome in review and after a
   const live = session.submit(session.revision, [finish]);
   const snapshot = session.snapshot();
 
+  const pending = session.game.describe(measured).parent!;
+  assert.throws(() => session.rewind(session.revision, pending), /playable position/);
+  assert.deepEqual(session.snapshot(), snapshot);
   assert.equal(session.variation(0, [1, 0, finish]), measured);
   assert.deepEqual(session.snapshot(), snapshot);
   assert.equal(session.head, live);
@@ -63,7 +85,7 @@ test("a submission at the deadline records a timeout and a bare-king draw", () =
   session.startClock(100);
   const finish = session.game.actions(0).finish;
   const node = session.submit(0, [8, 16, finish], 2_100);
-  assert.deepEqual(session.game.view(node).result, { winners: [], reason: "Time expired against a bare king" });
+  assert.deepEqual(session.game.view(node).result, { kind: "timeout", winners: [], reason: "Time expired against a bare king" });
   assert.equal(session.game.view(node).ply, 0);
   assert.deepEqual(session.clock?.remainingMs, [0, 2_000]);
   const saved = session.snapshot();
@@ -115,14 +137,14 @@ test("chess replay separates repetition history and recognizes terminal results"
   assert.equal(tree.actions(end).options[0]?.id, "claim-draw");
   assert.equal(tree.actions(0).options.length, 0);
   const drawn = tree.branch(end, { fields: { command: option("claim-draw") } });
-  assert.deepEqual(tree.view(drawn).result, { winners: [], reason: "Draw claimed" });
+  assert.deepEqual(tree.view(drawn).result, { kind: "claim", winners: [], reason: "Draw claimed" });
   const mate = [["f2", "f3"], ["e7", "e5"], ["g2", "g4"], ["d8", "h4"]]
     .reduce((node, [from, to]) => tree.branch(node, chessMove(from, to)), 0);
-  assert.deepEqual(tree.view(mate).result, { winners: [1], reason: "Checkmate" });
+  assert.deepEqual(tree.view(mate).result, { kind: "checkmate", winners: [1], reason: "Checkmate" });
   const dead = new GameTree(chessRules("8/8/8/8/8/8/r1k5/K7 w - - 0 1"));
-  assert.deepEqual(dead.view(0).result, { winners: [], reason: "Dead position" });
+  assert.deepEqual(dead.view(0).result, { kind: "dead-position", winners: [], reason: "Dead position" });
   const pawnWall = new GameTree(chessRules("4k3/8/8/p1p1p1p1/P1P1P1P1/8/8/4K3 w - - 0 1"));
-  assert.deepEqual(pawnWall.view(0).result, { winners: [], reason: "Dead position" });
+  assert.deepEqual(pawnWall.view(0).result, { kind: "dead-position", winners: [], reason: "Dead position" });
   const openFile = new GameTree(chessRules("4k3/8/8/p1p1p3/P1P1P1P1/8/8/4K3 w - - 0 1"));
   assert.equal(openFile.view(0).result, null);
 });
@@ -135,9 +157,9 @@ test("Go supports multiple offered colors, placement caps, forced pass, and scor
   const tree = new GameTree(goRules(config));
   assert.equal(tree.actions(0).canFinish, false);
   assert.equal(tree.actions(0, [0]).options.length, 0, "only the color within its placement limit is offered");
-  const played = tree.branch(0, tree.encode(0, goMove(0, 1)));
+  const played = tree.branch(0, tree.encode(0, placeStone(0, 1)));
   const once = tree.branch(played, pass);
-  assert.deepEqual(tree.view(tree.branch(once, pass)).result, { winners: [0], reason: "All turns passed" });
+  assert.deepEqual(tree.view(tree.branch(once, pass)).result, { kind: "passes", winners: [0], reason: "All turns passed" });
   const alternate = new GameTree(goRules({ ...config, globalLimits: [null, null] }));
   assert.equal(alternate.actions(0, [0]).options.length, 2);
 });
@@ -170,7 +192,7 @@ test("Goes superko checks the turn slot and rewinding retains resignations", () 
   };
   for (const koRule of ["simple", "positional", "situational"] as const) {
     const tree = new GameTree(goRules({ ...config, koRule }));
-    const captured = tree.branch(0, goMove(13, 2));
+    const captured = tree.branch(0, placeStone(13, 2));
     assert.equal(tree.actions(captured).vertices.includes(12), koRule === "situational");
   }
   const multiplayer = {
@@ -178,7 +200,7 @@ test("Goes superko checks the turn slot and rewinding retains resignations", () 
     turns: [{ player: 0, stones: [1] }, { player: 1, stones: [2] }, { player: 2, stones: [1] }],
   };
   const tree = new GameTree(goRules(multiplayer));
-  const played = tree.branch(0, goMove(0, 1));
+  const played = tree.branch(0, placeStone(0, 1));
   const resigned = tree.resign(played, 0);
   const rewound = tree.rewind(resigned, 0);
   assert.deepEqual(tree.view(rewound).resigned, [0]);

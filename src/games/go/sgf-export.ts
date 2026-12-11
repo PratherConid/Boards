@@ -1,3 +1,4 @@
+import { outcomeOf } from "../../core/rules.js";
 import type { BoardGraph } from "../../core/board.js";
 import type { OpenGame, SavedGame } from "../catalog.js";
 import { exchangeLines } from "../record-lines.js";
@@ -47,13 +48,11 @@ export function canExportSgf(game: OpenGame, config: SavedGame["config"]): boole
 function sgfResult(game: OpenGame, node: number): string | undefined {
   const { result, scores } = game.view(node);
   if (!result) return undefined;
-  if (!result.winners.length) return "0";
+  if (outcomeOf(result) !== "win") return "0";
   const side = result.winners[0] === 0 ? "B" : "W";
-  const reason = result.reason.toLowerCase();
-  const recordedMargin = / by ([\d.]+) points$/.exec(reason)?.[1];
-  const margin = scores ? String(Math.abs(scores[0] - scores[1])) : "";
-  const suffix = reason.includes("resign") ? "R" : reason.includes("time") ? "T" : reason.includes("forfeit") ? "F"
-    : recordedMargin ?? (/^\d+(\.\d+)?$/.test(margin) ? margin : "");
+  const margin = result.margin ?? (scores && Math.abs(scores[0] - scores[1]));
+  const suffix = result.kind === "resignation" ? "R" : result.kind === "timeout" ? "T" : result.kind === "forfeit" ? "F"
+    : margin ?? "";
   return `${side}+${suffix}`;
 }
 

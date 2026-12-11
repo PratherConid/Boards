@@ -1,7 +1,7 @@
 import { sampleOutcome, uniformIndex, type RandomIndex } from "./chance.js";
 import { selectByLabel } from "./commands.js";
-import { actionView, moveKey, type ActionId, type Move } from "./move.js";
-import type { GameResult, PositionView, Rules } from "./rules.js";
+import { actionView, moveKey, type ActionId, type Move, type MoveChoice } from "./move.js";
+import { terminationKinds, type GameResult, type PositionView, type Rules } from "./rules.js";
 
 export type NodeId = number;
 
@@ -28,13 +28,14 @@ interface Node<Position> {
   readonly children: NodeId[];
   readonly label: string;
   readonly event?: RecordEvent;
+  readonly lastVertices?: readonly number[];
   view?: PositionView & { readonly lastVertices: readonly number[] };
 }
 
-export class GameTree<Position> {
+export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
   private readonly nodes: Node<Position>[];
 
-  constructor(private readonly rules: Rules<Position>, record?: TreeRecord, private readonly random: RandomIndex = uniformIndex) {
+  constructor(private readonly rules: Rules<Position, Choice>, record?: TreeRecord, private readonly random: RandomIndex = uniformIndex) {
     this.nodes = [{ position: rules.initial(), parent: null, children: [], label: "Start" }];
     if (record) {
       for (const { parent, event } of record.nodes) this.restore(parent, event);
@@ -81,9 +82,9 @@ export class GameTree<Position> {
     }
     return node.view = {
       ...view,
-      result: event?.kind === "timeout" && view.result?.reason === "Resignation"
-        ? { ...view.result, reason: "Time expired" } : view.result,
-      lastVertices: event?.kind === "move" ? this.rules.lastVertices?.(event.move) ?? [] : [],
+      result: event?.kind === "timeout" && view.result?.kind === "resignation"
+        ? { ...view.result, kind: "timeout", reason: "Time expired" } : view.result,
+      lastVertices: node.lastVertices ?? [],
     };
   }
 
@@ -145,11 +146,11 @@ export class GameTree<Position> {
     if (this.automatic(position)) {
       throw new Error("That turn is resolved automatically.");
     }
-    const move = Array.isArray(decision)
-      ? this.rules.input.decode(position, decision).move
-      : decision as Move;
-    const recorded = reuseContinuation ? this.recordedContinuation(parent, move) : undefined;
-    return this.atomic(() => this.settle(recorded ?? this.restore(parent, { kind: "move", actor, move })));
+    const choice = Array.isArray(decision)
+      ? this.rules.input.decode(position, decision)
+      : this.rules.input.validate(position, decision as Move);
+    const recorded = reuseContinuation ? this.recordedContinuation(parent, choice.move) : undefined;
+    return this.atomic(() => this.settle(recorded ?? this.play(parent, actor, choice)));
   }
 
   private recordedContinuation(parent: NodeId, move: Move): NodeId | undefined {
@@ -189,10 +190,14 @@ export class GameTree<Position> {
     return this.restore(parent, { kind: "draw" });
   }
 
+  canRewind(from: NodeId, target: NodeId): boolean {
+    return this.isAncestor(target, from) && this.isDecision(target);
+  }
+
   rewind(from: NodeId, target: NodeId): NodeId {
+    if (!this.canRewind(from, target)) throw new Error("Rewind to an earlier playable position on the live line.");
     const previous = this.at(from).position;
     const restored = this.at(target).position;
-    if (!this.isAncestor(target, from)) throw new Error("Rewind to an earlier position on the live line.");
     return this.atomic(() => {
       let head = target;
       for (const actor of this.rules.retainedResignations?.(previous, restored) ?? []) {
@@ -239,15 +244,16 @@ export class GameTree<Position> {
       label = `${this.rules.seats[event.actor]} ran out of time`;
     } else if (event.kind === "recorded-result") {
       const result = event.result;
-      const { winners, reason } = result ?? {};
-      if (!Array.isArray(winners) || new Set(winners).size !== winners.length
+      const { kind, winners, reason, margin } = result ?? {};
+      if (!terminationKinds.includes(kind) || (margin !== undefined && (!Number.isFinite(margin) || margin < 0))
+        || !Array.isArray(winners) || new Set(winners).size !== winners.length
         || winners.some(seat => !Number.isInteger(seat) || seat < 0 || seat >= this.rules.seats.length)
         || typeof reason !== "string" || !reason.trim() || reason.length > 120 || this.automatic(position)) {
         throw new Error("Invalid recorded game result.");
       }
       next = position;
       label = reason;
-      event = { kind: "recorded-result", result: { winners: [...winners], reason } };
+      event = { kind: "recorded-result", result: { kind, winners: [...winners], reason, ...(margin !== undefined && { margin }) } };
     } else if (event.kind === "draw") {
       if (!this.rules.agreeDraw || this.rules.view(position).actor === null) throw new Error("A draw by agreement is unavailable.");
       next = this.rules.agreeDraw(position);
@@ -259,16 +265,26 @@ export class GameTree<Position> {
         throw new Error("Invalid automatic move.");
       }
       const choice = this.rules.input.validate(position, event.move);
-      next = this.rules.play(position, choice.move);
-      event = { ...event, move: choice.move };
-      label = event.automatic ? `${this.rules.seats[event.actor]} passes`
-        : this.rules.transitionLabel?.(position, next, choice.move) ?? choice.label;
+      return this.play(parent, event.actor, choice, event.automatic);
     } else {
       throw new Error("Unknown game event.");
     }
+    return this.append(parent, next, label, event);
+  }
+
+  private play(parent: NodeId, actor: number, choice: Choice, automatic = false): NodeId {
+    const before = this.at(parent).position;
+    const next = this.rules.play(before, choice);
+    const label = automatic ? `${this.rules.seats[actor]} passes`
+      : this.rules.transitionLabel?.(before, next, choice) ?? choice.label;
+    const event = { kind: "move", actor, move: choice.move, ...(automatic && { automatic }) } as const;
+    return this.append(parent, next, label, event, this.rules.lastVertices?.(choice.move));
+  }
+
+  private append(parent: NodeId, position: Position, label: string, event: RecordEvent, lastVertices?: readonly number[]): NodeId {
     const id = this.nodes.length;
-    this.nodes.push({ parent, position: next, children: [], label, event });
-    node.children.push(id);
+    this.nodes.push({ parent, position, children: [], label, event, lastVertices });
+    this.at(parent).children.push(id);
     return id;
   }
 

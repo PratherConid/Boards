@@ -1,4 +1,6 @@
-import { pass, vertices, type ActionId, type Move, type MoveChoice } from "../../core/move.js";
+import { pass, vertices, type ActionId, type Move, type MoveChoice, type VertexList } from "../../core/move.js";
+
+export type QuantumChoice = MoveChoice<Move<{ sites: VertexList }> | typeof pass>;
 
 function combinations(size: number, selections: number): number {
   if (selections > size || selections < 0) return 0;
@@ -9,7 +11,7 @@ function combinations(size: number, selections: number): number {
 
 export function quantumInputChoices(
   eligible: ReadonlySet<number>, used: readonly (readonly number[])[], prefix: readonly ActionId[], label: (id: number) => string,
-): { next: readonly ActionId[]; complete?: MoveChoice } {
+): { next: readonly ActionId[]; complete?: QuantumChoice } {
   if (prefix.length > 3 || new Set(prefix).size !== prefix.length || prefix.some(id => !eligible.has(id))) return { next: [] };
   const relevant = used.filter(sites => sites.every(id => eligible.has(id)));
   const complete = prefix.length === 0 ? { move: pass, selections: [], label: "Pass" }
@@ -25,7 +27,7 @@ export function quantumInputChoices(
   return { complete, next };
 }
 
-function selectedSites(prefix: readonly number[], label: (id: number) => string): MoveChoice {
+function selectedSites(prefix: readonly number[], label: (id: number) => string): QuantumChoice {
   const sites = [...prefix].sort((a, b) => a - b);
   return { move: { fields: { sites: vertices(...sites) } }, selections: sites, label: sites.map(label).join(" / ") };
 }

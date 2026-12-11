@@ -2,7 +2,7 @@ import { incrementalInput } from "../../core/move.js";
 import type { GameResult, PieceView, Rules } from "../../core/rules.js";
 import { prepareGo, standardGo, type GoPosition } from "../go/config.js";
 import { advanceGo, initialGo } from "../go/position.js";
-import { encodeQuantum, quantumInputChoices } from "./input.js";
+import { encodeQuantum, quantumInputChoices, type QuantumChoice } from "./input.js";
 import { measurementResult, outcomes, possibilities, type Measurement, type ObservedCapture } from "./worlds.js";
 
 export interface QuantumGoGameConfig {
@@ -30,12 +30,12 @@ function score(world: GoPosition): [number, number] {
 function count(position: QuantumPosition): QuantumPosition {
   const [black, white] = score(position.worlds[0]);
   const winners = black === white ? [] : [black > white ? 0 : 1];
-  return { ...position, result: { winners, reason: "Five consecutive passes" }, pending: null };
+  return { ...position, result: { kind: "passes", winners, reason: "Five consecutive passes" }, pending: null };
 }
 
 export const quantumDefaults = { size: 9, maxWorlds: 128 } as const;
 
-export function quantumRules(size: number = quantumDefaults.size, maxWorlds: number = quantumDefaults.maxWorlds): Rules<QuantumPosition> {
+export function quantumRules(size: number = quantumDefaults.size, maxWorlds: number = quantumDefaults.maxWorlds): Rules<QuantumPosition, QuantumChoice> {
   if (!Number.isInteger(size) || size < 3 || size > 19 || !Number.isInteger(maxWorlds) || maxWorlds < 1 || maxWorlds > 512) {
     throw new Error("Quantum Go supports boards from 3×3 to 19×19 and a limit of 1–512 realities.");
   }
@@ -69,7 +69,7 @@ export function quantumRules(size: number = quantumDefaults.size, maxWorlds: num
     return summary;
   }
 
-  const input = incrementalInput<QuantumPosition>(vertexCount, [], (position, prefix) =>
+  const input = incrementalInput<QuantumPosition, QuantumChoice>(vertexCount, [], (position, prefix) =>
     position.pending || position.result ? { next: [] } : quantumInputChoices(
       roles(position).eligible, position.used.filter(move => move.actor === position.ply % 2).map(move => move.sites),
       prefix, at => board.vertices[at].label,
@@ -116,8 +116,7 @@ export function quantumRules(size: number = quantumDefaults.size, maxWorlds: num
         ...(position.result && position.passes.length >= 5 ? { scores: score(position.worlds[0]) } : {}),
       };
     },
-    play(position, move) {
-      const { selections } = input.validate(position, move);
+    play(position, { selections }) {
       if (!selections.length) return pass(position, true);
       const alternatives = possibilities(position.worlds, settings, selections);
       if (!alternatives) return pass(position, false);
@@ -132,10 +131,10 @@ export function quantumRules(size: number = quantumDefaults.size, maxWorlds: num
     },
     resign(position, actor) {
       if (position.result || position.pending || (actor !== 0 && actor !== 1)) throw new Error("That seat cannot resign.");
-      return { ...position, result: { winners: [1 - actor], reason: "Resignation" } };
+      return { ...position, result: { kind: "resignation", winners: [1 - actor], reason: "Resignation" } };
     },
-    lastVertices(move) { return encodeQuantum(move); },
-    transitionLabel(_, after, move) {
+    lastVertices({ fields }) { return fields.sites?.ids ?? []; },
+    transitionLabel(_, after, { move }) {
       return after.passes.length && move.fields.sites ? "Involuntary pass" : undefined;
     },
   };

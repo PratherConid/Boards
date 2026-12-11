@@ -1,5 +1,6 @@
 import type { RecordedNode } from "../../core/game-tree.js";
-import { option, pass, vertex } from "../../core/move.js";
+import { pass } from "../../core/move.js";
+import { placeStone } from "./move.js";
 import { gameRecordHeader, prepareGame, type SavedGame } from "../catalog.js";
 import { importGoesPreset, type GoesPreset } from "./goes-import.js";
 
@@ -65,7 +66,7 @@ export function convertGoes(value: unknown, title: string): SavedGame {
       const turn = rules.turns[ply % rules.turns.length];
       const stone = input.stone ?? (turn.stones.length === 1 ? turn.stones[0] : undefined);
       if (input.pos !== null && stone === undefined) throw new Error(`Goes move ${ply + 1} has no stone color.`);
-      const move = input.pos === null ? pass : { fields: { at: vertex(input.pos), stone: option(`stone-${stone}`) } };
+      const move = input.pos === null ? pass : placeStone(input.pos, stone!);
       entries.push({
         parent: entries.length,
         event: { kind: "move", actor: turn.player, move, ...(resigned.has(turn.player) && { automatic: true }) },

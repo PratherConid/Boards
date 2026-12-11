@@ -108,7 +108,7 @@ export class PlayroomView {
     finish.hidden = !actions.canFinish;
     finish.textContent = actions.finishLabel;
     element("cancel-move").hidden = !draft.length;
-    const canRewind = earlierOnLiveLine && match.canRewind();
+    const canRewind = canContinue && earlierOnLiveLine && match.canRewind();
     for (const button of this.rewindButtons) button.disabled = !canRewind;
     const canResign = live && match.canResign();
     for (const button of this.resignButtons) button.disabled = !canResign;
