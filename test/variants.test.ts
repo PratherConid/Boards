@@ -11,7 +11,7 @@ import { hexagonalBoard, startingHexagonalChess } from "../src/games/chess/hexag
 import { formatFen, parseFen, parseSquare, startingFen } from "../src/games/chess/position.js";
 import { startingFen960 } from "../src/games/chess/starting-960.js";
 import { checkersRules } from "../src/games/checkers/rules.js";
-import { openGame, restoreGame } from "../src/games/catalog.js";
+import { gameRecordHeader, openGame, restoreGame } from "../src/games/catalog.js";
 import { dotsRules } from "../src/games/dots/rules.js";
 import { gomokuRules } from "../src/games/gomoku/rules.js";
 import { standardGo } from "../src/games/go/config.js";
@@ -98,7 +98,7 @@ test("rectangular Othello can play and replay moves beyond the board width", () 
   const game = openGame(config);
   assert.deepEqual(game.actions(0).vertices, [11, 15, 23, 27]);
   const head = game.branch(0, [27, game.actions(0).finish]);
-  const restored = restoreGame({ version: 1, title: "Tall Othello", config, tree: game.record(), head });
+  const restored = restoreGame({ ...gameRecordHeader(game, config, "Tall Othello", head), tree: game.record() });
   assert.deepEqual(rectangularDimensions(restored.info.board), [5, 9]);
   assert.deepEqual(restored.view(head).scores, [4, 1]);
   assert.equal(restored.view(head).pieces[22]?.color, 0);
@@ -171,7 +171,7 @@ test("Dots and Boxes awards only the faces chosen by a Cleg selector", () => {
   const tree = new GameTree(dotsRules(config));
   const finish = tree.actions(0).finish;
   const head = board.edges.reduce((node, edge) => tree.branch(node, [...edge, finish]), 0);
-  const restored = restoreGame({ version: 1, config, title: "Triangle game", tree: tree.record(), head });
+  const restored = restoreGame({ ...gameRecordHeader(tree, config, "Triangle game", head), tree: tree.record() });
   const end = restored.view(head);
   assert.equal(end.scores?.reduce((total, score) => total + score, 0), 1);
   assert.deepEqual(end.decoration?.faces.map(face => face.vertices), faces);

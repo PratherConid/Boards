@@ -1,5 +1,5 @@
 import { compileClegBoard } from "../../core/cleg/index.js";
-import type { SavedGame } from "../catalog.js";
+import { gameRecordHeader, prepareGame, type SavedGame } from "../catalog.js";
 import type { RecordFormat } from "../record-format.js";
 import { standardGo } from "./config.js";
 import { convertGoes, goesData } from "./goes-record.js";
@@ -8,9 +8,10 @@ import { canExportSgf, exportSgf } from "./sgf-export.js";
 
 export const clegFormat: RecordFormat = {
   extension: "cleg",
-  read: (source, title) => ({
-    version: 1, title, config: { game: "go", rules: standardGo(9, compileClegBoard(source)) }, tree: { nodes: [] }, head: 0,
-  }),
+  read(source, title) {
+    const { game, config } = prepareGame({ game: "go", rules: standardGo(9, compileClegBoard(source)) });
+    return { ...gameRecordHeader(game, config, title, 0), tree: game.record() };
+  },
 };
 
 export const sgfFormat: RecordFormat = {

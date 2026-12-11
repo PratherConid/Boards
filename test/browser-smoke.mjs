@@ -204,8 +204,18 @@ try {
   assert.equal(await evaluate('document.getElementById("command-input").value'), "play e2 e4 ");
   await evaluate('document.getElementById("command-input").value=""');
   const chessAtReset = await boardCenter("a1");
+  assert.equal(await evaluate('document.querySelector("#view-menu").textContent.includes("Find on board")'), false);
+  await click("#lock-view");
+  assert.equal(await evaluate('document.getElementById("lock-view").getAttribute("aria-pressed")'), "true");
   await click("#zoom-in");
   await waitFor(`document.querySelector('#board [data-label="a1"]').getBoundingClientRect().x < ${chessAtReset.x - 2}`);
+  await click("#zoom-out");
+  await boardBounds();
+  assert.deepEqual(await boardCenter("a1"), chessAtReset, "zoom out restores the locked view");
+  await evaluate('document.querySelector("#board canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: -180, cancelable: true }))');
+  await boardBounds();
+  assert.deepEqual(await boardCenter("a1"), chessAtReset, "the view lock blocks wheel zoom");
+  await click("#lock-view");
   await click("#reset-view");
   const desktopBoard = await boardBounds();
   await mouseClick("e2");

@@ -1,6 +1,6 @@
 import type { RecordedNode } from "../../core/game-tree.js";
 import { option, pass, vertex } from "../../core/move.js";
-import type { SavedGame } from "../catalog.js";
+import { gameRecordHeader, prepareGame, type SavedGame } from "../catalog.js";
 import { importGoesPreset, type GoesPreset } from "./goes-import.js";
 
 interface GoesRecord {
@@ -72,5 +72,6 @@ export function convertGoes(value: unknown, title: string): SavedGame {
       });
     }
   }
-  return { version: 1, title, config: { game: "go", rules }, tree: { nodes: entries }, head: entries.length };
+  const { config, game } = prepareGame({ game: "go", rules });
+  return { ...gameRecordHeader(game, config, title, entries.length), tree: { nodes: entries } };
 }

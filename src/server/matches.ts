@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { uniformIndex, type RandomIndex } from "../core/chance.js";
 import type { TimeControl } from "../match/clock.js";
-import type { MatchUpdate, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
+import type { MatchCursor, MatchUpdate, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
 import { MatchSession } from "../match/session.js";
 import type { User } from "./accounts.js";
 import { transaction } from "./database.js";
@@ -58,7 +58,7 @@ export class Matches {
 
   viewer(id: string) {
     const room = this.store.load(id);
-    return (user?: User, after?: number, chatVersion?: number) => room.stream(user, after, chatVersion);
+    return (user: User | undefined, cursor?: MatchCursor) => room.stream(user, cursor);
   }
 
   create(user: User, body: Record<string, unknown>) {
@@ -72,7 +72,8 @@ export class Matches {
     if (seat !== null && seat >= slots.length) throw new HttpError(400, "That seat is unavailable.");
     const id = randomBytes(7).toString("hex");
     const room = new Room(id, session, {
-      sequence: 0, owner: user, listed: body.listed, randomizeSeats: body.randomizeSeats, slots, rewind: null, chat: [],
+      sequence: 0, owner: user, listed: body.listed, randomizeSeats: body.randomizeSeats, slots,
+      rewind: null, draw: null, chat: [], chatVersion: 0,
     }, this.now);
     transaction(this.db, () => this.store.save(room, true));
     return room.view(user);
@@ -152,7 +153,7 @@ export class Matches {
     });
   }
 
-  mutate(id: string, user: User, body: Record<string, unknown>, after?: number, chatVersion?: number): MatchUpdate<OnlineMatchView | OnlineMatchPatch> {
+  mutate(id: string, user: User, body: Record<string, unknown>, cursor?: MatchCursor): MatchUpdate<OnlineMatchView | OnlineMatchPatch> {
     const requestId = requiredString(body.requestId, 72, "request ID");
     const revision = nonnegativeInteger(body.revision, "revision");
     const fingerprint = JSON.stringify([revision, body.action]);
@@ -162,15 +163,15 @@ export class Matches {
       `).get(id, user.key, requestId) as { fingerprint: string; node: number | null } | undefined;
       if (previous) {
         if (previous.fingerprint !== fingerprint) throw new HttpError(409, "That request ID was used with different data.");
-        return { match: room.stream(user, after, chatVersion), node: previous.node ?? undefined };
+        return { match: room.stream(user, cursor), node: previous.node ?? undefined };
       }
       const node = applyMatchMutation(room, user, revision, body.action, this.now());
       this.db.prepare("INSERT INTO match_requests VALUES (?, ?, ?, ?, ?)").run(id, user.key, requestId, fingerprint, node ?? null);
-      return { match: room.stream(user, after, chatVersion), node };
+      return { match: room.stream(user, cursor), node };
     });
   }
 
-  chat(id: string, user: User, value: unknown, after?: number, chatVersion?: number) {
+  chat(id: string, user: User, value: unknown, cursor?: MatchCursor) {
     const text = requiredString(value, 600, "message").trim();
     return this.edit(id, room => {
       if (!room.mayView(user)) throw new HttpError(404, "Match not found.");
@@ -181,7 +182,7 @@ export class Matches {
       room.chat.push({ by: user.name, text, time: now });
       room.chat.splice(0, Math.max(0, room.chat.length - 100));
       room.chatVersion++;
-      return room.stream(user, after, chatVersion);
+      return room.stream(user, cursor);
     });
   }
 }

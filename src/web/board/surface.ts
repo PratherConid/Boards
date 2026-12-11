@@ -214,13 +214,7 @@ export class BoardSurface {
     this.focus(target);
   }
 
-  findSquare(label: string): number {
-    const id = this.info?.board.vertices.findIndex(vertex => vertex.label.toLowerCase() === label.trim().toLowerCase()) ?? -1;
-    if (id < 0) throw new Error("No board point with that label.");
-    return id;
-  }
-
-  focus(id: number): void {
+  private focus(id: number): void {
     const [x, y] = this.displayed[id] ?? [-1, -1];
     if (x < 14 || y < 14 || x > this.frame.clientWidth - 14 || y > this.frame.clientHeight - 14) {
       const at = this.anchors[id];
@@ -232,7 +226,7 @@ export class BoardSurface {
   }
 
   changeZoom(factor: number): void {
-    if (!this.prepared || this.locked) return;
+    if (!this.prepared) return;
     this.camera.zoom(factor);
     this.schedule();
   }

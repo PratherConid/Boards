@@ -36,8 +36,9 @@ test("full snapshots synchronize only against a matching resolved game definitio
   const dimensions = { width: 8, height: 8 };
   const session = new MatchSession({ game: "othello", dimensions }, "Othello");
   dimensions.height = 9;
-  const legacy = { ...session.snapshot(), config: { game: "othello" } as const };
-  assert.ok(session.synchronize(legacy));
+  const snapshot = session.snapshot();
+  assert.ok(session.synchronize(snapshot));
+  assert.equal(session.synchronize({ ...snapshot, config: { game: "othello" } }), false);
   assert.deepEqual(session.config, { game: "othello", dimensions: { width: 8, height: 8 } });
   assert.ok(Object.isFrozen(session.config));
 

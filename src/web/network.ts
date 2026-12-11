@@ -26,7 +26,7 @@ export class RemoteMatch implements MatchAccess {
   constructor(view: OnlineMatchView, private readonly client: OnlineClient, private readonly changed: () => void) {
     const { game, ...overview } = view;
     this.state = overview;
-    this.model = new MatchSession(game.config, game.title, game);
+    this.model = MatchSession.restore(game);
   }
 
   get id(): string { return this.state.id; }
@@ -63,7 +63,7 @@ export class RemoteMatch implements MatchAccess {
       this.state = overview;
     } else {
       const { game, ...overview } = view;
-      if (!this.model.synchronize(game)) this.model = new MatchSession(game.config, game.title, game);
+      if (!this.model.synchronize(game)) this.model = MatchSession.restore(game);
       this.state = overview;
     }
     this.receivedAt = performance.now();
@@ -76,8 +76,7 @@ export class RemoteMatch implements MatchAccess {
     window.addEventListener("offline", this.networkDown);
     window.addEventListener("online", this.networkUp);
     if (!navigator.onLine) { this.markDisconnected(); return; }
-    const path = fullSnapshot ? `/matches/${this.id}/events?tree=patches` : this.path("events", true);
-    const stream = this.client.events(path);
+    const stream = this.client.events(this.path("events", !fullSnapshot));
     this.updates = stream;
     stream.onmessage = event => {
       if (this.updates !== stream) return;
@@ -114,7 +113,7 @@ export class RemoteMatch implements MatchAccess {
   private path(action: string, patch = false): string {
     const path = `/matches/${this.id}/${action}`;
     if (!patch) return path;
-    const query = new URLSearchParams({ tree: "patches", after: String(this.model.game.size - 1), chat: String(this.state.chatVersion) });
+    const query = new URLSearchParams({ after: String(this.model.game.size - 1), chat: String(this.state.chatVersion) });
     return `${path}?${query}`;
   }
 
@@ -166,7 +165,9 @@ export class RemoteMatch implements MatchAccess {
     await this.mutate(revision, { kind: "resign" });
   }
   async vote(accept: boolean): Promise<void> {
-    await this.mutate(this.state.revision, { kind: "vote", accept, proposal: this.state.rewind?.proposal });
+    const rewind = this.state.rewind;
+    if (!rewind) throw new Error("There is no pending rewind vote.");
+    await this.mutate(this.state.revision, { kind: "vote", accept, proposal: rewind.proposal });
   }
 
   async offerDraw(): Promise<void> {

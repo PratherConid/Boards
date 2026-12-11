@@ -73,6 +73,11 @@ export interface OnlineMatchPatch extends Omit<OnlineMatchView, "game" | "chat">
 
 export type MatchOverview = Omit<OnlineMatchView, "game">;
 
+export interface MatchCursor {
+  readonly after: number;
+  readonly chatVersion?: number;
+}
+
 export function patchOverview(previous: MatchOverview, patch: OnlineMatchPatch): MatchOverview {
   const { game: _game, chat, kind: _kind, ...room } = patch;
   if (patch.id !== previous.id || (chat === undefined && patch.chatVersion !== previous.chatVersion)) {
@@ -97,7 +102,7 @@ export type MatchMutation =
   | { readonly kind: "play"; readonly decision: Decision }
   | { readonly kind: "resign" }
   | { readonly kind: "rewind"; readonly target: NodeId }
-  | { readonly kind: "vote"; readonly accept: boolean; readonly proposal?: number }
+  | { readonly kind: "vote"; readonly accept: boolean; readonly proposal: number }
   | { readonly kind: "offer-draw" | "cancel-draw" }
   | { readonly kind: "answer-draw"; readonly accept: boolean }
   | { readonly kind: "variation"; readonly parent: NodeId; readonly decision: Decision };

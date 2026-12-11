@@ -13,7 +13,6 @@ export function parseCommand(text: string): Command {
   if (!verb) throw new Error("Type a command. Enter help for examples.");
   switch (verb.toLowerCase()) {
     case "play":
-    case "move":
       if (!args.length) throw new Error("Specify one or more selections after play.");
       return { kind: "play", targets: args };
     case "goto":

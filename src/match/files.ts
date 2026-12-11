@@ -15,16 +15,13 @@ export function readMatchFile(filename: string, source: string): MatchSession {
   const format = formats.get(extension);
   const basename = format || extension === "json" ? filename.slice(0, -extension.length - 1) : filename;
   const title = basename.replace(/[_-]+/g, " ");
-  if (format) {
-    const record = format.read(source, title);
-    return new MatchSession(record.config, record.title, record);
-  }
+  if (format) return MatchSession.fromRecord(format.read(source, title));
   const raw: unknown = JSON.parse(source);
   const converted = tryReadGoesRecord(raw, title);
-  if (converted) return new MatchSession(converted.config, title, converted);
+  if (converted) return MatchSession.fromRecord(converted);
   const saved = raw as MatchSnapshot;
   if (saved?.version !== 1 || typeof saved.title !== "string") throw new Error("Unknown game record format.");
-  return new MatchSession(saved.config, saved.title, saved);
+  return MatchSession.restore(saved);
 }
 
 export function matchExportFormats(session: MatchSession) {

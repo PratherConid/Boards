@@ -4,10 +4,8 @@ import { prepareGame, type GameConfig, type OpenGame } from "./definition.js";
 
 export { gameConfigKey, prepareGame, type GameConfig, type OpenGame } from "./definition.js";
 
-export function openGame(config: GameConfig, tree?: TreeRecord): OpenGame {
-  const { game } = prepareGame(config);
-  if (tree) game.synchronize(tree);
-  return game;
+export function openGame(config: GameConfig): OpenGame {
+  return prepareGame(config).game;
 }
 
 export interface SavedGame {
@@ -16,15 +14,17 @@ export interface SavedGame {
   readonly config: GameConfig;
   readonly tree: TreeRecord;
   readonly head: number;
-  readonly rulesVersion?: number;
-  readonly actionVersion?: number;
+  readonly rulesVersion: number;
+  readonly actionVersion: number;
+}
+
+export function gameRecordHeader(game: OpenGame, config: GameConfig, title: string, head: number): Omit<SavedGame, "tree"> {
+  return { version: 1, title, config, head, rulesVersion: game.info.version, actionVersion };
 }
 
 export function validateVersions(game: OpenGame, saved: Pick<SavedGame, "rulesVersion" | "actionVersion">): void {
-  const rules = saved.rulesVersion === undefined ? 1 : saved.rulesVersion;
-  const actions = saved.actionVersion === undefined ? 1 : saved.actionVersion;
-  if (rules !== game.info.version) throw new Error("This record uses an unsupported rules version.");
-  if (actions !== actionVersion) throw new Error("This record uses an unsupported action version.");
+  if (saved.rulesVersion !== game.info.version) throw new Error("This record uses an unsupported rules version.");
+  if (saved.actionVersion !== actionVersion) throw new Error("This record uses an unsupported action version.");
 }
 
 export function restoreGame(save: SavedGame): OpenGame {

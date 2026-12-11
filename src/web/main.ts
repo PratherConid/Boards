@@ -80,9 +80,9 @@ element("more-menu").addEventListener("click", event => {
 element("copy-position").addEventListener("click", () => { void playroom.run(() => {
   const current = playroom.match;
   if (!current || !current.session.game.isDecision(playroom.node)) throw new Error("Choose a playable position.");
-  const { config, title, tree, rulesVersion, actionVersion } = current.session.snapshot();
-  const copy = new MatchSession(config, title.slice(0, 73) + " · Copy", {
-    tree, head: playroom.node, rulesVersion, actionVersion,
+  const { clock: _clock, ...record } = current.session.snapshot();
+  const copy = MatchSession.fromRecord({
+    ...record, title: record.title.slice(0, 73) + " · Copy", head: playroom.node,
   });
   addLocal(copy);
 }); });

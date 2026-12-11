@@ -55,13 +55,13 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
   }
 
   async function watch<T>(
-    path: string, session: BrowserSession, observe: (next: () => Promise<OnlineMatchView>) => Promise<T>, patches = false, snapshot?: OnlineMatchView,
+    path: string, session: BrowserSession, observe: (next: () => Promise<OnlineMatchView>) => Promise<T>, snapshot?: OnlineMatchView,
   ): Promise<T> {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
     try {
-      const cursor = snapshot ? `&after=${snapshot.game.tree.nodes.length}&chat=${snapshot.chatVersion}` : "";
-      const address = url(path + "/events" + (patches ? "?tree=patches" + cursor : ""), session);
+      const query = snapshot ? `?after=${snapshot.game.tree.nodes.length}&chat=${snapshot.chatVersion}` : "";
+      const address = url(path + "/events" + query, session);
       const response = await fetch(address, { headers: { cookie: session.cookie ?? "" }, signal });
       assert.equal(response.status, 200);
       const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
@@ -75,7 +75,7 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
             buffer = buffer.slice(boundary + 2);
             if (message.startsWith("data: ")) {
               const view = JSON.parse(message.slice(6)) as OnlineMatchView | OnlineMatchPatch;
-              if (patches && previous) {
+              if (previous) {
                 assert.ok("kind" in view && view.kind === "tree-patch");
                 assert.equal("config" in view.game, false);
                 assert.equal(view.chat !== undefined, view.chatVersion !== previous.chatVersion);
@@ -149,14 +149,19 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
     const { data: black } = await send(guest, "reply", white.match.revision, { kind: "play", decision: boardMove("e7", "e5") });
     const rewind = { kind: "rewind", target: white.match.game.head };
     const { data: proposed } = await send(host, "first-rewind", black.match.revision, rewind);
-    const { data: withdrawn } = await send(host, "withdraw-rewind", proposed.match.revision, { kind: "vote", accept: false });
+    await send(host, "unbound-vote", proposed.match.revision, { kind: "vote", accept: false }, 400);
+    const { data: withdrawn } = await send(host, "withdraw-rewind", proposed.match.revision, {
+      kind: "vote", accept: false, proposal: proposed.match.rewind!.proposal,
+    });
     assert.equal(withdrawn.match.rewind, null);
     assert.deepEqual(withdrawn.match.game.clock?.running, { seat: 0, since: now });
     const { data: vote } = await send(host, "rewind", withdrawn.match.revision, rewind);
     assert.equal(vote.match.rewind?.target, white.match.game.head);
     assert.equal(vote.match.game.clock?.running, null);
     now += 30_000;
-    const { data: rewound } = await send(guest, "vote", vote.match.revision, { kind: "vote", accept: true });
+    const { data: rewound } = await send(guest, "vote", vote.match.revision, {
+      kind: "vote", accept: true, proposal: vote.match.rewind!.proposal,
+    });
     assert.deepEqual(rewound.match.game.clock?.remainingMs, [9_500, 9_000]);
     assert.deepEqual(rewound.match.game.clock?.running, { seat: 1, since: now });
     const { data: variation } = await send(guest, "new-reply", rewound.match.revision, { kind: "play", decision: boardMove("c7", "c5") });
@@ -167,14 +172,6 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
       assert.equal(restored.viewerSeat, 0);
     });
     await service.close();
-    const legacy = new DatabaseSync(database);
-    try {
-      const row = legacy.prepare("SELECT data FROM matches WHERE id = ?").get(created.id) as { data: string };
-      const { nodeCount: _count, ...room } = JSON.parse(row.data);
-      legacy.prepare("UPDATE matches SET data = ? WHERE id = ?").run(JSON.stringify({ ...room, snapshot: variation.match.game }), created.id);
-      legacy.prepare("DELETE FROM match_nodes WHERE match_id = ?").run(created.id);
-      legacy.prepare("DELETE FROM match_definitions WHERE match_id = ?").run(created.id);
-    } finally { legacy.close(); }
     service = await start();
     const { data: afterRestart } = await request<OnlineMatchView>(match, undefined, guest);
     assert.deepEqual(afterRestart.game, variation.match.game);
@@ -183,17 +180,17 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
       assert.equal((await next()).game.clock?.running?.seat, 0);
       now += 9_500;
       return next();
-    }, true);
+    });
     assert.equal(finished.mode, "finished");
     assert.deepEqual(finished.game.tree.nodes.at(-1)?.event, { kind: "timeout", actor: 0 });
     assert.equal(finished.game.clock?.running, null);
     const { data: settled } = await request<OnlineMatchView>(match, undefined, guest);
     assert.deepEqual(settled.game, finished.game);
-    const migrated = new DatabaseSync(database, { readOnly: true });
+    const restarted = new DatabaseSync(database, { readOnly: true });
     try {
-      const count = migrated.prepare("SELECT COUNT(*) AS nodes FROM match_nodes WHERE match_id = ?").get(created.id) as { nodes: number };
-      assert.equal(count.nodes, finished.game.tree.nodes.length, "the inline history migrated with all branches intact");
-    } finally { migrated.close(); }
+      const count = restarted.prepare("SELECT COUNT(*) AS nodes FROM match_nodes WHERE match_id = ?").get(created.id) as { nodes: number };
+      assert.equal(count.nodes, finished.game.tree.nodes.length, "normalized history keeps every branch across a restart");
+    } finally { restarted.close(); }
 
     const size = 37;
     const { data: goRoom } = await request<OnlineMatchView>("/matches", {
@@ -218,7 +215,7 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
       watch(goPath, host, async nextPatch => {
         assert.deepEqual((await next()).game, go.game);
         assert.deepEqual((await nextPatch()).game, go.game);
-        const { data: chatUpdate } = await request<OnlineMatchPatch>(goPath + "/chat?tree=patches&after=0&chat=0", { text: "Ready to play" }, host);
+        const { data: chatUpdate } = await request<OnlineMatchPatch>(goPath + "/chat?after=0&chat=0", { text: "Ready to play" }, host);
         assert.equal(chatUpdate.kind, "tree-patch");
         assert.equal(chatUpdate.game.nodes.length, 0);
         assert.equal(chatUpdate.chat?.[0]?.text, "Ready to play");
@@ -227,7 +224,7 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
         const finish = size * size + 2;
         const turns = [[host, [0, finish]], [guest, [finish]], [host, [finish]]] as const;
         for (const [index, [session, decision]] of turns.entries()) {
-          const query = `?tree=patches&after=${go.game.tree.nodes.length}&chat=${go.chatVersion}`;
+          const query = `?after=${go.game.tree.nodes.length}&chat=${go.chatVersion}`;
           const { data: { match: delta } } = await request<MatchUpdate<OnlineMatchPatch>>(goPath + "/action" + query, {
             revision: go.revision, requestId: `go-${index}`, action: { kind: "play", decision },
           }, session);
@@ -237,12 +234,12 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
           assert.ok(replica.synchronizeAfter(delta.game, delta.game.start, delta.game.nodes));
           go = applyMatchPatch(go, delta);
           assert.deepEqual(replica.snapshot(), go.game);
-          assert.equal((await next()).game.head, go.game.head, "large snapshots arrive over the same SSE connection");
+          assert.equal((await next()).game.head, go.game.head, "an initial snapshot is followed by patches on the same connection");
           const patched = await nextPatch();
           assert.deepEqual(patched.game, go.game);
           assert.equal(patched.chat[0]?.text, "Ready to play");
         }
-      }, true, go));
+      }, go));
     assert.equal(go.mode, "finished");
     assert.equal(go.game.tree.nodes.length, 3);
     const persisted = new DatabaseSync(database, { readOnly: true });

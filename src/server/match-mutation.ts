@@ -7,7 +7,7 @@ export function applyMatchMutation(room: Room, actor: User, revision: number, in
   const mutation = asObject(input);
   const seat = room.requireSeat(actor);
   const session = room.session;
-  if (mutation.kind === "vote" && mutation.proposal !== undefined) {
+  if (mutation.kind === "vote") {
     const proposal = nonnegativeInteger(mutation.proposal, "rewind proposal");
     if (room.rewind?.proposal !== proposal || revision > session.revision) throw new HttpError(409, "The rewind request changed.");
   } else room.checkRevision(revision);

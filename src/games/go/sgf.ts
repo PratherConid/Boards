@@ -1,6 +1,6 @@
 import { option, pass, vertex } from "../../core/move.js";
 import type { GameResult } from "../../core/rules.js";
-import { openGame, type GameConfig, type SavedGame } from "../catalog.js";
+import { gameRecordHeader, prepareGame, type SavedGame } from "../catalog.js";
 import { goRectangle, standardGo } from "./config.js";
 import { readSgfTree, type SgfNode } from "./sgf-tree.js";
 
@@ -75,13 +75,12 @@ export function importSgf(source: string, fallbackTitle: string): SavedGame {
   const territory = /japanese|korean/i.test(rulesName);
   const suicide = /new zealand|tromp.taylor/i.test(rulesName);
   const base = standardGo(width, goRectangle(width, height));
-  const config: GameConfig = { game: "go", rules: {
+  const { config, game } = prepareGame({ game: "go", rules: {
     ...base, setup: rootStones(root, width, height), turns: first === "W" ? [...base.turns].reverse() : base.turns,
     komi: [Math.max(0, -komi), Math.max(0, komi)], scoreRule: territory ? "territory" : "area",
     koRule: territory || rulesName === "Boards simple ko" ? "simple" : /chinese|tromp.taylor/i.test(rulesName) ? "positional" : "situational",
     allowSuicide: suicide,
-  } };
-  const game = openGame(config);
+  } });
   const imported: number[] = [];
   for (const node of nodes) {
     const previous = node.parent === null ? 0 : imported[node.parent];
@@ -111,5 +110,5 @@ export function importSgf(source: string, fallbackTitle: string): SavedGame {
   const head = result ? game.recordResult(imported[main], result) : imported[main];
   const players = [single(root, "PB"), single(root, "PW")].filter(Boolean);
   const title = (single(root, "GN")?.trim() || players.join(" vs ") || fallbackTitle).slice(0, 80);
-  return { version: 1, title, config, tree: game.record(), head };
+  return { ...gameRecordHeader(game, config, title, head), tree: game.record() };
 }

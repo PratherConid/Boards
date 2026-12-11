@@ -93,7 +93,6 @@
                 <button id="zoom-out" type="button">Zoom out</button>
                 <button id="reset-view" type="button">Reset view</button>
                 <button id="lock-view" type="button" aria-pressed="false">Lock board view</button>
-                <button id="find-vertex" type="button">Find on board</button>
                 <p class="view-gestures">Drag to orbit. Shift+drag or two fingers to pan. Scroll or pinch to zoom.</p>
               </div>
             </details>
@@ -254,15 +253,6 @@
       <label>Username<input id="invite-name" required maxlength="24" autocomplete="off"></label>
       <p id="invite-error" class="error" role="alert"></p>
       <button class="primary dialog-submit" type="submit">Send invitation</button>
-    </form>
-  </dialog>
-
-  <dialog id="square-dialog" aria-labelledby="square-heading">
-    <form id="square-form" class="dialog-grid">
-      <div class="dialog-heading"><h2 id="square-heading">Find on board</h2><button type="button" class="quiet dialog-close" aria-label="Close board finder">×</button></div>
-      <label>Square or vertex label<input id="square-label" required spellcheck="false"></label>
-      <p id="square-error" class="error" role="alert"></p>
-      <button class="primary dialog-submit" type="submit">Focus square</button>
     </form>
   </dialog>
 </body>

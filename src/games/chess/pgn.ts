@@ -1,4 +1,4 @@
-import { openGame, type GameConfig, type OpenGame, type SavedGame } from "../catalog.js";
+import { gameRecordHeader, prepareGame, type OpenGame, type SavedGame } from "../catalog.js";
 
 export type PgnResult = "1-0" | "0-1" | "1/2-1/2" | "*";
 
@@ -46,8 +46,7 @@ export function importPgn(input: string, fallbackTitle: string): SavedGame {
     throw new Error("This PGN uses an unsupported Chess variant.");
   }
   if ((randomized || tags.get("SetUp") === "1") && !fen) throw new Error("This PGN needs a starting FEN.");
-  const config: GameConfig = { game: "chess", ...(fen && { fen }), ...(randomized && { variant: "chess960" }) };
-  const game = openGame(config);
+  const { config, game } = prepareGame({ game: "chess", ...(fen && { fen }), ...(randomized && { variant: "chess960" }) });
   const main: Line = { start: 0, head: 0 };
   const lines = [main];
   const token = /\s+|\{[^}]*\}|;[^\r\n]*|\$\d+|\d+\.+|[()]|[^\s{};()[\]$]+/y;
@@ -86,5 +85,5 @@ export function importPgn(input: string, fallbackTitle: string): SavedGame {
   const players = [tags.get("White"), tags.get("Black")].filter(name => name && name !== "?");
   const title = (event && event !== "?" ? event : players.join(" vs ") || fallbackTitle).slice(0, 80);
   const head = finish(game, main.head, main.result ?? declared, tags.get("Termination"));
-  return { version: 1, title, config, tree: game.record(), head };
+  return { ...gameRecordHeader(game, config, title, head), tree: game.record() };
 }

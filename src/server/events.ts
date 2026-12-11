@@ -1,16 +1,14 @@
 import type { ServerResponse } from "node:http";
-import type { OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
+import type { MatchCursor, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
 import type { Accounts } from "./accounts.js";
 import type { Matches } from "./matches.js";
 
 interface Subscriber {
   readonly token: string | undefined;
   readonly response: ServerResponse;
-  readonly patches: boolean;
   blocked: boolean;
   pending: boolean;
-  knownNodes?: number;
-  knownChat?: number;
+  cursor?: MatchCursor;
 }
 
 export class MatchEvents {
@@ -29,16 +27,16 @@ export class MatchEvents {
     this.timer.unref();
   }
 
-  subscribe(id: string, token: string | undefined, response: ServerResponse, patches = false, after?: number, chatVersion?: number): void {
+  subscribe(id: string, token: string | undefined, response: ServerResponse, cursor?: MatchCursor): void {
     const user = this.accounts.lookup(token);
-    const view = patches && after !== undefined ? this.matches.viewer(id)(user, after, chatVersion) : this.matches.view(id, user);
+    const view = this.matches.viewer(id)(user, cursor);
     response.writeHead(200, {
       "Content-Type": "text/event-stream; charset=utf-8",
       "Cache-Control": "no-store",
       "Connection": "keep-alive",
       "X-Accel-Buffering": "no",
     });
-    const subscriber: Subscriber = { token, response, patches, blocked: false, pending: false };
+    const subscriber: Subscriber = { token, response, blocked: false, pending: false };
     if (!this.streams.has(id)) this.streams.set(id, new Set());
     const subscribers = this.streams.get(id)!;
     subscribers.add(subscriber);
@@ -66,8 +64,10 @@ export class MatchEvents {
 
   private writeView(subscriber: Subscriber, view: OnlineMatchView | OnlineMatchPatch): void {
     this.write(subscriber, `data: ${JSON.stringify(view)}\n\n`);
-    subscriber.knownNodes = "kind" in view ? view.game.start + view.game.nodes.length : view.game.tree.nodes.length;
-    subscriber.knownChat = view.chatVersion;
+    subscriber.cursor = {
+      after: "kind" in view ? view.game.start + view.game.nodes.length : view.game.tree.nodes.length,
+      chatVersion: view.chatVersion,
+    };
   }
 
   private send(id: string, subscriber: Subscriber, viewFor?: ReturnType<Matches["viewer"]>): void {
@@ -83,7 +83,7 @@ export class MatchEvents {
       const user = this.accounts.lookup(token);
       if (token && !user) { response.end(); return; }
       const viewer = viewFor ?? this.matches.viewer(id);
-      const view = viewer(user, subscriber.patches ? subscriber.knownNodes : undefined, subscriber.knownChat);
+      const view = viewer(user, subscriber.cursor);
       this.writeView(subscriber, view);
     } catch {
       response.end();

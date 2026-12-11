@@ -1,4 +1,4 @@
-import type { ChatMessage, MatchListing, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
+import type { ChatMessage, MatchCursor, MatchListing, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
 import type { RandomIndex } from "../core/chance.js";
 import type { MatchSession } from "../match/session.js";
 import type { User } from "./accounts.js";
@@ -23,10 +23,9 @@ export interface RoomData {
   readonly randomizeSeats?: boolean;
   readonly slots: Slot[];
   readonly rewind: PendingRewind | null;
-  readonly draw?: User | null;
+  readonly draw: User | null;
   readonly chat: ChatMessage[];
-  readonly chatVersion?: number;
-  readonly mode?: MatchListing["mode"];
+  readonly chatVersion: number;
   readonly cancelled?: boolean;
 }
 
@@ -48,16 +47,14 @@ export class Room {
     this.owner = data.owner;
     this.listed = data.listed;
     this.randomizeSeats = data.randomizeSeats ?? false;
-    this.sequence = data.sequence ?? 0;
-    this.rewind = data.rewind && {
-      ...data.rewind, proposal: data.rewind.proposal ?? session.revision, remaining: [...data.rewind.remaining],
-    };
-    this.draw = data.draw ?? null;
-    this.chatVersion = data.chatVersion ?? 0;
+    this.sequence = data.sequence;
+    this.rewind = data.rewind && { ...data.rewind, remaining: [...data.rewind.remaining] };
+    this.draw = data.draw;
+    this.chatVersion = data.chatVersion;
     this.cancelled = data.cancelled ?? false;
   }
 
-  serialize(): RoomData {
+  serialize(): RoomData & { readonly mode: MatchListing["mode"] } {
     const mode = this.mode;
     return {
       sequence: this.sequence, slots: this.slots, rewind: this.rewind,
@@ -124,8 +121,9 @@ export class Room {
     return { ...this.header(user), game: this.session.snapshot(), chat: this.chat };
   }
 
-  stream(user: User | undefined, after?: number, chatVersion?: number): OnlineMatchView | OnlineMatchPatch {
-    if (after === undefined || after >= this.session.game.size) return this.view(user);
+  stream(user: User | undefined, cursor?: MatchCursor): OnlineMatchView | OnlineMatchPatch {
+    if (!cursor || cursor.after >= this.session.game.size) return this.view(user);
+    const { after, chatVersion } = cursor;
     const header = this.header(user);
     const { title: _title, config: _config, ...record } = this.session.header();
     return { ...header, kind: "tree-patch", game: { ...record, start: after, nodes: this.session.game.eventsAfter(after) },

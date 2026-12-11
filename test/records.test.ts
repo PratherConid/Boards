@@ -34,6 +34,10 @@ test("SGF imports rectangular setup, both pass conventions, a variation, and the
     ;W[cc](;B[dd];W[];B[tt])(;B[ea]))`;
   const match = readMatchFile("go-study.sgf", source);
   const decoded = readMatchFile("study.json", writeMatchFile("study.json", match));
+  const saved = decoded.snapshot();
+  assert.throws(() => readMatchFile("study.json", JSON.stringify({ ...saved, rulesVersion: undefined })), /unsupported rules version/);
+  assert.throws(() => readMatchFile("study.json", JSON.stringify({ ...saved, actionVersion: undefined })), /unsupported action version/);
+  assert.throws(() => readMatchFile("study.json", JSON.stringify({ ...saved, revision: undefined })), /Invalid saved match revision/);
   const { game, head } = decoded;
   assert.equal(game.info.board.vertices.length, 20);
   assert.equal(game.view(0).actor, 1);

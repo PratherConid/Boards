@@ -38,7 +38,7 @@ Dots and Boxes shares the **Board Constructor** and adds a **Shape Selector**. T
 
 Online Go supports up to 4,096 vertices, 12 seats, and 16 colors. The Cleg constructor can generate graphs of up to 16,384 vertices for local play.
 
-All boards and setup previews use WebGL 2 and open with the camera directly overhead. **Reset view** returns to that angle. Go marks hoshi with small spheres and centers stones on their vertices. Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. The **View** menu also has zoom, camera lock, and a square or vertex finder. Arrow keys move focus across the board, and Enter selects the focused point.
+All boards and setup previews use WebGL 2 and open with the camera directly overhead. **Reset view** returns to that angle. Go marks hoshi with small spheres and centers stones on their vertices. Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. **Lock board view** disables camera gestures. **Zoom in** and **Zoom out** work while the view is locked. Arrow keys move focus across the board, and Enter selects the focused point.
 
 Choose **Fullscreen** next to **Panels** to give the canvas the full screen. Cancel, Rewind, Resign, and any choices needed to complete a move are centered below the board. Rewind applies to the earlier position you’re viewing, subject to the match’s rewind rules. Use **Exit fullscreen** or Escape to return to the workspace.
 

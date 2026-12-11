@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { sessionParameter, type SignInView } from "../match/protocol.js";
+import { sessionParameter, type MatchCursor, type SignInView } from "../match/protocol.js";
 import { accountKey, type Accounts, sessionCookie, sessionToken } from "./accounts.js";
 import { HttpError, nonnegativeInteger } from "./errors.js";
 import type { MatchEvents } from "./events.js";
@@ -13,8 +13,9 @@ function cursor(query: URLSearchParams, key: string): number | undefined {
   return nonnegativeInteger(Number(value), `${key} cursor`);
 }
 
-function treeCursors(query: URLSearchParams): [after?: number, chat?: number] {
-  return query.get("tree") === "patches" ? [cursor(query, "after"), cursor(query, "chat")] : [];
+function matchCursor(query: URLSearchParams): MatchCursor | undefined {
+  const after = cursor(query, "after");
+  return after === undefined ? undefined : { after, chatVersion: cursor(query, "chat") };
 }
 
 export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEvents, secureCookies: boolean) {
@@ -57,7 +58,7 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
     if (match && get) {
       const [, id, action] = match;
       if (action === "events") {
-        events.subscribe(id, token, response, query.get("tree") === "patches", ...treeCursors(query));
+        events.subscribe(id, token, response, matchCursor(query));
       }
       else if (!action) json(response, matches.view(id, user));
       else throw new HttpError(405, "Use POST for this match action.");
@@ -84,8 +85,8 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
           result = matches.uninvite(id, user, nonnegativeInteger(body.seat, "seat"));
           break;
         case "decline": result = matches.decline(id, user); break;
-        case "action": result = matches.mutate(id, user, body, ...treeCursors(query)); break;
-        case "chat": result = matches.chat(id, user, body.text, ...treeCursors(query)); break;
+        case "action": result = matches.mutate(id, user, body, matchCursor(query)); break;
+        case "chat": result = matches.chat(id, user, body.text, matchCursor(query)); break;
         default: throw new HttpError(405, "Unknown match action.");
       }
       events.publish(id);

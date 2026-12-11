@@ -43,26 +43,11 @@ export class Playroom {
     this.when("zoom-in", () => this.board.changeZoom(1.25));
     this.when("zoom-out", () => this.board.changeZoom(.8));
     this.when("lock-view", () => element("lock-view").setAttribute("aria-pressed", String(this.board.lock())));
-    this.when("find-vertex", () => {
-      element("square-error").textContent = "";
-      element<HTMLDialogElement>("square-dialog").showModal();
-      element<HTMLInputElement>("square-label").select();
-    });
     window.setInterval(() => {
       if (!this.current?.session.clock) return;
       if (this.current.tick?.()) this.update();
       else updateClocks(this.current, element("workspace"));
     }, 250);
-    element<HTMLFormElement>("square-form").addEventListener("submit", event => {
-      event.preventDefault();
-      try {
-        const target = this.board.findSquare(element<HTMLInputElement>("square-label").value);
-        element<HTMLDialogElement>("square-dialog").close();
-        this.board.focus(target);
-      } catch (error) {
-        element("square-error").textContent = (error as Error).message;
-      }
-    });
     window.addEventListener("keydown", event => {
       if (event.key === "Escape" && !event.defaultPrevented && this.draft.length && !document.querySelector("dialog[open]")) {
         event.preventDefault();
