@@ -1,0 +1,298 @@
+import { sampleOutcome, uniformIndex, type RandomIndex } from "./chance.js";
+import { selectByLabel } from "./commands.js";
+import { actionView, moveKey, type ActionId, type Move } from "./move.js";
+import type { GameResult, PositionView, Rules } from "./rules.js";
+
+export type NodeId = number;
+
+export type RecordEvent =
+  | { readonly kind: "move"; readonly actor: number; readonly move: Move; readonly automatic?: boolean }
+  | { readonly kind: "resign"; readonly actor: number }
+  | { readonly kind: "timeout"; readonly actor: number }
+  | { readonly kind: "draw" }
+  | { readonly kind: "recorded-result"; readonly result: GameResult }
+  | { readonly kind: "chance"; readonly outcome: string };
+
+export interface RecordedNode {
+  readonly parent: NodeId;
+  readonly event: RecordEvent;
+}
+
+export interface TreeRecord {
+  readonly nodes: readonly RecordedNode[];
+}
+
+interface Node<Position> {
+  readonly position: Position;
+  readonly parent: NodeId | null;
+  readonly children: NodeId[];
+  readonly label: string;
+  readonly event?: RecordEvent;
+  view?: PositionView & { readonly lastVertices: readonly number[] };
+}
+
+export class GameTree<Position> {
+  private readonly nodes: Node<Position>[];
+
+  constructor(private readonly rules: Rules<Position>, record?: TreeRecord, private readonly random: RandomIndex = uniformIndex) {
+    this.nodes = [{ position: rules.initial(), parent: null, children: [], label: "Start" }];
+    if (record) {
+      for (const { parent, event } of record.nodes) this.restore(parent, event);
+    }
+  }
+
+  get info() {
+    const { id, version, title, boardStyle, board, seats, colors, markers, hexTiles, settings, agreeDraw } = this.rules;
+    return { id, version, title, boardStyle, board, seats, colors, markers, hexTiles, settings, allowAgreedDraw: Boolean(agreeDraw) };
+  }
+
+  private at(id: NodeId): Node<Position> {
+    const found = Number.isSafeInteger(id) && id >= 0 ? this.nodes[id] : undefined;
+    if (!found) throw new Error("Unknown game position.");
+    return found;
+  }
+
+  describe(id: NodeId) {
+    const { parent, children, label, event } = this.at(id);
+    return { id, parent, children: [...children], label, actor: event && "actor" in event ? event.actor : null };
+  }
+
+  history() {
+    return this.nodes.map((_, id) => this.describe(id));
+  }
+
+  get size(): number { return this.nodes.length; }
+
+  isAncestor(ancestor: NodeId, descendant: NodeId): boolean {
+    if (ancestor >= descendant) return false;
+    for (let parent = this.at(descendant).parent; parent !== null; parent = this.at(parent).parent) {
+      if (parent === ancestor) return true;
+    }
+    return false;
+  }
+
+  view(id: NodeId) {
+    const node = this.at(id);
+    if (node.view) return node.view;
+    const { position, event } = node;
+    const view = this.rules.view(position);
+    if (event?.kind === "recorded-result") {
+      return node.view = { ...view, actor: null, result: event.result, scores: undefined, lastVertices: [] };
+    }
+    return node.view = {
+      ...view,
+      result: event?.kind === "timeout" && view.result?.reason === "Resignation"
+        ? { ...view.result, reason: "Time expired" } : view.result,
+      lastVertices: event?.kind === "move" ? this.rules.lastVertices?.(event.move) ?? [] : [],
+    };
+  }
+
+  preview(id: NodeId, selections: readonly ActionId[]) {
+    return this.rules.preview?.(this.at(id).position, selections);
+  }
+
+  private automatic(position: Position): boolean {
+    return Boolean(this.rules.forcedMove?.(position) || this.rules.chance?.outcomes(position).length);
+  }
+
+  isDecision(id: NodeId): boolean {
+    return this.view(id).actor !== null && !this.automatic(this.at(id).position);
+  }
+
+  actions(id: NodeId, selections: readonly ActionId[] = []) {
+    const { position } = this.at(id);
+    return !this.isDecision(id)
+      ? actionView(this.rules.board.vertices.length, this.rules.palette)
+      : this.rules.input.inspect(position, selections);
+  }
+
+  encode(id: NodeId, move: Move): ActionId[] {
+    if (this.view(id).result) throw new Error("This game has ended.");
+    const choice = this.rules.input.validate(this.at(id).position, move);
+    return [...choice.selections, this.finishId()];
+  }
+
+  readNotation(id: NodeId, text: string): Move {
+    if (!this.isDecision(id) || !this.rules.readNotation) throw new Error("Game notation is unavailable here.");
+    return this.rules.readNotation(this.at(id).position, text);
+  }
+
+  selectLabels(id: NodeId, prefix: readonly ActionId[], targets: readonly string[]): ActionId[] {
+    const next = [...prefix];
+    for (const target of targets) {
+      try {
+        next.push(selectByLabel(this.rules.board.vertices, this.actions(id, next), target));
+      } catch (error) {
+        if (prefix.length || targets.length !== 1 || !this.rules.readNotation) throw error;
+        return this.encode(id, this.readNotation(id, target)).slice(0, -1);
+      }
+    }
+    return next;
+  }
+
+  recordResult(parent: NodeId, result: GameResult): NodeId {
+    return this.restore(parent, { kind: "recorded-result", result });
+  }
+
+  private finishId(): ActionId {
+    return this.rules.board.vertices.length + this.rules.palette.length;
+  }
+
+  branch(parent: NodeId, decision: Move | readonly ActionId[]): NodeId {
+    const { position } = this.at(parent);
+    const actor = this.view(parent).actor;
+    if (actor === null) throw new Error("This game has ended.");
+    if (this.automatic(position)) {
+      throw new Error("That turn is resolved automatically.");
+    }
+    const move = Array.isArray(decision)
+      ? this.rules.input.decode(position, decision).move
+      : decision as Move;
+    return this.atomic(() => this.settle(this.restore(parent, { kind: "move", actor, move })));
+  }
+
+  resign(parent: NodeId, actor: number): NodeId {
+    return this.atomic(() => this.settle(this.restore(parent, { kind: "resign", actor })));
+  }
+
+  timeout(parent: NodeId, actor: number): NodeId {
+    return this.atomic(() => this.settle(this.restore(parent, { kind: "timeout", actor })));
+  }
+
+  settlePending(parent: NodeId): NodeId {
+    return this.atomic(() => this.settle(parent));
+  }
+
+  agreeDraw(parent: NodeId): NodeId {
+    return this.restore(parent, { kind: "draw" });
+  }
+
+  rewind(from: NodeId, target: NodeId): NodeId {
+    const previous = this.at(from).position;
+    const restored = this.at(target).position;
+    if (!this.isAncestor(target, from)) throw new Error("Rewind to an earlier position on the live line.");
+    return this.atomic(() => {
+      let head = target;
+      for (const actor of this.rules.retainedResignations?.(previous, restored) ?? []) {
+        head = this.restore(head, { kind: "resign", actor });
+      }
+      return this.settle(head);
+    });
+  }
+
+  private atomic<T>(action: () => T): T {
+    const size = this.nodes.length;
+    try { return action(); }
+    catch (error) {
+      while (this.nodes.length > size) {
+        const added = this.nodes.pop()!;
+        this.at(added.parent!).children.pop();
+      }
+      throw error;
+    }
+  }
+
+  private restore(parent: NodeId, event: RecordEvent): NodeId {
+    const node = this.at(parent);
+    const position = node.position;
+    let next: Position;
+    let label: string;
+    if (node.event?.kind === "recorded-result") throw new Error("This game has ended.");
+    if (event.kind === "chance") {
+      const chance = this.rules.chance;
+      const outcomeId = event.outcome;
+      const outcome = chance?.outcomes(position).find(outcome => outcome.id === outcomeId);
+      if (!chance || !outcome) throw new Error("Unknown chance outcome.");
+      next = chance.resolve(position, outcome.id);
+      label = outcome.label;
+    } else if (event.kind === "resign") {
+      if (this.rules.chance?.outcomes(position).length) throw new Error("Settle the chance outcome before resigning.");
+      next = this.rules.resign(position, event.actor);
+      label = `${this.rules.seats[event.actor]} resigned`;
+    } else if (event.kind === "timeout") {
+      if (!Number.isInteger(event.actor) || this.rules.view(position).actor !== event.actor) {
+        throw new Error("Only the running seat can time out.");
+      }
+      next = this.rules.timeout ? this.rules.timeout(position, event.actor) : this.rules.resign(position, event.actor);
+      label = `${this.rules.seats[event.actor]} ran out of time`;
+    } else if (event.kind === "recorded-result") {
+      const result = event.result;
+      const { winners, reason } = result ?? {};
+      if (!Array.isArray(winners) || new Set(winners).size !== winners.length
+        || winners.some(seat => !Number.isInteger(seat) || seat < 0 || seat >= this.rules.seats.length)
+        || typeof reason !== "string" || !reason.trim() || reason.length > 120 || this.automatic(position)) {
+        throw new Error("Invalid recorded game result.");
+      }
+      next = position;
+      label = reason;
+      event = { kind: "recorded-result", result: { winners: [...winners], reason } };
+    } else if (event.kind === "draw") {
+      if (!this.rules.agreeDraw || this.rules.view(position).actor === null) throw new Error("A draw by agreement is unavailable.");
+      next = this.rules.agreeDraw(position);
+      label = "Draw by agreement";
+    } else if (event.kind === "move") {
+      if (this.rules.view(position).actor !== event.actor) throw new Error("It is another player's turn.");
+      const forced = this.rules.forcedMove?.(position);
+      if (Boolean(forced) !== Boolean(event.automatic) || (forced && moveKey(event.move) !== moveKey(forced))) {
+        throw new Error("Invalid automatic move.");
+      }
+      const choice = this.rules.input.validate(position, event.move);
+      next = this.rules.play(position, choice.move);
+      event = { ...event, move: choice.move };
+      label = event.automatic ? `${this.rules.seats[event.actor]} passes`
+        : this.rules.transitionLabel?.(position, next, choice.move) ?? choice.label;
+    } else {
+      throw new Error("Unknown game event.");
+    }
+    const id = this.nodes.length;
+    this.nodes.push({ parent, position: next, children: [], label, event });
+    node.children.push(id);
+    return id;
+  }
+
+  private settle(from: NodeId): NodeId {
+    let head = from;
+    while (true) {
+      const { position } = this.at(head);
+      const outcomes = this.rules.chance?.outcomes(position);
+      if (outcomes?.length) {
+        head = this.restore(head, { kind: "chance", outcome: sampleOutcome(outcomes, this.random).id });
+        continue;
+      }
+      const move = this.rules.forcedMove?.(position);
+      const actor = this.rules.view(position).actor;
+      if (!move || actor === null) return head;
+      head = this.restore(head, { kind: "move", actor, move, automatic: true });
+    }
+  }
+
+  record(): TreeRecord {
+    return { nodes: this.eventsAfter(0) };
+  }
+
+  eventsAfter(node: NodeId): RecordedNode[] {
+    this.at(node);
+    return this.nodes.slice(node + 1).map(({ parent, event }) => ({ parent: parent!, event: event! }));
+  }
+
+  synchronize(record: TreeRecord): boolean {
+    return this.synchronizeAfter(0, record.nodes);
+  }
+
+  synchronizeAfter(start: NodeId, nodes: readonly RecordedNode[], verify?: () => void): boolean {
+    const existing = this.nodes.length - 1;
+    if (!Number.isSafeInteger(start) || start < 0 || start > existing || !Array.isArray(nodes)
+      || start + nodes.length < existing) return false;
+    const overlap = existing - start;
+    for (let index = 0; index < overlap; index++) {
+      const current = this.nodes[start + index + 1];
+      const stored = nodes[index];
+      if (stored.parent !== current.parent || JSON.stringify(stored.event) !== JSON.stringify(current.event)) return false;
+    }
+    this.atomic(() => {
+      for (const { parent, event } of nodes.slice(overlap)) this.restore(parent, event);
+      verify?.();
+    });
+    return true;
+  }
+}

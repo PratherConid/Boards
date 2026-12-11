@@ -1,0 +1,13 @@
+import { createBoardsServer } from "./create.js";
+
+const host = process.env.BOARDS_HOST ?? "127.0.0.1";
+const port = Number(process.env.BOARDS_PORT ?? 4173);
+const service = createBoardsServer({
+  data: process.env.BOARDS_DATA ?? "data/boards.sqlite",
+  secureCookies: process.env.BOARDS_SECURE_COOKIES === "1",
+});
+service.server.listen(port, host, () => {
+  const address = service.server.address();
+  console.log(`Boards is available at http://${host}:${typeof address === "object" && address ? address.port : port}`);
+});
+for (const signal of ["SIGINT", "SIGTERM"] as const) process.once(signal, () => { void service.close(); });

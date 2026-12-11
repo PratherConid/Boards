@@ -1,0 +1,59 @@
+import { createServer } from "node:http";
+import type { RandomIndex } from "../core/chance.js";
+import { Accounts } from "./accounts.js";
+import { apiHandler } from "./api.js";
+import { openDatabase } from "./database.js";
+import { HttpError } from "./errors.js";
+import { MatchEvents } from "./events.js";
+import { json } from "./http.js";
+import { Matches } from "./matches.js";
+import { serveStatic } from "./static.js";
+
+export function createBoardsServer(options: { data: string; secureCookies?: boolean; now?: () => number; random?: RandomIndex }) {
+  const db = openDatabase(options.data);
+  const accounts = new Accounts(db);
+  const matches = new Matches(db, options.now, options.random);
+  const streams = new MatchEvents(accounts, matches);
+  const api = apiHandler(accounts, matches, streams, options.secureCookies ?? false);
+  const clocks = setInterval(() => {
+    try {
+      for (const id of matches.expireClocks()) streams.publish(id);
+    } catch (error) {
+      console.error(error);
+    }
+  }, 250);
+  clocks.unref();
+
+  const server = createServer(async (request, response) => {
+    response.setHeader("X-Content-Type-Options", "nosniff");
+    response.setHeader("Referrer-Policy", "same-origin");
+    response.setHeader("Content-Security-Policy", "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; object-src 'none'; frame-ancestors 'none'; base-uri 'none'");
+    try {
+      const path = new URL(request.url ?? "/", "http://localhost").pathname;
+      if (await api(request, response, path) || await serveStatic(request, response, path)) return;
+      throw new HttpError(404, "Not found.");
+    } catch (error) {
+      if (response.headersSent) { response.end(); return; }
+      if (!(error instanceof HttpError)) console.error(error);
+      json(response, { error: error instanceof HttpError ? error.message : "The request could not be completed." },
+        error instanceof HttpError ? error.status : 500);
+    }
+  });
+  let stopping: Promise<void> | undefined;
+  return {
+    server,
+    close: () => stopping ??= new Promise<void>((resolve, reject) => {
+      clearInterval(clocks);
+      streams.close();
+      const forceClose = setTimeout(() => server.closeAllConnections(), 5000);
+      forceClose.unref();
+      server.close(error => {
+        clearTimeout(forceClose);
+        db.close();
+        if (error && (error as NodeJS.ErrnoException).code !== "ERR_SERVER_NOT_RUNNING") reject(error);
+        else resolve();
+      });
+      server.closeIdleConnections();
+    }),
+  };
+}

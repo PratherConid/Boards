@@ -1,0 +1,59 @@
+import type { NodeId } from "../core/game-tree.js";
+import type { Decision, MatchSession } from "../match/session.js";
+
+export interface MatchAccess {
+  readonly id: string;
+  readonly online: boolean;
+  readonly session: MatchSession;
+  readonly names?: readonly (string | null)[];
+  readonly notice?: string;
+  clockTime(): number;
+  tick?(): boolean;
+  canPlay(seat: number): boolean;
+  canResign(): boolean;
+  canRewind(): boolean;
+  canVary(): boolean;
+  submit(revision: number, decision: Decision): Promise<void>;
+  vary(parent: NodeId, decision: Decision): Promise<NodeId>;
+  rewind(revision: number, target: NodeId): Promise<void>;
+  resign(revision: number): Promise<void>;
+  agreeDraw?(revision: number): Promise<void>;
+}
+
+export class LocalMatch implements MatchAccess {
+  readonly online = false;
+
+  constructor(readonly id: string, readonly session: MatchSession) {}
+
+  canPlay(): boolean { return true; }
+  canResign(): boolean { return this.session.game.view(this.session.head).actor !== null; }
+  canRewind(): boolean { return true; }
+  canVary(): boolean { return true; }
+  clockTime(): number { return Date.now(); }
+  activate(): void {
+    if (!this.session.expireClock()) this.session.startClock();
+  }
+  tick(): boolean { return this.session.expireClock(); }
+
+  async submit(revision: number, decision: Decision): Promise<void> {
+    this.session.submit(revision, decision);
+  }
+
+  async vary(parent: NodeId, decision: Decision): Promise<NodeId> {
+    return this.session.variation(parent, decision);
+  }
+
+  async rewind(revision: number, target: NodeId): Promise<void> {
+    this.session.rewind(revision, target);
+  }
+
+  async resign(revision: number): Promise<void> {
+    const actor = this.session.game.view(this.session.head).actor;
+    if (actor === null) throw new Error("This game has ended.");
+    this.session.resign(revision, actor);
+  }
+
+  async agreeDraw(revision: number): Promise<void> {
+    this.session.agreeDraw(revision);
+  }
+}

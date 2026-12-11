@@ -1,0 +1,272 @@
+import assert from "node:assert/strict";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join, sep } from "node:path";
+import { setTimeout as delay } from "node:timers/promises";
+import { MatchSession } from "../dist/src/match/session.js";
+import { createBoardsServer } from "../dist/src/server/create.js";
+
+const chrome = process.argv[2] ?? process.env.BOARDS_CHROMIUM;
+if (!chrome) throw new Error("Pass the path to Chromium or set BOARDS_CHROMIUM.");
+const temp = await realpath(tmpdir());
+const profile = await mkdtemp(join(temp, "boards-browser-"));
+const service = createBoardsServer({ data: ":memory:" });
+let processHandle;
+let socket;
+let launchFailure;
+
+async function debuggerEndpoint() {
+  for (let attempt = 0; attempt < 100; attempt++) {
+    if (launchFailure) throw launchFailure;
+    if (processHandle.exitCode !== null) throw new Error("Chromium exited before starting its debugger.");
+    const file = await readFile(join(profile, "DevToolsActivePort"), "utf8").catch(() => "");
+    const port = Number(file.split("\n")[0]);
+    if (port) {
+      const pages = await fetch(`http://127.0.0.1:${port}/json/list`).then(response => response.json()).catch(() => []);
+      const page = pages.find(page => page.type === "page");
+      if (page) return page.webSocketDebuggerUrl;
+    }
+    await delay(50);
+  }
+  throw new Error("Chromium's debugger did not start.");
+}
+
+try {
+  service.server.listen(0, "127.0.0.1");
+  await once(service.server, "listening");
+  processHandle = spawn(chrome, [
+    "--headless", "--disable-gpu", "--remote-debugging-port=0", "--remote-allow-origins=*",
+    "--no-first-run", `--user-data-dir=${profile}`, "about:blank",
+  ], { windowsHide: true, stdio: "ignore" });
+  processHandle.on("error", error => { launchFailure = error; });
+  socket = new WebSocket(await debuggerEndpoint());
+  await new Promise((resolve, reject) => { socket.onopen = resolve; socket.onerror = reject; });
+  let sequence = 0;
+  const pending = new Map();
+  const exceptions = [];
+  let streamRequests = 0;
+  socket.addEventListener("message", event => {
+    const message = JSON.parse(event.data);
+    if (message.method === "Runtime.exceptionThrown") {
+      exceptions.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
+    }
+    if (message.method === "Fetch.requestPaused") {
+      const { requestId } = message.params;
+      const reply = ++streamRequests === 1 ? send("Fetch.fulfillRequest", { requestId, responseCode: 503 })
+        : send("Fetch.continueRequest", { requestId });
+      void reply.catch(error => { exceptions.push(error.message); });
+    }
+    const reply = pending.get(message.id);
+    if (reply) {
+      pending.delete(message.id);
+      reply(message.error, message.result);
+    }
+  });
+  function send(method, params = {}) {
+    return new Promise((resolve, reject) => {
+      const id = ++sequence;
+      const timeout = setTimeout(() => {
+        pending.delete(id);
+        reject(new Error(`Chromium did not answer ${method}.`));
+      }, 5000);
+      pending.set(id, (error, result) => {
+        clearTimeout(timeout);
+        if (error) reject(new Error(error.message));
+        else resolve(result);
+      });
+      socket.send(JSON.stringify({ id, method, params }));
+    });
+  }
+  async function evaluate(expression) {
+    const response = await send("Runtime.evaluate", { expression, returnByValue: true, awaitPromise: true });
+    if (response.exceptionDetails) throw new Error(response.exceptionDetails.exception?.description ?? expression);
+    return response.result.value;
+  }
+  async function waitFor(expression) {
+    for (let attempt = 0; attempt < 120; attempt++) {
+      if (await evaluate(expression)) return;
+      await delay(50);
+    }
+    throw new Error(`Browser condition timed out: ${expression}`);
+  }
+  const click = selector => evaluate(`document.querySelector(${JSON.stringify(selector)}).click()`);
+  const square = name => click(`#board [data-label="${name}"]`);
+  const tap = async selector => {
+    const point = await evaluate(`(() => {
+      const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect();
+      return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
+    })()`);
+    await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
+    await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
+  };
+  const boardBounds = () => evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
+    const { x, y, width, height } = document.getElementById("board").getBoundingClientRect();
+    resolve([x, y, width, height]);
+  })))`);
+  const viewport = (width, height, mobile = false) =>
+    send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
+
+  await send("Runtime.enable");
+  await send("Page.enable");
+  await viewport(1366, 768);
+  const origin = `http://127.0.0.1:${service.server.address().port}`;
+  const legacyGame = new MatchSession({ game: "chess" }, "Old browser save").snapshot();
+  const legacyLibrary = JSON.stringify({ active: "legacy", games: [{ id: "legacy", saved: legacyGame }] });
+  await send("Page.addScriptToEvaluateOnNewDocument", { source: `(() => {
+    if (location.origin !== ${JSON.stringify(origin)}) return;
+    const storage = window.localStorage;
+    const key = "boards.local-games.v1";
+    if (storage.getItem(key) === null) storage.setItem(key, ${JSON.stringify(legacyLibrary)});
+    let accesses = 0;
+    Object.defineProperty(window, "localStorage", { get() { accesses++; return storage; } });
+    window.countStorageAccesses = () => accesses;
+    window.readLegacySave = () => storage.getItem(key);
+  })()` });
+  await send("Page.navigate", { url: origin });
+  await waitFor('document.querySelectorAll("#board .board-vertex").length === 64');
+  assert.equal(await evaluate('document.getElementById("game-title").textContent'), "Chess");
+  assert.equal(await evaluate("window.countStorageAccesses()"), 0);
+  const legacySave = await evaluate("window.readLegacySave()");
+  await evaluate('(()=>{ const input=document.getElementById("command-input"); input.focus(); input.value="play e2 e"; })()');
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  assert.equal(await evaluate('document.getElementById("command-input").value'), "play e2 e");
+  await evaluate('(()=>{ const input=document.getElementById("command-input"); input.focus(); input.value="play e2 e4"; })()');
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  await send("Input.dispatchKeyEvent", { type: "keyUp", key: "Tab", code: "Tab", windowsVirtualKeyCode: 9 });
+  assert.equal(await evaluate('document.getElementById("command-input").value'), "play e2 e4 ");
+  await evaluate('document.getElementById("command-input").value=""');
+  const desktopBoard = await boardBounds();
+  await square("e2");
+  assert.deepEqual(await boardBounds(), desktopBoard, "selecting a Chess piece keeps the desktop board still");
+  await square("e4");
+  await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
+  await click("#first-node");
+  await click("#variation-mode");
+  await square("d2");
+  await square("d4");
+  await waitFor('document.querySelectorAll("#move-tree button").length === 3');
+  await click("#first-node");
+  assert.equal(await evaluate('document.getElementById("branch-select").options.length'), 3);
+  await click("#live-node");
+  assert.match(await evaluate('document.querySelector("#board [data-label=e4]").getAttribute("aria-label")'), /pawn/);
+  await click("#first-node");
+  await evaluate('(()=>{const select=document.getElementById("branch-select"); select.value="2"; select.dispatchEvent(new Event("change"));})()');
+  await click("#more-menu summary");
+  await click("#copy-position");
+  await waitFor('document.querySelector("#board [data-label=d4]").getAttribute("aria-label").includes("pawn")');
+  await square("d7");
+  await square("d5");
+  await waitFor('document.getElementById("ply-number").textContent === "Ply 2"');
+  assert.equal(await evaluate('document.querySelectorAll("#local-games button").length'), 2);
+
+  await viewport(320, 568, true);
+  await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
+  await waitFor("window.innerWidth === 320");
+  const mobileBoard = await boardBounds();
+  await tap('#board [data-label="e2"]');
+  await waitFor('!document.getElementById("cancel-move").hidden');
+  assert.deepEqual(await boardBounds(), mobileBoard, "selecting a Chess piece keeps the phone board still");
+  await click("#cancel-move");
+  assert.deepEqual(await boardBounds(), mobileBoard, "canceling the selection keeps the phone board still");
+  await click("#games-toggle");
+  await click("#new-game");
+  await evaluate('(()=>{const game=document.getElementById("setup-game"); game.value="go"; game.dispatchEvent(new Event("change"));})()');
+  await click("#setup-submit");
+  await waitFor('document.querySelectorAll("#board .graph-node").length === 81 && !document.getElementById("setup-dialog").open');
+  await tap('#board [data-label="E5"]');
+  await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
+  await viewport(844, 390, true);
+  await waitFor("window.innerWidth === 844");
+  assert.ok(await evaluate('document.getElementById("command-input").getBoundingClientRect().bottom <= 392'));
+
+  await click("#games-toggle");
+  await click("#new-game");
+  await evaluate(`(() => {
+    const names = Array.from({ length: 12 }, (_, seat) => "PerspectivePlayer" + seat + "LongSeat");
+    const rules = document.getElementById("setup-rules");
+    rules.value = JSON.stringify({ seats: names, stones: [{ name: "Black", color: "#282929" }],
+      turns: names.map((_, player) => ({ player, stones: [1] })) });
+    rules.dispatchEvent(new Event("change"));
+    document.getElementById("setup-title").value = "Custom Go with twelve named seats and a long title";
+  })()`);
+  await click("#setup-submit");
+  await waitFor('!document.getElementById("setup-dialog").open && document.querySelectorAll(".seat-roster .seat-chip").length === 12');
+  await viewport(480, 320, true);
+  await waitFor("window.innerWidth === 480");
+  assert.ok(await evaluate('document.getElementById("command-input").getBoundingClientRect().bottom <= 320'));
+
+  await viewport(1366, 768);
+  await send("Emulation.setTouchEmulationEnabled", { enabled: false });
+  await waitFor("window.innerWidth === 1366");
+  await click("#new-game");
+  await evaluate(`(() => {
+    for (const [id, value] of [["go-preset", "standard"], ["go-board", "cube"]]) {
+      const field = document.getElementById(id);
+      field.value = value;
+      field.dispatchEvent(new Event("change"));
+    }
+  })()`);
+  await click("#setup-submit");
+  await waitFor('!document.getElementById("setup-dialog").open && document.querySelectorAll("#board .graph-node").length === 64');
+  const firstVertex = 'document.querySelector("#board .graph-node").style.left';
+  const beforeOrbit = await evaluate(firstVertex);
+  const start = await evaluate(`(() => {
+    const r = document.querySelector("#board .board-frame").getBoundingClientRect();
+    return { x: r.x + r.width / 2, y: Math.floor(r.bottom) - 1 };
+  })()`);
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...start });
+  await send("Input.dispatchMouseEvent", { type: "mousePressed", ...start, button: "left", buttons: 1, clickCount: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: start.x, y: start.y + 4, buttons: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: start.x + 35, y: start.y + 8, buttons: 1 });
+  await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: start.x + 35, y: start.y + 8, button: "left", clickCount: 1 });
+  await waitFor(`${firstVertex} !== ${JSON.stringify(beforeOrbit)}`);
+  assert.equal(await evaluate('document.getElementById("ply-number").textContent'), "Ply 0");
+  assert.equal(await evaluate('document.querySelector("#board canvas").dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true }))'), false);
+
+  assert.equal(await evaluate("window.countStorageAccesses()"), 0);
+  await send("Page.reload");
+  await waitFor('document.querySelectorAll("#board .board-vertex").length === 64 && document.getElementById("game-title").textContent === "Chess"');
+  assert.equal(await evaluate('document.getElementById("ply-number").textContent'), "Ply 0");
+  assert.equal(await evaluate('document.querySelectorAll("#local-games button").length'), 1);
+  assert.equal(await evaluate("window.countStorageAccesses()"), 0);
+  assert.equal(await evaluate("window.readLegacySave()"), legacySave);
+
+  const post = (path, body, cookie) => fetch(`${origin}/api${path}`, {
+    method: "POST", headers: { "Content-Type": "application/json", ...(cookie && { cookie }) }, body: JSON.stringify(body),
+  });
+  const register = async name => {
+    const result = await post("/register", { name, password: "browser-smoke-test" });
+    assert.equal(result.status, 201);
+    return result.headers.get("set-cookie").split(";")[0];
+  };
+  const [host, guest] = await Promise.all([register("test-host"), register("test-guest")]);
+  const created = await post("/matches", { config: { game: "chess" }, title: "Online Chess", listed: true, seat: 0 }, host);
+  assert.equal(created.status, 201);
+  const { id } = await created.json();
+  const joined = await post(`/matches/${id}/join`, { seat: 1 }, guest);
+  assert.equal(joined.status, 200);
+  const { revision } = await joined.json();
+  await send("Fetch.enable", { patterns: [{ urlPattern: "*/events?*", resourceType: "EventSource" }] });
+  await send("Page.navigate", { url: `${origin}/?match=${id}` });
+  await waitFor('document.getElementById("turn-status")?.textContent === "Reconnecting…" && navigator.onLine');
+  const played = await post(`/matches/${id}/action`, {
+    revision, requestId: "during-outage", action: { kind: "play", decision: [12, 28, 69] },
+  }, host);
+  assert.equal(played.status, 200);
+  await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
+  assert.ok(streamRequests >= 2);
+  assert.deepEqual(exceptions, []);
+  console.log("Browser smoke passed for tab-only local games, Chess branches, touch Go, 3D rotation, and online reconnect.");
+} finally {
+  socket?.close();
+  processHandle?.kill();
+  await service.close();
+  await delay(200);
+  const directory = await realpath(profile);
+  if (directory.startsWith(temp + sep + "boards-browser-")) {
+    await rm(directory, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
+  }
+}

@@ -1,0 +1,248 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { GameTree } from "../src/core/game-tree.js";
+import { vertex } from "../src/core/move.js";
+import { chessRules } from "../src/games/chess/rules.js";
+import { legalChessMoves } from "../src/games/chess/movement.js";
+import { hexagonalBoard, startingHexagonalChess } from "../src/games/chess/hexagonal.js";
+import { formatFen, parseFen, parseSquare, startingFen } from "../src/games/chess/position.js";
+import { startingFen960 } from "../src/games/chess/starting-960.js";
+import { checkersRules } from "../src/games/checkers/rules.js";
+import { restoreGame } from "../src/games/catalog.js";
+import { dotsRules } from "../src/games/dots/rules.js";
+import { gomokuRules } from "../src/games/gomoku/rules.js";
+import { standardGo } from "../src/games/go/config.js";
+import { goesBoard, importGoesPreset } from "../src/games/go/goes-import.js";
+import { convertGoes } from "../src/games/go/goes-record.js";
+import { goRules } from "../src/games/go/rules.js";
+import { hexRules } from "../src/games/hex/rules.js";
+import { othelloRules } from "../src/games/othello/rules.js";
+import { quantumRules } from "../src/games/quantum/rules.js";
+import { amazonsRules } from "../src/games/amazons/rules.js";
+
+test("checkers keeps a double jump in the draft and settles the full capture at Finish", () => {
+  const setup = Array<number>(64).fill(0);
+  setup[9] = 1;
+  setup[18] = setup[36] = -1;
+  const tree = new GameTree(checkersRules(setup));
+  assert.deepEqual(tree.actions(0).vertices, [9]);
+  const intermediate = tree.actions(0, [9, 27]);
+  assert.deepEqual(intermediate.vertices, [45]);
+  assert.equal(intermediate.canFinish, false);
+  assert.equal(tree.preview(0, [9, 27])?.[27]?.color, 0);
+  assert.equal(tree.view(0).pieces[18]?.color, 1, "the draft leaves the parent intact");
+  const last = tree.branch(0, [9, 27, 45, intermediate.finish]);
+  assert.deepEqual(tree.view(last).result, { winners: [0], reason: "No legal moves" });
+});
+
+test("international draughts requires maximum capture and crowns only after the final landing", () => {
+  const setup = Array<number>(100).fill(0);
+  setup[73] = setup[20] = 1;
+  setup[84] = setup[86] = setup[31] = -1;
+  const tree = new GameTree(checkersRules(setup, 1, "international"));
+  const options = tree.actions(0);
+  assert.deepEqual(options.vertices, [73], "the other starting piece captures only once");
+  assert.deepEqual(tree.actions(0, [73, 95]).vertices, [77], "the man can capture backwards after touching its promotion rank");
+  assert.equal(tree.preview(0, [73, 95])?.[95]?.kind, "disc");
+  const next = tree.branch(0, [73, 95, 77, options.finish]);
+  assert.equal(tree.view(next).pieces[77]?.kind, "disc");
+  assert.equal(tree.view(next).pieces[84], null);
+  assert.equal(tree.view(next).pieces[86], null);
+
+  const blockers = Array<number>(100).fill(0);
+  blockers[44] = 2;
+  blockers[33] = blockers[55] = -1;
+  const flying = new GameTree(checkersRules(blockers, 1, "international"));
+  assert.ok(flying.actions(0, [44]).vertices.includes(77));
+  assert.equal(flying.actions(0, [44, 77]).canFinish, true, "the jumped disc still blocks a return along that diagonal");
+});
+
+test("Othello flips bracketed discs and records automatic passes", () => {
+  const tree = new GameTree(othelloRules());
+  assert.deepEqual(tree.actions(0).vertices, [19, 26, 37, 44]);
+  let node = tree.branch(0, [26, tree.actions(0).finish]);
+  assert.deepEqual(tree.view(node).scores, [4, 1]);
+  for (let step = 0; !tree.view(node).result && step < 64; step++) {
+    const actions = tree.actions(node);
+    node = tree.branch(node, [actions.vertices[0], actions.finish]);
+  }
+  assert.equal(tree.view(node).result?.reason, "Neither player can move");
+  assert.ok(tree.record().nodes.some(({ event }) => event.kind === "move" && event.automatic));
+});
+
+test("Gomoku preserves ordered Swap2 placements and distinguishes a five from an overline", () => {
+  const swap = new GameTree(gomokuRules("swap2", 9));
+  const finish = swap.actions(0).finish;
+  assert.equal(swap.actions(0, [40, 40]).canFinish, false);
+  const opening = swap.branch(0, [40, 41, 49, finish]);
+  assert.deepEqual(swap.view(opening).pieces.slice(40, 42).map(piece => piece?.color), [0, 1]);
+  const offer = swap.actions(opening).options.find(choice => choice.id === "extend")!.action;
+  const extension = swap.branch(opening, [offer, 29, 30, finish]);
+  const black = swap.actions(extension).options.find(choice => choice.id === "black")!.action;
+  const chosen = swap.branch(extension, [black, finish]);
+  assert.equal(swap.view(chosen).actor, 1);
+  assert.deepEqual(swap.view(chosen).seatColors, [0, 1]);
+
+  for (const variant of ["freestyle", "exact-five"] as const) {
+    const tree = new GameTree(gomokuRules(variant, 9));
+    const line = [0, 10, 1, 19, 2, 28, 4, 38, 5, 47, 3];
+    const end = line.reduce((parent, at) => tree.branch(parent, { fields: { at: vertex(at) } }), 0);
+    assert.equal(tree.view(end).result?.reason ?? null, variant === "freestyle" ? "Five in a row" : null);
+  }
+});
+
+test("Hex assigns a winning connection to the seat that owns its color after a swap", () => {
+  const tree = new GameTree(hexRules(3));
+  const finish = tree.actions(0).finish;
+  const first = tree.branch(0, [0, finish]);
+  const swap = tree.actions(first).options.find(option => option.id === "swap")!.action;
+  const swapped = tree.branch(first, [swap, finish]);
+  assert.deepEqual(tree.view(swapped).seatColors, [1, 0]);
+  assert.equal(tree.view(swapped).pieces[0]?.color, 0);
+  assert.equal(tree.view(first).actor, 1);
+  const end = [3, 1, 4, 2, 5].reduce((node, at) => tree.branch(node, [at, finish]), swapped);
+  assert.deepEqual(tree.view(end).result, { winners: [0], reason: "Connected opposite edges" });
+  assert.deepEqual(tree.view(end).highlighted, [5, 4, 3]);
+});
+
+test("Dots and Boxes can claim two faces with one edge and grants the same player another turn", () => {
+  const tree = new GameTree(dotsRules({ columns: 3, rows: 1 }));
+  const finish = tree.actions(0).finish;
+  const apply = (node: number, edge: number[]) => tree.branch(node, [...edge, finish]);
+  const before = [[0, 1], [0, 4], [4, 5], [1, 2], [2, 6], [5, 6]].reduce(apply, 0);
+  const shared = apply(before, [5, 1]);
+  assert.deepEqual(tree.record().nodes.at(-1)?.event, {
+    kind: "move", actor: 0, move: { fields: { edge: { kind: "vertices", ids: [1, 5] } } },
+  });
+  assert.equal(tree.view(shared).actor, 0);
+  assert.deepEqual(tree.view(shared).scores, [2, 0]);
+  assert.equal(tree.view(shared).decoration?.faces.length, 2);
+  assert.deepEqual(tree.view(before).scores, [0, 0]);
+  const end = [[2, 3], [3, 7], [6, 7]].reduce(apply, shared);
+  assert.deepEqual(tree.view(end).result, { winners: [0], reason: "All edges claimed" });
+});
+
+test("a Goes twisted-square preset imports and Tetris Go filters exactly four connected stones", () => {
+  const preset = {
+    boardDescr: "twsqB(2, 2, 2);", numPlayers: 2, numStones: 2,
+    turnList: [{ player: 1, stones: [1, 0] }, { player: 2, stones: [0, 1] }],
+  };
+  const rules = importGoesPreset(preset);
+  assert.equal(rules.board.vertices.length, 16);
+  assert.equal(rules.board.edges.length, 20);
+  assert.equal(goesBoard("gtsqB(2, 2, 2);").vertices.length, 12);
+  assert.equal(goesBoard("rectdB(5, 5, 2);").edges.length, 48);
+  const saved = convertGoes({ config: preset, moves: [{ pos: 0, stone: 1 }], resigns: [[1, [2]]] }, "Sample");
+  const restored = restoreGame(saved);
+  assert.equal(restored.view(saved.head).pieces[0]?.color, 0);
+  assert.deepEqual(restored.view(saved.head).result?.winners, [0]);
+  const setup = Array<number>(36).fill(0);
+  for (const at of [0, 1, 2, 4]) setup[at] = 1;
+  const tree = new GameTree(goRules({ ...standardGo(6), setup, forbiddenGroupSize: 4 }));
+  assert.ok(tree.actions(0).vertices.includes(3), "joining two groups to make five is allowed");
+  assert.ok(!tree.actions(0).vertices.includes(6), "creating a group of four is forbidden");
+});
+
+test("experimental rectangular chess uses board dimensions for FEN, movement, and promotion", () => {
+  const wide = { width: 10, height: 8 };
+  assert.equal(formatFen(parseFen(startingFen(wide), wide)), startingFen(wide));
+  const tall = { width: 8, height: 10 };
+  const tree = new GameTree(chessRules("8/P7/4k3/8/8/8/8/8/8/4K3 w - - 0 1", tall));
+  const from = parseSquare("a9", tall)!;
+  const to = parseSquare("a10", tall)!;
+  const choices = tree.actions(0, [from, to]);
+  assert.equal(choices.options[0].action, 80);
+  assert.equal(tree.view(tree.branch(0, [from, to, choices.options[0].action, choices.finish])).pieces[to]?.kind, "queen");
+});
+
+test("Cylinder Chess ray paths and en passant cross the joined outside files", () => {
+  const cylinder = { width: 8, height: 8, wrapFiles: true };
+  const fen = "4k3/8/8/8/8/8/RP6/4K3 w - - 0 1";
+  const rook = parseSquare("a2")!;
+  const wrap = parseSquare("h2")!;
+  const destinations = (board: ReturnType<typeof parseFen>) =>
+    legalChessMoves(board).filter(move => move.from === rook).map(move => move.to);
+  const flat = destinations(parseFen(fen));
+  const wrapped = destinations(parseFen(fen, cylinder));
+  assert.ok(!flat.includes(wrap) && wrapped.includes(wrap));
+  assert.equal(new Set(wrapped).size, wrapped.length);
+  const tree = new GameTree(chessRules("4k3/8/8/P6p/8/8/8/4K3 w - h6 0 2", cylinder));
+  const capture = tree.branch(0, [parseSquare("a5")!, parseSquare("h6")!, tree.actions(0).finish]);
+  assert.equal(tree.view(capture).pieces[parseSquare("h5")!], null);
+  assert.equal(tree.view(capture).pieces[parseSquare("h6")!]?.kind, "pawn");
+});
+
+test("Chess960 casts by selecting the rook, even when the king stays in place", () => {
+  const opening = { variant: "chess960" } as const;
+  assert.equal(startingFen960(518), "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w HAha - 0 1");
+  for (const [backRank, file] of [["5KR1", "G"], ["6KR", "H"]]) {
+    const fen = `4k3/8/8/8/8/8/8/${backRank} w ${file} - 0 1`;
+    assert.equal(formatFen(parseFen(fen, undefined, "chess960")), fen);
+    const tree = new GameTree(chessRules(fen, undefined, opening));
+    const king = backRank.startsWith("5") ? 5 : 6;
+    const rook = king + 1;
+    const next = tree.branch(0, [king, rook, tree.actions(0).finish]);
+    assert.equal(tree.view(next).pieces[6]?.kind, "king");
+    assert.equal(tree.view(next).pieces[5]?.kind, "rook");
+    assert.equal(tree.describe(next).label, "O-O");
+  }
+  const shielded = new GameTree(chessRules("4k3/8/8/8/8/8/8/rRK5 w B - 0 1", undefined, opening));
+  assert.ok(!shielded.actions(0, [2]).vertices.includes(1), "moving a shielding rook would leave the king in check");
+});
+
+test("Hexagonal Chess follows Gliński's opening count and published short checkmate", () => {
+  const rules = chessRules(undefined, undefined, { variant: "hexagonal" });
+  const tree = new GameTree(rules);
+  const squares = hexagonalBoard.vertices.map(vertex => vertex.label);
+  const id = (label: string) => squares.indexOf(label);
+  const finish = tree.actions(0).finish;
+  const advance = (node: number, [from, to]: string[]) => tree.branch(node, [id(from), id(to), finish]);
+  assert.equal(squares.length, 91);
+  assert.equal(legalChessMoves(startingHexagonalChess()).length, 51);
+  const mate = [["e1", "c3"], ["e10", "c6"], ["b1", "b2"], ["b7", "b6"], ["f3", "b1"], ["e7", "e6"], ["c3", "f9"]];
+  assert.deepEqual(tree.view(mate.reduce(advance, 0)).result, { winners: [0], reason: "Checkmate" });
+  const passant = [["b1", "b3"], ["k7", "k6"], ["b3", "b4"], ["e7", "e6"], ["b4", "b5"], ["c7", "c5"], ["b5", "c6"]];
+  const captured = tree.view(passant.reduce(advance, 0));
+  assert.equal(captured.pieces[id("c5")], null);
+  assert.equal(captured.pieces[id("c6")]?.kind, "pawn");
+});
+
+test("Amazons requires the arrow, previews the move, and detects a trapped player", () => {
+  const game = new GameTree(amazonsRules());
+  const shifted = game.selectLabels(0, [], ["d1", "d2"]);
+  assert.equal(game.actions(0, shifted).canFinish, false);
+  assert.ok(game.actions(0, shifted).vertices.includes(shifted[0]), "the moved amazon vacated the arrow target");
+  assert.equal(game.preview(0, shifted)?.[shifted[1]]?.kind, "amazon");
+  assert.equal(game.view(0).pieces[shifted[1]], null);
+  const finish = game.actions(0).finish;
+  const alternate = game.branch(0, [...shifted, shifted[0], finish]);
+  assert.equal(game.view(alternate).pieces[shifted[0]]?.kind, "arrow");
+
+  const opening = [
+    ["a4", "a1", "a2"], ["d10", "d2", "b2"], ["d1", "b1", "c2"], ["d2", "h2", "d2"],
+    ["j4", "j1", "j2"], ["h2", "h1", "h2"], ["g1", "c1", "d1"], ["h1", "i1", "i2"],
+  ];
+  const head = opening.reduce((node, move) => game.branch(node, [...game.selectLabels(node, [], move), finish]), 0);
+  assert.deepEqual(game.view(head).result, { winners: [1], reason: "No legal move" });
+});
+
+test("Quantum Go saves measured branches and replays outcomes without re-sampling", () => {
+  const rules = quantumRules(3, 1);
+  const samples = [0, 1];
+  const tree = new GameTree(rules, undefined, () => samples.shift()!);
+  const finish = tree.actions(0).finish;
+  const left = tree.branch(0, [0, 1, finish]);
+  const right = tree.branch(0, [1, 0, finish]);
+  assert.deepEqual(tree.record().nodes.filter(({ event }) => event.kind === "chance").map(({ event }) => event.kind === "chance" && event.outcome),
+    ["world:0", "world:1"]);
+  assert.equal(tree.view(left).pieces[0]?.color, 0);
+  assert.equal(tree.view(right).pieces[1]?.color, 0);
+  const restored = new GameTree(rules, tree.record(), () => { throw new Error("Unexpected sample during replay."); });
+  assert.deepEqual(restored.view(left), tree.view(left));
+  assert.deepEqual(restored.view(right), tree.view(right));
+  const measurements = new GameTree(quantumRules(3, 64), undefined, () => 0);
+  const sequence = [[0, 4], [8, 5], [1, 8], [3, 1], [6, 3], [2, 6], [2, 8], [4, 7]];
+  const head = sequence.reduce((node, picks) => measurements.branch(node, [...picks, finish]), 0);
+  assert.deepEqual(measurements.view(head).highlighted, [0, 1]);
+  assert.match(measurements.view(head).details?.[1] ?? "", /100%.*50%/);
+});

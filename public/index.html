@@ -1,0 +1,426 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#f5f4ee">
+  <title>Boards · Playroom</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/build/main.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand" aria-label="Boards">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span>Boards</span>
+    </div>
+    <nav class="header-actions" aria-label="Workspace">
+      <button id="games-toggle" type="button" aria-controls="games-panel" aria-expanded="true">Games</button>
+      <button id="panel-toggle" type="button" aria-controls="game-panel" aria-expanded="true">Panels</button>
+      <button id="connect" type="button" class="connect">Connect</button>
+    </nav>
+  </header>
+
+  <div id="workspace" class="workspace">
+    <aside id="games-panel" class="games-panel" aria-label="Games">
+      <div class="side-heading">
+        <h2>Games</h2>
+        <button type="button" id="games-close" class="close-panel" aria-label="Close games">×</button>
+      </div>
+      <button type="button" class="primary new-game" id="new-game"><span aria-hidden="true">＋</span> New game</button>
+      <h3>Local games</h3>
+      <div id="local-games" class="game-list"></div>
+      <section id="online-section" hidden aria-label="Online games">
+        <h3>Online games</h3>
+        <div id="online-games" class="game-list"></div>
+        <button type="button" id="online-refresh" class="quiet">Browse games</button>
+      </section>
+      <div class="library-footer">
+        <button type="button" id="import-game" class="quiet">Import game or preset</button>
+        <button type="button" id="open-help" class="quiet">Command reference</button>
+        <input id="import-file" type="file" accept=".json,.cleg,.sgf,.pgn,application/json" hidden>
+      </div>
+    </aside>
+
+    <main id="main-area">
+      <div class="game-header">
+        <div>
+          <p class="game-mode" id="game-mode">Local game</p>
+          <h1 id="game-title">Chess</h1>
+        </div>
+        <div class="seat-status" id="seats" aria-label="Players"></div>
+      </div>
+      <section class="board-area" aria-label="Game board">
+        <div class="board-holder" id="board-holder">
+          <div id="board" class="visual-board"></div>
+        </div>
+      </section>
+      <section class="game-controls" aria-label="Game controls">
+        <div class="game-controls-top">
+          <div id="turn-status" class="turn-status" aria-live="polite"></div>
+          <div class="move-options" id="move-options" aria-label="Move options"></div>
+          <div class="primary-controls">
+            <button type="button" id="cancel-move" class="quiet" hidden>Cancel</button>
+            <button type="button" id="finish-move" class="primary" hidden>Finish</button>
+            <button type="button" id="variation-mode" class="quiet" hidden>Play variation</button>
+          </div>
+        </div>
+        <div class="game-controls-bottom">
+          <nav class="history-controls" aria-label="Position history">
+            <button type="button" id="first-node" aria-label="Start of game" title="Start of game">⇤</button>
+            <button type="button" id="previous-node" aria-label="Previous position" title="Previous position">←</button>
+            <span id="ply-number" class="ply-number"></span>
+            <button type="button" id="next-node" aria-label="Next position" title="Next position">→</button>
+            <button type="button" id="last-node" aria-label="End of this line" title="End of this line">⇥</button>
+            <button type="button" id="live-node" class="live-button">Live</button>
+            <label id="branch-choice" class="branch-choice" hidden>
+              <span class="visually-hidden">Choose continuation</span>
+              <select id="branch-select"></select>
+            </label>
+          </nav>
+          <div class="board-controls">
+            <details class="tool-menu" id="view-menu">
+              <summary>View</summary>
+              <div class="tool-popover">
+                <button id="flip-board" type="button">Flip board</button>
+                <button id="zoom-in" type="button">Zoom in</button>
+                <button id="zoom-out" type="button">Zoom out</button>
+                <button id="reset-view" type="button">Reset view</button>
+                <button id="lock-view" type="button" aria-pressed="false">Lock board view</button>
+                <button id="find-vertex" type="button">Find a square</button>
+              </div>
+            </details>
+            <details class="tool-menu" id="more-menu">
+              <summary>More</summary>
+              <div class="tool-popover">
+                <button id="rewind-node" type="button">Rewind to viewed position</button>
+                <button id="resign-game" type="button">Resign</button>
+                <button id="draw-game" type="button" hidden>Agree to a draw</button>
+                <button id="copy-position" type="button" hidden>Play from this position locally</button>
+                <button id="export-game" type="button">Export game</button>
+                <button id="export-pgn" type="button" hidden>Export PGN</button>
+                <button id="export-sgf" type="button" hidden>Export SGF</button>
+              </div>
+            </details>
+          </div>
+        </div>
+      </section>
+      <section class="command-area" aria-label="Command entry">
+        <form id="command-form" class="command-form">
+          <label for="command-input">Command</label>
+          <input id="command-input" name="command" type="text" placeholder="Type a command, e.g. help" spellcheck="false" autocomplete="off">
+          <button type="submit">Run</button>
+        </form>
+        <output id="command-output" class="command-output" aria-live="polite"></output>
+      </section>
+    </main>
+
+    <aside id="game-panel" class="game-panel" aria-label="Game panels">
+      <div class="side-heading">
+        <h2>Game details</h2>
+        <button type="button" id="panel-expand" class="quiet" aria-pressed="false">Expand</button>
+        <button type="button" id="panel-close" class="close-panel" aria-label="Close panels">×</button>
+      </div>
+      <nav class="panel-tabs" aria-label="Game details" role="tablist">
+        <button type="button" id="history-tab-button" data-tab="history" role="tab" aria-controls="history-tab" aria-selected="true">History</button>
+        <button type="button" id="game-tab-button" data-tab="game" role="tab" aria-controls="game-tab" aria-selected="false" tabindex="-1">Game</button>
+        <button type="button" id="chat-tab-button" data-tab="chat" role="tab" aria-controls="chat-tab" aria-selected="false" tabindex="-1">Chat</button>
+      </nav>
+      <section id="history-tab" class="panel-content" role="tabpanel" aria-labelledby="history-tab-button">
+        <div class="panel-row">
+          <h3>Move tree</h3>
+          <span id="history-count" class="small-meta"></span>
+        </div>
+        <div id="move-tree" class="move-tree"></div>
+        <p class="panel-note" id="history-note">Select a position to review it.</p>
+      </section>
+      <section id="game-tab" class="panel-content" role="tabpanel" aria-labelledby="game-tab-button" hidden>
+        <div id="game-summary"></div>
+        <div id="match-actions"></div>
+      </section>
+      <section id="chat-tab" class="panel-content chat-content" role="tabpanel" aria-labelledby="chat-tab-button" hidden>
+        <p id="chat-status" class="panel-note">Chat is available during online play.</p>
+        <div id="chat-log" role="log" class="chat-log"></div>
+        <form id="chat-form" class="chat-form" hidden>
+          <label for="chat-text">Message</label>
+          <textarea id="chat-text" rows="2" maxlength="600" required></textarea>
+          <button type="submit" class="primary">Send</button>
+        </form>
+      </section>
+    </aside>
+    <button type="button" id="panel-backdrop" class="panel-backdrop" aria-label="Close overlay" hidden></button>
+  </div>
+
+  <dialog id="setup-dialog" aria-labelledby="setup-heading">
+    <form id="setup-form" class="dialog-grid">
+      <div class="dialog-heading">
+        <h2 id="setup-heading">New game</h2>
+        <button type="button" class="quiet dialog-close" aria-label="Close setup">×</button>
+      </div>
+      <label>Game
+        <select id="setup-game">
+          <option value="chess">Chess</option><option value="go">Go</option>
+          <option value="checkers">Checkers</option><option value="othello">Othello</option><option value="gomoku">Gomoku</option>
+          <option value="hex">Hex</option><option value="dots">Dots and Boxes</option><option value="quantum-go">Quantum Go</option>
+          <option value="amazons">Amazons</option>
+        </select>
+      </label>
+      <label>Game name<input id="setup-title" maxlength="80" autocomplete="off"></label>
+      <label id="setup-mode-label">Play mode
+        <select id="setup-mode"><option value="local">Local</option><option value="online">Online</option></select>
+      </label>
+      <label>Clock
+        <select id="setup-clock">
+          <option value="">Untimed</option>
+          <option value="3+2">3 minutes + 2 seconds per move</option>
+          <option value="5+3">5 minutes + 3 seconds per move</option>
+          <option value="10+5">10 minutes + 5 seconds per move</option>
+          <option value="15+10">15 minutes + 10 seconds per move</option>
+        </select>
+      </label>
+      <section id="chess-setup">
+        <label>Board
+          <select id="chess-geometry">
+            <option value="standard">Standard 8×8</option>
+            <option value="960">Chess960</option>
+            <option value="hexagonal">Experimental hexagonal chess</option>
+            <option value="8x10">Experimental 8×10</option>
+            <option value="10x8">Experimental 10×8</option>
+            <option value="cylinder">Experimental cylinder 8×8</option>
+          </select>
+        </label>
+        <p id="chess-wrap-help" class="panel-note" hidden>The a and h files are adjacent. Play uses the usual ranks and omits castling.</p>
+        <p id="chess-hex-help" class="panel-note" hidden>Play on 91 cells with three bishops per side. Pawns capture into neighboring files.</p>
+        <div id="chess-960-setup" hidden>
+          <div class="inline-actions">
+            <label>Starting position number<input id="chess-960-number" type="number" min="0" max="959" step="1" value="518" required></label>
+            <button id="chess-960-random" type="button">Randomize</button>
+          </div>
+          <p class="panel-note">To castle, select the king and then its rook.</p>
+        </div>
+        <details id="chess-fen-setup">
+          <summary>Custom starting position</summary>
+          <label>FEN<textarea id="setup-fen" rows="2" spellcheck="false"></textarea></label>
+        </details>
+      </section>
+      <section id="go-setup" hidden>
+        <label>Board
+          <select id="go-board">
+            <option value="9">9×9</option>
+            <option value="13">13×13</option>
+            <option value="19">19×19</option>
+            <option value="triangle">Triangular grid</option>
+            <option value="torus">Toroidal grid</option>
+            <option value="twist">Twisted squares</option>
+            <option value="cube">Cubical lattice</option>
+            <option value="four-d">Four-dimensional lattice</option>
+            <option value="custom">Custom graph</option>
+          </select>
+        </label>
+        <label>Rules preset
+          <select id="go-preset">
+            <option value="standard">Go</option>
+            <option value="forced">Forced-pass-only Go</option>
+            <option value="two-ply">Two-ply Go</option>
+            <option value="three">Three-player Go</option>
+            <option value="four">Four-color Go</option>
+            <option value="friend">3 Friend Go</option>
+            <option value="coin">3 Coin Go</option>
+            <option value="tetris">Tetris Go</option>
+          </select>
+        </label>
+        <div id="graph-editor" hidden>
+          <details open>
+            <summary>Build graph</summary>
+            <div class="inline-actions graph-generator">
+              <label>Shape
+                <select id="graph-shape">
+                  <option value="rectangle">Rectangle</option><option value="triangle">Triangle</option>
+                  <option value="diagonal">Rectangle with diagonals</option>
+                  <option value="torus">Torus</option><option value="twist">Twisted squares</option>
+                  <option value="glued">Corner-joined twisted squares</option>
+                  <option value="hex">Hexagonal grid</option>
+                  <option value="lattice">Lattice</option>
+                </select>
+              </label>
+              <label>Dimensions <input id="graph-dimensions" value="5, 5" spellcheck="false" aria-describedby="graph-dimensions-help"></label>
+              <button id="graph-generate" type="button">Generate</button>
+            </div>
+            <p class="panel-note" id="graph-dimensions-help"></p>
+          </details>
+          <details>
+            <summary>Edit vertices and edges</summary>
+            <div class="inline-actions">
+              <label>Vertex label<input id="graph-vertex-name" list="graph-labels" maxlength="48" spellcheck="false"></label>
+              <label>Coordinates<input id="graph-position" placeholder="0, 0" spellcheck="false"></label>
+              <button id="graph-set-vertex" type="button">Set vertex</button>
+              <button id="graph-remove-vertex" type="button">Remove vertex</button>
+            </div>
+            <div class="inline-actions">
+              <label>First vertex<input id="graph-edge-start" list="graph-labels" spellcheck="false"></label>
+              <label>Second vertex<input id="graph-edge-end" list="graph-labels" spellcheck="false"></label>
+              <button id="graph-toggle-edge" type="button">Toggle edge</button>
+            </div>
+            <datalist id="graph-labels"></datalist>
+          </details>
+          <details>
+            <summary>Graph JSON</summary>
+            <label>Vertices and edges<textarea id="setup-graph" rows="5" spellcheck="false"></textarea></label>
+            <p class="panel-note">Omit all coordinates to arrange the vertices in a circle.</p>
+          </details>
+          <details>
+            <summary>Goes board constructor</summary>
+            <label>Cleg<textarea id="graph-cleg-source" rows="2" spellcheck="false" placeholder="rectB(9, 9);"></textarea></label>
+            <button id="graph-cleg-generate" type="button">Build board</button>
+          </details>
+          <p id="graph-error" class="error" role="alert"></p>
+        </div>
+        <details>
+          <summary>Rule settings</summary>
+          <div class="rule-fields">
+            <label>Scoring
+              <select id="go-scoring">
+                <option value="area">Area</option><option value="territory">Territory and captures</option>
+                <option value="stone">Stones only</option><option value="territoryonly">Territory only</option>
+              </select>
+            </label>
+            <label>Ko rule
+              <select id="go-ko">
+                <option value="situational">Situational superko</option><option value="positional">Positional superko</option>
+                <option value="simple">Simple ko</option>
+              </select>
+            </label>
+            <label>Komi by seat<input id="go-komi" placeholder="0, 7.5" spellcheck="false"></label>
+            <label>Ply limit<input id="go-plies" type="number" min="0" step="1" placeholder="Unlimited"></label>
+            <label>Forbidden group size<input id="go-forbidden" type="number" min="2" step="1" placeholder="None"></label>
+            <label class="choice"><input id="go-forced" type="checkbox"> Pass only when forced</label>
+            <label class="choice"><input id="go-suicide" type="checkbox"> Allow self-capture</label>
+          </div>
+          <details id="go-seat-editor">
+            <summary>Seats and stone colors</summary>
+            <div id="go-seats"></div>
+            <button id="go-add-seat" type="button">Add seat</button>
+            <div id="go-stones"></div>
+            <button id="go-add-stone" type="button">Add color</button>
+            <p id="go-seat-error" class="error" role="alert"></p>
+          </details>
+          <details id="go-turn-editor">
+            <summary>Turn schedule</summary>
+            <div id="go-turns"></div>
+            <p id="go-turn-error" class="error" role="alert"></p>
+            <button id="go-add-turn" type="button">Add turn</button>
+          </details>
+          <details>
+            <summary>Advanced rules JSON</summary>
+            <label>Rules<textarea id="setup-rules" rows="8" spellcheck="false"></textarea></label>
+          </details>
+        </details>
+      </section>
+      <section id="gomoku-setup" hidden>
+        <label>Rules
+          <select id="gomoku-variant">
+            <option value="freestyle">Freestyle (at least five)</option>
+            <option value="exact-five">Exactly five</option>
+            <option value="swap2">Swap2 opening</option>
+          </select>
+        </label>
+        <label>Board width<input id="gomoku-size" type="number" min="5" max="30" value="15"></label>
+      </section>
+      <section id="checkers-setup" hidden>
+        <label>Rules
+          <select id="checkers-variant">
+            <option value="english">English checkers · 8×8</option>
+            <option value="international">International draughts · 10×10</option>
+          </select>
+        </label>
+      </section>
+      <section id="quantum-setup" hidden>
+        <label>Board width<input id="quantum-size" type="number" min="3" max="19" value="9"></label>
+        <label>Reality limit<input id="quantum-limit" type="number" min="1" max="512" value="128"></label>
+        <p class="panel-note">Select two or three alternative intersections, then Finish. Quantum Go is available in local play.</p>
+      </section>
+      <section id="hex-setup" hidden>
+        <label>Board width<input id="hex-size" type="number" min="3" max="19" value="11"></label>
+        <label class="choice"><input id="hex-swap" type="checkbox" checked> Allow the second player to swap colors</label>
+        <p class="panel-note">Connect the two red edges or the two blue edges.</p>
+      </section>
+      <section id="dots-setup" hidden>
+        <div class="rule-fields">
+          <label>Columns of boxes<input id="dots-columns" type="number" min="1" max="12" value="4"></label>
+          <label>Rows of boxes<input id="dots-rows" type="number" min="1" max="12" value="4"></label>
+        </div>
+        <p class="panel-note">Select two neighboring dots to draw a line. Close a box to play again.</p>
+      </section>
+      <div id="setup-preview-holder" class="setup-preview" role="img" aria-label="Board preview">
+        <div id="setup-preview-board" class="visual-board"></div>
+      </div>
+      <p id="setup-preview" class="panel-note"></p>
+      <div id="setup-online" hidden>
+        <label>Your seat<select id="setup-seat"></select></label>
+        <label class="choice"><input id="setup-random-seats" type="checkbox"> Assign seats randomly when the game starts</label>
+        <label class="choice"><input id="setup-public" type="checkbox" checked> List this match for other users</label>
+      </div>
+      <p id="setup-error" class="error" role="alert"></p>
+      <button class="primary dialog-submit" id="setup-submit" type="submit">Start game</button>
+    </form>
+  </dialog>
+
+  <dialog id="connect-dialog" aria-labelledby="connect-heading">
+    <div class="dialog-grid">
+      <div class="dialog-heading"><h2 id="connect-heading">Online play</h2><button type="button" class="quiet dialog-close" aria-label="Close online play">×</button></div>
+      <form id="account-form" class="dialog-grid">
+        <label>Username<input id="account-name" required maxlength="24" autocomplete="username"></label>
+        <label>Password<input id="account-password" type="password" required maxlength="256" autocomplete="current-password"></label>
+        <div class="inline-actions">
+          <button id="account-login" class="primary" type="submit" value="login">Log in</button>
+          <button id="account-register" type="submit" value="register">Register</button>
+        </div>
+      </form>
+      <div id="account-active" class="dialog-grid" hidden>
+        <p id="signed-in"></p>
+        <div id="lobby-games" class="game-list"></div>
+        <button id="account-logout" type="button">Log out</button>
+      </div>
+      <form id="join-by-id" class="inline-actions">
+        <label>Match ID or server link<input id="match-id" required spellcheck="false" autocapitalize="off"></label>
+        <button type="submit">Open</button>
+      </form>
+      <p id="account-error" class="error" role="alert"></p>
+    </div>
+  </dialog>
+
+  <dialog id="help-dialog" aria-labelledby="help-heading">
+    <div class="dialog-grid">
+      <div class="dialog-heading"><h2 id="help-heading">Command reference</h2><button type="button" class="quiet dialog-close" aria-label="Close command reference">×</button></div>
+      <dl class="command-reference">
+        <dt>play e2 e4, play Nf3</dt><dd>Select chess squares or enter a move in algebraic notation.</dd>
+        <dt>play D4</dt><dd>Select a Go vertex. Add a stone name when offered a choice.</dd>
+        <dt>moves</dt><dd>List the selections available for the current draft.</dd>
+        <dt>pass, finish, cancel</dt><dd>Pass where allowed, finish the draft, or clear it.</dd>
+        <dt>back, next, goto 5, live</dt><dd>Navigate the tree or return to the live position.</dd>
+        <dt>rewind, resign, draw</dt><dd>Request a rewind, resign, or confirm a draw in a local game that allows it.</dd>
+      </dl>
+      <p class="panel-note">Use Tab to complete a command or selection. Up and Down recall recent commands.</p>
+    </div>
+  </dialog>
+
+  <dialog id="invite-dialog" aria-labelledby="invite-heading">
+    <form id="invite-form" class="dialog-grid">
+      <div class="dialog-heading"><h2 id="invite-heading">Invite player</h2><button type="button" class="quiet dialog-close" aria-label="Close invitation">×</button></div>
+      <p id="invite-seat"></p>
+      <label>Username<input id="invite-name" required maxlength="24" autocomplete="off"></label>
+      <p id="invite-error" class="error" role="alert"></p>
+      <button class="primary dialog-submit" type="submit">Send invitation</button>
+    </form>
+  </dialog>
+
+  <dialog id="square-dialog" aria-labelledby="square-heading">
+    <form id="square-form" class="dialog-grid">
+      <div class="dialog-heading"><h2 id="square-heading">Find a square</h2><button type="button" class="quiet dialog-close" aria-label="Close square picker">×</button></div>
+      <label>Square or vertex label<input id="square-label" required spellcheck="false"></label>
+      <p id="square-error" class="error" role="alert"></p>
+      <button class="primary dialog-submit" type="submit">Focus square</button>
+    </form>
+  </dialog>
+</body>
+</html>

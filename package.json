@@ -1,0 +1,22 @@
+{
+  "name": "boards",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p tsconfig.json && esbuild dist/src/web/main.js public/styles.css --bundle --format=esm --target=es2022 --minify --sourcemap --outdir=dist/browser --entry-names=[name]",
+    "cli": "npm run build && node dist/src/cli.js",
+    "import:goes": "npm run build && node dist/src/interop/import-goes.js",
+    "test": "npm run build && node --test \"dist/test/*.test.js\"",
+    "test:browser": "npm run build && node test/browser-smoke.mjs",
+    "start": "npm run build && node dist/src/server/main.js"
+  },
+  "devDependencies": {
+    "@types/node": "24.13.3",
+    "esbuild": "0.28.2",
+    "typescript": "5.9.3"
+  }
+}
