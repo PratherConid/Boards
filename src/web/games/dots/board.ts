@@ -5,8 +5,8 @@ import { intersectionTarget } from "../shared/pieces.js";
 import { graphEdges } from "../shared/surfaces.js";
 import { vertexScene } from "../shared/vertex-scene.js";
 
-export const presentDots: BoardPresenter = info => {
-  const board = graphEdges(info.board);
+export const presentDots: BoardPresenter = (info, projection) => {
+  const board = graphEdges(info.board, { projection });
   const { points, spacing: s } = board.layout;
   return {
     ...board,

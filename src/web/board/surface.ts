@@ -2,6 +2,7 @@ import { describeBoard } from "./accessibility.js";
 import { BoardCamera, project } from "./camera.js";
 import type { Point, Vec3 } from "./geometry.js";
 import { boardGestures } from "./gestures.js";
+import type { ProjectionMatrix } from "./layout.js";
 import type { BoardInfo, BoardPosition, BoardPresenter, BoardView, PreparedBoard } from "./scene.js";
 import { WebGLBoard } from "./webgl.js";
 
@@ -18,6 +19,7 @@ export class BoardSurface {
   private info?: BoardInfo;
   private presenter?: BoardPresenter;
   private prepared?: PreparedBoard;
+  private projectionPreference?: ProjectionMatrix;
   private view?: BoardView;
   private anchors: readonly Vec3[] = [];
   private displayed: (Point | undefined)[] = [];
@@ -59,12 +61,16 @@ export class BoardSurface {
     }
   }
 
-  setGame(info: BoardInfo, presenter: BoardPresenter): void {
-    if (this.info?.board === info.board && this.presenter === presenter) return;
-    const prepared = presenter(info);
+  setGame(info: BoardInfo, presenter: BoardPresenter, projection?: ProjectionMatrix): void {
+    if (this.info?.board === info.board && this.presenter === presenter) {
+      this.setProjection(projection);
+      return;
+    }
+    const prepared = presenter(info, projection);
     this.info = info;
     this.presenter = presenter;
     this.prepared = prepared;
+    this.projectionPreference = projection;
     this.view = undefined;
     this.animating = false;
     this.anchors = prepared.layout.points;
@@ -79,6 +85,18 @@ export class BoardSurface {
   }
 
   get pointName(): PreparedBoard["pointName"] { return this.prepared?.pointName ?? "vertices"; }
+
+  get projection(): ProjectionMatrix | undefined { return this.prepared?.projection; }
+
+  setProjection(projection?: ProjectionMatrix): void {
+    if (!this.info || !this.presenter || !this.prepared?.projection || projection === this.projectionPreference) return;
+    const prepared = this.presenter(this.info, projection);
+    this.prepared = prepared;
+    this.projectionPreference = projection;
+    this.animating = false;
+    this.renderer.setBase(prepared.base, prepared.glyphs);
+    this.invalidate();
+  }
 
   private rebuildControls(info: BoardInfo): void {
     for (const node of this.nodes) node.remove();
@@ -179,6 +197,7 @@ export class BoardSurface {
   }
 
   private tap(clientX: number, clientY: number): void {
+    if (this.dirty) this.paint(performance.now());
     const rect = this.canvas.getBoundingClientRect();
     const x = Math.floor((clientX - rect.left) * this.canvas.width / rect.width);
     const y = Math.floor((clientY - rect.top) * this.canvas.height / rect.height);

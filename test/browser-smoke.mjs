@@ -318,6 +318,25 @@ try {
   await waitFor('document.querySelector("#board [data-label=V4]").getAttribute("aria-label").includes("Black stone")');
   assert.match(await evaluate('document.querySelector("#board [data-label=V1]").getAttribute("aria-label")'), /empty/);
 
+  await startGame("go", { "setup-title": "Projection test", "go-cleg-source": "hcubB(4, [2, 2, 2, 2]);" });
+  await click("#game-tab-button");
+  await click("#board-projection summary");
+  const fourthWeight = 'document.querySelector(\'#board-projection [aria-label="Y from board dimension 4"]\')';
+  assert.equal(await evaluate('document.querySelectorAll("#board-projection input").length'), 12);
+  const beforeProjection = await evaluate('document.querySelector("#board [data-label=V13]").style.top');
+  await evaluate(`${fourthWeight}.focus(); ${fourthWeight}.value = "1"`);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Enter", code: "Enter", windowsVirtualKeyCode: 13 });
+  await waitFor(`document.querySelector("#board [data-label=V13]").style.top !== ${JSON.stringify(beforeProjection)}`);
+  await mouseClick("V13");
+  await waitFor('document.querySelector("#board [data-label=V13]").getAttribute("aria-label").includes("Black stone")');
+  await evaluate('[...document.querySelectorAll("#local-games button")].at(-1).click()');
+  assert.equal(await evaluate('document.getElementById("board-projection").hidden'), true);
+  await evaluate('[...document.querySelectorAll("#local-games button")].find(button => button.textContent.startsWith("Projection test")).click()');
+  assert.equal(await evaluate(`${fourthWeight}.value`), "1");
+  await click("#reset-projection");
+  assert.equal(await evaluate(`${fourthWeight}.value`), "0");
+  await click("#history-tab-button");
+
   await click("#new-game");
   await setupFields({ "go-board-preset": "rect_13_13" });
   await waitFor('document.getElementById("setup-preview").textContent.startsWith("169 vertices")');

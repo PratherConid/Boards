@@ -102,6 +102,20 @@ test("Go uses the same geometry and picking targets across embeddings", () => {
   assert.ok(raised.anchors[marked][2] > raised.anchors[marked - 1][2]);
 });
 
+test("a graph projection remaps higher dimensions for drawing and picking", () => {
+  const game = openGame({ game: "go", rules: standardGo(2, compileClegBoard("hcubB(4, [2, 2, 2, 2]);")) });
+  const present = boardPresenter(game.info.id);
+  const standard = present(game.info);
+  const projected = present(game.info, [[1, 0, 0, 0], [0, 1, 0, 1], [0, 0, 1, 0]]);
+  const [first, ninth] = [0, 8]; // These vertices differ only in the fourth dimension.
+  assert.ok(standard.layout.points[first][0] < standard.layout.points[ninth][0]);
+  assert.equal(projected.layout.points[first][0], projected.layout.points[ninth][0]);
+  assert.ok(projected.layout.points[first][1] < projected.layout.points[ninth][1]);
+  const frame = projected.frame({ position: game.view(0), enabled: [], selected: [] }, 0);
+  assert.deepEqual(frame.anchors, projected.layout.points);
+  assert.deepEqual(frame.instances.find(instance => instance.vertex === ninth && instance.onlyPick)?.at, frame.anchors[ninth]);
+});
+
 test("Othello presenters animate disc flips independently for each board surface", () => {
   const game = openGame({ game: "othello" });
   const present = boardPresenter(game.info.id);

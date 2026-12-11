@@ -3,8 +3,8 @@ import { graphStone, intersectionTarget } from "../shared/pieces.js";
 import { graphEdges } from "../shared/surfaces.js";
 import { vertexScene } from "../shared/vertex-scene.js";
 
-export const presentGomoku: BoardPresenter = info => {
-  const board = graphEdges(info.board);
+export const presentGomoku: BoardPresenter = (info, projection) => {
+  const board = graphEdges(info.board, { projection });
   const s = board.layout.spacing;
   return {
     ...board,

@@ -32,6 +32,8 @@ Online Go supports up to 4,096 vertices, 12 seats, and 16 colors. The Cleg const
 
 All boards and setup previews use WebGL 2 and open with the camera directly overhead. **Reset view** returns to that angle. Go draws small spheres at empty intersections and full-size stones at occupied intersections. Both are centered on the vertex. Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. The **View** menu also has zoom, camera lock, and a square or vertex finder. Arrow keys move focus across the board, and Enter selects the focused point.
 
+For graph boards, open **Game details → Game → Projection matrix** to change how board dimensions map to X, Y, and Z. Press Enter or leave a field to apply it. Up and Down nudge a coefficient by 0.05. **Reset matrix** restores the Goes defaults. The projection stays with the match in the current tab.
+
 Choose a clock in **New game** for timed play. Online clocks start when all seats are filled and pause while a rewind vote is pending. An accepted rewind preserves time already spent. The host records timeouts in game history so they replay with the rest of the match. In Chess and draughts, use the **Game** panel to offer or accept a draw online.
 
 An online host can choose fixed seats or shuffle the players when the room fills. The shuffle assigns players to the ruleset's existing seats, so turn order, colors, and scoring follow the chosen rules.

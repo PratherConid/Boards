@@ -91,6 +91,14 @@ textarea { resize: vertical; }
 .move-tree button:focus-visible { outline-offset: -4px; }
 .tree-indicator { color: var(--accent); font-size: .7rem; font-weight: 650; }
 .panel-stat { padding: 6px 0; border-bottom: 1px solid var(--divider); font-size: .85rem; }
+.projection-editor { min-width: 0; padding-bottom: 8px; border-bottom: 1px solid var(--divider); }
+.projection-editor summary { cursor: pointer; padding: 6px 0; font-size: .85rem; font-weight: 650; }
+.projection-scroll { overflow-x: auto; padding: 3px; margin: 0 -3px 5px; }
+.projection-editor table { border-spacing: 4px; }
+.projection-editor th { font-size: .78rem; color: var(--muted); }
+.projection-editor th[scope="row"] { padding-right: 4px; }
+.projection-editor input { width: 3rem; padding: 4px; text-align: center; font-size: .85rem; }
+.projection-editor button { font-size: .82rem; }
 #match-actions { display: grid; gap: 6px; }
 .chat-log { display: grid; gap: 6px; max-height: 45dvh; overflow: auto; overflow-wrap: anywhere; }
 .chat-log p { background: var(--paper); padding: 7px; border-radius: 6px; }

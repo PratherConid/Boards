@@ -1,7 +1,7 @@
 import type { VertexId } from "../../core/board.js";
 import type { PieceView, PositionView, Rules } from "../../core/rules.js";
 import type { Vec3 } from "./geometry.js";
-import type { BoardLayout } from "./layout.js";
+import type { BoardLayout, ProjectionMatrix } from "./layout.js";
 import type { MeshName } from "./meshes.js";
 
 export type BoardInfo = Pick<Rules<unknown>, "title" | "board" | "seats" | "colors" | "markers">;
@@ -40,6 +40,7 @@ export interface BoardBase {
   readonly layout: BoardLayout;
   readonly base: readonly BoardInstance[];
   readonly pointName: "squares" | "cells" | "vertices";
+  readonly projection?: ProjectionMatrix;
 }
 
 export interface PreparedBoard extends BoardBase {
@@ -49,4 +50,4 @@ export interface PreparedBoard extends BoardBase {
   describePiece?(piece: PieceView): string | undefined;
 }
 
-export type BoardPresenter = (info: BoardInfo) => PreparedBoard;
+export type BoardPresenter = (info: BoardInfo, projection?: ProjectionMatrix) => PreparedBoard;

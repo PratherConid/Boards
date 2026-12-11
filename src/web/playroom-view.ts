@@ -1,6 +1,7 @@
 import type { ActionView } from "../core/move.js";
 import type { OpenGame } from "../games/catalog.js";
 import { matchExportFormats } from "../match/files.js";
+import { ProjectionEditor } from "./board/projection-editor.js";
 import type { BoardSurface } from "./board/surface.js";
 import { updateClocks } from "./clock.js";
 import { button, element, label } from "./dom.js";
@@ -22,12 +23,15 @@ export class PlayroomView {
   private history?: { game: OpenGame; viewed: number; head: number; path: readonly number[] };
   private exportedGame?: OpenGame;
   private renderedBoard?: { game: OpenGame; node: number };
+  private readonly projectionEditor: ProjectionEditor;
 
   constructor(
     private readonly board: BoardSurface,
     private readonly select: (action: number) => void,
     private readonly go: (node: number) => void,
-  ) {}
+  ) {
+    this.projectionEditor = new ProjectionEditor(board);
+  }
 
   render({ match, viewed, path, exploring, busy, draft, actions }: PlayroomViewState): void {
     const { session, online, names } = match;
@@ -44,7 +48,8 @@ export class PlayroomView {
       ? `${position.result.reason} · ${outcome}`
       : position.actor === null ? position.notice ?? "Resolving position"
         : `${names?.[position.actor] || info.seats[position.actor]} to move${position.notice ? " · " + position.notice : ""}`;
-    this.board.setGame(info, boardPresenter(info.id));
+    this.board.setGame(info, boardPresenter(info.id), this.projectionEditor.preference(match.id));
+    this.projectionEditor.show(match.id);
     this.board.setPending(busy);
     if (!busy || this.renderedBoard?.game !== game || this.renderedBoard.node !== viewed) {
       const preview = game.preview(viewed, draft);

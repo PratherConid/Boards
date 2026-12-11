@@ -6,8 +6,8 @@ import { vertexScene } from "../shared/vertex-scene.js";
 
 const sectorColors = [[.15, .16, .16], [.98, .96, .91]] as const;
 
-export const presentQuantumGo: BoardPresenter = info => {
-  const board = graphEdges(info.board);
+export const presentQuantumGo: BoardPresenter = (info, projection) => {
+  const board = graphEdges(info.board, { projection });
   const s = board.layout.spacing;
   return {
     ...board,

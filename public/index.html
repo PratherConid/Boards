@@ -135,6 +135,17 @@
       </section>
       <section id="game-tab" class="panel-content" role="tabpanel" aria-labelledby="game-tab-button" hidden>
         <div id="game-summary"></div>
+        <details id="board-projection" class="projection-editor" hidden>
+          <summary>Projection matrix</summary>
+          <div class="projection-scroll">
+            <table aria-label="Board projection coefficients">
+              <thead><tr id="projection-columns"></tr></thead>
+              <tbody id="projection-rows"></tbody>
+            </table>
+          </div>
+          <button type="button" id="reset-projection" class="quiet">Reset matrix</button>
+          <p id="projection-error" class="error" role="status" hidden></p>
+        </details>
         <div id="match-actions"></div>
       </section>
       <section id="chat-tab" class="panel-content chat-content" role="tabpanel" aria-labelledby="chat-tab-button" hidden>
