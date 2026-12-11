@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import { sessionParameter, type SignInView } from "../match/protocol.js";
 import { accountKey, type Accounts, sessionCookie, sessionToken } from "./accounts.js";
 import { HttpError, nonnegativeInteger } from "./errors.js";
 import type { MatchEvents } from "./events.js";
@@ -12,8 +13,7 @@ function cursor(query: URLSearchParams, key: string): number | undefined {
   return nonnegativeInteger(Number(value), `${key} cursor`);
 }
 
-function treeCursors(request: IncomingMessage): [after?: number, chat?: number] {
-  const query = new URL(request.url!, "http://localhost").searchParams;
+function treeCursors(query: URLSearchParams): [after?: number, chat?: number] {
   return query.get("tree") === "patches" ? [cursor(query, "after"), cursor(query, "chat")] : [];
 }
 
@@ -22,7 +22,8 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
     if (!pathname.startsWith("/api/")) return false;
     const get = request.method === "GET";
     const post = request.method === "POST";
-    const token = sessionToken(request.headers.cookie);
+    const query = new URL(request.url!, "http://localhost").searchParams;
+    const token = sessionToken(request.headers.cookie, query.get(sessionParameter));
     const user = accounts.lookup(token);
     if (post) requireSameOrigin(request);
     if (pathname === "/api/me" && get) {
@@ -33,14 +34,14 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
       const { name, password } = await jsonBody(request);
       const mode = pathname === "/api/register" ? "register" : "login";
       const authenticated = await accounts.authenticate(mode, name, password, request.socket.remoteAddress ?? "local");
-      accounts.logout(token);
       response.setHeader("Set-Cookie", sessionCookie(authenticated.token, secureCookies));
-      json(response, { user: { name: authenticated.user.name } }, mode === "register" ? 201 : 200);
+      const view: SignInView = { user: { name: authenticated.user.name }, sessionId: authenticated.sessionId };
+      json(response, view, mode === "register" ? 201 : 200);
       return true;
     }
     if (pathname === "/api/logout" && post) {
       accounts.logout(token);
-      response.setHeader("Set-Cookie", sessionCookie("", secureCookies));
+      if (token) response.setHeader("Set-Cookie", sessionCookie(token, secureCookies, true));
       json(response, { user: null });
       return true;
     }
@@ -56,8 +57,7 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
     if (match && get) {
       const [, id, action] = match;
       if (action === "events") {
-        const query = new URL(request.url!, "http://localhost").searchParams;
-        events.subscribe(id, token, response, query.get("tree") === "patches", ...treeCursors(request));
+        events.subscribe(id, token, response, query.get("tree") === "patches", ...treeCursors(query));
       }
       else if (!action) json(response, matches.view(id, user));
       else throw new HttpError(405, "Use POST for this match action.");
@@ -84,8 +84,8 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
           result = matches.uninvite(id, user, nonnegativeInteger(body.seat, "seat"));
           break;
         case "decline": result = matches.decline(id, user); break;
-        case "action": result = matches.mutate(id, user, body, ...treeCursors(request)); break;
-        case "chat": result = matches.chat(id, user, body.text, ...treeCursors(request)); break;
+        case "action": result = matches.mutate(id, user, body, ...treeCursors(query)); break;
+        case "chat": result = matches.chat(id, user, body.text, ...treeCursors(query)); break;
         default: throw new HttpError(405, "Unknown match action.");
       }
       events.publish(id);

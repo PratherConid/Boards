@@ -14,8 +14,9 @@ interface AccountRow extends User {
 
 const tokenAge = 7 * 24 * 60 * 60 * 1000;
 const attemptsWindow = 60_000;
-const cookieName = "boards_session";
+const cookiePrefix = "boards_session_";
 const tokenKey = (token: string) => createHash("sha256").update(token).digest("hex");
+const sessionId = (token: string) => createHash("sha256").update("boards:session:").update(token).digest("hex").slice(0, 32);
 const dummySalt = randomBytes(16);
 
 export function accountKey(name: unknown): string {
@@ -32,13 +33,17 @@ function hashPassword(password: string, salt: Uint8Array): Promise<Buffer> {
   });
 }
 
-export function sessionToken(cookie: string | undefined): string | undefined {
-  return /(?:^|;\s*)boards_session=([A-Za-z0-9_-]{43})(?:;|$)/.exec(cookie ?? "")?.[1];
+export function sessionToken(cookies: string | undefined, id: string | null): string | undefined {
+  if (!cookies || !id || !/^[a-f0-9]{32}$/.test(id)) return undefined;
+  const prefix = cookiePrefix + id + "=";
+  const cookie = cookies.split(";").map(part => part.trim()).find(part => part.startsWith(prefix));
+  const token = cookie?.slice(prefix.length);
+  return token && /^[A-Za-z0-9_-]{43}$/.test(token) && sessionId(token) === id ? token : undefined;
 }
 
-export function sessionCookie(token: string, secure: boolean): string {
-  const maxAge = token ? tokenAge / 1000 : 0;
-  return `${cookieName}=${token}; Path=/; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
+export function sessionCookie(token: string, secure: boolean, expire = false): string {
+  const maxAge = expire ? 0 : tokenAge / 1000;
+  return `${cookiePrefix}${sessionId(token)}=${expire ? "" : token}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
 }
 
 export class Accounts {
@@ -98,7 +103,7 @@ export class Accounts {
     const now = Date.now();
     this.db.prepare("DELETE FROM sessions WHERE expires <= ?").run(now);
     this.db.prepare("INSERT INTO sessions VALUES (?, ?, ?)").run(tokenKey(token), key, now + tokenAge);
-    return { token, user: this.find(key)! };
+    return { token, sessionId: sessionId(token), user: this.find(key)! };
   }
 
   logout(token: string | undefined): void {

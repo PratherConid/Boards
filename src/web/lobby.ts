@@ -1,6 +1,7 @@
-import type { AccountView, MatchListing, OnlineMatchView } from "../match/protocol.js";
+import type { AccountView, MatchListing, OnlineMatchView, SignInView } from "../match/protocol.js";
 import { button, element, label } from "./dom.js";
-import { RemoteMatch, request } from "./network.js";
+import { RemoteMatch } from "./network.js";
+import { OnlineClient } from "./online-client.js";
 import { OnlinePanel } from "./online-panel.js";
 import type { Playroom } from "./playroom.js";
 import type { SetupRequest } from "./setup.js";
@@ -8,6 +9,7 @@ import type { SetupRequest } from "./setup.js";
 const validMatchId = /^[a-f0-9]{14}$/;
 
 export class OnlineLobby {
+  private client = OnlineClient.restore();
   private account: AccountView | null = null;
   private match: RemoteMatch | null = null;
   private listings: MatchListing[] = [];
@@ -18,6 +20,7 @@ export class OnlineLobby {
   private opening = 0;
   private accountVersion = 0;
   private changingAccount = false;
+  private switchingAccount = false;
 
   constructor(private readonly playroom: Playroom, private readonly local: () => void, private readonly concealGames: () => void) {
     this.panel = new OnlinePanel(
@@ -26,6 +29,12 @@ export class OnlineLobby {
     );
     element("connect").addEventListener("click", () => this.show());
     element("online-refresh").addEventListener("click", () => this.show());
+    element("account-switch").addEventListener("click", () => {
+      this.switchingAccount = !this.switchingAccount;
+      element("account-error").textContent = "";
+      this.render();
+      (this.switchingAccount ? element<HTMLInputElement>("account-name") : element("account-switch")).focus();
+    });
     element<HTMLFormElement>("join-by-id").addEventListener("submit", event => {
       event.preventDefault();
       void this.run(() => this.openAddress(element<HTMLInputElement>("match-id").value.trim()));
@@ -35,25 +44,23 @@ export class OnlineLobby {
       const mode = (event.submitter as HTMLButtonElement | null)?.value === "register" ? "register" : "login";
       const password = element<HTMLInputElement>("account-password");
       void this.changeAccount(async () => {
-        const result = await request<{ user: AccountView }>(`/${mode}`, {
+        const { user, sessionId } = await this.client.request<SignInView>(`/${mode}`, {
           name: element<HTMLInputElement>("account-name").value.trim(), password: password.value,
         });
         password.value = "";
-        this.accountVersion++;
-        this.account = result.user;
-        this.render();
-        await this.refresh();
         const target = this.pendingLink ?? this.match?.id;
+        this.useAccount(user, sessionId);
+        if (target) {
+          this.pendingLink = target;
+          this.setMatchLocation(target);
+        }
+        await this.refresh();
         if (target) await this.open(target);
       });
     });
     element("account-logout").addEventListener("click", () => { void this.changeAccount(async () => {
-      await request("/logout", {});
-      this.accountVersion++;
-      this.account = null;
-      this.listings = [];
-      if (this.match) this.local();
-      this.render();
+      await this.client.request("/logout", {});
+      this.useAccount(null);
     }); });
     window.setInterval(() => {
       if (this.account && document.visibilityState === "visible") void this.refresh().catch(() => {});
@@ -65,8 +72,9 @@ export class OnlineLobby {
   async initialize() {
     const version = this.accountVersion;
     try {
-      const { user } = await request<{ user: AccountView | null }>("/me");
+      const { user } = await this.client.request<{ user: AccountView | null }>("/me");
       if (version !== this.accountVersion) return;
+      if (!user) this.client = OnlineClient.select();
       this.account = user;
       this.render();
       if (this.account) await this.refresh();
@@ -76,10 +84,23 @@ export class OnlineLobby {
     }
   }
 
+  private useAccount(user: AccountView | null, sessionId?: string): void {
+    this.client = OnlineClient.select(sessionId);
+    this.accountVersion++;
+    this.account = user;
+    this.listings = [];
+    this.switchingAccount = false;
+    if (this.match) this.local();
+    else {
+      this.opening++;
+      this.render();
+    }
+  }
+
   private async changeAccount(action: () => Promise<void>): Promise<void> {
     if (this.changingAccount) return;
     this.changingAccount = true;
-    const buttons = this.dialog.querySelectorAll<HTMLButtonElement>("#account-form button[type=submit], #account-logout");
+    const buttons = this.dialog.querySelectorAll<HTMLButtonElement>("#account-form button[type=submit], #account-logout, #account-switch");
     buttons.forEach(button => { button.disabled = true; });
     try { await this.run(action); }
     finally {
@@ -124,7 +145,7 @@ export class OnlineLobby {
 
   private install(view: OnlineMatchView): void {
     this.match?.close();
-    const remote = new RemoteMatch(view, () => {
+    const remote = new RemoteMatch(view, this.client, () => {
       if (this.match === remote) {
         this.playroom.update();
         this.panel.render(remote);
@@ -144,7 +165,7 @@ export class OnlineLobby {
   async open(id: string): Promise<void> {
     if (!validMatchId.test(id)) throw new Error("Enter a valid match ID.");
     const sequence = ++this.opening;
-    const view = await request<OnlineMatchView>(`/matches/${id}`);
+    const view = await this.client.request<OnlineMatchView>(`/matches/${id}`);
     if (sequence === this.opening) this.install(view);
   }
 
@@ -173,7 +194,7 @@ export class OnlineLobby {
   async create(input: SetupRequest): Promise<void> {
     if (!this.account) throw new Error("Log in to start an online match.");
     const sequence = ++this.opening;
-    const view = await request<OnlineMatchView>("/matches", input);
+    const view = await this.client.request<OnlineMatchView>("/matches", input);
     if (sequence === this.opening) this.install(view);
     void this.refresh().catch(() => {});
   }
@@ -182,12 +203,14 @@ export class OnlineLobby {
     const account = this.account;
     if (!account) return Promise.resolve();
     if (this.refreshing?.account === account) return this.refreshing.promise;
-    const pending = request<{ matches: MatchListing[]; user?: AccountView | null }>("/matches").then(async ({ matches, user }) => {
+    const pending = this.client.request<{ matches: MatchListing[]; user: AccountView | null }>("/matches").then(async ({ matches, user }) => {
       if (this.account !== account) return;
       matches.sort((first, second) => Number(second.invitation) - Number(first.invitation));
-      if (user !== undefined && user?.name !== account.name) {
+      if (!user) {
+        this.client = OnlineClient.select();
         this.accountVersion++;
-        this.account = user;
+        this.account = null;
+        this.switchingAccount = false;
         this.listings = matches;
         await this.reauthorizeMatch();
         return;
@@ -215,8 +238,9 @@ export class OnlineLobby {
 
   private render(): void {
     const signedIn = this.account !== null;
-    element("account-form").hidden = signedIn;
+    element("account-form").hidden = signedIn && !this.switchingAccount;
     element("account-active").hidden = !signedIn;
+    element("account-switch").textContent = this.switchingAccount ? "Cancel switch" : "Switch account";
     element("online-section").hidden = !signedIn;
     element("signed-in").textContent = this.account ? `Signed in as ${this.account.name}` : "";
     const connect = element("connect");

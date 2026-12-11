@@ -7,7 +7,7 @@ import { MatchSession } from "../match/session.js";
 import type { User } from "./accounts.js";
 import { transaction } from "./database.js";
 import { asObject, HttpError, nonnegativeInteger, requiredString } from "./errors.js";
-import { validateOnlineGame } from "./games/online.js";
+import { validateOnlineGame } from "./online-games.js";
 import { applyMatchMutation } from "./match-mutation.js";
 import { MatchStore } from "./match-store.js";
 import { Room } from "./room.js";

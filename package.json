@@ -9,7 +9,7 @@
   "scripts": {
     "build": "tsc -p tsconfig.json && esbuild dist/src/web/main.js public/styles.css --bundle --format=esm --target=es2022 --minify --sourcemap --outdir=dist/browser --entry-names=[name]",
     "cli": "npm run build && node dist/src/cli.js",
-    "import:goes": "npm run build && node dist/src/terminal/import-goes.js",
+    "import:goes": "npm run build && node dist/src/games/go/terminal/import-goes.js",
     "test": "npm run build && node --test \"dist/test/*.test.js\"",
     "test:browser": "npm run build && node test/browser-smoke.mjs",
     "start": "npm run build && node dist/src/server/main.js"

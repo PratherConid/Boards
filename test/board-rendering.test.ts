@@ -6,7 +6,7 @@ import { openGame, type GameConfig } from "../src/games/catalog.js";
 import { standardGo } from "../src/games/go/config.js";
 import { BoardCamera, project } from "../src/web/board/camera.js";
 import { cross, faceTriangles, sub, type Vec3 } from "../src/web/board/geometry.js";
-import { boardPresenter } from "../src/web/games/board-presenters.js";
+import { boardPresenter } from "../src/web/board-presenters.js";
 
 test("the camera starts and resets directly overhead with the board axes aligned to the screen", () => {
   const camera = new BoardCamera();

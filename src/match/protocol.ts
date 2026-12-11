@@ -6,6 +6,13 @@ export interface AccountView {
   readonly name: string;
 }
 
+export const sessionParameter = "session";
+
+export interface SignInView {
+  readonly user: AccountView;
+  readonly sessionId: string;
+}
+
 export interface OnlineSeat {
   readonly label: string;
   readonly user: string | null;

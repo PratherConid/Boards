@@ -1,0 +1,33 @@
+import { cross, faceTriangles, length, sub, unit } from "../../../web/board/geometry.js";
+import { lift, line } from "../../../web/board/primitives.js";
+import type { BoardInstance, BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
+import { intersectionTarget } from "../../../web/board/pieces.js";
+import { graphEdges } from "../../../web/board/surfaces.js";
+import { vertexScene } from "../../../web/board/vertex-scene.js";
+
+const prepare: PrepareBoard = (info, projection) => {
+  const board = graphEdges(info.board, { projection });
+  const { points, spacing: s } = board.layout;
+  return {
+    ...board,
+    frame(view) {
+      const instances: BoardInstance[] = [];
+      const decoration = view.position.decoration;
+      for (const { vertices, color } of decoration?.faces ?? []) {
+        for (const [at, first, second] of faceTriangles(vertices.map(vertex => lift(points[vertex], -.015 * s)))) {
+          const a = sub(first, at), b = sub(second, at), normal = unit(cross(a, b));
+          if (length(normal)) instances.push({ mesh: "triangle", at, axes: [a, b, normal], color: info.colors[color] });
+        }
+      }
+      for (const [id, color] of (decoration?.edgeColors ?? []).entries()) {
+        if (color === null) continue;
+        const [a, b] = info.board.edges[id];
+        instances.push(line(lift(points[a], .018 * s), lift(points[b], .018 * s), .08 * s, info.colors[color]));
+      }
+      const frame = vertexScene(board.layout, view, (at, id) => [intersectionTarget(at, id, s)]);
+      return { ...frame, instances: instances.concat(frame.instances) };
+    },
+  };
+};
+
+export const boardPresenter: BoardPresenter = { prepare, editableProjection: true };

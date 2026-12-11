@@ -3,9 +3,9 @@ import type { TimeControl } from "../match/clock.js";
 import { onlineRestriction } from "../match/game-modes.js";
 import { BoardSurface } from "./board/surface.js";
 import { element } from "./dom.js";
-import { boardPresenter } from "./games/board-presenters.js";
-import { setting, type GameSetup, type SetupChanged } from "./games/setup-fields.js";
-import { gameSetups } from "./games/setup-registry.js";
+import { boardPresenter } from "./board-presenters.js";
+import { setting, type GameSetup, type SetupChanged } from "./setup/fields.js";
+import { gameSetups } from "./setup-registry.js";
 
 export interface SetupRequest {
   readonly config: GameConfig;

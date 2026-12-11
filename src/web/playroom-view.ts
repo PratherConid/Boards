@@ -6,7 +6,7 @@ import type { BoardInfo, BoardPresenter } from "./board/scene.js";
 import type { BoardSurface } from "./board/surface.js";
 import { updateClocks } from "./clock.js";
 import { button, element, label } from "./dom.js";
-import { boardPresenter } from "./games/board-presenters.js";
+import { boardPresenter } from "./board-presenters.js";
 import { renderHistory, updateHistorySelection } from "./history.js";
 import type { MatchAccess } from "./match-access.js";
 

@@ -2,6 +2,6 @@
 @import "./styles/workspace.css";
 @import "./styles/board.css";
 @import "./styles/controls.css";
-@import "./styles/games/go.css";
+@import "../src/games/go/web/setup.css";
 @import "./styles/responsive.css";
 @import "./styles/fullscreen.css";

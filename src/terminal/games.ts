@@ -1,9 +1,12 @@
 import type { GameConfig } from "../games/catalog.js";
-import type { CheckersVariant } from "../games/checkers/rules.js";
-import { amazonsTerminal } from "./games/amazons.js";
-import { chessStarts, chessTerminal } from "./games/chess.js";
-import { dotsTerminal } from "./games/dots.js";
-import { startGo } from "./games/go.js";
+import { amazonsTerminal } from "../games/amazons/terminal.js";
+import { startCheckers } from "../games/checkers/terminal.js";
+import { chessStarts, chessTerminal } from "../games/chess/terminal.js";
+import { dotsTerminal } from "../games/dots/terminal.js";
+import { startGo } from "../games/go/terminal/setup.js";
+import { startGomoku } from "../games/gomoku/terminal.js";
+import { startHex } from "../games/hex/terminal.js";
+import { startQuantumGo } from "../games/quantum-go/terminal.js";
 import type { TerminalPresentation } from "./presentation.js";
 
 type Start = (argument?: string) => GameConfig;
@@ -11,13 +14,13 @@ type Start = (argument?: string) => GameConfig;
 const starts = new Map<string, Start>([
   ...Object.entries(chessStarts),
   ["go", startGo],
-  ["checkers", variant => ({ game: "checkers", ...(variant && { variant: variant as CheckersVariant }) })],
+  ["checkers", startCheckers],
   ["othello", () => ({ game: "othello" })],
-  ["gomoku", size => ({ game: "gomoku", ...(size && { size: Number(size) }) })],
-  ["hex", size => ({ game: "hex", ...(size && { size: Number(size) }) })],
+  ["gomoku", startGomoku],
+  ["hex", startHex],
   ["dots", () => ({ game: "dots" })],
   ["amazons", () => ({ game: "amazons" })],
-  ["quantum-go", size => ({ game: "quantum-go", ...(size && { size: Number(size) }) })],
+  ["quantum-go", startQuantumGo],
 ]);
 
 const presentations = new Map<string, TerminalPresentation>([

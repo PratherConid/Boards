@@ -2,17 +2,7 @@ import type { NodeId } from "../core/game-tree.js";
 import { patchOverview, type MatchMutation, type MatchOverview, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
 import { MatchSession, type Decision } from "../match/session.js";
 import type { MatchAccess } from "./match-access.js";
-
-export async function request<T>(path: string, body?: unknown): Promise<T> {
-  const response = await fetch(`/api${path}`, body === undefined ? { cache: "no-store" } : {
-    method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
-  });
-  const type = response.headers.get("Content-Type") ?? "";
-  if (!type.startsWith("application/json")) throw new Error("The online server did not respond with match data.");
-  const data = await response.json() as T & { error?: string };
-  if (!response.ok) throw new Error(data.error ?? "The server could not complete this request.");
-  return data;
-}
+import type { OnlineClient } from "./online-client.js";
 
 function requestId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("");
@@ -33,7 +23,7 @@ export class RemoteMatch implements MatchAccess {
   };
   private readonly networkUp = () => this.watch();
 
-  constructor(view: OnlineMatchView, private readonly changed: () => void) {
+  constructor(view: OnlineMatchView, private readonly client: OnlineClient, private readonly changed: () => void) {
     const { game, ...overview } = view;
     this.state = overview;
     this.model = new MatchSession(game.config, game.title, game);
@@ -87,7 +77,7 @@ export class RemoteMatch implements MatchAccess {
     window.addEventListener("online", this.networkUp);
     if (!navigator.onLine) { this.markDisconnected(); return; }
     const path = fullSnapshot ? `/matches/${this.id}/events?tree=patches` : this.path("events", true);
-    const stream = new EventSource(`/api${path}`);
+    const stream = this.client.events(path);
     this.updates = stream;
     stream.onmessage = event => {
       if (this.updates !== stream) return;
@@ -129,7 +119,7 @@ export class RemoteMatch implements MatchAccess {
   }
 
   private async updateRoom(action: string, body: unknown, patch = false): Promise<void> {
-    this.update(await request<OnlineMatchView | OnlineMatchPatch>(this.path(action, patch), body));
+    this.update(await this.client.request<OnlineMatchView | OnlineMatchPatch>(this.path(action, patch), body));
   }
 
   join(seat: number): Promise<void> { return this.updateRoom("join", { seat }); }
@@ -138,10 +128,10 @@ export class RemoteMatch implements MatchAccess {
   cancelWaiting(): Promise<void> { return this.updateRoom("cancel", {}); }
   sendChat(text: string): Promise<void> { return this.updateRoom("chat", { text }, true); }
 
-  async decline(): Promise<void> { await request(this.path("decline"), {}); }
+  async decline(): Promise<void> { await this.client.request(this.path("decline"), {}); }
 
   async leaveSeat(): Promise<boolean> {
-    const view = await request<OnlineMatchView | { left: true }>(this.path("leave"), {});
+    const view = await this.client.request<OnlineMatchView | { left: true }>(this.path("leave"), {});
     if ("left" in view) return false;
     this.update(view);
     return true;
@@ -152,10 +142,10 @@ export class RemoteMatch implements MatchAccess {
     const body = { revision, requestId: requestId(), action };
     const path = this.path("action", true);
     let result: Reply;
-    try { result = await request<Reply>(path, body); }
+    try { result = await this.client.request<Reply>(path, body); }
     catch (error) {
       if (!(error instanceof TypeError)) throw error;
-      result = await request<Reply>(path, body);
+      result = await this.client.request<Reply>(path, body);
     }
     this.update(result.match);
     return result.node;

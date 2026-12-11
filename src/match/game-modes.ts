@@ -1,7 +1,8 @@
 import type { GameConfig } from "../games/catalog.js";
+import { onlineRestriction as quantumGoRestriction } from "../games/quantum-go/online.js";
 
 const onlineRestrictions = new Map<GameConfig["game"], string>([
-  ["quantum-go", "Quantum Go is available in local games."],
+  ["quantum-go", quantumGoRestriction],
 ]);
 
 export function onlineRestriction(game: string): string | undefined {

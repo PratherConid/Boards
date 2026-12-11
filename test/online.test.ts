@@ -6,12 +6,17 @@ import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import test from "node:test";
-import { applyMatchPatch, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../src/match/protocol.js";
+import { applyMatchPatch, sessionParameter, type AccountView, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView, type SignInView } from "../src/match/protocol.js";
 import { vertices } from "../src/core/move.js";
 import { parseSquare } from "../src/games/chess/position.js";
 import { standardGo } from "../src/games/go/config.js";
 import { MatchSession } from "../src/match/session.js";
 import { createBoardsServer } from "../src/server/create.js";
+
+interface BrowserSession {
+  readonly cookie?: string;
+  readonly sessionId?: string;
+}
 
 test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, and restart", { timeout: 30000 }, async () => {
   const temp = await realpath(tmpdir());
@@ -27,9 +32,16 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
   let service = await start();
   const root = () => `http://127.0.0.1:${(service.server.address() as AddressInfo).port}/api`;
 
-  async function request<T>(path: string, body?: unknown, cookie = "", status: number | readonly number[] = 200) {
-    const response = await fetch(root() + path, body === undefined ? { headers: { cookie, connection: "close" } } : {
-      method: "POST", headers: { "Content-Type": "application/json", cookie, connection: "close" }, body: JSON.stringify(body),
+  function url(path: string, session: BrowserSession): URL {
+    const address = new URL(root() + path);
+    if (session.sessionId) address.searchParams.set(sessionParameter, session.sessionId);
+    return address;
+  }
+
+  async function request<T>(path: string, body?: unknown, session: BrowserSession = {}, status: number | readonly number[] = 200) {
+    const headers = { cookie: session.cookie ?? "", connection: "close" };
+    const response = await fetch(url(path, session), body === undefined ? { headers } : {
+      method: "POST", headers: { ...headers, "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     const data = await response.json() as T;
     const allowed = typeof status === "number" ? [status] : status;
@@ -37,14 +49,20 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
     return { data, status: response.status, cookie: response.headers.get("set-cookie")?.split(";")[0] ?? "" };
   }
 
+  async function authenticate(mode: "register" | "login", name: string, password: string) {
+    const { data, cookie } = await request<SignInView>(`/${mode}`, { name, password }, {}, mode === "register" ? 201 : 200);
+    return { cookie, sessionId: data.sessionId };
+  }
+
   async function watch<T>(
-    path: string, cookie: string, observe: (next: () => Promise<OnlineMatchView>) => Promise<T>, patches = false, snapshot?: OnlineMatchView,
+    path: string, session: BrowserSession, observe: (next: () => Promise<OnlineMatchView>) => Promise<T>, patches = false, snapshot?: OnlineMatchView,
   ): Promise<T> {
     const controller = new AbortController();
     const signal = AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]);
     try {
       const cursor = snapshot ? `&after=${snapshot.game.tree.nodes.length}&chat=${snapshot.chatVersion}` : "";
-      const response = await fetch(root() + path + "/events" + (patches ? "?tree=patches" + cursor : ""), { headers: { cookie }, signal });
+      const address = url(path + "/events" + (patches ? "?tree=patches" + cursor : ""), session);
+      const response = await fetch(address, { headers: { cookie: session.cookie ?? "" }, signal });
       assert.equal(response.status, 200);
       const reader = response.body!.pipeThrough(new TextDecoderStream()).getReader();
       let buffer = "";
@@ -87,10 +105,21 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
     const tag = bundle.headers.get("etag");
     assert.ok(tag);
     assert.equal((await fetch(app, { headers: { "If-None-Match": tag } })).status, 304);
-    const host = (await request("/register", { name: "Robin", password: "host-example-password" }, "", 201)).cookie;
-    await request("/register", { name: "Morgan", password: "guest-example-password" }, "", 201);
-    await request("/login", { name: "Morgan", password: "invalid-password" }, "", 401);
-    const guest = (await request("/login", { name: "Morgan", password: "guest-example-password" })).cookie;
+    const host = await authenticate("register", "Robin", "host-example-password");
+    const registration = await authenticate("register", "Morgan", "guest-example-password");
+    await request("/login", { name: "Morgan", password: "invalid-password" }, {}, 401);
+    const guest = await authenticate("login", "Morgan", "guest-example-password");
+    const cookies = `${host.cookie}; ${guest.cookie}`;
+    const who = async (session: BrowserSession) =>
+      (await request<{ user: AccountView | null }>("/me", undefined, session)).data.user?.name;
+    assert.equal(await who({ ...host, cookie: cookies }), "Robin");
+    assert.equal(await who({ ...guest, cookie: cookies }), "Morgan");
+    assert.equal(await who({ cookie: cookies }), undefined);
+    assert.equal(await who({ sessionId: host.sessionId }), undefined);
+    assert.equal(await who({ sessionId: host.sessionId, cookie: host.cookie.split("=")[0] + "=" + guest.cookie.split("=")[1] }), undefined);
+    await request("/logout", {}, { ...registration, cookie: `${registration.cookie}; ${cookies}` });
+    assert.equal(await who(registration), undefined);
+    assert.equal(await who({ ...guest, cookie: cookies }), "Morgan");
     const { data: created } = await request<OnlineMatchView>("/matches", {
       title: "Evening Chess", config: { game: "chess" }, seat: 0, listed: false,
       clock: { initialMs: 10_000, incrementMs: 1_000 },
@@ -102,8 +131,8 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
     const { data: joined } = await request<OnlineMatchView>(match + "/join", { seat: 1 }, guest);
     assert.equal(joined.mode, "playing");
     assert.deepEqual(joined.game.clock?.running, { seat: 0, since: now });
-    const send = (cookie: string, id: string, revision: number, action: unknown, status: number | readonly number[] = 200) =>
-      request<MatchUpdate>(match + "/action", { requestId: id, revision, action }, cookie, status);
+    const send = (session: BrowserSession, id: string, revision: number, action: unknown, status: number | readonly number[] = 200) =>
+      request<MatchUpdate>(match + "/action", { requestId: id, revision, action }, session, status);
     const first = { kind: "play", decision: boardMove("e2", "e4") };
     now += 1_500;
     await send(guest, "out-of-turn", joined.revision, first, 403);
@@ -197,11 +226,11 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
         assert.equal((await nextPatch()).chat[0]?.text, "Ready to play");
         const finish = size * size + 2;
         const turns = [[host, [0, finish]], [guest, [finish]], [host, [finish]]] as const;
-        for (const [index, [cookie, decision]] of turns.entries()) {
+        for (const [index, [session, decision]] of turns.entries()) {
           const query = `?tree=patches&after=${go.game.tree.nodes.length}&chat=${go.chatVersion}`;
           const { data: { match: delta } } = await request<MatchUpdate<OnlineMatchPatch>>(goPath + "/action" + query, {
             revision: go.revision, requestId: `go-${index}`, action: { kind: "play", decision },
-          }, cookie);
+          }, session);
           assert.equal(delta.kind, "tree-patch");
           assert.equal(delta.game.nodes.length, 1);
           assert.ok(JSON.stringify(delta).length < 2_000);
@@ -230,9 +259,9 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
     }, host, 201);
     const agreement = `/matches/${consent.id}`;
     const { data: opponents } = await request<OnlineMatchView>(agreement + "/join", { seat: 1 }, guest);
-    const offer = (cookie: string, id: string, action: unknown, status = 200) => request<MatchUpdate>(agreement + "/action", {
+    const offer = (session: BrowserSession, id: string, action: unknown, status = 200) => request<MatchUpdate>(agreement + "/action", {
       revision: opponents.revision, requestId: id, action,
-    }, cookie, status);
+    }, session, status);
     const { data: pending } = await offer(host, "propose", { kind: "offer-draw" });
     assert.equal(pending.match.draw?.offeredBy, "Robin");
     assert.equal(pending.match.revision, opponents.revision, "a draw offer leaves the active draft revision alone");
@@ -254,7 +283,7 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
     assert.equal(closed.seats[1].invited, null);
     await request(waitingPath + "/join", { seat: 1 }, guest, 409);
 
-    const third = (await request("/register", { name: "Casey", password: "third-example-password" }, "", 201)).cookie;
+    const third = await authenticate("register", "Casey", "third-example-password");
     const rules = standardGo(3);
     const { data: multi } = await request<OnlineMatchView>("/matches", {
       title: "Three seats", seat: 0, listed: true, randomizeSeats: true,
@@ -270,13 +299,13 @@ test("online Chess and Go survive reconnect, duplicate requests, timed rewinds, 
     const { data: retried } = await request<OnlineMatchView>(multiplayer + "/join", { seat: 2 }, third);
     assert.equal(retried.viewerSeat, 1);
     assert.equal(retried.revision, ready.revision);
-    const submit = (cookie: string, id: string, revision: number, action: unknown, status = 200) =>
-      request<MatchUpdate>(multiplayer + "/action", { requestId: id, revision, action }, cookie, status);
+    const submit = (session: BrowserSession, id: string, revision: number, action: unknown, status = 200) =>
+      request<MatchUpdate>(multiplayer + "/action", { requestId: id, revision, action }, session, status);
     const { data: placement } = await submit(guest, "stone", ready.revision, { kind: "play", decision: [0, 11] });
     const { data: proposedRewind } = await submit(guest, "propose", placement.match.revision, { kind: "rewind", target: 0 });
     const decision = { kind: "vote", accept: true, proposal: proposedRewind.match.rewind!.proposal };
-    const approvals = await Promise.all([host, third].map((cookie, index) =>
-      submit(cookie, `agree-${index}`, proposedRewind.match.revision, decision)));
+    const approvals = await Promise.all([host, third].map((session, index) =>
+      submit(session, `agree-${index}`, proposedRewind.match.revision, decision)));
     const completedVote = approvals.map(({ data }) => data.match).find(match => !match.rewind);
     assert.equal(completedVote?.game.head, 0);
     assert.equal(completedVote?.game.tree.nodes.length, 1);
