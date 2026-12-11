@@ -1,9 +1,4 @@
 export const fields = `
-  <fieldset class="cleg-constructor">
-    <legend>Goes board constructor</legend>
-    <label>Cleg preset<select id="go-board-preset"></select></label>
-    <label>Cleg program<textarea id="go-cleg-source" class="code-input" rows="5" spellcheck="false">rectB(9, 9);</textarea></label>
-  </fieldset>
   <label>Rules preset
     <select id="go-preset">
       <option value="standard">Go</option>

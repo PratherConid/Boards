@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { selectClegFaces } from "../src/core/cleg/faces.js";
 import { compileClegBoard } from "../src/core/cleg/index.js";
 import { GameTree } from "../src/core/game-tree.js";
 import { vertex } from "../src/core/move.js";
@@ -121,6 +122,27 @@ test("Dots and Boxes can claim two faces with one edge and grants the same playe
   assert.deepEqual(tree.view(before).scores, [0, 0]);
   const end = [[2, 3], [3, 7], [6, 7]].reduce(apply, shared);
   assert.deepEqual(tree.view(end).result, { winners: [0], reason: "All edges claimed" });
+});
+
+test("Dots and Boxes awards only the faces chosen by a Cleg selector", () => {
+  const rectangle = compileClegBoard("rectB(3, 2);");
+  assert.deepEqual(selectClegFaces(rectangle, "(all quad)", 0), [[0, 1, 4, 3], [1, 2, 5, 4]]);
+  assert.throws(() => selectClegFaces(rectangle, "(all edge)", 0), /triangle or quad selector/);
+
+  const board = compileClegBoard("triB(3);");
+  const selector = "(rpkn 1 (all tri))", seed = 314;
+  const faces = selectClegFaces(board, selector, seed);
+  assert.equal(faces.length, 1);
+  assert.equal(faces[0].length, 3);
+  assert.deepEqual(selectClegFaces(board, selector, seed), faces);
+  const config = { game: "dots", board, faces } as const;
+  const tree = new GameTree(dotsRules(config));
+  const finish = tree.actions(0).finish;
+  const head = board.edges.reduce((node, edge) => tree.branch(node, [...edge, finish]), 0);
+  const restored = restoreGame({ version: 1, config, title: "Triangle game", tree: tree.record(), head });
+  const end = restored.view(head);
+  assert.equal(end.scores?.reduce((total, score) => total + score, 0), 1);
+  assert.deepEqual(end.decoration?.faces.map(face => face.vertices), faces);
 });
 
 test("a Goes twisted-square preset imports and Tetris Go filters exactly four connected stones", () => {

@@ -1,9 +1,9 @@
-import { fileLabel, rectangularDimensions, type GraphDefinition } from "../board.js";
+import { fileLabel, rectangularDimensions, type EmbeddedGraph } from "../board.js";
 import { buildBoardFromCleg } from "./runtime/clegEval.js";
 import { parseCleg } from "./runtime/clegParser.js";
 
 /** Evaluates a board program and preserves the evaluator's vertex ordering. */
-export function compileClegBoard(source: string, seed: number | null = 0): GraphDefinition {
+export function compileClegBoard(source: string, seed: number | null = 0): EmbeddedGraph {
   if (source.length > 128 * 1024) throw new Error("A Cleg program can contain at most 131,072 characters.");
   if (seed !== null && (!Number.isInteger(seed) || seed < 0 || seed >= 2 ** 32)) {
     throw new Error("A Cleg board seed must be an unsigned 32-bit integer.");

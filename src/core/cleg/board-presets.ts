@@ -1,5 +1,6 @@
-export const goBoardPresetNames = [
+export const boardPresetNames = [
   "rect_3_3",
+  "rect_5_5",
   "rect_9_9",
   "rect_13_13",
   "rect_19_19",
@@ -65,3 +66,5 @@ export const goBoardPresetNames = [
   "rect_13_13_nice_drop_0.05",
   "rect_7_7_to_13_13",
 ] as const;
+
+export type BoardPresetName = typeof boardPresetNames[number];

@@ -190,15 +190,13 @@ try {
   await mouseClick("e4");
   await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
   await click("#first-node");
-  await click("#variation-mode");
-  await square("d2");
-  await square("d4");
+  await mouseClick("d2");
+  await mouseClick("d4");
   await waitFor(`${viewedNode} === "2"`);
   await square("d7");
   await square("d5");
   await waitFor(`${viewedNode} === "3"`);
   await historyNode(2);
-  await click("#variation-mode");
   await square("g8");
   await square("f6");
   await waitFor(`${viewedNode} === "4"`);
@@ -246,7 +244,7 @@ try {
   await click("#games-toggle");
   await click("#new-game");
   await setupFields({ "setup-game": "go" });
-  assert.equal(await evaluate('document.getElementById("go-board-preset").options.length'), 66);
+  assert.equal(await evaluate('document.getElementById("go-board-preset").options.length'), 67);
   assert.equal(await evaluate('document.getElementById("go-board-preset").value'), "rect_9_9");
   await submitSetup();
   await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=E5]")?.style.left && document.querySelectorAll("#board .board-vertex").length === 81');
@@ -351,6 +349,44 @@ try {
   await submitSetup();
   await waitFor(`!document.getElementById("setup-dialog").open && document.querySelectorAll("#board .board-vertex").length === ${clegVertices}`);
 
+  await evaluate(`(() => {
+    let seed = 0;
+    crypto.getRandomValues = values => {
+      if (!(values instanceof Uint32Array) || values.length !== 1) return Crypto.prototype.getRandomValues.call(crypto, values);
+      values[0] = seed++;
+      return values;
+    };
+  })()`);
+  try {
+    for (const vertices of [56, 77]) {
+      await click("#new-game");
+      if (vertices === 56) await setupFields({ "go-board-preset": "rect_7_7_to_13_13" });
+      await waitFor(`document.getElementById("setup-preview").textContent.startsWith("${vertices} vertices")`);
+      await submitSetup();
+      await waitFor(`!document.getElementById("setup-dialog").open && document.querySelectorAll("#board .board-vertex").length === ${vertices}`);
+    }
+  } finally {
+    await evaluate("delete crypto.getRandomValues");
+  }
+
+  await click("#new-game");
+  await setupFields({ "setup-game": "dots" });
+  await waitFor('document.getElementById("setup-preview").textContent === "25 vertices · 2 seats · 16 claimable shapes"');
+  await setupFields({ "dots-board-preset": "rect_3_3" });
+  await waitFor('document.getElementById("setup-preview").textContent === "9 vertices · 2 seats · 4 claimable shapes"');
+  await setupFields({ "dots-cleg-source": "triB(2);" });
+  await waitFor('document.getElementById("setup-error").textContent.includes("no claimable faces")');
+  await setupFields({ "dots-shape-selector": "(all tri)" });
+  await waitFor('document.getElementById("setup-preview").textContent.endsWith("1 claimable shape")');
+  await submitSetup();
+  await waitFor('!document.getElementById("setup-dialog").open && document.querySelectorAll("#board .board-vertex").length === 3');
+  for (const [index, [first, second]] of [["V1", "V2"], ["V2", "V3"], ["V3", "V1"]].entries()) {
+    await square(first);
+    await square(second);
+    await waitFor(`document.getElementById("ply-number").textContent === "Ply ${index + 1}"`);
+  }
+  assert.match(await evaluate('document.getElementById("turn-status").textContent'), /All edges claimed · Blue/);
+
   await startGame("chess", { "chess-geometry": "hexagonal" });
   assert.equal(await evaluate('document.getElementById("chess-hex-help").hidden'), false);
   assert.equal(await evaluate('document.querySelectorAll("#board .board-vertex").length'), 91);
@@ -403,6 +439,25 @@ try {
   assert.equal(played.status, 200);
   await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
   assert.ok(streamRequests >= 2);
+
+  const { match: afterMove } = await played.json();
+  const [name, value] = host.split("=");
+  await send("Network.setCookie", { name, value, url: origin, httpOnly: true });
+  await send("Page.reload");
+  await waitFor('document.getElementById("connect")?.textContent === "test-host" && document.getElementById("game-mode")?.textContent === "Online · Live"');
+  await click("#first-node");
+  const reviewSquare = 'document.querySelector("#board [data-label=d2]").getAttribute("aria-disabled")';
+  assert.equal(await evaluate(reviewSquare), "true");
+  const finished = await post(`/matches/${id}/action`, {
+    revision: afterMove.revision, requestId: "finish-match", action: { kind: "resign" },
+  }, guest);
+  assert.equal(finished.status, 200);
+  await waitFor(`${reviewSquare} === "false"`);
+  await square("d2");
+  await square("d4");
+  await waitFor(`${viewedNode} === "3"`);
+  await click("#live-node");
+  assert.equal(await evaluate(viewedNode), "2");
   assert.deepEqual(exceptions, []);
   console.log("Browser smoke passed for Chess branches, touch Go, overlapping vertices, hex boards, Quantum Go, WebGL recovery, and online reconnect.");
 } finally {

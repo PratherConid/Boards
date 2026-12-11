@@ -132,7 +132,9 @@ dialog::backdrop { background: #2638317a; }
 .dialog-grid label.choice { display: flex; align-items: center; margin-top: 7px; }
 .dialog-grid details { margin-top: 7px; }
 .dialog-grid details label { margin-top: 5px; }
-.game-setup-fields { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.game-setup-fields, .cleg-constructor, .shape-selector { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
+.cleg-constructor legend, .shape-selector legend { padding: 0 0 6px; font-size: .9rem; font-weight: 650; }
+.shape-selector textarea { width: 100%; }
 .rule-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 5px 12px; }
 .rule-fields fieldset { min-width: 0; margin: 0; padding: 5px 8px; border: 1px solid var(--divider); border-radius: 6px; }
 .rule-fields legend { color: var(--muted); font-size: .84rem; padding: 0 4px; }

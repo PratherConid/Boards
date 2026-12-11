@@ -37,8 +37,9 @@ export function dotsRules(config: DotsConfig = {}): Rules<Position> {
     return { next: [], complete };
   }, (_, move) => move.fields.edge?.kind === "vertices" ? move.fields.edge.ids : []);
   return {
-    id: "dots", version: 1, title: config.board ? "Dots and Polygons" : "Dots and Boxes",
+    id: "dots", version: 1, title: faces.every(face => face.vertices.length === 4) ? "Dots and Boxes" : "Dots and Polygons",
     board, palette: [], seats: ["Blue", "Rust"], colors: ["#315e95", "#a65536"],
+    settings: [{ label: "Claimable shapes", value: String(faces.length) }],
     initial: () => initial, input,
     view(position) {
       return {

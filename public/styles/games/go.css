@@ -1,5 +1,3 @@
-.cleg-constructor { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
-.cleg-constructor legend { padding: 0 0 6px; font-size: .9rem; font-weight: 650; }
 #go-turns > details { background: var(--paper); border-radius: 7px; padding: 6px 8px; }
 #go-turns .rule-fields, #go-turns .inline-actions, #go-add-turn { margin-top: 6px; }
 #go-stones { display: grid; gap: 7px; margin: 8px 0; }

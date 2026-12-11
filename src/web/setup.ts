@@ -43,10 +43,10 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     return cached.game;
   }
 
-  function showPreview(start: OpenGame): void {
+  function showPreview(start: OpenGame, detail?: string): void {
     const info = start.info;
     preview.setGame(info, boardPresenter(info.id));
-    const summary = `${info.board.vertices.length} ${preview.pointName} · ${info.seats.length} seats`;
+    const summary = `${info.board.vertices.length} ${preview.pointName} · ${info.seats.length} seats${detail ? ` · ${detail}` : ""}`;
     holder.hidden = false;
     holder.setAttribute("aria-label", `${info.title} board preview with ${summary}`);
     preview.update(start.view(0), [], []);
@@ -70,9 +70,9 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     previewReady = false;
     submit.disabled = true;
     try {
-      const { config } = await setup.read();
+      const { config, previewDetail } = await setup.read();
       if (request !== generation) return;
-      showPreview(open(config));
+      showPreview(open(config), previewDetail);
       error.textContent = "";
       previewReady = true;
       submit.disabled = submitting;
@@ -134,6 +134,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     onlineAvailable = onlineAllowed;
     mode.value = onlineAllowed && preferred === "online" ? "online" : "local";
     element<HTMLInputElement>("setup-title").value = "";
+    for (const setup of setups.values()) setup.begin?.();
     refresh();
     dialog.showModal();
     game.focus();

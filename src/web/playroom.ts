@@ -17,7 +17,6 @@ export class Playroom {
   private lastHead = 0;
   private lastRevision = 0;
   private draft: number[] = [];
-  private exploring = false;
   private readonly pending = new Set<MatchAccess>();
   private lineAnchor = 0;
   private line?: { game: OpenGame; anchor: number; size: number; path: readonly number[] };
@@ -34,7 +33,6 @@ export class Playroom {
     });
     this.when("cancel-move", () => this.cancel());
     this.when("finish-move", () => this.finish());
-    this.when("variation-mode", () => { this.exploring = true; this.render(); });
     this.when("rewind-node", () => this.rewind());
     this.when("resign-game", () => this.resign());
     this.when("draw-game", () => this.draw());
@@ -93,7 +91,6 @@ export class Playroom {
     this.lineAnchor = this.lastHead = this.viewed = access.session.head;
     this.lastRevision = access.session.revision;
     this.draft = [];
-    this.exploring = false;
     this.feedback("");
     this.render();
     this.changed();
@@ -103,7 +100,7 @@ export class Playroom {
     if (!this.current) return;
     const { head, revision } = this.current.session;
     if (revision !== this.lastRevision) {
-      if (this.viewed === this.lastHead && !this.exploring && head !== this.lastHead) {
+      if (this.viewed === this.lastHead && head !== this.lastHead) {
         this.lineAnchor = this.viewed = head;
       }
       this.lastRevision = revision;
@@ -123,7 +120,6 @@ export class Playroom {
   private show(node: number): void {
     this.viewed = node;
     this.draft = [];
-    this.exploring = false;
     this.render();
   }
 
@@ -156,11 +152,10 @@ export class Playroom {
 
   private canDecide(): boolean {
     if (!this.current || this.busy) return false;
-    const { game } = this.current.session;
+    const { game, head } = this.current.session;
     if (!game.isDecision(this.viewed)) return false;
-    const actor = game.view(this.viewed).actor!;
-    return this.exploring ? this.current.canVary()
-      : this.viewed === this.current.session.head && this.current.canPlay(actor);
+    if (this.viewed !== head) return this.current.canVary();
+    return this.current.canPlay(game.view(this.viewed).actor!);
   }
 
   actions(): ActionView {
@@ -202,11 +197,10 @@ export class Playroom {
     if (!actions.canFinish) throw new Error("Complete the move before submitting.");
     const match = this.ready();
     const decision = [...this.draft, actions.finish];
-    const variation = this.exploring;
     const from = this.viewed;
-    const revision = match.session.revision;
+    const { head, revision } = match.session;
     await this.transact(async () => {
-      if (variation) {
+      if (from !== head) {
         const next = await match.vary(from, decision);
         if (match === this.current && this.viewed === from) {
           this.lineAnchor = this.viewed = next;
@@ -222,14 +216,14 @@ export class Playroom {
 
   async resign(): Promise<void> {
     const match = this.ready();
-    if (!match.canResign() || this.viewed !== match.session.head || this.exploring) throw new Error("Resign from a permitted live game.");
+    if (!match.canResign() || this.viewed !== match.session.head) throw new Error("Resign from a permitted live game.");
     if (!window.confirm("Resign this game?")) return;
     await this.transact(() => match.resign(match.session.revision));
   }
 
   async draw(): Promise<void> {
     const match = this.ready();
-    if (!match.agreeDraw || !match.session.game.info.allowAgreedDraw || this.exploring || this.viewed !== match.session.head) {
+    if (!match.agreeDraw || !match.session.game.info.allowAgreedDraw || this.viewed !== match.session.head) {
       throw new Error("Draw by agreement is available in the live local game. For an online match, use the Game panel.");
     }
     if (!window.confirm("Do both players agree to a draw?")) return;
@@ -263,7 +257,7 @@ export class Playroom {
   private render(): void {
     if (!this.current) return;
     this.view.render({
-      match: this.current, viewed: this.viewed, path: this.historyPath(), exploring: this.exploring, busy: this.busy,
+      match: this.current, viewed: this.viewed, path: this.historyPath(), busy: this.busy,
       draft: this.draft, actions: this.actions(),
     });
   }

@@ -4,10 +4,12 @@ import { element } from "../dom.js";
 export interface GameSetupSelection {
   readonly config: GameConfig;
   readonly title?: string;
+  readonly previewDetail?: string;
 }
 
 export interface GameSetup {
   readonly fields?: HTMLFieldSetElement;
+  begin?(): void;
   read(): GameSetupSelection | Promise<GameSetupSelection>;
 }
 

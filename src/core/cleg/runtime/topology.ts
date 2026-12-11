@@ -19,6 +19,7 @@ export type AdjacencyList = Set<number>[];
  * below - are O(1) instead of O(degree). */
 export function toAdjacencyList(adj: Uint8Array[]): AdjacencyList {
     const N = adj.length;
+    spendSteps(Math.ceil(N * N / 256));
     const list: AdjacencyList = Array.from({ length: N }, () => new Set<number>());
     for (let i = 0; i < N; i++)
         for (let j = 0; j < N; j++)
@@ -44,18 +45,20 @@ export function toAdjacencyList(adj: Uint8Array[]): AdjacencyList {
  */
 export function findSimplices(adj: Uint8Array[], n: number): BoardSimplex[] {
     assert(Number.isInteger(n) && n >= 1, `findSimplices: n must be a positive integer, got ${n}`);
-    const N = adj.length;
     const adjList = toAdjacencyList(adj);
     const simplices: BoardSimplex[] = [];
     const rec = (current: number[], candidates: number[]) => {
         spendSteps();
         if (current.length === n + 1) { simplices.push(makeBoardSimplex(current)); return; }
+        spendSteps(candidates.length ** 2);
         for (const v of candidates) {
             const nextCandidates = candidates.filter(x => x > v && adjList[v].has(x));
             rec([...current, v], nextCandidates);
         }
     };
-    rec([], Array.from({ length: N }, (_, i) => i));
+    for (const [vertex, neighbors] of adjList.entries()) {
+        rec([vertex], [...neighbors].filter(neighbor => neighbor > vertex));
+    }
     return simplices;
 }
 
@@ -68,31 +71,35 @@ export function findSimplices(adj: Uint8Array[], n: number): BoardSimplex[] {
  * genuine relabeling (not necessarily `p, r, q, s` verbatim), unlike findSimplices' own free ride,
  * since a quad's own discovery order isn't already the lexicographically-least one in general.
  *
- * Converts to an adjacency list first (see toAdjacencyList), then for every non-adjacent pair
- * `(p, q)` with `p < q` (a candidate diagonal), finds their common neighbors and, for every pair of
- * common neighbors `(r, s)` that are themselves non-adjacent (the other candidate diagonal), reports
- * the quad `p-r-q-s-p`. A quad has exactly two diagonals, so this raw scan finds each one twice
- * - once starting from each diagonal - which is resolved by only emitting when `(p, q)` is the
- * lexicographically smaller of the two (`p < min(r, s)`; the two diagonals can never share a vertex,
- * since all 4 quad vertices are distinct, so this comparison is never ambiguous).
+ * Starting at the smallest vertex p, group two-edge paths p-r-q by their opposite vertex q.
+ * Two paths through nonadjacent r and s form the quad p-r-q-s-p. Visit q in ascending order
+ * to preserve the enumeration order of the original diagonal scan.
  */
 export function findQuads(adj: Uint8Array[]): BoardQuad[] {
-    const N = adj.length;
     const adjList = toAdjacencyList(adj);
     const quads: BoardQuad[] = [];
-    for (let p = 0; p < N; p++)
-        for (let q = p + 1; q < N; q++) {
-            if (adjList[p].has(q)) continue; // p-q would be an edge, not a diagonal
-            const common: number[] = [];
-            for (const x of adjList[p]) if (adjList[q].has(x)) common.push(x);
-            for (let i = 0; i < common.length; i++)
-                for (let j = i + 1; j < common.length; j++) {
-                    const r = Math.min(common[i], common[j]);
-                    const s = Math.max(common[i], common[j]);
-                    if (adjList[r].has(s)) continue; // r-s would be an edge, not a diagonal
-                    if (p < r) quads.push(makeBoardQuad(p, r, q, s));
-                }
+    for (const [p, neighbors] of adjList.entries()) {
+        const paths = new Map<number, number[]>();
+        for (const r of neighbors) {
+            if (r <= p) continue;
+            spendSteps(adjList[r].size);
+            for (const q of adjList[r]) {
+                if (q <= p || neighbors.has(q)) continue;
+                const common = paths.get(q);
+                if (common) common.push(r);
+                else paths.set(q, [r]);
+            }
         }
+        for (const [q, common] of [...paths].sort(([first], [second]) => first - second)) {
+            spendSteps(common.length * (common.length - 1) / 2);
+            for (const [i, r] of common.entries()) {
+                for (let j = i + 1; j < common.length; j++) {
+                    const s = common[j];
+                    if (!adjList[r].has(s)) quads.push(makeBoardQuad(p, r, q, s));
+                }
+            }
+        }
+    }
     return quads;
 }
 

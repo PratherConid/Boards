@@ -2,7 +2,7 @@ import type { GoOptions } from "../../../games/go/config.js";
 import { goRulesPreset } from "../../../games/go/presets.js";
 import { element } from "../../dom.js";
 import { mountSetupFields, type InstallGameSetup } from "../setup-fields.js";
-import { installClegEditor } from "./cleg-editor.js";
+import { installBoardConstructor } from "../shared/cleg-constructor.js";
 import { fields as markup } from "./setup-fields.js";
 import { installGoSeats } from "./setup-seats.js";
 import { installGoTurns } from "./setup-turns.js";
@@ -18,7 +18,7 @@ export const installGoSetup: InstallGameSetup = (host, changed) => {
   const suicide = element<HTMLInputElement>("go-suicide");
   const plies = element<HTMLInputElement>("go-plies");
   const forbidden = element<HTMLInputElement>("go-forbidden");
-  const editor = installClegEditor(changed);
+  const editor = installBoardConstructor(fields, { game: "go", preset: "rect_9_9", source: "rectB(9, 9);" }, changed);
   const settings = (): GoOptions => {
     const rules = JSON.parse(ruleField.value) as GoOptions;
     if (!rules || Array.isArray(rules) || typeof rules !== "object") throw new Error("Go rules must be a JSON object.");
@@ -87,8 +87,9 @@ export const installGoSetup: InstallGameSetup = (host, changed) => {
   loadPreset();
   return {
     fields,
+    begin: editor.begin,
     async read() {
-      const board = await editor.read();
+      const { board } = await editor.read();
       const rules = settings();
       const title = `${rulePreset.selectedOptions[0].text} · ${editor.title()}`;
       return { config: { game: "go", rules: { ...rules, board } }, title };

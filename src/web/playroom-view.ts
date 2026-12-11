@@ -13,7 +13,6 @@ interface PlayroomViewState {
   readonly match: MatchAccess;
   readonly viewed: number;
   readonly path: readonly number[];
-  readonly exploring: boolean;
   readonly busy: boolean;
   readonly draft: readonly number[];
   readonly actions: ActionView;
@@ -33,13 +32,14 @@ export class PlayroomView {
     this.projectionEditor = new ProjectionEditor(board);
   }
 
-  render({ match, viewed, path, exploring, busy, draft, actions }: PlayroomViewState): void {
+  render({ match, viewed, path, busy, draft, actions }: PlayroomViewState): void {
     const { session, online, names } = match;
     const { game, head, title } = session;
     const info = game.info;
     const position = game.view(viewed);
     const node = game.describe(viewed);
-    const live = viewed === head && !exploring;
+    const live = viewed === head;
+    const earlierOnLiveLine = game.isAncestor(viewed, head);
     const canContinue = game.isDecision(viewed);
     const winners = position.result?.winners ?? [];
     const outcome = winners.length === 1 ? names?.[winners[0]] || info.seats[winners[0]]
@@ -57,7 +57,7 @@ export class PlayroomView {
         actions.vertices, draft.filter(action => action < info.board.vertices.length));
       this.renderedBoard = { game, node: viewed };
     }
-    element("game-mode").textContent = [online ? "Online" : "Local", exploring ? "Variation" : live ? "Live" : "Review"].join(" · ");
+    element("game-mode").textContent = [online ? "Online" : "Local", live ? "Live" : earlierOnLiveLine ? "Review" : "Variation"].join(" · ");
     const titleElement = element("game-title");
     titleElement.textContent = title;
     titleElement.title = title;
@@ -97,8 +97,7 @@ export class PlayroomView {
     finish.hidden = !actions.canFinish;
     finish.textContent = actions.finishLabel;
     element("cancel-move").hidden = !draft.length;
-    element("variation-mode").hidden = exploring || live || !match.canVary() || !canContinue;
-    element<HTMLButtonElement>("rewind-node").disabled = !match.canRewind() || !game.isAncestor(viewed, head);
+    element<HTMLButtonElement>("rewind-node").disabled = !match.canRewind() || !earlierOnLiveLine;
     element<HTMLButtonElement>("resign-game").disabled = !live || !match.canResign();
     const draw = element<HTMLButtonElement>("draw-game");
     draw.hidden = !match.agreeDraw || !info.allowAgreedDraw;

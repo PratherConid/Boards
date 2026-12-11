@@ -3,6 +3,7 @@ import {
     type Selector, type SelectorType, simpType, simpN,
 } from './types.js';
 import { findSimplices, findQuads } from './topology.js';
+import { spendSteps } from './limits.js';
 
 // A tiny S-expression language for selecting a subset of a board's nodes, edges, simplices, or
 // quads (a "simplex"/"quad" here is exactly what shared/topology.ts's findSimplices()/
@@ -599,6 +600,7 @@ function convertObjectsCmp<F, T>(
     allFrom: F[], fromMembers: (from: F) => number[], fromKey: (from: F) => string | number,
     selectedFromKeys: Set<string | number>, cmp: 'lt' | 'eq' | 'gt', complement: boolean, n: number,
 ): T[] {
+    spendSteps(allTo.length * allFrom.length);
     return allTo.filter(to => {
         const toM = toMembers(to);
         const associated = allFrom.filter(from => isAssociated(toM, fromMembers(from)));
