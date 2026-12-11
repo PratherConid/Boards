@@ -22,7 +22,7 @@ export const presentDots: BoardPresenter = (info, projection) => {
       for (const [id, color] of (decoration?.edgeColors ?? []).entries()) {
         if (color === null) continue;
         const [a, b] = info.board.edges[id];
-        instances.push(line(lift(points[a], .018 * s), lift(points[b], .018 * s), .052 * s, info.colors[color]));
+        instances.push(line(lift(points[a], .018 * s), lift(points[b], .018 * s), .08 * s, info.colors[color]));
       }
       const frame = vertexScene(board.layout, view, (at, id) => [intersectionTarget(at, id, s)]);
       return { ...frame, instances: instances.concat(frame.instances) };

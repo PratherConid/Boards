@@ -44,6 +44,7 @@ export interface BoardBase {
 }
 
 export interface PreparedBoard extends BoardBase {
+  readonly backgroundColor?: string;
   readonly glyphs?: readonly string[];
   frame(view: BoardView, now: number): BoardFrame;
   positionChanged?(previous: BoardPosition | undefined, current: BoardPosition, now: number): void;

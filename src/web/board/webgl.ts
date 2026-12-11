@@ -125,7 +125,7 @@ class BoardContext {
       visible: !onlyPick, pick: !overlay };
   }
 
-  draw(matrix: Float32Array, width: number, height: number, picking = false): void {
+  draw(matrix: Float32Array, width: number, height: number, picking = false, backgroundColor?: string): void {
     const { gl } = this;
     gl.bindFramebuffer(gl.FRAMEBUFFER, picking ? this.pickTarget : null);
     gl.viewport(0, 0, width, height);
@@ -134,7 +134,8 @@ class BoardContext {
       gl.clearColor(0, 0, 0, 0);
       gl.disable(gl.BLEND);
     } else {
-      gl.clearColor(.94, .925, .89, 1);
+      const [red, green, blue] = backgroundColor ? rgb(backgroundColor) : [.94, .925, .89];
+      gl.clearColor(red, green, blue, 1);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     }
@@ -239,8 +240,8 @@ export class WebGLBoard {
     this.context?.setState(instances);
   }
 
-  draw(matrix: Float32Array): void {
-    this.context?.draw(matrix, this.canvas.width, this.canvas.height);
+  draw(matrix: Float32Array, backgroundColor?: string): void {
+    this.context?.draw(matrix, this.canvas.width, this.canvas.height, false, backgroundColor);
   }
 
   pick(matrix: Float32Array, x: number, y: number): number | undefined {

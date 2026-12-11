@@ -11,6 +11,7 @@ export const presentGo: BoardPresenter = (info, projection) => {
   const { spacing } = board.layout;
   return {
     ...board,
+    backgroundColor: "#e5b24c",
     frame: view => vertexScene(board.layout, view, (at, id, piece) => {
       if (piece) return [graphStone(at, id, spacing, info.colors[piece.color])];
       const radius = (stars.has(id) ? .09 : .06) * spacing;

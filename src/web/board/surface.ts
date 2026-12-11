@@ -30,7 +30,7 @@ export class BoardSurface {
   private dirty = true;
   private animating = false;
 
-  constructor(private readonly root: HTMLElement, private readonly holder: HTMLElement, private readonly select?: (vertex: number) => void) {
+  constructor(root: HTMLElement, private readonly select?: (vertex: number) => void) {
     this.frame.className = "board-frame";
     this.frame.setAttribute("role", "group");
     this.canvas.setAttribute("aria-hidden", "true");
@@ -43,7 +43,7 @@ export class BoardSurface {
       this.status.hidden = !message;
       this.schedule();
     });
-    new ResizeObserver(() => this.fit()).observe(holder);
+    new ResizeObserver(() => this.schedule()).observe(this.frame);
     if (select) {
       boardGestures(this.canvas, {
         enabled: () => Boolean(this.prepared) && !this.locked,
@@ -77,10 +77,10 @@ export class BoardSurface {
     this.displayed = [];
     this.camera.reset();
     this.frame.setAttribute("aria-label", `${info.title} ${this.select ? "board" : "board preview"}`);
+    this.frame.style.backgroundColor = prepared.backgroundColor ?? "";
     this.renderer.setBase(prepared.base, prepared.glyphs);
     this.renderer.setState([]);
     this.rebuildControls(info);
-    this.fit();
     this.invalidate();
   }
 
@@ -137,15 +137,6 @@ export class BoardSurface {
     this.invalidate();
   }
 
-  private fit(): void {
-    const width = Math.min(960, this.holder.clientWidth);
-    const height = Math.min(800, this.holder.clientHeight);
-    if (!width || !height) return;
-    this.root.style.width = `${width}px`;
-    this.root.style.height = `${height}px`;
-    this.schedule();
-  }
-
   private invalidate(): void {
     this.dirty = true;
     this.schedule();
@@ -185,7 +176,7 @@ export class BoardSurface {
       this.animating = animating;
       if (this.animating) this.schedule();
     }
-    this.renderer.draw(this.matrix);
+    this.renderer.draw(this.matrix, this.prepared.backgroundColor);
     if (!this.select) return;
     const width = this.frame.clientWidth, height = this.frame.clientHeight;
     this.displayed = this.anchors.map(at => project(at, this.matrix, width, height));

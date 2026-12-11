@@ -1,16 +1,40 @@
-import type { CheckersVariant } from "../../../games/checkers/rules.js";
-import { basicSetup, setting } from "../setup-fields.js";
+import { checkersPresets, type CheckersVariant } from "../../../games/checkers/rules.js";
+import { element } from "../../dom.js";
+import { mountSetupFields, type InstallGameSetup } from "../setup-fields.js";
+import { rectangleFields, rectangleInputs } from "../shared/rectangle-fields.js";
 
 const fields = `
-  <label>Rules
-    <select id="checkers-variant">
-      <option value="english">English checkers · 8×8</option>
-      <option value="international">International draughts · 10×10</option>
-    </select>
-  </label>
+  <label>Preset<select id="checkers-variant"></select></label>
+  ${rectangleFields("checkers", checkersPresets.english, 3)}
 `;
 
-export const installCheckersSetup = basicSetup(fields, () => ({
-  game: "checkers",
-  variant: setting("checkers-variant") as CheckersVariant,
-}));
+export const installCheckersSetup: InstallGameSetup = (host, changed) => {
+  const panel = mountSetupFields(host, fields);
+  const preset = element<HTMLSelectElement>("checkers-variant");
+  const { width, height } = rectangleInputs("checkers");
+  let variant: CheckersVariant = "english";
+  const custom = new Option("", "");
+  custom.disabled = custom.hidden = true;
+  preset.append(custom, ...Object.entries(checkersPresets).map(([value, { label, width, height }]) =>
+    new Option(`${label} · ${width}×${height}`, value)));
+  preset.value = variant;
+
+  preset.addEventListener("change", () => {
+    variant = preset.value as CheckersVariant;
+    const size = checkersPresets[variant];
+    width.value = String(size.width);
+    height.value = String(size.height);
+  });
+  panel.addEventListener("change", () => {
+    const size = checkersPresets[variant];
+    custom.text = `${size.label} · Custom size`;
+    preset.value = width.valueAsNumber === size.width && height.valueAsNumber === size.height ? variant : "";
+    changed();
+  });
+  return {
+    fields: panel,
+    read: () => ({
+      config: { game: "checkers", variant, dimensions: { width: width.valueAsNumber, height: height.valueAsNumber } },
+    }),
+  };
+};

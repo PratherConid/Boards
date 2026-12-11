@@ -1,4 +1,5 @@
-const maxVertices = 16_384;
+import { maxBoardVertices } from "../../board.js";
+
 const maxSteps = 2_000_000;
 const maxMatrixBytes = 320 * 1024 * 1024;
 
@@ -16,8 +17,8 @@ export function spendSteps(count = 1): void {
 }
 
 export function checkBoardSize(count: number): void {
-  if (!Number.isSafeInteger(count) || count < 0 || count > maxVertices) {
-    throw new Error(`A Cleg board can have at most ${maxVertices.toLocaleString("en-US")} vertices.`);
+  if (!Number.isSafeInteger(count) || count < 0 || count > maxBoardVertices) {
+    throw new Error(`A Cleg board can have at most ${maxBoardVertices.toLocaleString("en-US")} vertices.`);
   }
 }
 

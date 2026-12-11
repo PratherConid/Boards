@@ -35,7 +35,7 @@ function capturePaths(initial: Trail, style: CaptureStyle) {
       const options = next(current);
       const complete = destinations.length > 0 && !options.length;
       return {
-        squares: complete ? finishedBoard(current, style.width) : current.squares,
+        squares: complete ? finishedBoard(current, style) : current.squares,
         next: options.map(jump => jump.to),
         complete,
       };
@@ -75,7 +75,7 @@ export function movePaths(squares: readonly number[], side: CheckerSide, style: 
       const moved = [...squares];
       moved[to] = moved[source];
       moved[source] = 0;
-      return { squares: finishedBoard({ squares: moved, at: to, held: 0n }, style.width), next: [], complete: true };
+      return { squares: finishedBoard({ squares: moved, at: to, held: 0n }, style), next: [], complete: true };
     },
   };
 }

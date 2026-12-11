@@ -1,4 +1,5 @@
 import { graph, rectangularBoard } from "../../core/board.js";
+import { checkGridDimensions, type GridDimensions } from "../../core/grid.js";
 import { incrementalInput, vertices } from "../../core/move.js";
 import type { GameResult, Rules } from "../../core/rules.js";
 import { endgameDeadline } from "./endgame.js";
@@ -10,7 +11,13 @@ export type CheckersVariant = "english" | "international";
 export interface CheckersGameConfig {
   readonly game: "checkers";
   readonly variant?: CheckersVariant;
+  readonly dimensions?: GridDimensions;
 }
+
+export const checkersPresets = {
+  english: { label: "English checkers", width: 8, height: 8 },
+  international: { label: "International draughts", width: 10, height: 10 },
+} as const;
 
 interface CheckersPosition {
   readonly squares: readonly number[];
@@ -24,25 +31,36 @@ interface CheckersPosition {
 
 const player = (side: CheckerSide) => side === 1 ? 0 : 1;
 const positionKey = (squares: readonly number[], side: CheckerSide) => `${side}:${squares.join(",")}`;
-const standardPieces = (width: number) => Array.from({ length: width * width }, (_, square) => {
-  const row = Math.floor(square / width);
-  return playable(square, width) ? row < width / 2 - 1 ? man : row > width / 2 ? -man : 0 : 0;
-});
+function startingPieces(width: number, height: number): number[] {
+  const homeRows = Math.max(1, Math.floor((height - 2) / 2));
+  const squares = Array.from({ length: width * height }, (_, square) => {
+    if (!playable(square, width)) return 0;
+    const row = Math.floor(square / width);
+    return row < homeRows ? man : row >= height - homeRows ? -man : 0;
+  });
+  // On these rectangles the lower home rows have one extra playable square.
+  if (width % 2 === 1 && height % 2 === 0 && homeRows % 2 === 1) squares[0] = 0;
+  return squares;
+}
 
 function pieces(squares: readonly number[]) {
   return squares.map(piece => piece ? { kind: Math.abs(piece) === man ? "disc" : "king-disc", color: piece > 0 ? 0 : 1 } : null);
 }
 
-export function checkersRules(setup?: readonly number[], side: CheckerSide = 1, variant: CheckersVariant = "english"): Rules<CheckersPosition> {
+export function checkersRules(
+  setup?: readonly number[], side: CheckerSide = 1, variant: CheckersVariant = "english", dimensions?: GridDimensions,
+): Rules<CheckersPosition> {
   if (variant !== "english" && variant !== "international") throw new Error("Unknown checkers variant.");
   const international = variant === "international";
-  const width = international ? 10 : 8;
-  const style = { width, international };
-  const count = width * width;
-  const squares = setup ?? standardPieces(width);
+  const size = dimensions === undefined ? checkersPresets[variant] : dimensions;
+  checkGridDimensions(size, 3);
+  const { width, height } = size;
+  const style = { width, height, international };
+  const count = width * height;
+  const squares = setup ?? startingPieces(width, height);
   if (squares.length !== count || squares.some((piece, square) => ![-2, -1, 0, 1, 2].includes(piece) || (!!piece && !playable(square, width)))
       || (side !== 1 && side !== -1)) throw new Error("Invalid checkers position.");
-  const definition = rectangularBoard(width, width);
+  const definition = rectangularBoard(width, height);
   const board = graph({ ...definition, vertices: definition.vertices.map(v => ({ ...v, label: v.label.toLowerCase() })) });
   const initial: CheckersPosition = {
     squares: [...squares], side, ply: 0, quiet: 0, repetitions: [positionKey(squares, side)], ending: null,

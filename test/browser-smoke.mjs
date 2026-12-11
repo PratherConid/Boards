@@ -48,10 +48,15 @@ try {
   const pending = new Map();
   const exceptions = [];
   let streamRequests = 0;
+  let resignationPrompt;
   socket.addEventListener("message", event => {
     const message = JSON.parse(event.data);
     if (message.method === "Runtime.exceptionThrown") {
       exceptions.push(message.params.exceptionDetails.exception?.description ?? message.params.exceptionDetails.text);
+    }
+    if (message.method === "Page.javascriptDialogOpening") {
+      resignationPrompt = message.params.message;
+      void send("Page.handleJavaScriptDialog", { accept: false }).catch(error => { exceptions.push(error.message); });
     }
     if (message.method === "Fetch.requestPaused") {
       const { requestId } = message.params;
@@ -109,11 +114,16 @@ try {
       return { x: r.x + r.width / 2, y: r.y + r.height / 2 };
   })()`);
   const boardCenter = name => center(`#board [data-label="${name}"]`);
-  const mouseClick = async name => {
-    const at = await boardCenter(name);
+  const clearColor = id => `(() => {
+    const gl = document.querySelector("#${id} canvas").getContext("webgl2");
+    return Array.from(gl.getParameter(gl.COLOR_CLEAR_VALUE), channel => Math.round(channel * 255)).join(",");
+  })()`;
+  const mouseClickControl = async selector => {
+    const at = await center(selector);
     await send("Input.dispatchMouseEvent", { type: "mousePressed", ...at, button: "left", buttons: 1, clickCount: 1 });
     await send("Input.dispatchMouseEvent", { type: "mouseReleased", ...at, button: "left", clickCount: 1 });
   };
+  const mouseClick = name => mouseClickControl(`#board [data-label="${name}"]`);
   const tap = async (selector, offset = 0) => {
     const { x, y } = await center(selector);
     const point = { x: x + offset, y: y + offset };
@@ -187,6 +197,23 @@ try {
   await mouseClick("e2");
   await waitFor('!document.getElementById("cancel-move").hidden');
   assert.deepEqual(await boardBounds(), desktopBoard, "selecting a Chess piece keeps the desktop board still");
+  await evaluate('document.addEventListener("fullscreenerror", () => { window.fullscreenDenied = true; }, { once: true })');
+  await mouseClickControl("#fullscreen-toggle");
+  await waitFor(`document.body.classList.contains("board-fullscreen")
+    && (document.fullscreenElement?.id === "main-area" || !document.fullscreenEnabled || window.fullscreenDenied)`);
+  const browserFullscreen = await evaluate('document.fullscreenElement?.id === "main-area"');
+  assert.ok((await boardBounds())[2] > desktopBoard[2], "fullscreen widens the canvas");
+  assert.ok(await evaluate(`[".app-header", "#games-panel", "#game-panel", ".game-header", ".game-controls-bottom", ".command-area"]
+    .every(selector => getComputedStyle(document.querySelector(selector)).display === "none")`));
+  assert.ok(await evaluate('document.querySelector("#fullscreen-actions #resign-game")?.getClientRects().length === 1'));
+  await click("#resign-game");
+  assert.equal(resignationPrompt, "Resign this game?");
+  assert.equal(await evaluate('document.fullscreenElement?.id === "main-area"'), browserFullscreen);
+  assert.ok(await evaluate('document.body.classList.contains("board-fullscreen")'));
+  await click("#exit-fullscreen");
+  await waitFor('!document.fullscreenElement && document.activeElement?.id === "fullscreen-toggle"');
+  assert.equal(await evaluate('document.getElementById("cancel-move").hidden'), false);
+  assert.deepEqual(await boardBounds(), desktopBoard, "exiting fullscreen restores the canvas dimensions");
   await mouseClick("e4");
   await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
   await click("#first-node");
@@ -239,15 +266,25 @@ try {
   await tap('#board [data-label="e2"]');
   await waitFor('!document.getElementById("cancel-move").hidden');
   assert.deepEqual(await boardBounds(), mobileBoard, "selecting a Chess piece keeps the phone board still");
+  await evaluate('document.getElementById("main-area").requestFullscreen = () => Promise.reject(new Error("Fullscreen unavailable"))');
+  await click("#fullscreen-toggle");
+  await waitFor('document.body.classList.contains("board-fullscreen") && !document.fullscreenElement');
+  assert.ok((await boardBounds())[3] > mobileBoard[3], "the in-page fallback expands the phone canvas");
   await click("#cancel-move");
+  assert.equal(await evaluate('document.getElementById("cancel-move").hidden'), true);
+  await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
+  await waitFor('!document.body.classList.contains("board-fullscreen")');
+  await evaluate('delete document.getElementById("main-area").requestFullscreen');
   assert.deepEqual(await boardBounds(), mobileBoard, "canceling the selection keeps the phone board still");
   await click("#games-toggle");
   await click("#new-game");
   await setupFields({ "setup-game": "go" });
   assert.equal(await evaluate('document.getElementById("go-board-preset").options.length'), 67);
   assert.equal(await evaluate('document.getElementById("go-board-preset").value'), "rect_9_9");
+  await waitFor(`${clearColor("setup-preview-board")} === "229,178,76,255"`);
   await submitSetup();
   await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=E5]")?.style.left && document.querySelectorAll("#board .board-vertex").length === 81');
+  assert.equal(await evaluate(clearColor("board")), "229,178,76,255");
   assert.ok(await evaluate('document.querySelector("#export-sgf")?.dataset.exportFormat === "sgf"'));
   await tap('#board [data-label="E5"]', 3);
   await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
@@ -387,14 +424,38 @@ try {
   }
   assert.match(await evaluate('document.getElementById("turn-status").textContent'), /All edges claimed · Blue/);
 
+  await startGame("othello", { "othello-width": "5", "othello-height": "9" });
+  assert.equal(await evaluate('document.querySelectorAll("#board .board-vertex").length'), 45);
+  await mouseClick("C6");
+  await waitFor('document.querySelector("#board [data-label=C5]").getAttribute("aria-label").includes("Black disc")');
+
+  await click("#new-game");
+  await setupFields({ "setup-game": "checkers" });
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#checkers-variant option:not(:disabled)")].map(option => option.value)'), ["english", "international"]);
+  await waitFor('document.getElementById("setup-preview").textContent.startsWith("64 squares")');
+  await setupFields({ "checkers-variant": "international" });
+  await waitFor('document.getElementById("setup-preview").textContent.startsWith("100 squares")');
+  await setupFields({ "checkers-width": "6", "checkers-height": "8" });
+  await waitFor('document.getElementById("setup-preview").textContent.startsWith("48 squares")');
+  await submitSetup();
+  await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=b4]")?.style.left && document.querySelectorAll("#board .board-vertex").length === 48');
+  await mouseClick("a3");
+  await mouseClick("b4");
+  await waitFor('document.querySelector("#board [data-label=b4]").getAttribute("aria-label").includes("White disc")');
+
   await startGame("chess", { "chess-geometry": "hexagonal" });
+  assert.equal(await evaluate(clearColor("board")), "240,236,227,255");
   assert.equal(await evaluate('document.getElementById("chess-hex-help").hidden'), false);
   assert.equal(await evaluate('document.querySelectorAll("#board .board-vertex").length'), 91);
   await startGame("quantum-go");
   await mouseClick("A1");
   await mouseClick("C3");
+  await mouseClickControl("#fullscreen-toggle");
+  await waitFor('document.body.classList.contains("board-fullscreen") && document.getElementById("finish-move").getClientRects().length');
   await click("#finish-move");
   await waitFor('document.querySelector("#board [data-label=A1]").getAttribute("aria-label").includes("black 50%")');
+  await click("#exit-fullscreen");
+  await waitFor('!document.body.classList.contains("board-fullscreen")');
   await startGame("hex");
   const contextStatus = 'document.querySelector("#board .board-status").hidden';
   await evaluate(`(() => {
@@ -459,7 +520,7 @@ try {
   await click("#live-node");
   assert.equal(await evaluate(viewedNode), "2");
   assert.deepEqual(exceptions, []);
-  console.log("Browser smoke passed for Chess branches, touch Go, overlapping vertices, hex boards, Quantum Go, WebGL recovery, and online reconnect.");
+  console.log(`Browser smoke passed for ${browserFullscreen ? "native and in-page" : "in-page"} fullscreen, Chess branches, touch Go, overlapping vertices, hex boards, Quantum Go, WebGL recovery, and online reconnect.`);
 } finally {
   socket?.close();
   processHandle?.kill();

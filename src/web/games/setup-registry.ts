@@ -5,6 +5,7 @@ import { installDotsSetup } from "./dots/setup.js";
 import { installGoSetup } from "./go/setup.js";
 import { installGomokuSetup } from "./gomoku/setup.js";
 import { installHexSetup } from "./hex/setup.js";
+import { installOthelloSetup } from "./othello/setup.js";
 import { installQuantumSetup } from "./quantum-go/setup.js";
 import type { InstallGameSetup } from "./setup-fields.js";
 
@@ -12,7 +13,7 @@ export const gameSetups = {
   chess: { title: "Chess", install: installChessSetup },
   go: { title: "Go", install: installGoSetup },
   checkers: { title: "Checkers", install: installCheckersSetup },
-  othello: { title: "Othello", install: () => ({ read: () => ({ config: { game: "othello" } }) }) },
+  othello: { title: "Othello", install: installOthelloSetup },
   gomoku: { title: "Gomoku", install: installGomokuSetup },
   hex: { title: "Hex", install: installHexSetup },
   dots: { title: "Dots and Boxes", install: installDotsSetup },

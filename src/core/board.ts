@@ -1,4 +1,5 @@
 export type VertexId = number;
+export const maxBoardVertices = 16_384;
 
 export interface VertexDefinition {
   readonly label: string;

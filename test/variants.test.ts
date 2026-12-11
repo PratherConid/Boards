@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { rectangularDimensions } from "../src/core/board.js";
 import { selectClegFaces } from "../src/core/cleg/faces.js";
 import { compileClegBoard } from "../src/core/cleg/index.js";
 import { GameTree } from "../src/core/game-tree.js";
@@ -10,7 +11,7 @@ import { hexagonalBoard, startingHexagonalChess } from "../src/games/chess/hexag
 import { formatFen, parseFen, parseSquare, startingFen } from "../src/games/chess/position.js";
 import { startingFen960 } from "../src/games/chess/starting-960.js";
 import { checkersRules } from "../src/games/checkers/rules.js";
-import { restoreGame } from "../src/games/catalog.js";
+import { openGame, restoreGame } from "../src/games/catalog.js";
 import { dotsRules } from "../src/games/dots/rules.js";
 import { gomokuRules } from "../src/games/gomoku/rules.js";
 import { standardGo } from "../src/games/go/config.js";
@@ -59,6 +60,26 @@ test("international draughts requires maximum capture and crowns only after the 
   assert.equal(flying.actions(0, [44, 77]).canFinish, true, "the jumped disc still blocks a return along that diagonal");
 });
 
+test("rectangular checkers balance the starting armies and use the last rank for promotion", () => {
+  const rectangle = openGame({ game: "checkers", variant: "international", dimensions: { width: 7, height: 8 } });
+  assert.deepEqual(rectangularDimensions(rectangle.info.board), [7, 8]);
+  assert.deepEqual([0, 1].map(color => rectangle.view(0).pieces.filter(piece => piece?.color === color).length), [10, 10]);
+
+  const dimensions = { width: 6, height: 10 };
+  const setup = Array<number>(60).fill(0);
+  setup[43] = 1;
+  setup[50] = setup[52] = -1;
+  const english = new GameTree(checkersRules(setup, 1, "english", dimensions));
+  const next = english.branch(0, [43, 57, english.actions(0).finish]);
+  assert.equal(english.view(next).pieces[57]?.kind, "king-disc");
+
+  const international = new GameTree(checkersRules(setup, 1, "international", dimensions));
+  const capture = international.actions(0, [43, 57]);
+  assert.deepEqual(capture.vertices, [47]);
+  const end = international.branch(0, [43, 57, 47, capture.finish]);
+  assert.equal(international.view(end).pieces[47]?.kind, "disc");
+});
+
 test("Othello flips bracketed discs and records automatic passes", () => {
   const tree = new GameTree(othelloRules());
   assert.deepEqual(tree.actions(0).vertices, [19, 26, 37, 44]);
@@ -70,6 +91,17 @@ test("Othello flips bracketed discs and records automatic passes", () => {
   }
   assert.equal(tree.view(node).result?.reason, "Neither player can move");
   assert.ok(tree.record().nodes.some(({ event }) => event.kind === "move" && event.automatic));
+});
+
+test("rectangular Othello can play and replay moves beyond the board width", () => {
+  const config = { game: "othello", dimensions: { width: 5, height: 9 } } as const;
+  const game = openGame(config);
+  assert.deepEqual(game.actions(0).vertices, [11, 15, 23, 27]);
+  const head = game.branch(0, [27, game.actions(0).finish]);
+  const restored = restoreGame({ version: 1, title: "Tall Othello", config, tree: game.record(), head });
+  assert.deepEqual(rectangularDimensions(restored.info.board), [5, 9]);
+  assert.deepEqual(restored.view(head).scores, [4, 1]);
+  assert.equal(restored.view(head).pieces[22]?.color, 0);
 });
 
 test("Gomoku preserves ordered Swap2 placements and distinguishes a five from an overline", () => {

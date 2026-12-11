@@ -24,6 +24,8 @@ Chess automatically recognizes common dead material, forced lines that eliminate
 
 International draughts uses maximum captures and flying kings. Hex offers the swap opening rule and highlights the completed connection. [International draughts rules](https://www.fmjd.org/docs/Annex_1.pdf) · [Hex rules](https://webhomes.maths.ed.ac.uk/~csangwin/hex/index.html)
 
+Othello and Checkers let you set board width and height independently, up to 16,384 squares in total. Othello starts with four discs near the center. Checkers offers **English checkers · 8×8** and **International draughts · 10×10** as presets. You can resize either preset and play with its rules. Checkers starts both sides with the same number of pieces and crowns on the far rank.
+
 In Amazons, each turn selects an amazon, its landing square, and the square to block with an arrow. The board previews the relocation before the arrow is chosen. [Amazons rules](https://nestorgames.com/rulebooks/AMAZONS_EN.pdf)
 
 Go includes Tetris Go, multi-seat and multi-color presets, and a **Board Constructor** with a board preview. Pick a Cleg preset or edit its program directly. Choose rules independently and configure seats, stone colors, scoring, limits, and turn order. Advanced rules are editable as JSON. Experimental Quantum Go supports local play, double and triple moves, and replay of recorded measurements. [Quantum Go rules, version 1.6](https://quantumgo.net/quantum_go_v1.6.pdf)
@@ -33,6 +35,8 @@ Dots and Boxes shares the **Board Constructor** and adds a **Shape Selector**. T
 Online Go supports up to 4,096 vertices, 12 seats, and 16 colors. The Cleg constructor can generate graphs of up to 16,384 vertices for local play.
 
 All boards and setup previews use WebGL 2 and open with the camera directly overhead. **Reset view** returns to that angle. Go draws small spheres at empty intersections and full-size stones at occupied intersections. Both are centered on the vertex. Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. The **View** menu also has zoom, camera lock, and a square or vertex finder. Arrow keys move focus across the board, and Enter selects the focused point.
+
+Choose **Fullscreen** next to **Panels** to give the canvas the full screen. Cancel, Resign, and any choices needed to complete a move remain available. Use **Exit fullscreen** or Escape to return to the workspace.
 
 For graph boards, open **Game details → Game → Projection matrix** to change how board dimensions map to X, Y, and Z. Press Enter or leave a field to apply it. Up and Down nudge a coefficient by 0.05. **Reset matrix** restores the Goes defaults. The projection stays with the match in the current tab.
 

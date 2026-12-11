@@ -10,7 +10,7 @@ import { PlayroomView } from "./playroom-view.js";
 const hideAction: ActionView = { vertices: [], options: [], finish: 0, canFinish: false, finishLabel: "Finish" };
 
 export class Playroom {
-  private readonly board = new BoardSurface(element("board"), element("board-holder"), id => { void this.select(id); });
+  private readonly board = new BoardSurface(element("board"), id => { void this.select(id); });
   private readonly view = new PlayroomView(this.board, action => { void this.select(action); }, node => this.go(node));
   private current?: MatchAccess;
   private viewed = 0;

@@ -1,4 +1,5 @@
 import { element } from "./dom.js";
+import { installBoardFullscreen } from "./fullscreen.js";
 
 function installPanelTabs(): void {
   const tabs = [...document.querySelectorAll<HTMLButtonElement>("[data-tab]")];
@@ -28,12 +29,14 @@ export function installLayout() {
   const workspace = element("workspace");
   const games = element("games-panel");
   const panel = element("game-panel");
+  const main = element("main-area");
   const narrowGames = matchMedia("(max-width: 1080px), (max-height: 510px)");
   const narrowPanel = matchMedia("(max-width: 720px), (max-height: 510px)");
   const menus = [...document.querySelectorAll<HTMLDetailsElement>(".tool-menu")];
   let showGames = true, showPanel = true;
   let overlay: "games" | "panel" | null = null;
   let expanded = false;
+  let fullscreen = false;
   let opener: HTMLElement | null = null;
 
   const render = () => {
@@ -43,16 +46,16 @@ export function installLayout() {
     workspace.classList.toggle("panels-overlay", overlay === "panel");
     workspace.classList.toggle("panel-expanded", expanded);
     workspace.classList.toggle("has-overlay", overlay !== null || expanded);
-    element("panel-backdrop").hidden = overlay === null && !expanded;
-    const gamesVisible = overlay === "games" || (!narrowGames.matches && showGames && !expanded);
-    const panelVisible = overlay === "panel" || expanded || (!narrowPanel.matches && showPanel);
+    element("panel-backdrop").hidden = fullscreen || (overlay === null && !expanded);
+    const gamesVisible = !fullscreen && (overlay === "games" || (!narrowGames.matches && showGames && !expanded));
+    const panelVisible = !fullscreen && (overlay === "panel" || expanded || (!narrowPanel.matches && showPanel));
     element("games-toggle").setAttribute("aria-expanded", String(gamesVisible));
     element("panel-toggle").setAttribute("aria-expanded", String(panelVisible));
     element("panel-expand").setAttribute("aria-pressed", String(expanded));
     element("panel-expand").textContent = expanded ? "Restore" : "Expand";
     games.inert = !gamesVisible || overlay === "panel" || expanded;
     panel.inert = !panelVisible || overlay === "games";
-    element("main-area").inert = overlay !== null || expanded;
+    main.inert = !fullscreen && (overlay !== null || expanded);
   };
   const close = () => {
     overlay = null;
@@ -103,10 +106,19 @@ export function installLayout() {
     }
   });
   element("panel-backdrop").addEventListener("click", close);
-  narrowGames.addEventListener("change", () => { if (overlay === "games" && !narrowGames.matches) close(); else render(); });
-  narrowPanel.addEventListener("change", () => { if (overlay === "panel" && !narrowPanel.matches && !expanded) close(); else render(); });
+  const updateViewport = () => {
+    if (!fullscreen && ((overlay === "games" && !narrowGames.matches) || (overlay === "panel" && !narrowPanel.matches && !expanded))) close();
+    else render();
+  };
+  narrowGames.addEventListener("change", updateViewport);
+  narrowPanel.addEventListener("change", updateViewport);
+  installBoardFullscreen(main, active => {
+    fullscreen = active;
+    if (active) for (const menu of menus) menu.open = false;
+    updateViewport();
+  });
   window.addEventListener("keydown", event => {
-    if (event.key !== "Escape" || document.querySelector("dialog[open]")) return;
+    if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
     const menu = menus.find(menu => menu.open);
     if (menu) {
       event.preventDefault();

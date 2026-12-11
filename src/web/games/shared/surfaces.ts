@@ -64,11 +64,14 @@ function gridLabels(board: BoardGraph, { points, spacing: s }: BoardLayout, squa
   const size = rectangularDimensions(board);
   if (!size) return [];
   const [width, height] = size, labels: BoardInstance[] = [];
-  for (let x = 0; x < width; x++) {
+  const maxAxisLabels = 128;
+  const fileStep = Math.max(1, Math.ceil(width / maxAxisLabels));
+  const rankStep = Math.max(1, Math.ceil(height / maxAxisLabels));
+  for (let x = 0; x < width; x += fileStep) {
     labels.push(text(add(points[x], [square ? .34 * s : 0, (square ? -.34 : -.5) * s, .008 * s]),
       (square ? .14 : .23) * s, board.vertices[x].label.replace(/\d+$/, ""), ink));
   }
-  for (let y = 0; y < height; y++) {
+  for (let y = 0; y < height; y += rankStep) {
     labels.push(text(add(points[y * width], [(square ? -.34 : -.5) * s, square ? .34 * s : 0, .008 * s]),
       (square ? .14 : .23) * s, String(y + 1), ink));
   }

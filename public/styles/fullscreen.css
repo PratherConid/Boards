@@ -1,0 +1,35 @@
+.fullscreen-icon { display: none; font-size: 1.12rem; }
+@media (max-width: 520px) {
+  #fullscreen-toggle { min-width: 36px; }
+  .fullscreen-icon { display: inline; }
+  .fullscreen-label { display: none; }
+}
+
+body.board-fullscreen { overflow: hidden; }
+.board-fullscreen :is(.app-header, .games-panel, .game-panel, .panel-backdrop, .game-header, .game-controls-bottom, .command-area) {
+  display: none;
+}
+.board-fullscreen #main-area {
+  position: fixed;
+  inset: 0;
+  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
+  min-height: 0;
+  max-height: none;
+  padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
+  background: var(--paper);
+}
+.board-fullscreen .board-area { grid-area: 1 / 1; min-height: 0; padding: 0; }
+.board-fullscreen .visual-board { max-width: none; max-height: none; }
+.board-fullscreen .game-controls { grid-area: 2 / 1; align-self: stretch; border: 0; border-radius: 0; }
+.board-fullscreen .game-controls-top { justify-content: flex-end; }
+.board-fullscreen .move-options { margin-left: 0; max-height: 35dvh; overflow: auto; }
+.board-fullscreen .move-options:empty { display: none; }
+.board-fullscreen .turn-status {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+.fullscreen-actions { display: flex; align-items: center; gap: 4px; }

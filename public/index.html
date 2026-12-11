@@ -17,6 +17,9 @@
     <nav class="header-actions" aria-label="Workspace">
       <button id="games-toggle" type="button" aria-controls="games-panel" aria-expanded="true">Games</button>
       <button id="panel-toggle" type="button" aria-controls="game-panel" aria-expanded="true">Panels</button>
+      <button id="fullscreen-toggle" type="button" aria-controls="main-area" aria-pressed="false" aria-label="Fullscreen" title="Fullscreen">
+        <span class="fullscreen-icon" aria-hidden="true">⛶</span><span class="fullscreen-label">Fullscreen</span>
+      </button>
       <button id="connect" type="button" class="connect">Connect</button>
     </nav>
   </header>
@@ -62,6 +65,9 @@
           <div class="primary-controls">
             <button type="button" id="cancel-move" class="quiet" hidden>Cancel</button>
             <button type="button" id="finish-move" class="primary" hidden>Finish</button>
+            <div class="fullscreen-actions" id="fullscreen-actions" hidden>
+              <button type="button" id="exit-fullscreen">Exit fullscreen</button>
+            </div>
           </div>
         </div>
         <div class="game-controls-bottom">
