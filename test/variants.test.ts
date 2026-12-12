@@ -117,12 +117,29 @@ test("Gomoku preserves ordered Swap2 placements and distinguishes a five from an
   assert.equal(swap.view(chosen).actor, 1);
   assert.deepEqual(swap.view(chosen).seatColors, [0, 1]);
 
-  for (const variant of ["freestyle", "exact-five"] as const) {
+  for (const variant of ["freestyle", "exact"] as const) {
     const tree = new GameTree(gomokuRules(variant, 9));
     const line = [0, 10, 1, 19, 2, 28, 4, 38, 5, 47, 3];
     const end = line.reduce((parent, at) => tree.branch(parent, { fields: { at: vertex(at) } }), 0);
-    assert.equal(tree.view(end).result?.reason ?? null, variant === "freestyle" ? "Five in a row" : null);
+    assert.equal(tree.view(end).result?.reason ?? null, variant === "freestyle" ? "5 in a row" : null);
   }
+});
+
+test("Gomoku validates the target and replays custom wins, including short Swap2 openings", () => {
+  for (const winLength of [0, -1, 1.5, NaN, Infinity, "3", null]) {
+    assert.throws(() => prepareGame({ game: "gomoku", winLength }), /positive integer/);
+  }
+  const { game, config } = prepareGame({ game: "gomoku", variant: "exact", size: 5, winLength: 3 });
+  const head = [0, 1, 6, 2, 12].reduce((parent, at) => game.branch(parent, [at, game.actions(parent).finish]), 0);
+  const replay = restoreGame({ ...gameRecordHeader(game, config, "Three", head), tree: game.record() });
+  assert.deepEqual(replay.view(head).result, { kind: "goal", winners: [0], reason: "3 in a row" });
+
+  const swap = openGame({ game: "gomoku", variant: "swap2", winLength: 2 });
+  const finish = swap.actions(0).finish;
+  const opening = swap.branch(0, [0, 15, 1, finish]);
+  assert.equal(swap.view(opening).result, null);
+  const black = swap.actions(opening).options.find(choice => choice.id === "black")!.action;
+  assert.deepEqual(swap.view(swap.branch(opening, [black, finish])).result?.winners, [1]);
 });
 
 test("Hex assigns a winning connection to the seat that owns its color after a swap", () => {

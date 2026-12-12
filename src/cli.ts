@@ -15,9 +15,9 @@ async function readGame(path?: string): Promise<MatchSession> {
   return withNodeClegFonts(() => readMatchFile(basename(path), source));
 }
 
-const [, , requested = "chess", argument] = process.argv;
+const [, , requested = "chess", ...args] = process.argv;
 let session = requested === "record"
-  ? await readGame(argument) : new MatchSession(terminalConfig(requested, argument), requested);
+  ? await readGame(args[0]) : new MatchSession(terminalConfig(requested, ...args), requested);
 let viewed = session.head;
 let draft: number[] = [];
 const reader = createInterface({ input: stdin, output: stdout });

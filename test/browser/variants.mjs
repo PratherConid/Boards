@@ -58,6 +58,15 @@ export async function variants(page) {
     assert.equal(await evaluate('document.querySelector("#board [data-label=B1]").getAttribute("aria-label")'), "B1, White stone");
   }
 
+  await click("#new-game");
+  await setupFields({ "setup-game": "gomoku", "gomoku-variant": "freestyle", "gomoku-win-length": "0" });
+  await waitFor('document.getElementById("setup-submit").disabled && document.getElementById("setup-error").textContent.includes("positive integer")');
+  await setupFields({ "gomoku-win-length": "1" });
+  await submitSetup();
+  await waitFor('!document.getElementById("setup-dialog").open');
+  await mouseClick("A1");
+  await waitFor('document.getElementById("turn-status").textContent.includes("1 in a row · Black")');
+
   await startGame("chess", { "chess-geometry": "hexagonal" });
   assert.equal(await evaluate(clearColor("board")), "240,236,227,255");
   assert.equal(await evaluate('document.getElementById("chess-hex-help").hidden'), false);

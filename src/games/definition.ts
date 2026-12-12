@@ -61,8 +61,8 @@ export function prepareGame(input: unknown) {
       return definition({ game: "othello", dimensions: { width: dimensions.width, height: dimensions.height } }, rules);
     }
     case "gomoku": {
-      const { variant = gomokuDefaults.variant, size = gomokuDefaults.size } = config;
-      return definition({ game: "gomoku", variant, size }, gomokuRules(variant, size));
+      const { variant = gomokuDefaults.variant, size = gomokuDefaults.size, winLength = gomokuDefaults.winLength } = config;
+      return definition({ game: "gomoku", variant, size, winLength }, gomokuRules(variant, size, winLength));
     }
     case "hex": {
       const { size = hexDefaults.size, swap = hexDefaults.swap } = config;

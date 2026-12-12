@@ -7,12 +7,13 @@ import { openingChoices, openingSelections, swapOptions, type OpeningMove, type 
 
 type GomokuChoice = MoveChoice<OpeningMove | Move<{ at: VertexSelection }>>;
 
-export type GomokuVariant = "freestyle" | "exact-five" | "swap2";
+export type GomokuVariant = "freestyle" | "exact" | "swap2";
 
 export interface GomokuGameConfig {
   readonly game: "gomoku";
   readonly variant?: GomokuVariant;
   readonly size?: number;
+  readonly winLength?: number;
 }
 
 interface GomokuPosition {
@@ -20,6 +21,7 @@ interface GomokuPosition {
   readonly actor: number;
   readonly black: number | null;
   readonly phase: OpeningPhase;
+  readonly openingWinner?: number;
   readonly ply: number;
   readonly result: GameResult | null;
 }
@@ -36,13 +38,28 @@ function lineLength(stones: readonly number[], at: number, width: number, dx: nu
   return length;
 }
 
-export const gomokuDefaults = { variant: "freestyle", size: 15 } as const;
+export const gomokuDefaults = { variant: "freestyle", size: 15, winLength: 5 } as const;
 
-export function gomokuRules(variant: GomokuVariant = gomokuDefaults.variant, width: number = gomokuDefaults.size): Rules<GomokuPosition, GomokuChoice> {
-  if (!["freestyle", "exact-five", "swap2"].includes(variant)
+export function gomokuRules(
+  variant: GomokuVariant = gomokuDefaults.variant,
+  width: number = gomokuDefaults.size,
+  winLength: number = gomokuDefaults.winLength,
+): Rules<GomokuPosition, GomokuChoice> {
+  if (!["freestyle", "exact", "swap2"].includes(variant)
       || !Number.isInteger(width) || width < 5 || width > 30) {
     throw new Error("Choose a Gomoku variant and a square board from 5 to 30 intersections wide.");
   }
+  if (!Number.isSafeInteger(winLength) || winLength < 1) {
+    throw new Error("Stones in a row to win must be a positive integer.");
+  }
+  const target = `${winLength} in a row`;
+  const title = variant === "swap2" ? "Gomoku · Swap2" : "Gomoku";
+  const completesLine = (stones: readonly number[], at: number) =>
+    [[1, 0], [0, 1], [1, 1], [1, -1]].some(([dx, dy]) => {
+      const length = lineLength(stones, at, width, dx, dy);
+      return variant === "freestyle" ? length >= winLength : length === winLength;
+    });
+  const win = (seat: number): GameResult => ({ kind: "goal", winners: [seat], reason: target });
   const board = graph(rectangularBoard(width, width));
   const count = board.vertices.length;
   const palette = variant === "swap2" ? swapOptions : [];
@@ -65,7 +82,7 @@ export function gomokuRules(variant: GomokuVariant = gomokuDefaults.variant, wid
   });
 
   return {
-    id: "gomoku", version: 1, title: variant === "swap2" ? "Gomoku · Swap2" : "Gomoku", board,
+    id: "gomoku", version: 1, title: `${title} · ${variant === "freestyle" ? "At least" : "Exactly"} ${target}`, board,
     seats: variant === "swap2" ? ["Player 1", "Player 2"] : ["Black", "White"],
     colors: ["#282929", "#f9f5e8"], palette, initial: () => initial, input,
     view(position) {
@@ -82,20 +99,25 @@ export function gomokuRules(variant: GomokuVariant = gomokuDefaults.variant, wid
       const ply = position.ply + 1;
       if ("opening" in fields) {
         const colors = position.phase === "place-three" ? [1, 2, 1] : [2, 1];
-        fields.opening.ids.forEach((at, index) => { stones[at] = colors[index]; });
-        return { ...position, stones, ply, actor: 1 - position.actor, phase: position.phase === "place-three" ? "respond" : "final-choice" };
+        // Short targets can be reached before the players have chosen colors.
+        let openingWinner = position.openingWinner;
+        fields.opening.ids.forEach((at, index) => {
+          stones[at] = colors[index];
+          if (openingWinner === undefined && completesLine(stones, at)) openingWinner = stones[at];
+        });
+        return {
+          ...position, stones, ply, openingWinner, actor: 1 - position.actor,
+          phase: position.phase === "place-three" ? "respond" : "final-choice",
+        };
       }
       if ("color" in fields) {
         const black = fields.color.id === "black" ? position.actor : 1 - position.actor;
-        return { ...position, black, actor: 1 - black, ply, phase: "play" };
+        const result = position.openingWinner === undefined ? null : win(position.openingWinner === 1 ? black : 1 - black);
+        return { stones, black, actor: 1 - black, ply, phase: "play", result };
       }
       const at = fields.at.id;
       stones[at] = position.actor === position.black ? 1 : 2;
-      const wins = [[1, 0], [0, 1], [1, 1], [1, -1]].some(([dx, dy]) => {
-        const length = lineLength(stones, at, width, dx, dy);
-        return variant === "freestyle" ? length >= 5 : length === 5;
-      });
-      const result: GameResult | null = wins ? { kind: "goal", winners: [position.actor], reason: "Five in a row" }
+      const result: GameResult | null = completesLine(stones, at) ? win(position.actor)
         : stones.every(Boolean) ? { kind: "board-full", winners: [], reason: "Board is full" } : null;
       return { ...position, stones, ply, actor: 1 - position.actor, result };
     },

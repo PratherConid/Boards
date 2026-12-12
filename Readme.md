@@ -35,6 +35,8 @@ International draughts uses maximum captures and flying kings. Hex offers the sw
 
 Othello and Checkers let you set board width and height independently, up to 16,384 squares in total. Othello starts with four discs near the center. Checkers offers **English checkers · 8×8** and **International draughts · 10×10** as presets. You can resize either preset and play with its rules. Checkers starts both sides with the same number of pieces and crowns on the far rank.
 
+In Gomoku, set **Stones in a row to win** to a positive integer. The default is 5. Freestyle counts longer lines too. Exact length and Swap2 require exactly the chosen length. If a line wins during the Swap2 opening, the player who takes the first winning color wins when colors are chosen.
+
 In Amazons, each turn selects an amazon, its landing square, and the square to block with an arrow. The board previews the relocation before the arrow is chosen. [Amazons rules](https://nestorgames.com/rulebooks/AMAZONS_EN.pdf)
 
 Go includes multi-seat and multi-color presets and a **Board Constructor** with a board preview. Pick a Cleg preset or edit its program directly. Choose rules independently and configure seats, stone colors, scoring, limits, and turn order. Advanced rules are editable as JSON. Experimental Quantum Go supports local play, double and triple moves, and replay of recorded measurements. [Quantum Go rules, version 1.6](https://quantumgo.net/quantum_go_v1.6.pdf)
@@ -61,7 +63,7 @@ To play across a local network, set `BOARDS_HOST=0.0.0.0` on the server and open
 
 For a public deployment, serve Boards through an HTTPS reverse proxy and set `BOARDS_SECURE_COOKIES=1`. Preserve the incoming `Host` header and stream match updates without buffering.
 
-For terminal play, run `npm run cli -- chess` or `npm run cli -- go 9`. Run `npm run cli -- record game.json` to open a saved game. Type `help` to see the commands.
+For terminal play, run `npm run cli -- chess` or `npm run cli -- go 9`. Use `npm run cli -- gomoku 9 4` to play four in a row on a 9×9 board. Run `npm run cli -- record game.json` to open a saved game. Type `help` to see the commands.
 
 Run `npm run test:browser -- /path/to/chromium` for a browser smoke test using a temporary local server. You can also set `BOARDS_CHROMIUM` to an executable path and run `npm run test:browser`. It covers WebGL camera controls and depth picking, Chess branches, keyboard command completion, mobile Go touch play, landscape command entry, and reconnect after a temporary server failure. Each scenario starts with a fresh browser profile and server. To run a subset, append one or more [scenario names](test/browser-smoke.mjs), as in `npm run test:browser -- /path/to/chromium mobile rewind`.
 

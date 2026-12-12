@@ -9,7 +9,7 @@ import { startHex } from "../games/hex/terminal.js";
 import { startQuantumGo } from "../games/quantum-go/terminal.js";
 import type { TerminalPresentation } from "./presentation.js";
 
-type Start = (argument?: string) => GameConfig;
+type Start = (...args: string[]) => GameConfig;
 
 const starts = new Map<string, Start>([
   ...Object.entries(chessStarts),
@@ -27,10 +27,10 @@ const presentations = new Map<string, TerminalPresentation>([
   ["chess", chessTerminal], ["dots", dotsTerminal], ["amazons", amazonsTerminal],
 ]);
 
-export function terminalConfig(game: string, argument?: string): GameConfig {
+export function terminalConfig(game: string, ...args: string[]): GameConfig {
   const start = starts.get(game);
   if (!start) throw new Error(`Choose ${Array.from(starts.keys()).join(", ")}, or record.`);
-  return start(argument);
+  return start(...args);
 }
 
 export function terminalPresentation(game: string): TerminalPresentation | undefined {
