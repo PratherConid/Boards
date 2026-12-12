@@ -72,6 +72,8 @@ export interface Rules<Position, Choice extends MoveChoice = MoveChoice> {
   rollback(checkpoint: number): void;
   /** Replay can check the turn without projecting every piece. */
   actor(position: Position): number | null;
+  /** Sample a complete decision without changing the position. */
+  randomMove(position: Position, seed: number): Choice["move"] | null;
   view(position: Position): PositionView;
   readonly input: MoveInput<Position, Choice>;
   readonly chance?: ChanceRules<Position>;

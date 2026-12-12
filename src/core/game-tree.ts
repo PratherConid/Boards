@@ -93,8 +93,20 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
     return Boolean(this.rules.forcedMove?.(position) || this.rules.chance?.outcomes(position).length);
   }
 
+  actor(id: NodeId): number | null {
+    const node = this.at(id);
+    if (node.event?.kind === "recorded-result") return null;
+    return node.view ? node.view.actor : this.rules.actor(node.position);
+  }
+
   isDecision(id: NodeId): boolean {
-    return this.view(id).actor !== null && !this.automatic(this.at(id).position);
+    return this.actor(id) !== null && !this.automatic(this.at(id).position);
+  }
+
+  randomMove(id: NodeId): Move | null {
+    const { position, event } = this.at(id);
+    if (event?.kind === "recorded-result") return null;
+    return this.rules.randomMove(position, this.random(2 ** 32));
   }
 
   actions(id: NodeId, selections: readonly ActionId[] = []) {
@@ -138,7 +150,7 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
 
   branch(parent: NodeId, decision: Move | readonly ActionId[], { reuseContinuation = false } = {}): NodeId {
     const { position } = this.at(parent);
-    const actor = this.view(parent).actor;
+    const actor = this.actor(parent);
     if (actor === null) throw new Error("This game has ended.");
     if (this.automatic(position)) {
       throw new Error("That turn is resolved automatically.");

@@ -24,6 +24,7 @@ mod othello;
 #[path = "../games/quantum-go/mod.rs"]
 mod quantum;
 mod runtime;
+mod sampling;
 
 use game::Info;
 use runtime::{store, Runtime, Session};

@@ -84,4 +84,4 @@ Compared Goes `515d8d0` with Boards `2d70646`. All 65 Goes board programs are in
 
 - [x] **25 · Keep a chat log with each game.** Local conversations stay in the tab. Online chat survives completion and server restart. The reader can load older messages in pages of 50. [Local matches](src/web/match-access.ts) · [Stored messages](src/server/room-records.ts) · [Chat panel](src/web/chat-panel.ts)
 
-**Deferred to the AI phase.** Goes also offers local and server engine seats, on-demand engine moves, per-seat search settings, ownership estimates, visit counts, and self-play. These remain outside the current human-play roadmap. [Goes engine controls](../Goes/src/renderer.ts#L1533) · [Goes training and search](../Goes/ai/Readme.md) · [Boards AI design](Architecture.md#ai-apis)
+**Deferred to the AI phase.** Boards supports local random self-play with `s`. Local and server AI seats, on-demand engine moves, per-seat search settings, ownership estimates, visit counts, and AI training through self-play remain open. [Goes engine controls](../Goes/src/renderer.ts#L1533) · [Goes training and search](../Goes/ai/Readme.md) · [Boards AI design](Architecture.md#ai-apis)

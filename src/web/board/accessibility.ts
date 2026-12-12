@@ -1,5 +1,27 @@
 import type { PieceView } from "../../core/rules.js";
+import type { Vec3 } from "./geometry.js";
 import type { BoardInfo, BoardView, PreparedBoard } from "./scene.js";
+
+// Keep button coordinates in board space. Using several CSS pixels per board
+// unit preserves subpixel precision when the browser lays out the buttons.
+const units = 256;
+
+export function positionControls(
+  nodes: readonly HTMLButtonElement[], previous: readonly Vec3[], anchors: readonly Vec3[],
+): void {
+  for (let id = 0; id < nodes.length; id++) {
+    const [x, y, z] = anchors[id], before = previous[id];
+    if (before?.[0] !== x) nodes[id].style.left = `${x * units}px`;
+    if (before?.[1] !== y) nodes[id].style.top = `${y * units}px`;
+    if (before?.[2] !== z) nodes[id].style.transform = z ? `translate3d(-50%, -50%, ${z * units}px)` : "";
+  }
+}
+
+export function controlTransform(matrix: Float32Array, width: number, height: number): string {
+  // The layer originates at the viewport center. Convert clip space to CSS
+  // pixels with a downward Y axis, using the same perspective as the canvas.
+  return `scale3d(${width / 2}, ${-height / 2}, 1) matrix3d(${matrix.join(",")}) scale3d(${1 / units}, ${1 / units}, ${1 / units})`;
+}
 
 function describePiece(piece: PieceView | null, seats: readonly string[], custom?: PreparedBoard["describePiece"]): string {
   if (!piece) return "empty";

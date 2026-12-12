@@ -5,6 +5,7 @@ import { stdin, stdout } from "node:process";
 import { parseCommand } from "./core/commands.js";
 import { readMatchFile, writeMatchFile } from "./match/files.js";
 import { MatchSession } from "./match/session.js";
+import { playRandomBatch } from "./match/self-play.js";
 import { terminalBoard } from "./terminal/board.js";
 import { withNodeClegFonts } from "./terminal/cleg-files.js";
 import { terminalConfig, terminalPresentation } from "./terminal/games.js";
@@ -21,6 +22,24 @@ let session = requested === "record"
 let viewed = session.head;
 let draft: number[] = [];
 const reader = createInterface({ input: stdin, output: stdout });
+let selfPlay: ReturnType<typeof setInterval> | undefined;
+
+function stopSelfPlay() {
+  clearInterval(selfPlay);
+  selfPlay = undefined;
+}
+
+function playBatch() {
+  try {
+    if (playRandomBatch(session)) return;
+  } catch (error) {
+    console.error((error as Error).message);
+  } finally {
+    viewed = session.head;
+  }
+  stopSelfPlay();
+  display();
+}
 
 function display() {
   const { game } = session;
@@ -46,11 +65,25 @@ console.log("Type help for commands.");
 for await (const input of reader) {
   try {
     const command = parseCommand(input);
+    if (selfPlay && command.kind !== "help" && command.kind !== "board") {
+      stopSelfPlay();
+      if (command.kind === "s" || command.kind === "cancel") {
+        display();
+        continue;
+      }
+    }
     const { game, head } = session;
     switch (command.kind) {
       case "quit": reader.close(); break;
       case "help":
-        console.log("play e2 e4 | play Nf3 | play D4 [stone] | pass | finish | cancel | moves | board | back | next | goto id | live | rewind | resign | draw | save file | load file | quit");
+        console.log("play e2 e4 | play Nf3 | play D4 [stone] | pass | finish | cancel | s (toggle random self-play) | moves | board | back | next | goto id | live | rewind | resign | draw | save file | load file | quit");
+        break;
+      case "s":
+        if (!game.isDecision(head)) throw new Error("This game has ended.");
+        viewed = head;
+        draft = [];
+        console.log("Random self-play started. Enter s again to stop.");
+        selfPlay = setInterval(playBatch, 16);
         break;
       case "board": display(); break;
       case "moves": {
@@ -133,3 +166,4 @@ for await (const input of reader) {
     console.error(error instanceof Error ? error.message : error);
   }
 }
+stopSelfPlay();

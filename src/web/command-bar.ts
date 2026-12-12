@@ -2,7 +2,7 @@ import { parseCommand } from "../core/commands.js";
 import { element } from "./dom.js";
 import type { Playroom } from "./playroom.js";
 
-const commands = ["play ", "pass", "finish", "cancel", "moves", "board", "back", "next", "goto ", "live", "rewind", "resign", "draw", "help"];
+const commands = ["play ", "pass", "finish", "cancel", "moves", "board", "back", "next", "goto ", "live", "rewind", "resign", "draw", "s", "help"];
 
 function complete(playroom: Playroom, value: string): string {
   const match = /^(\s*(?:play|move)\s+)([^"']*)$/i.exec(value);
@@ -39,6 +39,7 @@ export function installCommandBar(playroom: Playroom) {
     void playroom.run(async () => {
       const command = parseCommand(line);
       switch (command.kind) {
+        case "s": playroom.toggleSelfPlay(); break;
         case "play": await playroom.selectLabels(command.targets); break;
         case "pass": await playroom.pass(); break;
         case "finish": await playroom.finish(); break;

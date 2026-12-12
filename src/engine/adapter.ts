@@ -18,6 +18,7 @@ type Query =
   | { op: "rollback"; length: number }
   | { op: "inspect" | "decode" | "preview"; actions: readonly ActionId[] }
   | { op: "validate" | "transition"; move: Move }
+  | { op: "randomMove"; seed: number }
   | { op: "notation"; text: string }
   | { op: "retained"; target: number }
   | { op: "actor" | "view" | "outcomes" | "forced" }
@@ -47,6 +48,7 @@ export function engineRules<Resolved = undefined>(config: object): EngineRules &
       length = size;
     },
     actor: position => query(position, { op: "actor" }),
+    randomMove: (position, seed) => query(position, { op: "randomMove", seed }),
     view: position => query(position, { op: "view" }),
     input: {
       inspect: (position, actions) => query(position, { op: "inspect", actions }),

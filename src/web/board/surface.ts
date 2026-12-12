@@ -1,4 +1,4 @@
-import { describeBoard } from "./accessibility.js";
+import { controlTransform, describeBoard, positionControls } from "./accessibility.js";
 import { BoardCamera, project } from "./camera.js";
 import type { Point, Vec3 } from "./geometry.js";
 import { boardGestures } from "./gestures.js";
@@ -14,6 +14,7 @@ export class BoardSurface {
   private readonly status = document.createElement("p");
   private readonly camera = new BoardCamera();
   private readonly renderer: WebGLBoard;
+  private readonly controls = document.createElement("div");
   private readonly nodes: HTMLButtonElement[] = [];
   private readonly reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
   private info?: BoardInfo;
@@ -22,7 +23,6 @@ export class BoardSurface {
   private appliedProjection?: ProjectionMatrix;
   private view?: BoardView;
   private anchors: readonly Vec3[] = [];
-  private displayed: (Point | undefined)[] = [];
   private matrix: Float32Array = new Float32Array(16);
   private roving = 0;
   private pointerFocus = false;
@@ -46,6 +46,8 @@ export class BoardSurface {
     });
     new ResizeObserver(() => this.schedule()).observe(this.frame);
     if (select) {
+      this.controls.className = "board-vertices";
+      this.frame.append(this.controls);
       // Keep focus on the vertex during camera gestures. A completed tap moves it in tap().
       this.canvas.addEventListener("pointerdown", event => {
         if (event.button === 0 && document.activeElement === this.nodes[this.roving]) event.preventDefault();
@@ -87,8 +89,7 @@ export class BoardSurface {
     this.renderer.setBase(prepared.base, prepared.graphics);
     if (!sameBoard) {
       this.view = undefined;
-      this.anchors = prepared.layout.points;
-      this.displayed = [];
+      this.anchors = [];
       this.camera.reset();
       this.frame.setAttribute("aria-label", `${info.title} ${this.select ? "board" : "board preview"}`);
       this.renderer.setState([]);
@@ -100,7 +101,6 @@ export class BoardSurface {
   get pointName(): PreparedBoard["pointName"] { return this.prepared?.pointName ?? "vertices"; }
 
   private rebuildControls(info: BoardInfo): void {
-    for (const node of this.nodes) node.remove();
     this.nodes.length = 0;
     this.roving = 0;
     if (!this.select) return;
@@ -122,7 +122,7 @@ export class BoardSurface {
       fragment.append(button);
       this.nodes.push(button);
     }
-    this.frame.append(fragment);
+    this.controls.replaceChildren(fragment);
   }
 
   setPending(pending: boolean): void {
@@ -162,6 +162,7 @@ export class BoardSurface {
     if (this.canvas.height !== pixelsHigh) this.canvas.height = pixelsHigh;
     this.camera.fit(layout.bounds, layout.spacing, width / height);
     this.matrix = this.camera.matrix(width / height);
+    if (this.select) this.controls.style.transform = controlTransform(this.matrix, width, height);
     return true;
   }
 
@@ -172,6 +173,7 @@ export class BoardSurface {
       const focus = !this.pointerFocus && active === document.activeElement && active?.matches(":focus-visible")
         ? this.roving : undefined;
       const { instances, anchors, animating = false } = this.prepared.frame({ ...this.view, focus }, now);
+      if (this.select) positionControls(this.nodes, this.anchors, anchors);
       this.anchors = anchors;
       this.renderer.setState(instances);
       this.dirty = false;
@@ -179,14 +181,6 @@ export class BoardSurface {
       if (this.animating) this.schedule();
     }
     this.renderer.draw(this.matrix, this.prepared.backgroundColor);
-    if (!this.select) return;
-    const width = this.frame.clientWidth, height = this.frame.clientHeight;
-    this.displayed = this.anchors.map(at => project(at, this.matrix, width, height));
-    for (const [id, node] of this.nodes.entries()) {
-      const [x, y] = this.displayed[id] ?? [-10, -10];
-      node.style.left = `${x}px`;
-      node.style.top = `${y}px`;
-    }
   }
 
   private tap(clientX: number, clientY: number): void {
@@ -214,10 +208,14 @@ export class BoardSurface {
     const direction = directions[event.key];
     if (!direction) return;
     event.preventDefault();
-    const [x, y] = this.displayed[from] ?? [this.frame.clientWidth / 2, this.frame.clientHeight / 2];
+    const width = this.frame.clientWidth, height = this.frame.clientHeight;
+    if (!this.anchors[from]) return;
+    const [x, y] = project(this.anchors[from], this.matrix, width, height) ?? [width / 2, height / 2];
     let best = Infinity, target = from;
-    for (const [id, location] of this.displayed.entries()) {
-      if (!location || id === from) continue;
+    for (const [id, at] of this.anchors.entries()) {
+      if (id === from) continue;
+      const location = project(at, this.matrix, width, height);
+      if (!location) continue;
       const dx = location[0] - x, dy = location[1] - y;
       const forward = dx * direction[0] + dy * direction[1];
       if (forward <= 2) continue;
@@ -229,10 +227,11 @@ export class BoardSurface {
   }
 
   private focus(id: number): void {
-    const [x, y] = this.displayed[id] ?? [-1, -1];
-    if (x < 14 || y < 14 || x > this.frame.clientWidth - 14 || y > this.frame.clientHeight - 14) {
-      const at = this.anchors[id];
-      if (at) this.camera.center(at);
+    const width = this.frame.clientWidth, height = this.frame.clientHeight;
+    const at = this.anchors[id];
+    const [x, y] = project(at, this.matrix, width, height) ?? [-1, -1];
+    if (x < 14 || y < 14 || x > width - 14 || y > height - 14) {
+      this.camera.center(at);
       this.schedule();
     }
     this.setRoving(id);

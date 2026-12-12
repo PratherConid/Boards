@@ -67,6 +67,18 @@ impl Game for Amazons {
     fn fields(&self) -> &[&str] {
         &["route", "arrow"]
     }
+    fn random_move(&self, p: &Board, rng: &mut Sampler) -> Result<Choice> {
+        let route = rng.choose(starts(p).into_iter().flat_map(|from| {
+            slides(&p.state, from, None)
+                .into_iter()
+                .flat_map(move |to| {
+                    slides(&p.state, to, Some(from))
+                        .into_iter()
+                        .map(move |arrow| [from, to, arrow])
+                })
+        }))?;
+        rng.complete(self, p, route.to_vec())
+    }
     fn draft(&self, p: &Board, a: &[usize]) -> Draft {
         let Some(&from) = a.first() else {
             return Draft::next(starts(p));

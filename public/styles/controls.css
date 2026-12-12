@@ -81,6 +81,19 @@ textarea { resize: vertical; }
 .panel-tabs button[aria-selected="true"] { color: var(--strong); background: var(--accent-soft); }
 .panel-content { display: grid; gap: 12px; padding-top: 13px; }
 .panel-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
+.history-pages {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr)) auto repeat(2, minmax(0, 1fr));
+  gap: 4px;
+  align-items: center;
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  padding-block: 4px;
+  background: var(--surface);
+}
+.history-pages button { padding: 4px 0; font-size: .77rem; }
+.history-pages span { min-width: 4em; text-align: center; font-variant-numeric: tabular-nums; }
 .move-tree { display: grid; grid-template-columns: minmax(0, 1fr); gap: 3px; min-width: 0; margin: 0; padding: 0; list-style: none; }
 .move-tree-row { display: flex; position: relative; gap: 4px; overflow-x: auto; scrollbar-width: thin; }
 .move-tree button {

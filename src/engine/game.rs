@@ -1,3 +1,4 @@
+pub use crate::sampling::Sampler;
 use crate::{graph::Graph, moves::*, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -142,7 +143,7 @@ pub fn stones(cells: &[usize], labels: &[&str]) -> Vec<Value> {
         .collect()
 }
 /// A game owns the fixed board and settings. Positions and their rule history are
-/// branch-local. Call inspect, decode or validate before passing a choice to play.
+/// branch-local. Only pass choices from inspect, decode, validate or random_move to play.
 pub trait Game {
     type State: Clone;
     fn info(&self) -> &Info;
@@ -154,6 +155,10 @@ pub trait Game {
         p.result.is_none().then_some(p.actor)
     }
     fn draft(&self, p: &Position<Self::State>, prefix: &[usize]) -> Draft;
+    /// Sample a complete move. Override when draft branches have different weights.
+    fn random_move(&self, p: &Position<Self::State>, rng: &mut Sampler) -> Result<Choice> {
+        rng.complete(self, p, vec![])
+    }
     fn play(&self, p: &Position<Self::State>, choice: &Choice) -> Result<Position<Self::State>>;
     fn fields(&self) -> &[&str] {
         &["at"]

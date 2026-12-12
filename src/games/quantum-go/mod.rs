@@ -1,3 +1,4 @@
+mod input;
 mod measurement;
 use crate::{
     game::*,
@@ -128,69 +129,10 @@ impl Game for Quantum {
             .retain_worlds(retained.iter().flat_map(|p| &p.state.worlds))
     }
     fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
-        let s = &p.state;
-        if s.pending.is_some() || a.len() > 3 {
-            return Draft::default();
-        }
-        let eligible: Vec<_> = self
-            .roles(s)
-            .into_iter()
-            .map(|[b, w]| b + w < s.worlds.len())
-            .collect();
-        if a.iter()
-            .enumerate()
-            .any(|(i, &id)| !eligible[id] || a[..i].contains(&id))
-        {
-            return Draft::default();
-        }
-        let used: Vec<_> = s
-            .used
-            .iter()
-            .filter(|(actor, sites)| {
-                *actor == p.actor
-                    && sites.iter().all(|&i| eligible[i])
-                    && a.iter().all(|i| sites.contains(i))
-            })
-            .map(|(_, sites)| sites)
-            .collect();
-        let mut draft = Draft::default();
-        if a.is_empty() {
-            draft.complete = Some(Choice::pass())
-        } else if a.len() >= 2 && !used.iter().any(|sites| sites.len() == a.len()) {
-            let mut sites = a.to_vec();
-            sites.sort_unstable();
-            let label = sites
-                .iter()
-                .map(|&i| self.info().board.name(i))
-                .collect::<Vec<_>>()
-                .join(" / ");
-            draft.complete = Some(Choice::new(&sites, label, [("sites", vertices(&sites))]))
-        }
-        if a.len() < 3 {
-            let count = eligible.iter().filter(|&&ok| ok).count();
-            draft.next = (0..eligible.len())
-                .filter(|i| {
-                    if !eligible[*i] || a.contains(i) {
-                        return false;
-                    }
-                    let left = count - a.len() - 1;
-                    (2usize..=3).any(|size| {
-                        let combinations = match size.checked_sub(a.len() + 1) {
-                            Some(0) => 1,
-                            Some(1) => left,
-                            Some(2) => left * left.saturating_sub(1) / 2,
-                            _ => 0,
-                        };
-                        combinations
-                            > used
-                                .iter()
-                                .filter(|sites| sites.len() == size && sites.contains(i))
-                                .count()
-                    })
-                })
-                .collect();
-        }
-        draft
+        self.choices(p, a)
+    }
+    fn random_move(&self, p: &Position<State>, rng: &mut Sampler) -> Result<Choice> {
+        self.random_sites(p, rng)
     }
     fn actor(&self, p: &Position<State>) -> Option<usize> {
         (p.result.is_none() && p.state.pending.is_none()).then_some(p.actor)

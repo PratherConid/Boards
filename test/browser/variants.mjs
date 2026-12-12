@@ -32,8 +32,35 @@ export async function variants(page) {
   await openLocal(page);
   await startGame("othello", { "othello-width": "5", "othello-height": "9" });
   assert.equal(await evaluate('document.querySelectorAll("#board .board-vertex").length'), 45);
+  await waitFor('document.activeElement.matches("#board .board-vertex")');
+  // Warm up the optional keyboard ring before counting resources.
+  for (const type of ["keyDown", "keyUp"]) {
+    await page.send("Input.dispatchKeyEvent", { type, key: "ArrowRight", code: "ArrowRight" });
+  }
+  await page.boardBounds();
+  // The opening already has both discs and move markers. Playing a disc grows
+  // the instance data and animates a flip without needing a new mesh or VAO.
+  await evaluate(`(() => {
+    const gl = document.querySelector("#board canvas").getContext("webgl2");
+    const calls = window.boardCalls = {};
+    for (const name of ["createBuffer", "deleteBuffer", "createVertexArray", "deleteVertexArray", "bufferSubData"]) {
+      const original = gl[name];
+      calls[name] = 0;
+      gl[name] = function (...args) { calls[name]++; return original.apply(this, args); };
+    }
+  })()`);
   await mouseClick("C6");
   await waitFor('document.querySelector("#board [data-label=C5]").getAttribute("aria-label").includes("Black disc")');
+  await waitFor("window.boardCalls.bufferSubData > 0");
+  await page.boardBounds();
+  const allocations = await evaluate(`(() => {
+    const gl = document.querySelector("#board canvas").getContext("webgl2");
+    for (const name of Object.keys(window.boardCalls)) delete gl[name];
+    const { bufferSubData, ...allocations } = window.boardCalls;
+    delete window.boardCalls;
+    return allocations;
+  })()`);
+  assert.deepEqual(allocations, { createBuffer: 0, deleteBuffer: 0, createVertexArray: 0, deleteVertexArray: 0 });
 
   await click("#new-game");
   await setupFields({ "setup-game": "checkers" });

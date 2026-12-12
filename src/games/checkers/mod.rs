@@ -219,6 +219,24 @@ impl Game for Checkers {
         let trail = self.follow(&p.state.cells, &p.state.options, a)?;
         Some(render(&trail.cells, &trail.targets))
     }
+    fn random_move(&self, p: &Position<State>, rng: &mut Sampler) -> Result<Choice> {
+        // A complete jump sequence is one move, regardless of how often it branched.
+        let mut pending = vec![vec![]];
+        rng.choose(std::iter::from_fn(|| {
+            while let Some(path) = pending.pop() {
+                let draft = self.draft(p, &path);
+                if let Some(choice) = draft.complete {
+                    return Some(choice);
+                }
+                for to in draft.next {
+                    let mut next = path.clone();
+                    next.push(to);
+                    pending.push(next);
+                }
+            }
+            None
+        }))
+    }
     fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
         let opts = &p.state.options;
         if a.is_empty() {

@@ -12,6 +12,7 @@ pub enum Request {
     Actor,
     Inspect { actions: Vec<usize> },
     Decode { actions: Vec<usize> },
+    RandomMove { seed: u32 },
     Validate { r#move: Move },
     Play { r#move: Move },
     Retained { target: usize },
@@ -83,6 +84,15 @@ impl<G: Game> Runtime for Store<G> {
             Request::Draw => game.draw(p)?,
             Request::Forced => return Ok(json!(game.forced(p))),
             Request::Inspect { actions } => return Ok(game.inspect(p, &actions).view(game.info())),
+            Request::RandomMove { seed } => {
+                if game.actor(p).is_none() || game.forced(p).is_some() {
+                    return Ok(Value::Null);
+                }
+                let choice = game.random_move(p, &mut Sampler(seed.into()))?;
+                let value = json!(choice.r#move);
+                self.validated = Some((id, choice));
+                return Ok(value);
+            }
             Request::Decode { actions } => {
                 let choice = game.decode(p, &actions)?;
                 let value = json!(choice);
@@ -90,6 +100,11 @@ impl<G: Game> Runtime for Store<G> {
                 return Ok(value);
             }
             Request::Validate { r#move } => {
+                if let Some((parent, choice)) = &self.validated {
+                    if *parent == id && choice.r#move == r#move {
+                        return Ok(json!(choice));
+                    }
+                }
                 let choice = game.validate(p, &r#move)?;
                 let value = json!(choice);
                 self.validated = Some((id, choice));

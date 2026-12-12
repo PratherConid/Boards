@@ -108,6 +108,16 @@ impl Game for Gomoku {
     fn fields(&self) -> &[&str] {
         &["at", "color", "choice", "opening"]
     }
+    fn random_move(&self, p: &Position<State>, rng: &mut Sampler) -> Result<Choice> {
+        let mut prefix = vec![];
+        if p.state.phase == Phase::Respond {
+            // Swap2 offers two color choices and one extension per ordered pair.
+            let empty = p.state.cells.iter().filter(|&&cell| cell == 0).count();
+            let index = rng.index(2 + empty * empty.saturating_sub(1));
+            prefix.push(p.state.cells.len() + index.min(2));
+        }
+        rng.complete(self, p, prefix)
+    }
     fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
         let phase = p.state.phase;
         let cells = &p.state.cells;

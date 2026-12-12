@@ -96,8 +96,10 @@ export async function projection(page) {
   const focus = 'document.querySelector("#board .board-vertex:focus-visible")?.dataset.label';
   const focusedVertex = await evaluate(focus);
   assert.ok(focusedVertex);
-  const firstVertex = 'document.querySelector("#board .board-vertex").style.left';
+  const firstVertex = 'document.querySelector("#board .board-vertex").getBoundingClientRect().x';
   const beforeOrbit = await evaluate(firstVertex);
+  const vertexStyles = 'Array.from(document.querySelectorAll("#board .board-vertex"), node => node.style.cssText)';
+  const beforeStyles = await evaluate(vertexStyles);
   const start = await evaluate(`(() => {
     const r = document.querySelector("#board .board-frame").getBoundingClientRect();
     return { x: r.x + r.width / 2, y: Math.floor(r.bottom) - 1 };
@@ -111,6 +113,7 @@ export async function projection(page) {
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: start.x + 35, y: start.y + 8, buttons: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: start.x + 35, y: start.y + 8, button: "left", clickCount: 1 });
   await waitFor(`${firstVertex} !== ${JSON.stringify(afterThreshold)}`);
+  assert.deepEqual(await evaluate(vertexStyles), beforeStyles, "orbiting moves the controls together");
   assert.equal(await evaluate(focus), focusedVertex, "releasing the drag preserves the navigation ring");
   assert.equal(await evaluate('document.getElementById("ply-number").textContent'), "Ply 0");
   assert.equal(await evaluate('document.querySelector("#board canvas").dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true }))'), false);

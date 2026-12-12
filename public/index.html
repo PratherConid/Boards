@@ -64,6 +64,7 @@
           <div class="move-options" id="move-options" aria-label="Move options"></div>
           <div class="primary-controls">
             <button type="button" id="cancel-move" class="quiet" hidden>Cancel</button>
+            <button type="button" id="stop-self-play" class="primary" hidden>Stop self-play</button>
             <button type="button" id="finish-move" class="primary" hidden>Finish</button>
             <div class="focused-actions">
               <button type="button" id="focused-rewind" data-match-action="rewind" aria-label="Rewind to viewed position">Rewind</button>
@@ -138,7 +139,15 @@
         <div class="panel-row">
           <h3>Move tree</h3>
           <span id="history-count" class="small-meta"></span>
+          <span id="history-paused" class="small-meta" hidden>Paused during self-play</span>
         </div>
+        <nav id="history-pages" class="history-pages" aria-label="Move tree pages" hidden>
+          <button type="button" id="history-newest" title="Newest page" aria-label="Newest page">❙&#xFE0E;◀&#xFE0E;</button>
+          <button type="button" id="history-newer" title="Newer page" aria-label="Newer page">◀&#xFE0E;</button>
+          <span id="history-page" class="small-meta" aria-live="polite"></span>
+          <button type="button" id="history-older" title="Older page" aria-label="Older page">▶&#xFE0E;</button>
+          <button type="button" id="history-oldest" title="Oldest page" aria-label="Oldest page">▶&#xFE0E;❙&#xFE0E;</button>
+        </nav>
         <ol id="move-tree" class="move-tree" role="list" aria-label="Move tree"></ol>
         <p class="panel-note">Highlighted positions form the line. Select any position to review it.</p>
       </section>
@@ -253,6 +262,7 @@
         <dt>play e2 e4, play Nf3</dt><dd>Select chess squares or enter a move in algebraic notation.</dd>
         <dt>play D4</dt><dd>Select a Go vertex. Add a stone name when offered a choice.</dd>
         <dt>moves</dt><dd>List the selections available for the current draft.</dd>
+        <dt>s</dt><dd>Start random self-play from the live local position. Enter s again or press Escape to stop.</dd>
         <dt>pass, finish, cancel</dt><dd>Pass where allowed, finish the draft, or clear it.</dd>
         <dt>back, next, goto 5, live</dt><dd>Navigate the tree or return to the live position.</dd>
         <dt>rewind, resign, draw</dt><dd>Request a rewind, resign, or confirm a draw in a local game that allows it.</dd>

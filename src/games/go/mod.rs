@@ -117,6 +117,14 @@ impl Go {
             _ => None,
         }
     }
+    fn placement_choice(&self, m: &Placement, actions: &[usize]) -> Choice {
+        let (id, name) = &self.info.palette[m.stone() - 1];
+        Choice::new(
+            actions,
+            format!("{} {}", name, self.info.board.name(m.site())),
+            [("at", vertex(m.site())), ("stone", option(id))],
+        )
+    }
 }
 impl Game for Go {
     type State = State;
@@ -152,6 +160,19 @@ impl Game for Go {
         }
         Ok(a)
     }
+    fn random_move(&self, p: &Position<State>, rng: &mut Sampler) -> Result<Choice> {
+        let legal = &p.state.legal;
+        if legal.placements.is_empty() {
+            return Ok(Choice::pass());
+        }
+        let m = &legal.placements[rng.index(legal.placements.len())];
+        let mut actions = vec![m.site()];
+        let turn = &self.config.turns[p.ply % self.config.turns.len()];
+        if turn.stones.len() > 1 && self.selected(legal, &actions).is_none() {
+            actions.push(self.info.board.len() + m.stone() - 1);
+        }
+        Ok(self.placement_choice(m, &actions))
+    }
     fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
         let legal = &p.state.legal;
         if a.is_empty() {
@@ -170,12 +191,7 @@ impl Game for Go {
             return draft;
         }
         if let Some(m) = self.selected(legal, a) {
-            let (id, name) = &self.info.palette[m.stone() - 1];
-            return Draft::done(Choice::new(
-                a,
-                format!("{} {}", name, self.info.board.name(m.site())),
-                [("at", vertex(m.site())), ("stone", option(id))],
-            ));
+            return Draft::done(self.placement_choice(m, a));
         }
         if let &[site] = a {
             return Draft::next(

@@ -110,6 +110,17 @@ impl Game for Dots {
     fn fields(&self) -> &[&str] {
         &["edge"]
     }
+    fn random_move(&self, p: &Position<Claims>, rng: &mut Sampler) -> Result<Choice> {
+        let pair = rng.choose(
+            self.info
+                .board
+                .edges
+                .iter()
+                .zip(&p.state.edges)
+                .filter_map(|(edge, owner)| owner.is_none().then_some(edge)),
+        )?;
+        rng.complete(self, p, pair.to_vec())
+    }
     fn draft(&self, p: &Position<Claims>, a: &[usize]) -> Draft {
         let board = &self.info.board;
         let available = |i, j| {

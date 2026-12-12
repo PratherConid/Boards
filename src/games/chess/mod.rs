@@ -224,6 +224,10 @@ impl Game for Chess {
     fn fields(&self) -> &[&str] {
         &["command", "squares", "promotion"]
     }
+    fn random_move(&self, p: &Position<State>, rng: &mut Sampler) -> Result<Choice> {
+        let moves = &p.state.moves;
+        Ok(self.choice(moves[rng.index(moves.len())], false))
+    }
     fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
         self.choices(&p.state, a)
     }

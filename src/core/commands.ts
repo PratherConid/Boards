@@ -4,7 +4,7 @@ import type { Vertex } from "./board.js";
 export type Command =
   | { kind: "play"; targets: string[] }
   | { kind: "go"; node: number }
-  | { kind: "pass" | "finish" | "cancel" | "resign" | "draw" | "back" | "next" | "live" | "rewind" | "help" | "moves" | "board" | "quit" }
+  | { kind: "s" | "pass" | "finish" | "cancel" | "resign" | "draw" | "back" | "next" | "live" | "rewind" | "help" | "moves" | "board" | "quit" }
   | { kind: "save" | "load"; path: string };
 
 export function parseCommand(text: string): Command {
@@ -24,7 +24,7 @@ export function parseCommand(text: string): Command {
       return { kind: verb.toLowerCase() as "save" | "load", path: args[0] };
     default: {
       const kind = verb.toLowerCase();
-      if (["pass", "finish", "cancel", "resign", "draw", "back", "next", "live", "rewind", "help", "moves", "board", "quit"].includes(kind)) {
+      if (["s", "pass", "finish", "cancel", "resign", "draw", "back", "next", "live", "rewind", "help", "moves", "board", "quit"].includes(kind)) {
         if (args.length) throw new Error(`The ${verb} command takes no arguments.`);
         return { kind } as Command;
       }

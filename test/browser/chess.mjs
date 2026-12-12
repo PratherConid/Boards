@@ -99,22 +99,22 @@ export async function desktop(page) {
   await square("c2");
   await square("c4");
   await waitFor(`${viewedNode} === "5"`);
-  assert.deepEqual(await historyState(), { rows: [[0], [1, 2], [3, 4], [5]], path: [0, 2, 4, 5], viewed: 5 });
+  assert.deepEqual(await historyState(), { rows: [[5], [3, 4], [1, 2], [0]], path: [5, 4, 2, 0], viewed: 5 });
   assert.ok(await evaluate(`(() => {
     const [left, right] = [3, 4].map(id => document.querySelector("#move-tree [data-node='" + id + "']").getBoundingClientRect());
     return left.top === right.top && left.right <= right.left;
   })()`));
   await historyNode(2);
-  assert.deepEqual(await historyState(), { rows: [[0], [1, 2], [3, 4]], path: [0, 2, 3], viewed: 2 });
+  assert.deepEqual(await historyState(), { rows: [[3, 4], [1, 2], [0]], path: [3, 2, 0], viewed: 2 });
   await click("#next-node");
   assert.equal(await evaluate(viewedNode), "3");
   await historyNode(2);
   await square("g8");
   await square("f6");
   await waitFor(`${viewedNode} === "4"`);
-  assert.deepEqual(await historyState(), { rows: [[0], [1, 2], [3, 4], [5]], path: [0, 2, 4, 5], viewed: 4 });
+  assert.deepEqual(await historyState(), { rows: [[5], [3, 4], [1, 2], [0]], path: [5, 4, 2, 0], viewed: 4 });
   await click("#first-node");
-  assert.deepEqual(await historyState(), { rows: [[0], [1, 2], [3, 4], [5]], path: [0, 2, 4, 5], viewed: 0 });
+  assert.deepEqual(await historyState(), { rows: [[5], [3, 4], [1, 2], [0]], path: [5, 4, 2, 0], viewed: 0 });
   await click("#last-node");
   assert.equal(await evaluate(viewedNode), "5");
 
@@ -137,7 +137,7 @@ export async function desktop(page) {
   await click("#first-node");
   assert.equal(await evaluate('document.getElementById("branch-select").options.length'), 3);
   await click("#live-node");
-  assert.deepEqual(await historyState(), { rows: [[0], [1, 2]], path: [0, 1], viewed: 1 });
+  assert.deepEqual(await historyState(), { rows: [[1, 2], [0]], path: [1, 0], viewed: 1 });
   assert.match(await evaluate('document.querySelector("#board [data-label=e4]").getAttribute("aria-label")'), /pawn/);
   await click("#first-node");
   await historyNode(2);

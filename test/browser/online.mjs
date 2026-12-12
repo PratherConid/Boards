@@ -30,6 +30,9 @@ export async function rooms(page) {
   assert.match(title, /^Forced-pass-only Go · rect 19 19 .*…$/);
   assert.ok(title.length <= maxMatchTitleLength);
   const first = await evaluate(matchId);
+  await setupFields({ "command-input": "s" });
+  await evaluate('document.getElementById("command-form").requestSubmit()');
+  await waitFor('document.getElementById("command-output").textContent.includes("only available in local games")');
   await click("#chat-tab-button");
   await setupFields({ "chat-text": "same draft" });
   await startGame("chess", { "setup-mode": "online", "setup-title": "Second room" });

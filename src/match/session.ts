@@ -99,7 +99,7 @@ export class MatchSession {
   }
 
   private advanceClock(now: number, increment?: number): void {
-    if (this.timing?.running) this.timing = switchClock(this.timing, this.game.view(this.head).actor, now, increment);
+    if (this.timing?.running) this.timing = switchClock(this.timing, this.game.actor(this.head), now, increment);
   }
 
   submit(expected: number, decision: Decision, now = Date.now()): NodeId {

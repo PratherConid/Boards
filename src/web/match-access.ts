@@ -1,6 +1,7 @@
 import type { NodeId } from "../core/game-tree.js";
 import type { ChatMessage } from "../match/protocol.js";
 import type { Decision, MatchSession } from "../match/session.js";
+import { playRandomBatch } from "../match/self-play.js";
 
 export interface MatchChat {
   readonly id: string;
@@ -19,6 +20,7 @@ export interface MatchAccess extends MatchChat {
   readonly pendingRewindTarget?: NodeId;
   clockTime(): number;
   tick?(): boolean;
+  playRandomBatch?(): boolean;
   canPlay(seat: number): boolean;
   readonly resignableSeats: readonly number[];
   rewindTarget(viewed: NodeId): NodeId | null;
@@ -56,6 +58,7 @@ export class LocalMatch implements MatchAccess {
     if (!this.session.expireClock()) this.session.startClock();
   }
   tick(): boolean { return this.session.expireClock(); }
+  playRandomBatch(): boolean { return playRandomBatch(this.session); }
 
   async submit(revision: number, decision: Decision): Promise<void> {
     this.session.submit(revision, decision);

@@ -1,6 +1,6 @@
 # Boards
 
-Boards is a platform for graph-based board games. The current implementation supports human play, with shared move and replay APIs designed for a future AI engine.
+Boards is a platform for graph-based board games. It supports human play and local random self-play, with shared move and replay APIs designed for a future AI engine.
 
 **Pre-production.** Backward compatibility with earlier Boards versions is optional during development. Edits may change APIs, network protocols, database schemas, and saved-game formats. Keep the code readable and maintainable, with clear interfaces between modules. [Code quality guidelines](Roadmap.md#code-quality)
 
@@ -35,6 +35,10 @@ For online play, connect to the same Boards server. You can sign in as different
 - **Read chat.** Each local game keeps a conversation for the life of the tab. The server saves online conversations with their games. Open **Chat** and choose **Load earlier messages** to read older pages.
 
 While reviewing an earlier position in a local game, make a move to explore a branch. Seated players can also branch from earlier positions in a finished online game. The single triangles step through positions. The double triangles jump 10 plies along the displayed branch, stopping at its start or end. The triangles with bars go directly to either end. Use **Live** to return to the live position. Open **More** and choose **Play from this position locally** to copy the tree and continue from the viewed node in an untimed local game.
+
+**History** shows the selected line newest first, with up to 25 rows per page. Alternatives share a row. Use the page buttons above the tree to browse newer or older positions without changing the board. Select a position to review it. The board's navigation controls bring the selected row into view.
+
+Enter `s` in the browser command bar or terminal to start **random self-play** from the live position of any local game. This clears an unfinished selection and plays all seats. Enter `s` again to stop. In the browser you can also click **Stop self-play** or press Escape. The board updates while play runs and the history panel catches up when it stops. Switching games stops the run. Go passes only when no placement is available, so games can run for a long time. Set `maxPlies` in the Go rules for a fixed upper bound.
 
 The game picker includes Chess, Chess960, generalized Go, English checkers, international draughts, Othello, Gomoku, Hex, Dots and Boxes, and Amazons. Experimental Chess boards include 8×10, 10×8, an 8×8 cylinder with the outer files joined, and Gliński's 91-cell hexagonal board. Chess960 accepts a starting position number and uses the king and rook squares for castling input. [FIDE Chess960 rules](https://handbook.fide.com/chapter/E012023) · [Cylinder Chess reference](https://www.chessvariants.com/dictionary/cv-guide.pdf#page=9) · [Hexagonal Chess rules](https://www.chessvariants.com/books.dir/cecv/203212.pdf#page=2)
 
