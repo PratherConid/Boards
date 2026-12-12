@@ -187,6 +187,15 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
     return this.restore(parent, { kind: "draw" });
   }
 
+  /** Walk only this branch, skipping automatic moves and non-move events. */
+  beforeLastMove(from: NodeId, seats: readonly number[]): NodeId | null {
+    for (let node = this.at(from); node.parent !== null; node = this.at(node.parent)) {
+      const { event } = node;
+      if (event?.kind === "move" && !event.automatic && seats.includes(event.actor)) return node.parent;
+    }
+    return null;
+  }
+
   canRewind(from: NodeId, target: NodeId): boolean {
     return this.isAncestor(target, from) && this.isDecision(target);
   }

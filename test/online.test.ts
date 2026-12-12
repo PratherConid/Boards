@@ -6,14 +6,7 @@ import { vertices } from "../src/core/move.js";
 import { parseSquare } from "../src/games/chess/position.js";
 import { standardGo } from "../src/games/go/config.js";
 import { MatchSession } from "../src/match/session.js";
-import { serverFixture, type BrowserSession } from "./server-fixture.js";
-
-async function players(t: TestContext) {
-  const server = await serverFixture(t);
-  const host = await server.authenticate("register", "Robin", "host-example-password");
-  const guest = await server.authenticate("register", "Morgan", "guest-example-password");
-  return { ...server, host, guest };
-}
+import { players, serverFixture, type BrowserSession } from "./server-fixture.js";
 
 const boardMove = (from: string, to: string) => ({ fields: { squares: vertices(parseSquare(from)!, parseSquare(to)!) } });
 
@@ -21,7 +14,7 @@ async function timedChess(t: TestContext) {
   const server = await players(t);
   const { request, host, guest, now } = server;
   const { data: created } = await request<OnlineMatchView>("/matches", {
-    title: "Evening Chess", config: { game: "chess" }, seat: 0, listed: false,
+    title: "Evening Chess", config: { game: "chess" }, seats: ["host", "open"], listed: false,
     clock: { initialMs: 10_000, incrementMs: 1_000 },
   }, host, 201);
   assert.equal(created.game.clock?.running, null);
@@ -124,12 +117,12 @@ test("reconnecting players recover both branches and their seats after a restart
   await watch(match, host, async next => {
     const restored = await next();
     assert.equal(restored.game.head, variation.match.game.head);
-    assert.equal(restored.viewerSeat, 0);
+    assert.deepEqual(restored.viewerSeats, [0]);
   });
   await restart();
   const { data: afterRestart } = await request<OnlineMatchView>(match, undefined, guest);
   assert.deepEqual(afterRestart.game, variation.match.game);
-  assert.equal(afterRestart.viewerSeat, 1, "the session survived the restart");
+  assert.deepEqual(afterRestart.viewerSeats, [1], "the session survived the restart");
   const restarted = new DatabaseSync(database, { readOnly: true });
   try {
     const count = restarted.prepare("SELECT COUNT(*) AS nodes FROM match_nodes WHERE match_id = ?").get(created.id) as { nodes: number };
@@ -156,10 +149,10 @@ test("large Go rooms reconnect with incremental moves and chat on both streams",
   const { database, host, guest, request, watch } = await players(t);
   const size = 37;
   const { data: goRoom } = await request<OnlineMatchView>("/matches", {
-    title: "Large board Go", config: { game: "go", rules: standardGo(size) }, seat: null, listed: true,
+    title: "Large board Go", config: { game: "go", rules: standardGo(size) }, seats: ["open", "open"], listed: true,
   }, host, 201);
   const goPath = `/matches/${goRoom.id}`;
-  assert.equal(goRoom.viewerSeat, null);
+  assert.deepEqual(goRoom.viewerSeats, []);
   await request(goPath + "/invite", { name: "Morgan", seat: 1 }, host);
   const { data: publicView } = await request<OnlineMatchView>(goPath);
   assert.equal(publicView.seats[1].reserved, true);
@@ -217,7 +210,7 @@ test("large Go rooms reconnect with incremental moves and chat on both streams",
 test("a draw offer leaves the current revision playable until an opponent accepts", { timeout: 15_000 }, async t => {
   const { host, guest, request } = await players(t);
   const { data: consent } = await request<OnlineMatchView>("/matches", {
-    title: "Draw agreement", config: { game: "chess" }, seat: 0, listed: true,
+    title: "Draw agreement", config: { game: "chess" }, seats: ["host", "open"], listed: true,
   }, host, 201);
   const agreement = `/matches/${consent.id}`;
   const { data: opponents } = await request<OnlineMatchView>(agreement + "/join", { seat: 1 }, guest);
@@ -237,7 +230,7 @@ test("a draw offer leaves the current revision playable until an opponent accept
 test("only the host can cancel a waiting room and release pending invitations", { timeout: 15_000 }, async t => {
   const { host, guest, request } = await players(t);
   const { data: waiting } = await request<OnlineMatchView>("/matches", {
-    title: "Waiting room", config: { game: "chess" }, seat: 0, listed: false,
+    title: "Waiting room", config: { game: "chess" }, seats: ["host", "open"], listed: false,
   }, host, 201);
   const waitingPath = `/matches/${waiting.id}`;
   await request(waitingPath + "/invite", { name: "Morgan", seat: 1 }, host);
@@ -254,7 +247,7 @@ test("a three-seat Go vote applies concurrent approvals only once", { timeout: 1
   const third = await authenticate("register", "Casey", "third-example-password");
   const rules = standardGo(3);
   const { data: multi } = await request<OnlineMatchView>("/matches", {
-    title: "Three seats", seat: 0, listed: true, randomizeSeats: true,
+    title: "Three seats", seats: ["host", "open", "open"], listed: true, randomizeSeats: true,
     config: { game: "go", rules: {
       ...rules, seats: [...rules.seats, "Third"], turns: [...rules.turns, { player: 2, stones: [1] }], komi: [0, 0, 0],
     } },
@@ -265,7 +258,7 @@ test("a three-seat Go vote applies concurrent approvals only once", { timeout: 1
   const { data: ready } = await request<OnlineMatchView>(multiplayer + "/join", { seat: 2 }, third);
   assert.deepEqual(ready.seats.map(slot => slot.user), ["Morgan", "Casey", "Robin"]);
   const { data: retried } = await request<OnlineMatchView>(multiplayer + "/join", { seat: 2 }, third);
-  assert.equal(retried.viewerSeat, 1);
+  assert.deepEqual(retried.viewerSeats, [1]);
   assert.equal(retried.revision, ready.revision);
   const submit = actions(multiplayer);
   const { data: placement } = await submit(guest, "stone", ready.revision, { kind: "play", decision: [0, 11] });

@@ -1,5 +1,6 @@
 import type { NodeId } from "../core/game-tree.js";
 import type { GameConfig } from "../games/catalog.js";
+import type { TimeControl } from "./clock.js";
 import type { Decision, MatchSnapshot } from "./session.js";
 
 export interface AccountView {
@@ -12,6 +13,20 @@ export const maxMatchTitleLength = 80;
 export interface SignInView {
   readonly user: AccountView;
   readonly sessionId: string;
+}
+
+export type SeatPlan = "open" | "host" | { readonly invite: string };
+
+export interface MatchSetup {
+  readonly config: GameConfig;
+  readonly title: string;
+  readonly clock?: TimeControl;
+}
+
+export interface OnlineSetup extends MatchSetup {
+  readonly seats: readonly SeatPlan[];
+  readonly randomizeSeats: boolean;
+  readonly listed: boolean;
 }
 
 export interface OnlineSeat {
@@ -43,6 +58,29 @@ export interface MatchListing {
   readonly seats: number;
   readonly mine: boolean;
   readonly invitation: boolean;
+  readonly following: boolean;
+  readonly yourTurn: boolean;
+  readonly vote: boolean;
+  readonly drawOffer: boolean;
+  readonly ply: number;
+  readonly sequence: number;
+}
+
+export interface MatchDirectory {
+  readonly user: AccountView | null;
+  readonly matches: readonly MatchListing[];
+}
+
+export interface ActivityChange {
+  readonly id: string;
+  readonly match: MatchListing | null;
+}
+
+export type ActivityUpdate = { readonly active: readonly MatchListing[] } | ActivityChange;
+
+export interface ArchivePage {
+  readonly matches: readonly MatchListing[];
+  readonly more: boolean;
 }
 
 export interface OnlineMatchView {
@@ -54,7 +92,9 @@ export interface OnlineMatchView {
   readonly mode: MatchListing["mode"];
   readonly revision: number;
   readonly serverTime: number;
-  readonly viewerSeat: number | null;
+  readonly viewerSeats: readonly number[];
+  readonly following: boolean;
+  readonly previousMoveTarget: NodeId | null;
   readonly seats: readonly OnlineSeat[];
   readonly game: MatchSnapshot;
   readonly rewind: RewindView | null;
@@ -84,7 +124,17 @@ export function patchOverview(previous: MatchOverview, patch: OnlineMatchPatch):
   if (patch.id !== previous.id || (chat === undefined && patch.chatVersion !== previous.chatVersion)) {
     throw new Error("The match update needs a fresh snapshot.");
   }
-  return { ...room, chat: chat ?? previous.chat };
+  return { ...room, chat: chat ? mergeChat(previous, { chat, chatVersion: patch.chatVersion }) : previous.chat };
+}
+
+type ChatWindow = Pick<MatchOverview, "chat" | "chatVersion">;
+
+/** A reconnect or POST may overlap messages that the reader has already loaded. */
+export function mergeChat(previous: ChatWindow, incoming: ChatWindow): readonly ChatMessage[] {
+  const overlap = incoming.chat.length - (incoming.chatVersion - previous.chatVersion);
+  if (overlap < 0 || overlap >= previous.chat.length) return incoming.chat;
+  if (incoming.chatVersion === previous.chatVersion) return previous.chat;
+  return [...previous.chat, ...incoming.chat.slice(overlap)];
 }
 
 export function applyMatchPatch(previous: OnlineMatchView, patch: OnlineMatchPatch): OnlineMatchView {
@@ -101,8 +151,8 @@ export function applyMatchPatch(previous: OnlineMatchView, patch: OnlineMatchPat
 
 export type MatchMutation =
   | { readonly kind: "play"; readonly decision: Decision }
-  | { readonly kind: "resign" }
-  | { readonly kind: "rewind"; readonly target: NodeId }
+  | { readonly kind: "resign"; readonly seat: number }
+  | { readonly kind: "rewind"; readonly target?: NodeId }
   | { readonly kind: "vote"; readonly accept: boolean; readonly proposal: number }
   | { readonly kind: "offer-draw" | "cancel-draw" }
   | { readonly kind: "answer-draw"; readonly accept: boolean }

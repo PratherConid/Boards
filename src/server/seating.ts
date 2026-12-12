@@ -1,0 +1,55 @@
+import type { User } from "./accounts.js";
+import { asObject, HttpError } from "./errors.js";
+import type { Room, Slot } from "./room.js";
+
+export function planSeats(input: unknown, count: number, host: User, lookup: (name: unknown) => User): Slot[] {
+  if (!Array.isArray(input) || input.length !== count) throw new HttpError(400, "Choose an assignment for every seat.");
+  return input.map(entry => {
+    if (entry === "open") return { user: null, invitation: null };
+    if (entry === "host") return { user: host, invitation: null };
+    const invitation = lookup(asObject(entry).invite);
+    if (invitation.key === host.key) throw new HttpError(400, "Choose yourself directly instead of inviting your own account.");
+    return { user: null, invitation };
+  });
+}
+
+export function joinSeat(room: Room, user: User, seat: number): boolean {
+  if (!room.mayView(user)) throw new HttpError(404, "Match not found.");
+  const slot = room.slots[seat];
+  const host = room.owner.key === user.key;
+  const assigned = room.seatsOf(user);
+  if (!slot) throw new HttpError(409, "That seat is unavailable.");
+  // A retry after a shuffle can refer to a different player's seat.
+  if (assigned.includes(seat) || (assigned.length && room.randomizeSeats && room.mode === "playing")) return false;
+  if (room.mode !== "waiting" || slot.user) throw new HttpError(409, "That seat is unavailable.");
+  if (slot.invitation?.key === user.key) {
+    for (const reserved of room.slots) {
+      if (reserved.invitation?.key !== user.key) continue;
+      reserved.user = user;
+      reserved.invitation = null;
+    }
+  } else {
+    if (slot.invitation || (!host && (!room.listed || assigned.length || room.invited(user)))) {
+      throw new HttpError(409, "That seat is unavailable.");
+    }
+    slot.user = user;
+  }
+  room.session.invalidate(room.session.revision);
+  return true;
+}
+
+export function inviteSeat(room: Room, target: User, seat: number): void {
+  const slot = room.slots[seat];
+  if (!slot || slot.user || target.key === room.owner.key || room.mode !== "waiting") {
+    throw new HttpError(409, "That invitation is unavailable.");
+  }
+  slot.invitation = target;
+  room.session.invalidate(room.session.revision);
+}
+
+export function leaveSeats(room: Room, user: User): void {
+  const seats = room.requireSeats(user);
+  if (room.mode !== "waiting") throw new HttpError(409, "Leave seats before the match begins.");
+  for (const seat of seats) room.slots[seat].user = null;
+  room.session.invalidate(room.session.revision);
+}

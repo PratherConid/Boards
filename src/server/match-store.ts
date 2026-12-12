@@ -1,19 +1,19 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { RecordEvent, RecordedNode } from "../core/game-tree.js";
 import type { GameConfig } from "../games/catalog.js";
-import type { MatchListing } from "../match/protocol.js";
 import { MatchSession, type MatchHeader } from "../match/session.js";
-import type { User } from "./accounts.js";
 import { HttpError } from "./errors.js";
 import { Room } from "./room.js";
+import { RoomRecords } from "./room-records.js";
 
 interface MatchRow { id: string; data: string }
-interface ListingRow extends MatchRow { game: GameConfig["game"] }
 interface NodeRow { node_id: number; parent: number; event: string }
 
-type StoredRoom = ReturnType<Room["serialize"]> & {
+export type StoredRoom = ReturnType<Room["serialize"]> & {
   readonly snapshot: Omit<MatchHeader, "config">;
   readonly nodeCount: number;
+  readonly actor: number | null;
+  readonly ply: number;
 };
 
 export class MatchStore {
@@ -54,7 +54,7 @@ export class MatchStore {
     const session = cached?.source === row.data ? cached.session
       : new MatchSession(this.readConfig(id), snapshot.title, { ...snapshot, tree: { nodes: this.readNodes(id, nodeCount) } });
     this.remember(id, row.data, session, nodeCount);
-    return new Room(id, session, data, this.now);
+    return new Room(id, session, data, new RoomRecords(this.db, id), this.now);
   }
 
   save(room: Room, insert = false): void {
@@ -62,9 +62,10 @@ export class MatchStore {
     const persisted = insert ? 0 : this.cache.get(room.id)?.nodeCount;
     if (persisted === undefined) throw new Error("Load a match before saving changes.");
     const { config, ...snapshot } = room.session.header();
-    const record: StoredRoom = { ...room.serialize(), snapshot, nodeCount };
+    const { actor, ply } = room.session.game.view(snapshot.head);
+    const record: StoredRoom = { ...room.serialize(), snapshot, nodeCount, actor, ply };
     const data = JSON.stringify(record);
-    const date = Date.now();
+    const date = this.now();
     if (insert) {
       this.db.prepare("INSERT INTO matches (data, updated, id) VALUES (?, ?, ?)").run(data, date, room.id);
       this.db.prepare("INSERT INTO match_definitions VALUES (?, ?, ?)").run(room.id, config.game, JSON.stringify(config));
@@ -93,29 +94,5 @@ export class MatchStore {
   deferDeadline(id: string, now: number): void {
     // Only reschedule the check. The session holds the actual clock and deadline.
     this.db.prepare("UPDATE match_deadlines SET due = ? WHERE match_id = ? AND due <= ?").run(now + 30_000, id, now);
-  }
-
-  listing(user?: User): MatchListing[] {
-    const key = user?.key ?? null;
-    const rows = this.db.prepare(`
-      SELECT id, data, match_definitions.game FROM matches
-      JOIN match_definitions ON match_definitions.match_id = matches.id
-      WHERE (json_extract(data, '$.listed') = 1 AND COALESCE(json_extract(data, '$.cancelled'), 0) = 0)
-        OR json_extract(data, '$.owner.key') = ?
-        OR EXISTS (SELECT 1 FROM json_each(data, '$.slots') AS slot
-          WHERE json_extract(slot.value, '$.user.key') = ? OR json_extract(slot.value, '$.invitation.key') = ?)
-      ORDER BY json_extract(data, '$.mode') = 'waiting' AND EXISTS (SELECT 1 FROM json_each(data, '$.slots') AS slot
-        WHERE json_extract(slot.value, '$.invitation.key') = ?) DESC, updated DESC
-      LIMIT 100
-    `).all(key, key, key, key) as unknown as ListingRow[];
-    return rows.map(row => {
-      const data = JSON.parse(row.data) as StoredRoom;
-      return {
-        id: row.id, title: data.snapshot.title, game: row.game, mode: data.mode,
-        occupied: data.slots.filter(slot => slot.user).length, seats: data.slots.length,
-        mine: !!user && data.slots.some(slot => slot.user?.key === user.key),
-        invitation: data.mode === "waiting" && !!user && data.slots.some(slot => slot.invitation?.key === user.key),
-      };
-    });
   }
 }

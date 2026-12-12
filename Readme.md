@@ -18,7 +18,12 @@ In Windows PowerShell, use `npm.cmd` if the shell blocks `npm.ps1`.
 
 Open `http://127.0.0.1:4173`. The site opens a local Chess game. Use **New game** to choose a ruleset and board, or **Connect** to register or log in. Local games live in the current tab until you reload or close it. Use **More → Export game** to keep a JSON copy, then **Import game or preset** to reopen it.
 
-For online play, both players connect to the same Boards server. You can sign in as different players in two tabs or windows of the same browser. If a copied tab opens with the first player's account, choose **Switch account** to sign in as the second player there. **Connect** accepts a server URL, match link, or match ID. Share the URL of a listed match so others can join or spectate. For a private match, invite the other account from the **Game** panel.
+For online play, connect to the same Boards server. You can sign in as different players in two tabs or windows of one browser. If a copied tab opens with the first player's account, choose **Switch account** to sign in as the second player there. **Connect** accepts a server URL, match link, or match ID.
+
+- **Set up a room.** Choose **Online** in **New game**. Set each seat to **Me**, **Open**, or **Invite**. Repeat a username to offer several seats together. Choose no seats for yourself to host as a spectator. For a private game, turn off listing and invite the other players by username. You can change invitations in the **Game** panel while waiting.
+- **Play several seats.** Accept once to take every seat reserved for you. If the host enabled random assignment, the server shuffles the seats when everyone joins. When you control multiple active seats, **Resign** asks which one to give up.
+- **Track games.** The games sidebar shows invitations, rewind votes, and updates while you play or review another game. Open a listed match as a spectator and choose **Follow game** in the **Game** panel to receive updates. Click your account name and choose **My archive** to reopen finished games you played, hosted, or followed.
+- **Read chat.** Each local game keeps a conversation for the life of the tab. The server saves online conversations with their games. Open **Chat** and choose **Load earlier messages** to read older pages.
 
 While reviewing an earlier position in a local game, make a move to explore a branch. Seated players can also branch from earlier positions in a finished online game. Use **Live** to return to the live position. Open **More** and choose **Play from this position locally** to copy the tree and continue from the viewed node in an untimed local game.
 
@@ -42,13 +47,13 @@ All boards and setup previews use WebGL 2 and open with the camera directly over
 
 Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. **Lock board view** disables camera gestures. **Zoom in** and **Zoom out** work while the view is locked. Arrow keys move focus across the board, and Enter selects the focused point.
 
-Choose **Focused** next to **Panels** to hide the sidebars and secondary controls while keeping the board in the current browser window. Cancel, Rewind, Resign, and any choices needed to complete a move are centered below the board. Rewind applies to the earlier position you’re viewing, subject to the match’s rewind rules. Use **Exit focused mode** or Escape to return to the workspace.
+Choose **Focused** next to **Panels** to hide the sidebars and secondary controls while keeping the board in the current browser window. Cancel, Rewind, Resign, and any choices needed to complete a move are centered below the board. Use **Exit focused mode** or Escape to return to the workspace.
 
 For graph boards, open **Game details → Game → Projection matrix** to change how board dimensions map to X, Y, and Z. Press Enter or leave a field to apply it. Up and Down nudge a coefficient by 0.05. **Reset matrix** restores the Goes defaults. The projection stays with the match in the current tab.
 
 Choose a clock in **New game** for timed play. Online clocks start when all seats are filled and pause while a rewind vote is pending. An accepted rewind preserves time already spent. The host records timeouts in game history so they replay with the rest of the match. In Chess and draughts, use the **Game** panel to offer or accept a draw online.
 
-An online host can choose fixed seats or shuffle the players when the room fills. The shuffle assigns players to the ruleset's existing seats, so turn order, colors, and scoring follow the chosen rules.
+At the live position in an online game, **Rewind before your last move** proposes returning to just before the most recent move you played with any of your seats. To pick a different target, navigate to an earlier position on the live line and choose **Rewind to viewed position**. Each other account with an active seat votes once. Approval preserves the previous continuation in the game tree.
 
 Set `BOARDS_DATA` to change the default database path of `data/boards.sqlite`. The default listener is `127.0.0.1:4173`. Set `BOARDS_HOST` and `BOARDS_PORT` for a different listener.
 

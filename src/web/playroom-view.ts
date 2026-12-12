@@ -51,12 +51,17 @@ export class PlayroomView {
     const earlierOnLiveLine = game.isAncestor(viewed, head);
     const canContinue = game.isDecision(viewed);
     const winners = position.result?.winners ?? [];
-    const outcome = winners.length === 1 ? names?.[winners[0]] || info.seats[winners[0]]
+    const seatName = (seat: number) => {
+      const name = names?.[seat];
+      if (!name) return info.seats[seat];
+      return names.indexOf(name) === names.lastIndexOf(name) ? name : `${name} · ${info.seats[seat]}`;
+    };
+    const outcome = winners.length === 1 ? seatName(winners[0])
       : winners.length ? `${winners.length} tied for first` : "Draw";
     const status = position.result
       ? `${position.result.reason} · ${outcome}`
       : position.actor === null ? position.notice ?? "Resolving position"
-        : `${names?.[position.actor] || info.seats[position.actor]} to move${position.notice ? " · " + position.notice : ""}`;
+        : `${seatName(position.actor)} to move${position.notice ? " · " + position.notice : ""}`;
     const presenter = boardPresenter(info.id);
     const dimensions = presenter.editableProjection ? info.board.vertices[0].position.length : undefined;
     this.activeBoard = { info, presenter };
@@ -76,14 +81,14 @@ export class PlayroomView {
       : [status, actions.hint].filter(Boolean).join(" · ");
     element("ply-number").textContent = `Ply ${position.ply}`;
     const featured = position.actor ?? winners[0] ?? 0;
-    const players = info.seats.map((name, index) => {
+    const players = info.seats.map((_, index) => {
       const chip = label("div", "", "seat-chip" + (position.actor === index ? " active" : ""));
       chip.classList.toggle("featured", index === featured);
       chip.classList.toggle("winner", winners.includes(index));
       const dot = label("span", "", "seat-dot");
       const color = position.seatColors?.[index] ?? index % info.colors.length;
       dot.style.setProperty("--seat-color", info.colors[color] ?? "transparent");
-      const occupant = label("span", names?.[index] || name, "seat-name");
+      const occupant = label("span", seatName(index), "seat-name");
       occupant.title = occupant.textContent;
       chip.append(dot, occupant);
       if (position.scores) {
@@ -108,9 +113,15 @@ export class PlayroomView {
     finish.hidden = !actions.canFinish;
     finish.textContent = actions.finishLabel;
     element("cancel-move").hidden = !draft.length;
-    const canRewind = canContinue && earlierOnLiveLine && match.canRewind();
-    for (const button of this.rewindButtons) button.disabled = !canRewind;
-    const canResign = live && match.canResign();
+    const rewindTarget = match.rewindTarget(viewed);
+    const rewindLabel = live && online ? "Rewind before your last move" : "Rewind to viewed position";
+    for (const button of this.rewindButtons) {
+      button.disabled = busy || rewindTarget === null;
+      button.setAttribute("aria-label", rewindLabel);
+      button.title = rewindLabel;
+      if (button.id === "rewind-node") button.textContent = rewindLabel;
+    }
+    const canResign = live && !busy && match.resignableSeats.length > 0;
     for (const button of this.resignButtons) button.disabled = !canResign;
     const draw = element<HTMLButtonElement>("draw-game");
     draw.hidden = !match.agreeDraw || !info.allowAgreedDraw;

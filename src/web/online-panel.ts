@@ -1,12 +1,10 @@
 import type { AccountView } from "../match/protocol.js";
-import { ChatPanel } from "./chat-panel.js";
 import { button, element, label } from "./dom.js";
 import type { RemoteMatch } from "./network.js";
 
 export class OnlinePanel {
   private selectedInvite: { match: RemoteMatch; seat: number } | null = null;
   private active: RemoteMatch | null = null;
-  private readonly chat: ChatPanel;
 
   constructor(
     private readonly account: () => AccountView | null,
@@ -15,7 +13,6 @@ export class OnlinePanel {
     private readonly signIn: () => void,
     private readonly leave: () => void,
   ) {
-    this.chat = new ChatPanel(report);
     element<HTMLFormElement>("invite-form").addEventListener("submit", event => {
       event.preventDefault();
       const selected = this.selectedInvite;
@@ -55,11 +52,10 @@ export class OnlinePanel {
       ? previousFocus.textContent : null;
     actions.replaceChildren();
     const user = this.account();
-    this.chat.render(match, user);
     if (!match) return;
     const { view } = match;
     const account = user?.name;
-    const participant = view.viewerSeat !== null;
+    const participant = view.viewerSeats.length > 0;
     const host = account === view.owner;
     actions.append(label("p", `Match ID · ${view.id}`, "panel-stat"));
     if (view.mode === "waiting" && view.randomizeSeats) {
@@ -72,12 +68,30 @@ export class OnlinePanel {
       else { this.report(url.href); return; }
       this.report("Match link copied.");
     }); }));
+    if (account && view.listed && view.mode !== "cancelled" && (view.following || (!participant && !host))) {
+      actions.append(button(view.following ? "Unfollow game" : "Follow game", () => { void this.run(async () => {
+        await match.follow(!view.following);
+        await this.lobby();
+      }); }));
+    }
+    const invitations = view.seats.flatMap((slot, i) => slot.invited === account ? [i] : []);
+    if (invitations.length) {
+      const names = invitations.map(i => view.seats[i].label).join(", ");
+      actions.append(button("Accept invitation · " + names, () => { void this.run(async () => {
+        await match.join(invitations[0]);
+        await this.lobby();
+      }); }, "primary"));
+      actions.append(button("Decline invitation", () => { void this.run(async () => {
+        await match.decline();
+        if (this.active === match && !participant && !view.listed) this.leave();
+        await this.lobby();
+      }); }));
+    }
     for (const [seat, slot] of view.seats.entries()) {
       const assignment = slot.user ?? (slot.invited ? `Invited ${slot.invited}` : slot.reserved ? "Reserved" : "Open");
       actions.append(label("p", `${slot.label} · ${assignment}`, "panel-stat"));
       if (slot.user || view.mode !== "waiting") continue;
-      const invited = !!account && slot.invited === account;
-      if (!participant && (view.listed || invited || host) && (!slot.reserved || invited)) {
+      if (!slot.reserved && (host || (!participant && !invitations.length && view.listed))) {
         actions.append(button(`Join as ${slot.label}`, () => { void this.run(async () => {
           if (!account) { this.signIn(); return; }
           await match.join(seat);
@@ -92,8 +106,8 @@ export class OnlinePanel {
         }); }));
       }
     }
-    if (view.mode === "waiting" && participant) actions.append(button("Leave seat", () => { void this.run(async () => {
-      if (!await match.leaveSeat()) this.leave();
+    if (view.mode === "waiting" && participant) actions.append(button(view.viewerSeats.length === 1 ? "Leave seat" : "Leave seats", () => { void this.run(async () => {
+      if (!await match.leaveSeats() && this.active === match) this.leave();
       await this.lobby();
     }); }));
     if (view.mode === "waiting" && host) actions.append(button("Close waiting room", () => { void this.run(async () => {
@@ -123,11 +137,6 @@ export class OnlinePanel {
         actions.append(button("Offer draw", () => { void this.run(() => match.offerDraw()); }));
       }
     }
-    if (account && view.seats.some(slot => slot.invited === account)) actions.append(button("Decline invitation", () => { void this.run(async () => {
-      await match.decline();
-      this.leave();
-      await this.lobby();
-    }); }));
     if (focusedAction) {
       const next = [...actions.querySelectorAll("button")].find(button => button.textContent === focusedAction);
       (next ?? element("game-tab-button")).focus({ preventScroll: true });

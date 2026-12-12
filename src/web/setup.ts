@@ -1,22 +1,16 @@
 import { prepareGame, type GameConfig, type OpenGame } from "../games/catalog.js";
-import type { TimeControl } from "../match/clock.js";
 import { onlineRestriction } from "../match/game-modes.js";
-import { maxMatchTitleLength } from "../match/protocol.js";
+import { maxMatchTitleLength, type MatchSetup, type OnlineSetup } from "../match/protocol.js";
 import { BoardSurface } from "./board/surface.js";
 import { element } from "./dom.js";
 import { boardPresenter } from "./board-presenters.js";
 import { setting, type GameSetup, type SetupChanged } from "./setup/fields.js";
+import { OnlineSeats } from "./setup/online-seats.js";
 import { gameSetups } from "./setup-registry.js";
 
-export interface SetupRequest {
-  readonly config: GameConfig;
-  readonly title: string;
-  readonly mode: "local" | "online";
-  readonly seat: number | null;
-  readonly randomizeSeats?: boolean;
-  readonly listed: boolean;
-  readonly clock?: TimeControl;
-}
+type SetupRequest =
+  | (MatchSetup & { readonly mode: "local" })
+  | (OnlineSetup & { readonly mode: "online" });
 
 export function installSetup(create: (request: SetupRequest) => Promise<void> | void) {
   const dialog = element<HTMLDialogElement>("setup-dialog");
@@ -26,7 +20,8 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
   titleField.maxLength = maxMatchTitleLength;
   const mode = element<HTMLSelectElement>("setup-mode");
   const online = mode.querySelector<HTMLOptionElement>('option[value="online"]')!;
-  const selectSeat = element<HTMLSelectElement>("setup-seat");
+  const assignments = new OnlineSeats();
+  const onlineFields = element<HTMLFieldSetElement>("setup-online");
   const randomized = element<HTMLInputElement>("setup-random-seats");
   const error = element("setup-error");
   const submit = element<HTMLButtonElement>("setup-submit");
@@ -36,7 +31,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
   let onlineAvailable = false;
   let started = false;
   let submitting = false;
-  let prepared: Pick<SetupRequest, "config" | "title"> | undefined;
+  let prepared: MatchSetup | undefined;
   let awaitingChange = false;
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -56,11 +51,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     holder.setAttribute("aria-label", `${info.title} board preview with ${summary}`);
     preview.update(start.view(0), [], []);
     element("setup-preview").textContent = summary;
-    const previous = selectSeat.value;
-    const seats = randomized.checked ? [new Option("Player", "0")]
-      : info.seats.map((name, seat) => new Option(name, String(seat)));
-    selectSeat.replaceChildren(...seats, new Option("Spectator", "spectator"));
-    if (previous === "spectator" || (previous && Number(previous) < seats.length)) selectSeat.value = previous;
+    assignments.render(info.seats, randomized.checked);
   }
 
   function invalidate(): number {
@@ -77,7 +68,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     }
     online.disabled = !onlineAvailable || Boolean(onlineRestriction(game.value));
     if (online.disabled && mode.value === "online") mode.value = "local";
-    element("setup-online").hidden = mode.value !== "online";
+    onlineFields.hidden = onlineFields.disabled = mode.value !== "online";
     try {
       const { config, title, previewDetail } = await setup.read();
       if (request !== generation) return;
@@ -112,6 +103,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
   fieldsHost.addEventListener("focusout", () => {
     if (awaitingChange) refresh();
   });
+  game.addEventListener("change", () => assignments.reset());
   for (const item of [game, mode, randomized]) item.addEventListener("change", () => refresh());
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
@@ -133,16 +125,16 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     const playMode = mode.value === "online" ? "online" : "local";
     const defaultTitle = playMode === "online" && selection.title.length > maxMatchTitleLength
       ? selection.title.slice(0, maxMatchTitleLength - 1).trimEnd() + "…" : selection.title;
-    const seat = selectSeat.value === "spectator" ? null : Number(selectSeat.value);
-    const randomizeSeats = randomized.checked;
-    const listed = element<HTMLInputElement>("setup-public").checked;
     const clock = setting("setup-clock");
     const [minutes, seconds] = clock.split("+").map(Number);
     try {
-      await create({
+      const setup = {
         config: selection.config, title: name || defaultTitle,
-        mode: playMode, seat, randomizeSeats, listed,
         ...(clock && { clock: { initialMs: minutes * 60_000, incrementMs: seconds * 1000 } }),
+      };
+      await create(playMode === "local" ? { ...setup, mode: "local" } : {
+        ...setup, mode: "online", seats: assignments.read(), randomizeSeats: randomized.checked,
+        listed: element<HTMLInputElement>("setup-public").checked,
       });
       started = true;
       dialog.close();
@@ -158,6 +150,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     onlineAvailable = onlineAllowed;
     mode.value = onlineAllowed && preferred === "online" ? "online" : "local";
     titleField.value = "";
+    assignments.reset();
     for (const setup of setups.values()) setup.begin?.();
     refresh();
     dialog.showModal();

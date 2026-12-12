@@ -39,6 +39,21 @@ export function openDatabase(filename: string): DatabaseSync {
       event TEXT NOT NULL,
       PRIMARY KEY (match_id, node_id)
     ) STRICT;
+    CREATE TABLE IF NOT EXISTS match_follows (
+      match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+      account_key TEXT NOT NULL REFERENCES accounts(account_key) ON DELETE CASCADE,
+      PRIMARY KEY (match_id, account_key)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS account_follows ON match_follows(account_key, match_id);
+    CREATE TABLE IF NOT EXISTS match_messages (
+      match_id TEXT NOT NULL REFERENCES matches(id) ON DELETE CASCADE,
+      number INTEGER NOT NULL,
+      author TEXT NOT NULL,
+      text TEXT NOT NULL,
+      time INTEGER NOT NULL,
+      PRIMARY KEY (match_id, number)
+    ) STRICT;
+    CREATE INDEX IF NOT EXISTS recent_messages ON match_messages(match_id, author, time);
     CREATE TABLE IF NOT EXISTS match_deadlines (
       match_id TEXT PRIMARY KEY REFERENCES matches(id) ON DELETE CASCADE,
       due INTEGER NOT NULL

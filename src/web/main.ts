@@ -5,7 +5,6 @@ import { installCommandBar } from "./command-bar.js";
 import { button, element, label } from "./dom.js";
 import { installLayout } from "./layout.js";
 import { LocalLibrary } from "./local-library.js";
-import { LocalMatch } from "./match-access.js";
 import { OnlineLobby } from "./lobby.js";
 import { Playroom } from "./playroom.js";
 import { installSetup } from "./setup.js";
@@ -27,9 +26,8 @@ function renderLibrary() {
 }
 
 function openLocal(id: string, preserveLink = false) {
-  const session = library.open(id);
+  const match = library.open(id);
   online.closeMatch(preserveLink);
-  const match = new LocalMatch(id, session);
   match.activate();
   playroom.open(match);
   layout.closeGames();

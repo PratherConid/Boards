@@ -46,6 +46,13 @@ export function sessionCookie(token: string, secure: boolean, expire = false): s
   return `${cookiePrefix}${sessionId(token)}=${expire ? "" : token}; Path=/api; HttpOnly; SameSite=Strict; Max-Age=${maxAge}${secure ? "; Secure" : ""}`;
 }
 
+export function findAccount(db: DatabaseSync, name: unknown): User {
+  const user = db.prepare("SELECT account_key AS key, display_name AS name FROM accounts WHERE account_key = ?")
+    .get(accountKey(name)) as User | undefined;
+  if (!user) throw new HttpError(404, "Unknown account.");
+  return user;
+}
+
 export class Accounts {
   private readonly attempts = new Map<string, { until: number; count: number }>();
 
@@ -65,11 +72,6 @@ export class Accounts {
       }
       if (++entry.count > max) throw new HttpError(429, "Too many login requests. Try again in a minute.");
     }
-  }
-
-  find(key: string): User | undefined {
-    return this.db.prepare("SELECT account_key AS key, display_name AS name FROM accounts WHERE account_key = ?")
-      .get(key) as User | undefined;
   }
 
   lookup(token: string | undefined): User | undefined {
@@ -103,7 +105,7 @@ export class Accounts {
     const now = Date.now();
     this.db.prepare("DELETE FROM sessions WHERE expires <= ?").run(now);
     this.db.prepare("INSERT INTO sessions VALUES (?, ?, ?)").run(tokenKey(token), key, now + tokenAge);
-    return { token, sessionId: sessionId(token), user: this.find(key)! };
+    return { token, sessionId: sessionId(token), user: findAccount(this.db, key) };
   }
 
   logout(token: string | undefined): void {

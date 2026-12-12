@@ -17,7 +17,7 @@ export function createBoardsServer(options: { data: string; secureCookies?: bool
   const api = apiHandler(accounts, matches, streams, options.secureCookies ?? false);
   const clocks = setInterval(() => {
     try {
-      for (const id of matches.expireClocks()) streams.publish(id);
+      matches.expireClocks();
     } catch (error) {
       console.error(error);
     }

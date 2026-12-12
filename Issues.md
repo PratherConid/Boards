@@ -23,9 +23,53 @@ These findings come from the repository review at `4d1c818`. Unchecked items rem
 ## Smaller issues
 
 - [x] **08 · Castling highlights differed by Chess variant.** Standard Chess and Chess960 now leave the board unmarked after castling. The rendering test covers both variants from the same starting position. [Rendering tests](test/board-rendering.test.ts)
-- [ ] **09 · Server timestamps use two time sources.** Chat and match storage call `Date.now()` directly while deadline handling uses the injected clock. Use the injected clock consistently so tests can control chat timestamps and listing order. [Chat](src/server/matches.ts#L186) · [Store](src/server/match-store.ts#L67)
+- [x] **09 · Use the server clock for match records.** Chat timestamps, rate limits, match ordering, and deadlines now use the same injected clock. [Chat](src/server/room-records.ts) · [Store](src/server/match-store.ts) · [Record tests](test/online-records.test.ts)
 - [ ] **10 · Remove two unused imports.** The stricter TypeScript check reports `setting` in [Chess setup](src/games/chess/web/setup.ts#L3) and `goRules` in [variant tests](test/variants.test.ts#L20). Verify with `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`.
 
 ## Review baseline
 
 At the reviewed revision, all 41 automated tests and the Chromium smoke test passed. All 66 bundled Cleg board programs compiled with seed 1. The stricter TypeScript check reported the two imports in issue 10. [Test commands](Readme.md#run-boards)
+
+## Goes feature checklist
+
+Compared Goes `515d8d0` with Boards `2d70646`. All 65 Goes board programs are in the Boards picker, and all 19 Goes game presets import successfully. The checklist tracks the gaps from that review and which ones have since been closed. [Roadmap priorities](Roadmap.md#goes-parity-before-further-game-generalizations)
+
+### Game setup
+
+- [ ] **11 · Choose a complete Goes preset in New game.** Load the board and rules together, including the original komi, turn order, and limits. For example, Goes offers 10 Coin Go and 10 Friend Go, and its 19×19 Go preset gives both players zero komi. Keep the existing Boards defaults available. [Goes presets](../Goes/public/game_presets/) · [Boards rules picker](src/games/go/web/setup-fields.ts)
+
+- [ ] **12 · Recover the Cleg program and seed from a game.** Goes records both. Boards saves the resolved graph but drops the program and seed that generated it. Retain all three so players can inspect a randomized board and reuse the setup. Keep drawing a fresh seed for each new game. [Goes records](../Goes/shared/gameConfig.ts#L135) · [Boards setup](src/games/go/web/setup.ts#L88)
+
+- [ ] **13 · Consult Cleg help while editing.** Give players access to Goes’ reference for constructors, modifiers, selectors, and built-in functions from the Board Constructor. Keep their draft intact while they check a function’s arguments. [Goes reference](../Goes/src/renderer.ts#L1903) · [Boards constructor](src/web/setup/cleg-constructor.ts)
+
+### Reading a Go position
+
+- [ ] **14 · Show the full turn schedule during play.** Preview the offered colors before a player selects a vertex. In Game details, show the repeating seat order, protected and friendly colors for each turn, and which players score for each color. Boards currently shows the cycle length. [Goes turn display](../Goes/src/sidePanel.ts#L352) · [Boards settings](src/games/go/rules.ts#L74)
+
+- [ ] **15 · Track stone counts and placement limits.** For the position being reviewed, show stones on the board and territory by color alongside scores and captures. Count placements against each player’s limit and the global limit, including stones that were later captured. [Goes status](../Goes/src/renderer.ts#L2896) · [Boards summary](src/web/playroom-view.ts#L137)
+
+- [ ] **16 · Toggle territory on the board.** Boards already computes ownership for each empty region. Let the player display it on the selected branch, leave neutral points unmarked, and update the overlay when stepping through history. [Goes territory display](../Goes/src/renderer.ts#L1661) · [Boards scoring](src/games/go/scoring.ts)
+
+### Board controls and review
+
+- [ ] **17 · Inspect layers of a spatial board.** Add Goes’ adjustable depth fading and slice view so players can see interior vertices. The projection editor already works. The remaining camera controls include roll, numeric focus coordinates, distance, scale, and field of view. [Goes depth controls](../Goes/src/renderer.ts#L3068) · [Goes roll](../Goes/src/camera.ts#L250) · [Boards camera](src/web/board/camera.ts)
+
+- [ ] **18 · Jump through a long game.** Goes supports ten-ply jumps and lets players page through history by up to 100 entries. Add relative jumps along the displayed branch. Boards’ `goto` takes a node ID, which can differ from the move number after branching. [Goes navigation](../Goes/src/renderer.ts#L1371) · [Boards navigation](src/web/playroom.ts#L120)
+
+- [ ] **19 · Resume each game where it was left.** Switching games returns to the live node and can reset the camera. Remember the reviewed branch and node, camera pose, zoom, and view lock per match in the current tab, as Boards already does for projection matrices. [Goes per-game state](../Goes/src/renderer.ts#L764) · [Boards game switching](src/web/playroom.ts#L78) · [Boards camera reset](src/web/board/surface.ts#L78)
+
+### Online play and game records
+
+- [x] **20 · Reserve invited seats before opening a room.** Hosts can mix open seats, their own seats, and named invitations in one fixed or shuffled setup. The server resolves the whole plan before listing the room. Hosts can replace or release invitations while waiting. [Seat editor](src/web/setup/online-seats.ts) · [Server seating](src/server/seating.ts)
+
+- [x] **21 · Let one account control multiple seats.** Accepting an invitation takes all seats reserved for that account. The server checks turn ownership, requires a seat for resignation, and counts one rewind vote per eligible account. [Match actions](src/server/match-mutation.ts) · [Resignation](src/web/resignation.ts) · [Tests](test/online-records.test.ts)
+
+- [x] **22 · Receive updates while viewing another game.** The games list surfaces invitations, votes, turn changes, and other updates while the current board stays open. One stream per tab carries account activity and any open online game. [Events](src/server/events.ts) · [Games list](src/web/game-directory.ts) · [Browser scenario](test/browser/records.mjs)
+
+- [x] **23 · Find finished games by account.** **My archive** pages through finished games the account played, hosted, or followed. Following a listed match preserves its place in the archive and grants no additional access. [Directory](src/server/match-directory.ts) · [Access and paging tests](test/online-records.test.ts)
+
+- [x] **24 · Request a rewind from the live position.** The shortcut finds the position before the account’s latest voluntary move on the live line. Players can still select an earlier target. Both paths preserve the old continuation and use the same voting rules. [Branch search](src/core/game-tree.ts) · [Vote](src/server/match-mutation.ts)
+
+- [x] **25 · Keep a chat log with each game.** Local conversations stay in the tab. Online chat survives completion and server restart. The reader can load older messages in pages of 50. [Local matches](src/web/match-access.ts) · [Stored messages](src/server/room-records.ts) · [Chat panel](src/web/chat-panel.ts)
+
+**Deferred to the AI phase.** Goes also offers local and server engine seats, on-demand engine moves, per-seat search settings, ownership estimates, visit counts, and self-play. These remain outside the current human-play roadmap. [Goes engine controls](../Goes/src/renderer.ts#L1533) · [Goes training and search](../Goes/ai/Readme.md) · [Boards AI design](Architecture.md#ai-apis)

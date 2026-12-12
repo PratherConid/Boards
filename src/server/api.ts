@@ -1,6 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { sessionParameter, type MatchCursor, type SignInView } from "../match/protocol.js";
-import { accountKey, type Accounts, sessionCookie, sessionToken } from "./accounts.js";
+import { type Accounts, sessionCookie, sessionToken } from "./accounts.js";
 import { HttpError, nonnegativeInteger } from "./errors.js";
 import type { MatchEvents } from "./events.js";
 import { json, jsonBody, requireSameOrigin } from "./http.js";
@@ -46,19 +46,33 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
       json(response, { user: null });
       return true;
     }
+    if (pathname === "/api/activity" && get) {
+      events.subscribe(undefined, token, response);
+      return true;
+    }
+    if (pathname === "/api/archive" && get) {
+      if (!user) throw new HttpError(401, "Log in to view your archive.");
+      json(response, matches.directory.archive(user, cursor(query, "offset") ?? 0));
+      return true;
+    }
     if (pathname === "/api/matches" && get) {
-      json(response, { matches: matches.listing(user), user: user ? { name: user.name } : null });
+      json(response, { matches: matches.directory.recent(user), user: user ? { name: user.name } : null });
       return true;
     }
     if (pathname === "/api/matches" && post && user) {
       json(response, matches.create(user, await jsonBody(request)), 201);
       return true;
     }
-    const match = /^\/api\/matches\/([a-f0-9]{14})(?:\/(events|join|leave|cancel|invite|uninvite|decline|action|chat))?$/.exec(pathname);
+    const match = /^\/api\/matches\/([a-f0-9]{14})(?:\/(events|join|leave|cancel|invite|uninvite|decline|action|chat|follow))?$/.exec(pathname);
     if (match && get) {
       const [, id, action] = match;
       if (action === "events") {
         events.subscribe(id, token, response, matchCursor(query));
+      }
+      else if (action === "chat") {
+        const through = cursor(query, "through");
+        if (through === undefined) throw new HttpError(400, "Supply a chat cursor.");
+        json(response, matches.earlierChat(id, user, through));
       }
       else if (!action) json(response, matches.view(id, user));
       else throw new HttpError(405, "Use POST for this match action.");
@@ -75,12 +89,8 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
           break;
         case "leave": result = matches.leave(id, user); break;
         case "cancel": result = matches.cancel(id, user); break;
-        case "invite": {
-          const target = accounts.find(accountKey(body.name));
-          if (!target) throw new HttpError(404, "Unknown account.");
-          result = matches.invite(id, user, target, nonnegativeInteger(body.seat, "seat"));
-          break;
-        }
+        case "follow": result = matches.follow(id, user, body.following); break;
+        case "invite": result = matches.invite(id, user, body.name, nonnegativeInteger(body.seat, "seat")); break;
         case "uninvite":
           result = matches.uninvite(id, user, nonnegativeInteger(body.seat, "seat"));
           break;
@@ -89,7 +99,6 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
         case "chat": result = matches.chat(id, user, body.text, matchCursor(query)); break;
         default: throw new HttpError(405, "Unknown match action.");
       }
-      events.publish(id);
       json(response, result);
       return true;
     }

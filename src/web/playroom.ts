@@ -1,6 +1,8 @@
 import type { ActionView } from "../core/move.js";
 import type { OpenGame } from "../games/catalog.js";
 import { BoardSurface } from "./board/surface.js";
+import { ChatPanel } from "./chat-panel.js";
+import { chooseResignation } from "./resignation.js";
 import { updateClocks } from "./clock.js";
 import { element } from "./dom.js";
 import { branchPath } from "./history.js";
@@ -10,6 +12,7 @@ import { PlayroomView } from "./playroom-view.js";
 const hideAction: ActionView = { vertices: [], options: [], finish: 0, canFinish: false, finishLabel: "Finish" };
 
 export class Playroom {
+  private readonly chat = new ChatPanel(message => this.feedback(message));
   private readonly board = new BoardSurface(element("board"), id => { void this.select(id); });
   private readonly view = new PlayroomView(
     this.board, action => { void this.select(action); }, node => this.go(node), {
@@ -55,6 +58,11 @@ export class Playroom {
         this.cancel();
       }
     });
+  }
+
+  clearChatDrafts(): void {
+    this.chat.clearDrafts();
+    if (this.current && !this.current.online) this.chat.render(this.current);
   }
 
   get match() { return this.current; }
@@ -208,9 +216,11 @@ export class Playroom {
 
   async resign(): Promise<void> {
     const match = this.ready();
-    if (!match.canResign() || this.viewed !== match.session.head) throw new Error("Resign from a permitted live game.");
-    if (!window.confirm("Resign this game?")) return;
-    await this.transact(() => match.resign(match.session.revision));
+    const { revision, head } = match.session;
+    if (!match.resignableSeats.length || this.viewed !== head) throw new Error("Resign from a permitted live game.");
+    const seat = await chooseResignation(match);
+    if (seat === undefined || match !== this.current) return;
+    await this.transact(() => match.resign(revision, seat));
   }
 
   async draw(): Promise<void> {
@@ -224,8 +234,8 @@ export class Playroom {
 
   async rewind(): Promise<void> {
     const match = this.ready();
-    const target = this.viewed;
-    if (!match.canRewind() || !match.session.game.canRewind(match.session.head, target)) {
+    const target = match.rewindTarget(this.viewed);
+    if (target === null) {
       throw new Error("Choose an earlier playable position on the live line.");
     }
     await this.transact(async () => {
@@ -254,6 +264,7 @@ export class Playroom {
 
   private render(): void {
     if (!this.current) return;
+    this.chat.render(this.current);
     this.view.render({
       match: this.current, viewed: this.viewed, path: this.historyPath(), busy: this.busy,
       draft: this.draft, actions: this.actions(),

@@ -2,9 +2,12 @@ import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { uniformIndex, type RandomIndex } from "../core/chance.js";
 import type { TimeControl } from "../match/clock.js";
-import { maxMatchTitleLength, type MatchCursor, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
+import { maxMatchTitleLength, type ActivityChange, type MatchCursor, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
 import { MatchSession } from "../match/session.js";
-import type { User } from "./accounts.js";
+import { findAccount, type User } from "./accounts.js";
+import { activityCard, Directory } from "./match-directory.js";
+import { RoomRecords } from "./room-records.js";
+import { inviteSeat, joinSeat, leaveSeats, planSeats } from "./seating.js";
 import { transaction } from "./database.js";
 import { asObject, HttpError, nonnegativeInteger, requiredString } from "./errors.js";
 import { validateOnlineGame } from "./online-games.js";
@@ -25,9 +28,13 @@ function newSession(title: string, input: unknown, clock: unknown): MatchSession
 
 export class Matches {
   private readonly store: MatchStore;
+  readonly directory: Directory;
+  onFollow?: (account: string, change: ActivityChange) => void;
+  onCommit?: (room: Room, audience: ReadonlySet<string>) => void;
 
   constructor(private readonly db: DatabaseSync, private readonly now = Date.now, private readonly random: RandomIndex = uniformIndex) {
     this.store = new MatchStore(db, now);
+    this.directory = new Directory(db);
   }
 
   expireClocks(): readonly string[] {
@@ -46,72 +53,60 @@ export class Matches {
   }
 
   private edit<T>(id: string, action: (room: Room) => T): T {
+    let commit;
     try {
-      return transaction(this.db, () => {
+      commit = transaction(this.db, () => {
         const room = this.store.load(id);
+        const audience = room.participants();
         room.sequence++;
         const result = action(room);
         this.store.save(room);
-        return result;
+        for (const key of room.participants()) audience.add(key);
+        for (const key of room.records.followers()) audience.add(key);
+        return { room, audience, result };
       });
     } catch (error) {
       this.store.invalidate(id);
       throw error;
     }
+    this.onCommit?.(commit.room, commit.audience);
+    return commit.result;
   }
-
-  listing(user?: User) { return this.store.listing(user); }
 
   view(id: string, user?: User) { return this.store.load(id).view(user); }
 
-  viewer(id: string) {
-    const room = this.store.load(id);
-    return (user: User | undefined, cursor?: MatchCursor) => room.stream(user, cursor);
+  stream(id: string, user?: User, cursor?: MatchCursor) {
+    return this.store.load(id).stream(user, cursor);
   }
 
   create(user: User, body: Record<string, unknown>) {
     const title = requiredString(body.title, maxMatchTitleLength, "game name").trim();
-    const seat = body.seat === null ? null : nonnegativeInteger(body.seat, "seat");
     if (typeof body.listed !== "boolean") throw new HttpError(400, "Set whether the game is listed.");
     if (body.randomizeSeats !== undefined && typeof body.randomizeSeats !== "boolean") throw new HttpError(400, "Set how seats are assigned.");
     const session = newSession(title, body.config, body.clock);
     if (session.game.view(session.head).result) throw new HttpError(400, "Start online games from a playable position.");
-    const slots = session.game.info.seats.map((_, index) => ({ user: index === seat ? user : null, invitation: null }));
-    if (seat !== null && seat >= slots.length) throw new HttpError(400, "That seat is unavailable.");
+    const slots = planSeats(body.seats, session.game.info.seats.length, user, name => findAccount(this.db, name));
     const id = randomBytes(7).toString("hex");
     const room = new Room(id, session, {
       sequence: 0, owner: user, listed: body.listed, randomizeSeats: body.randomizeSeats, slots,
-      rewind: null, draw: null, chat: [], chatVersion: 0,
-    }, this.now);
+      rewind: null, draw: null,
+    }, new RoomRecords(this.db, id), this.now);
+    room.startIfReady(this.random);
     transaction(this.db, () => this.store.save(room, true));
+    this.onCommit?.(room, room.participants());
     return room.view(user);
   }
 
   join(id: string, user: User, seat: number) {
     return this.edit(id, room => {
-      if (!room.mayView(user)) throw new HttpError(404, "Match not found.");
-      const assigned = room.seat(user);
-      if (assigned === seat || (assigned !== null && room.randomizeSeats)) return room.view(user);
-      if (assigned !== null) throw new HttpError(409, "You already have a seat in this match.");
-      const slot = room.slots[seat];
-      if (room.mode !== "waiting" || !slot || slot.user || (slot.invitation && slot.invitation.key !== user.key)
-          || (!room.listed && room.owner.key !== user.key && slot.invitation?.key !== user.key)) throw new HttpError(409, "That seat is unavailable.");
-      room.slots[seat] = { user, invitation: null };
-      if (room.slots.every(candidate => candidate.user)) {
-        room.resolveSeats(this.random);
-        room.session.startClock(this.now());
-      }
-      room.session.invalidate(room.session.revision);
+      if (joinSeat(room, user, seat)) room.startIfReady(this.random);
       return room.view(user);
     });
   }
 
   leave(id: string, user: User) {
     return this.edit(id, room => {
-      const seat = room.requireSeat(user);
-      if (room.mode !== "waiting") throw new HttpError(409, "Leave a seat before the match begins.");
-      room.slots[seat] = { user: null, invitation: null };
-      room.session.invalidate(room.session.revision);
+      leaveSeats(room, user);
       return room.mayView(user) ? room.view(user) : { left: true };
     });
   }
@@ -127,16 +122,10 @@ export class Matches {
     });
   }
 
-  invite(id: string, owner: User, target: User, seat: number) {
+  invite(id: string, owner: User, name: unknown, seat: number) {
     return this.edit(id, room => {
       if (room.owner.key !== owner.key) throw new HttpError(403, "Only the host can invite a player.");
-      const slot = room.slots[seat];
-      if (!slot || slot.user || room.seat(target) !== null || room.mode !== "waiting") {
-        throw new HttpError(409, "That invitation is unavailable.");
-      }
-      for (const other of room.slots) if (other.invitation?.key === target.key) other.invitation = null;
-      slot.invitation = target;
-      room.session.invalidate(room.session.revision);
+      inviteSeat(room, findAccount(this.db, name), seat);
       return room.view(owner);
     });
   }
@@ -179,17 +168,27 @@ export class Matches {
     });
   }
 
+  follow(id: string, user: User, value: unknown): ActivityChange {
+    const room = this.store.load(id);
+    if (!room.listed || room.cancelled) throw new HttpError(404, "Match not found.");
+    if (typeof value !== "boolean") throw new HttpError(400, "Choose whether to follow this match.");
+    // This is an account preference. It must not reorder the public lobby or notify other players.
+    const changed = room.records.follow(user, value);
+    const update = { id, match: activityCard(room, user) };
+    if (changed) this.onFollow?.(user.key, update);
+    return update;
+  }
+
+  earlierChat(id: string, user: User | undefined, through: number) {
+    const room = this.store.load(id);
+    if (!room.mayView(user)) throw new HttpError(404, "Match not found.");
+    return room.records.messages(through);
+  }
+
   chat(id: string, user: User, value: unknown, cursor?: MatchCursor) {
-    const text = requiredString(value, 600, "message").trim();
     return this.edit(id, room => {
       if (!room.mayView(user)) throw new HttpError(404, "Match not found.");
-      const now = Date.now();
-      if (room.chat.filter(message => message.by === user.name && now - message.time < 10_000).length >= 6) {
-        throw new HttpError(429, "Chat is busy. Wait a few seconds before sending another message.");
-      }
-      room.chat.push({ by: user.name, text, time: now });
-      room.chat.splice(0, Math.max(0, room.chat.length - 100));
-      room.chatVersion++;
+      room.records.append(user, value, this.now());
       return room.stream(user, cursor);
     });
   }

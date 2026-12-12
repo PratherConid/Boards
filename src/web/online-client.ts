@@ -1,6 +1,10 @@
-import { sessionParameter } from "../match/protocol.js";
+import { sessionParameter, type ActivityUpdate } from "../match/protocol.js";
 
 const storageKey = "boards.online-session";
+
+export class OnlineRequestError extends Error {
+  constructor(readonly status: number, message: string) { super(message); }
+}
 
 /** An online connection keeps using the session it was opened with. */
 export class OnlineClient {
@@ -34,11 +38,15 @@ export class OnlineClient {
     const type = response.headers.get("Content-Type") ?? "";
     if (!type.startsWith("application/json")) throw new Error("The online server did not respond with match data.");
     const data = await response.json() as T & { error?: string };
-    if (!response.ok) throw new Error(data.error ?? "The server could not complete this request.");
+    if (!response.ok) throw new OnlineRequestError(response.status, data.error ?? "The server could not complete this request.");
     return data;
   }
 
-  events(path: string): EventSource {
-    return new EventSource(this.url(path));
+  get signedIn(): boolean { return !!this.sessionId; }
+
+  events(path: string, activity: (update: ActivityUpdate) => void): EventSource {
+    const stream = new EventSource(this.url(path));
+    stream.addEventListener("activity", event => activity(JSON.parse(event.data) as ActivityUpdate));
+    return stream;
   }
 }

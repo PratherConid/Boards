@@ -1,8 +1,8 @@
 import type { NodeId } from "../core/game-tree.js";
-import { patchOverview, type MatchMutation, type MatchOverview, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
+import { mergeChat, patchOverview, type ActivityChange, type ActivityUpdate, type ChatMessage, type MatchMutation, type MatchOverview, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
 import { MatchSession, type Decision } from "../match/session.js";
 import type { MatchAccess } from "./match-access.js";
-import type { OnlineClient } from "./online-client.js";
+import { OnlineRequestError, type OnlineClient } from "./online-client.js";
 
 function requestId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("");
@@ -23,7 +23,10 @@ export class RemoteMatch implements MatchAccess {
   };
   private readonly networkUp = () => this.watch();
 
-  constructor(view: OnlineMatchView, private readonly client: OnlineClient, private readonly changed: () => void) {
+  constructor(
+    view: OnlineMatchView, private readonly client: OnlineClient,
+    private readonly changed: () => void, private readonly activity: (update: ActivityUpdate) => void,
+  ) {
     const { game, ...overview } = view;
     this.state = overview;
     this.model = MatchSession.restore(game);
@@ -45,14 +48,30 @@ export class RemoteMatch implements MatchAccess {
     if (this.state.rewind) return "Rewind vote pending";
     return undefined;
   }
-  private eligible(): boolean {
-    return this.state.viewerSeat !== null && this.state.mode === "playing" && !this.state.rewind && !this.disconnected
-      && !this.session.game.view(this.session.head).resigned?.includes(this.state.viewerSeat);
+  get resignableSeats(): readonly number[] {
+    if (this.state.mode !== "playing" || this.state.rewind || this.disconnected) return [];
+    const { resigned } = this.session.game.view(this.session.head);
+    return this.state.viewerSeats.filter(seat => !resigned?.includes(seat));
   }
-  canPlay(seat: number): boolean { return this.eligible() && this.state.viewerSeat === seat; }
-  canResign(): boolean { return this.eligible(); }
-  canRewind(): boolean { return this.eligible(); }
-  canVary(): boolean { return this.state.mode === "finished" && this.state.viewerSeat !== null && !this.disconnected; }
+  canPlay(seat: number): boolean { return this.resignableSeats.includes(seat); }
+  rewindTarget(viewed: NodeId): NodeId | null {
+    if (!this.resignableSeats.length) return null;
+    if (viewed === this.session.head) return this.state.previousMoveTarget;
+    return this.session.game.canRewind(this.session.head, viewed) ? viewed : null;
+  }
+  canVary(): boolean { return this.state.mode === "finished" && this.state.viewerSeats.length > 0 && !this.disconnected; }
+
+  get messages(): readonly ChatMessage[] { return this.state.chat; }
+  get canChat(): boolean { return this.client.signedIn; }
+  get earlierMessages(): number { return this.state.chatVersion - this.messages.length; }
+  async loadEarlier(): Promise<void> {
+    const through = this.earlierMessages;
+    if (!through) return;
+    const page = await this.client.request<ChatMessage[]>(this.path("chat") + "?through=" + through);
+    if (this.earlierMessages !== through) return;
+    this.state = { ...this.state, chat: [...page, ...this.messages] };
+    this.changed();
+  }
 
   update(view: OnlineMatchView | OnlineMatchPatch): void {
     if (view.id !== this.id || view.sequence < this.state.sequence) return;
@@ -65,7 +84,7 @@ export class RemoteMatch implements MatchAccess {
     } else {
       const { game, ...overview } = view;
       if (!this.model.synchronize(game)) this.model = MatchSession.restore(game);
-      this.state = overview;
+      this.state = { ...overview, chat: mergeChat(this.state, overview) };
     }
     this.receivedAt = performance.now();
     this.disconnected = false;
@@ -77,7 +96,9 @@ export class RemoteMatch implements MatchAccess {
     window.addEventListener("offline", this.networkDown);
     window.addEventListener("online", this.networkUp);
     if (!navigator.onLine) { this.markDisconnected(); return; }
-    const stream = this.client.events(this.path("events", !fullSnapshot));
+    const stream = this.client.events(this.path("events", !fullSnapshot), update => {
+      if (this.updates === stream) this.receiveActivity(update);
+    });
     this.updates = stream;
     stream.onmessage = event => {
       if (this.updates !== stream) return;
@@ -91,9 +112,25 @@ export class RemoteMatch implements MatchAccess {
     stream.onerror = () => {
       if (this.updates !== stream) return;
       // EventSource retries interrupted streams. An HTTP error can close it permanently.
-      if (stream.readyState === EventSource.CLOSED) this.retry = setTimeout(() => this.watch(), 3000);
       this.markDisconnected();
+      if (stream.readyState === EventSource.CLOSED) void this.reconnect(stream);
     };
+  }
+
+  private async reconnect(stream: EventSource): Promise<void> {
+    // EventSource hides the HTTP status. A private invitation may have been
+    // revoked offline, in which case retrying this stream would never succeed.
+    if (!this.state.listed) {
+      try {
+        await this.client.request<OnlineMatchView>("/matches/" + this.id);
+      } catch (error) {
+        if (this.updates === stream && error instanceof OnlineRequestError && error.status === 404) {
+          this.activity({ id: this.id, match: null });
+          return;
+        }
+      }
+    }
+    if (this.updates === stream) this.retry = setTimeout(() => this.watch(), 3000);
   }
 
   private markDisconnected(): void {
@@ -128,9 +165,24 @@ export class RemoteMatch implements MatchAccess {
   cancelWaiting(): Promise<void> { return this.updateRoom("cancel", {}); }
   sendChat(text: string): Promise<void> { return this.updateRoom("chat", { text }, true); }
 
+  private receiveActivity(update: ActivityUpdate): void {
+    if ("id" in update && update.id === this.id) {
+      const following = update.match?.following ?? false;
+      if (this.state.following !== following) {
+        this.state = { ...this.state, following };
+        this.changed();
+      }
+    }
+    this.activity(update);
+  }
+
+  async follow(following: boolean): Promise<void> {
+    this.receiveActivity(await this.client.request<ActivityChange>(this.path("follow"), { following }));
+  }
+
   async decline(): Promise<void> { await this.client.request(this.path("decline"), {}); }
 
-  async leaveSeat(): Promise<boolean> {
+  async leaveSeats(): Promise<boolean> {
     const view = await this.client.request<OnlineMatchView | { left: true }>(this.path("leave"), {});
     if ("left" in view) return false;
     this.update(view);
@@ -160,10 +212,10 @@ export class RemoteMatch implements MatchAccess {
     return node;
   }
   rewind(revision: number, target: NodeId): Promise<NodeId | undefined> {
-    return this.mutate(revision, { kind: "rewind", target });
+    return this.mutate(revision, target === this.state.previousMoveTarget ? { kind: "rewind" } : { kind: "rewind", target });
   }
-  async resign(revision: number): Promise<void> {
-    await this.mutate(revision, { kind: "resign" });
+  async resign(revision: number, seat: number): Promise<void> {
+    await this.mutate(revision, { kind: "resign", seat });
   }
   async vote(accept: boolean): Promise<void> {
     const rewind = this.state.rewind;

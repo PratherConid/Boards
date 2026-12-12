@@ -5,7 +5,7 @@ import type { Room } from "./room.js";
 
 export function applyMatchMutation(room: Room, actor: User, revision: number, input: unknown, now: number): number | undefined {
   const mutation = asObject(input);
-  const seat = room.requireSeat(actor);
+  const seats = room.requireSeats(actor);
   const session = room.session;
   if (mutation.kind === "vote") {
     const proposal = nonnegativeInteger(mutation.proposal, "rewind proposal");
@@ -23,22 +23,32 @@ export function applyMatchMutation(room: Room, actor: User, revision: number, in
     return vote(room, actor, session.revision, mutation.accept, now);
   }
   if (room.rewind) throw new HttpError(409, "A rewind vote is pending.");
-  if (session.game.view(session.head).resigned?.includes(seat)) throw new HttpError(403, "This seat has resigned.");
+  const position = session.game.view(session.head);
+  const active = seats.filter(seat => !position.resigned?.includes(seat));
+  if (!active.length) throw new HttpError(403, "All your seats have resigned.");
 
   switch (mutation.kind) {
     case "play":
-      if (session.game.view(session.head).actor !== seat) throw new HttpError(403, "It is another player's turn.");
+      if (position.actor === null || !active.includes(position.actor)) throw new HttpError(403, "It is another player's turn.");
       return ruleAction(() => {
         const node = session.submit(revision, mutation.decision as Decision, now);
         if (room.draw && room.draw.key !== actor.key) room.draw = null;
         return node;
       });
-    case "resign":
+    case "resign": {
+      const seat = nonnegativeInteger(mutation.seat, "seat");
+      if (!active.includes(seat)) throw new HttpError(403, "You cannot resign that seat.");
       return ruleAction(() => session.resign(revision, seat, now));
-    case "rewind":
-      return requestRewind(room, actor, revision, nonnegativeInteger(mutation.target, "rewind position"), now);
+    }
+    case "rewind": {
+      const target = mutation.target === undefined ? session.game.beforeLastMove(session.head, seats)
+        : nonnegativeInteger(mutation.target, "rewind position");
+      if (target === null) throw new HttpError(400, "You have no previous move on this line.");
+      return requestRewind(room, actor, revision, target, now);
+    }
     case "offer-draw":
       if (!session.game.info.allowAgreedDraw) throw new HttpError(400, "A draw by agreement is unavailable.");
+      if (active.length === room.slots.length) return ruleAction(() => session.agreeDraw(revision, now));
       if (room.draw) throw new HttpError(409, "A draw offer is already pending.");
       room.draw = actor;
       return undefined;
@@ -69,7 +79,11 @@ function requestRewind(room: Room, actor: User, revision: number, target: number
   const { session } = room;
   if (!session.game.canRewind(session.head, target)) throw new HttpError(400, "Choose an earlier playable position on the live line.");
   const resigned = session.game.view(session.head).resigned ?? [];
-  const remaining = room.slots.flatMap((slot, i) => slot.user && slot.user.key !== actor.key && !resigned.includes(i) ? [slot.user] : []);
+  const voters = new Map<string, User>();
+  for (const [seat, { user }] of room.slots.entries()) {
+    if (user && user.key !== actor.key && !resigned.includes(seat)) voters.set(user.key, user);
+  }
+  const remaining = [...voters.values()];
   room.draw = null;
   if (remaining.length === 0) return ruleAction(() => session.rewind(revision, target, now));
   room.rewind = { proposal: revision + 1, target, requester: actor, remaining };

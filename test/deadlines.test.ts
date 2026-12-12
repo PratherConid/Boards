@@ -11,7 +11,7 @@ test("a failed clock check is retried without blocking other expirations", conte
   const matches = new Matches(db, () => now);
   function timedGame(initialMs: number) {
     const game = matches.create({ key: "one", name: "One" }, {
-      config: { game: "chess" }, title: "Timed", listed: true, seat: 0, clock: { initialMs, incrementMs: 0 },
+      config: { game: "chess" }, title: "Timed", listed: true, seats: ["host", "open"], clock: { initialMs, incrementMs: 0 },
     });
     return matches.join(game.id, { key: "two", name: "Two" }, 1).id;
   }

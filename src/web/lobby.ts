@@ -1,10 +1,10 @@
-import type { AccountView, MatchListing, OnlineMatchView, SignInView } from "../match/protocol.js";
-import { button, element, label } from "./dom.js";
+import type { AccountView, MatchDirectory, OnlineMatchView, OnlineSetup, SignInView } from "../match/protocol.js";
+import { element } from "./dom.js";
+import { GameDirectory } from "./game-directory.js";
 import { RemoteMatch } from "./network.js";
 import { OnlineClient } from "./online-client.js";
 import { OnlinePanel } from "./online-panel.js";
 import type { Playroom } from "./playroom.js";
-import type { SetupRequest } from "./setup.js";
 
 const validMatchId = /^[a-f0-9]{14}$/;
 
@@ -12,7 +12,12 @@ export class OnlineLobby {
   private client = OnlineClient.restore();
   private account: AccountView | null = null;
   private match: RemoteMatch | null = null;
-  private listings: MatchListing[] = [];
+  private activity?: EventSource;
+  private readonly directory = new GameDirectory(
+    id => { void this.run(() => this.open(id)); },
+    offset => this.client.request("/archive?offset=" + offset),
+    message => { element("account-error").textContent = message; },
+  );
   private refreshing?: { account: AccountView; promise: Promise<void> };
   private readonly dialog = element<HTMLDialogElement>("connect-dialog");
   private readonly panel: OnlinePanel;
@@ -76,6 +81,8 @@ export class OnlineLobby {
       if (version !== this.accountVersion) return;
       if (!user) this.client = OnlineClient.select();
       this.account = user;
+      this.directory.reset(user);
+      this.watchActivity();
       this.render();
       if (this.account) await this.refresh();
       if (version === this.accountVersion && this.pendingLink) await this.open(this.pendingLink);
@@ -88,11 +95,14 @@ export class OnlineLobby {
     this.client = OnlineClient.select(sessionId);
     this.accountVersion++;
     this.account = user;
-    this.listings = [];
+    this.stopActivity();
+    this.directory.reset(user);
+    this.playroom.clearChatDrafts();
     this.switchingAccount = false;
     if (this.match) this.local();
     else {
       this.opening++;
+      this.watchActivity();
       this.render();
     }
   }
@@ -110,6 +120,7 @@ export class OnlineLobby {
   }
 
   show(): void {
+    this.directory.browse();
     this.render();
     element("account-error").textContent = "";
     if (!this.dialog.open) this.dialog.showModal();
@@ -134,24 +145,48 @@ export class OnlineLobby {
     history.replaceState(null, "", url);
   }
 
+  private stopActivity(): void {
+    this.activity?.close();
+    this.activity = undefined;
+  }
+
+  private watchActivity(): void {
+    if (!this.account || this.match || this.activity) return;
+    const stream = this.client.events("/activity", update => {
+      if (this.activity === stream) this.directory.receive(update);
+    });
+    this.activity = stream;
+    stream.onerror = () => {
+      if (stream === this.activity && stream.readyState === EventSource.CLOSED) this.stopActivity();
+    };
+  }
+
   closeMatch(keepLink = false): void {
     this.opening++;
     this.match?.close();
     this.match = null;
+    this.directory.select();
+    this.watchActivity();
     this.panel.render(null);
     if (!keepLink) { this.pendingLink = null; this.setMatchLocation(); }
     this.render();
   }
 
   private install(view: OnlineMatchView): void {
+    this.stopActivity();
     this.match?.close();
     const remote = new RemoteMatch(view, this.client, () => {
       if (this.match === remote) {
         this.playroom.update();
         this.panel.render(remote);
       }
+    }, update => {
+      if (this.match !== remote) return;
+      this.directory.receive(update);
+      if ("id" in update && update.id === remote.id && !update.match && !remote.view.listed) this.local();
     });
     this.match = remote;
+    this.directory.select(remote.id);
     this.playroom.open(remote);
     this.panel.render(remote);
     remote.watch();
@@ -191,7 +226,7 @@ export class OnlineLobby {
     }
   }
 
-  async create(input: SetupRequest): Promise<void> {
+  async create(input: OnlineSetup): Promise<void> {
     if (!this.account) throw new Error("Log in to start an online match.");
     const sequence = ++this.opening;
     const view = await this.client.request<OnlineMatchView>("/matches", input);
@@ -203,37 +238,24 @@ export class OnlineLobby {
     const account = this.account;
     if (!account) return Promise.resolve();
     if (this.refreshing?.account === account) return this.refreshing.promise;
-    const pending = this.client.request<{ matches: MatchListing[]; user: AccountView | null }>("/matches").then(async ({ matches, user }) => {
+    const pending = this.client.request<MatchDirectory>("/matches").then(async ({ matches, user }) => {
       if (this.account !== account) return;
-      matches.sort((first, second) => Number(second.invitation) - Number(first.invitation));
       if (!user) {
-        this.client = OnlineClient.select();
-        this.accountVersion++;
-        this.account = null;
-        this.switchingAccount = false;
-        this.listings = matches;
-        await this.reauthorizeMatch();
+        const id = this.match?.id;
+        this.useAccount(null);
+        if (id) {
+          try { await this.open(id); }
+          catch { this.playroom.feedback("Your account session changed. Sign in to reopen the private match."); }
+        }
         return;
       }
-      if (JSON.stringify(this.listings) === JSON.stringify(matches)) return;
-      this.listings = matches;
-      this.render();
+      this.watchActivity();
+      this.directory.discover(matches);
     }).finally(() => {
       if (this.refreshing?.promise === pending) this.refreshing = undefined;
     });
     this.refreshing = { account, promise: pending };
     return pending;
-  }
-
-  private async reauthorizeMatch(): Promise<void> {
-    this.render();
-    if (!this.match) return;
-    const id = this.match.id;
-    try { await this.open(id); }
-    catch {
-      this.local();
-      this.playroom.feedback("Your account session changed. Sign in to reopen the private match.");
-    }
   }
 
   private render(): void {
@@ -243,22 +265,5 @@ export class OnlineLobby {
     element("account-switch").textContent = this.switchingAccount ? "Cancel switch" : "Switch account";
     element("online-section").hidden = !signedIn;
     element("signed-in").textContent = this.account ? `Signed in as ${this.account.name}` : "";
-    const connect = element("connect");
-    const invitations = this.listings.filter(match => match.invitation).length;
-    connect.textContent = this.account ? this.account.name + (invitations ? ` (${invitations})` : "") : "Connect";
-    connect.title = this.account ? `Account ${this.account.name}${invitations ? `, ${invitations} pending invitations` : ""}` : "Connect for online play";
-    const cards = () => this.listings.map(match => {
-      const card = button("", () => { void this.run(() => this.open(match.id)); }, this.match?.id === match.id ? "current" : "");
-      card.dataset.match = match.id;
-      card.append(label("strong", match.title), label("span", match.invitation ? "Invitation" : `${match.occupied}/${match.seats} players · ${match.mode}`));
-      return card;
-    });
-    const onlineList = element("online-games"), lobbyList = element("lobby-games");
-    const active = document.activeElement as HTMLElement | null;
-    const holder = onlineList.contains(active) ? onlineList : lobbyList.contains(active) ? lobbyList : undefined;
-    const match = active?.dataset.match;
-    onlineList.replaceChildren(...cards());
-    lobbyList.replaceChildren(...(this.listings.length ? cards() : [label("p", "There are no online matches yet.", "panel-note")]));
-    if (match && holder) holder.querySelector<HTMLElement>(`[data-match="${CSS.escape(match)}"]`)?.focus({ preventScroll: true });
   }
 }

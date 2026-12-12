@@ -1,6 +1,5 @@
-import type { AccountView } from "../match/protocol.js";
 import { element, label } from "./dom.js";
-import type { RemoteMatch } from "./network.js";
+import type { MatchChat } from "./match-access.js";
 
 interface Draft {
   text: string;
@@ -10,16 +9,25 @@ interface Draft {
 export class ChatPanel {
   private readonly form = element<HTMLFormElement>("chat-form");
   private readonly field = element<HTMLTextAreaElement>("chat-text");
+  private readonly older = element<HTMLButtonElement>("chat-earlier");
+  private readonly log = element("chat-log");
   private readonly drafts = new Map<string, Draft>();
-  private account: AccountView | null = null;
-  private active?: { match: RemoteMatch; draft: Draft };
-  private rendered?: { id: string; version: number };
+  private active?: { match: MatchChat; draft: Draft };
+  private rendered?: { match: MatchChat; first: number; end: number };
 
   constructor(private readonly report: (message: string) => void) {
     this.form.addEventListener("submit", event => {
       event.preventDefault();
       void this.send();
     });
+    this.older.addEventListener("click", () => { void this.loadEarlier(); });
+    element("chat-tab-button").addEventListener("click", () => { this.log.scrollTop = this.log.scrollHeight; });
+  }
+
+  clearDrafts(): void {
+    this.active = undefined;
+    this.drafts.clear();
+    this.field.value = "";
   }
 
   private async send(): Promise<void> {
@@ -32,6 +40,7 @@ export class ChatPanel {
       await match.sendChat(value.trim());
       if (this.active?.draft === draft) {
         if (this.field.value === value) this.field.value = "";
+        this.render(this.active.match);
       } else if (draft.text === value) {
         draft.text = "";
       }
@@ -42,19 +51,24 @@ export class ChatPanel {
     }
   }
 
-  private selectDraft(match: RemoteMatch | null, account: AccountView | null): void {
-    if (account !== this.account) {
-      this.account = account;
-      this.drafts.clear();
-    } else if (this.active?.match === match) {
-      return;
-    } else if (this.active) {
+  private async loadEarlier(): Promise<void> {
+    const match = this.rendered?.match;
+    if (!match?.loadEarlier) return;
+    this.older.disabled = true;
+    try { await match.loadEarlier(); }
+    catch (error) { if (this.rendered?.match === match) this.report((error as Error).message); }
+    finally { this.older.disabled = false; }
+  }
+
+  private selectDraft(match: MatchChat): void {
+    if (this.active?.match === match) return;
+    if (this.active) {
       const { match: previous, draft } = this.active;
       draft.text = this.field.value;
       if (draft.text || draft.sending) this.drafts.set(previous.id, draft);
     }
     this.active = undefined;
-    if (match && account) {
+    if (match.canChat) {
       const draft = this.drafts.get(match.id) ?? { text: "", sending: false };
       this.drafts.delete(match.id);
       this.active = { match, draft };
@@ -63,26 +77,35 @@ export class ChatPanel {
     this.form.hidden = !this.active;
   }
 
-  render(match: RemoteMatch | null, account: AccountView | null): void {
-    this.selectDraft(match, account);
-    const chat = element("chat-log");
-    const status = element("chat-status");
-    if (!match) {
-      chat.replaceChildren();
-      this.rendered = undefined;
-      status.textContent = "Chat is available during online play.";
-      return;
-    }
-    status.textContent = account ? "" : "Log in to send a message.";
-    const { view } = match;
-    if (this.rendered?.id === match.id && this.rendered.version === view.chatVersion) return;
-    this.rendered = { id: match.id, version: view.chatVersion };
-    const bottom = chat.scrollHeight - chat.clientHeight - chat.scrollTop < 38;
-    chat.replaceChildren(...view.chat.map(message => {
+  render(match: MatchChat): void {
+    this.selectDraft(match);
+    element("chat-status").textContent = match.canChat ? "" : "Log in to send a message.";
+    const first = match.earlierMessages, end = first + match.messages.length;
+    const previous = this.rendered;
+    const same = previous?.match === match;
+    if (same && first === previous.first && end === previous.end) return;
+    this.older.hidden = first === 0;
+    this.rendered = { match, first, end };
+    const log = this.log, height = log.scrollHeight;
+    const bottom = height - log.clientHeight - log.scrollTop < 38;
+    const rows = (from: number, to: number) => match.messages.slice(from - first, to - first).map(message => {
       const row = label("p", "");
       row.append(label("strong", message.by), document.createTextNode(message.text));
       return row;
-    }));
-    if (bottom) chat.scrollTop = chat.scrollHeight;
+    });
+    if (!same || first > previous.first || end < previous.end) {
+      log.replaceChildren(...rows(first, end));
+      log.scrollTop = log.scrollHeight;
+      return;
+    }
+    if (first < previous.first) {
+      const top = log.scrollTop;
+      log.prepend(...rows(first, previous.first));
+      log.scrollTop = top + log.scrollHeight - height;
+    }
+    if (end > previous.end) {
+      log.append(...rows(previous.end, end));
+      if (bottom) log.scrollTop = log.scrollHeight;
+    }
   }
 }

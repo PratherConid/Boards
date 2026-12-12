@@ -122,3 +122,10 @@ export async function serverFixture(context: TestContext) {
     advance(ms: number) { now += ms; },
   };
 }
+
+export async function players(t: TestContext) {
+  const server = await serverFixture(t);
+  const host = await server.authenticate("register", "Robin", "host-example-password");
+  const guest = await server.authenticate("register", "Morgan", "guest-example-password");
+  return { ...server, host, guest };
+}

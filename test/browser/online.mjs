@@ -63,8 +63,7 @@ export async function rooms(page) {
   assert.equal(await evaluate(field), "");
 }
 
-export async function online(page) {
-  const { send, on, evaluate, waitFor, click, square, viewedNode, origin } = page;
+export function onlineApi(origin) {
   const api = (path, body, credentials) => {
     const address = new URL(`/api${path}`, origin);
     if (credentials) address.searchParams.set(sessionParameter, credentials.sessionId);
@@ -80,8 +79,14 @@ export async function online(page) {
     const { sessionId } = await result.json();
     return { sessionId, cookie: result.headers.get("set-cookie").split(";")[0] };
   };
+  return { api, register, password };
+}
+
+export async function online(page) {
+  const { send, on, evaluate, waitFor, click, square, viewedNode, origin } = page;
+  const { api, register, password } = onlineApi(origin);
   const [host, guest] = await Promise.all([register("test-host"), register("test-guest")]);
-  const created = await api("/matches", { config: { game: "chess" }, title: "Online Chess", listed: true, seat: 0 }, host);
+  const created = await api("/matches", { config: { game: "chess" }, title: "Online Chess", listed: true, seats: ["host", "open"] }, host);
   assert.equal(created.status, 201);
   const { id } = await created.json();
   const joined = await api(`/matches/${id}/join`, { seat: 1 }, guest);
@@ -149,7 +154,7 @@ export async function online(page) {
   assert.equal(await evaluate(reviewSquare), "true");
   const { revision: afterMoves } = await (await api(`/matches/${id}`, undefined, guest)).json();
   const finished = await api(`/matches/${id}/action`, {
-    revision: afterMoves, requestId: "finish-match", action: { kind: "resign" },
+    revision: afterMoves, requestId: "finish-match", action: { kind: "resign", seat: 1 },
   }, guest);
   assert.equal(finished.status, 200);
   await waitFor(`${reviewSquare} === "false"`);

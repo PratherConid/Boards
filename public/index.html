@@ -35,7 +35,7 @@
       <div id="local-games" class="game-list"></div>
       <section id="online-section" hidden aria-label="Online games">
         <h3>Online games</h3>
-        <div id="online-games" class="game-list"></div>
+        <div id="online-games" class="game-list" aria-live="polite"></div>
         <button type="button" id="online-refresh" class="quiet">Browse games</button>
       </section>
       <div class="library-footer">
@@ -155,7 +155,8 @@
         <div id="match-actions"></div>
       </section>
       <section id="chat-tab" class="panel-content chat-content" role="tabpanel" aria-labelledby="chat-tab-button" hidden>
-        <p id="chat-status" class="panel-note">Chat is available during online play.</p>
+        <p id="chat-status" class="panel-note"></p>
+        <button type="button" id="chat-earlier" hidden>Load earlier messages</button>
         <div id="chat-log" role="log" class="chat-log"></div>
         <form id="chat-form" class="chat-form" hidden>
           <label for="chat-text">Message</label>
@@ -194,11 +195,13 @@
         <div id="setup-preview-board" class="visual-board"></div>
       </div>
       <p id="setup-preview" class="panel-note"></p>
-      <div id="setup-online" hidden>
-        <label>Your seat<select id="setup-seat"></select></label>
+      <fieldset id="setup-online" hidden disabled>
+        <legend>Seats</legend>
+        <div id="setup-seats"></div>
+        <p class="panel-note">Repeat a username to invite someone to several seats. Leave yourself off the list to spectate.</p>
         <label class="choice"><input id="setup-random-seats" type="checkbox"> Assign seats randomly when the game starts</label>
         <label class="choice"><input id="setup-public" type="checkbox" checked> List this match for other users</label>
-      </div>
+      </fieldset>
       <p id="setup-error" class="error" role="alert"></p>
       <button class="primary dialog-submit" id="setup-submit" type="submit">Start game</button>
     </form>
@@ -217,7 +220,16 @@
       </form>
       <div id="account-active" class="dialog-grid" hidden>
         <p id="signed-in"></p>
+        <div class="inline-actions">
+          <button type="button" id="browse-games" aria-pressed="true">Browse games</button>
+          <button type="button" id="my-archive" aria-pressed="false">My archive</button>
+        </div>
         <div id="lobby-games" class="game-list"></div>
+        <div id="archive" hidden>
+          <p class="panel-note">Finished games you played, hosted or followed</p>
+          <div id="archive-games" class="game-list"></div>
+          <button type="button" id="archive-more" hidden>Load more games</button>
+        </div>
         <div class="inline-actions">
           <button id="account-switch" type="button">Switch account</button>
           <button id="account-logout" type="button">Log out</button>
@@ -244,6 +256,17 @@
       </dl>
       <p class="panel-note">Use Tab to complete a command or selection. Up and Down recall recent commands.</p>
     </div>
+  </dialog>
+
+  <dialog id="resign-dialog" aria-labelledby="resign-heading">
+    <form method="dialog" class="dialog-grid">
+      <h2 id="resign-heading">Resign a seat</h2>
+      <label>Seat to resign<select id="resign-seat"></select></label>
+      <div class="inline-actions">
+        <button value="cancel">Cancel</button>
+        <button value="resign" class="primary">Resign this seat</button>
+      </div>
+    </form>
   </dialog>
 
   <dialog id="invite-dialog" aria-labelledby="invite-heading">

@@ -100,8 +100,8 @@ textarea { resize: vertical; }
 .projection-editor input { width: 3rem; padding: 4px; text-align: center; font-size: .85rem; }
 .projection-editor button { font-size: .82rem; }
 #match-actions { display: grid; gap: 6px; }
-.chat-log { display: grid; gap: 6px; max-height: 45dvh; overflow: auto; overflow-wrap: anywhere; }
-.chat-log p { background: var(--paper); padding: 7px; border-radius: 6px; }
+.chat-log { display: grid; overflow-anchor: none; gap: 6px; max-height: 45dvh; overflow: auto; overflow-wrap: anywhere; }
+.chat-log p { white-space: pre-wrap; background: var(--paper); padding: 7px; border-radius: 6px; }
 .chat-log strong { display: block; font-size: .77rem; color: var(--accent); }
 .chat-form { display: grid; gap: 6px; }
 .chat-form button { justify-self: end; }
@@ -143,3 +143,14 @@ dialog::backdrop { background: #2638317a; }
 .inline-actions { display: flex; flex-wrap: wrap; align-items: end; gap: 7px; }
 .command-reference dt { font: 650 .86rem ui-monospace, Consolas, monospace; margin-top: 9px; }
 .command-reference dd { margin: 2px 0 0; color: var(--muted); }
+
+#account-active .game-list { max-height: 42dvh; overflow: auto; }
+#setup-online, #setup-seats, #archive { display: grid; gap: 8px; }
+#setup-online { min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--divider); border-radius: 6px; }
+.seat-row { display: grid; grid-template-columns: minmax(0, 1fr) 6rem minmax(0, 1.6fr); align-items: center; gap: 6px; }
+.seat-row label { overflow-wrap: anywhere; }
+.seat-row > input { min-width: 0; }
+@media (max-width: 420px) {
+  .seat-row { grid-template-columns: 1fr 6rem; }
+  .seat-row > input { grid-column: 1 / -1; }
+}
