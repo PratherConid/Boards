@@ -1,5 +1,5 @@
 import type { EmbeddedGraph } from "../../../core/board.js";
-import { selectClegFaces } from "../../../core/cleg/faces.js";
+import { selectClegFaces } from "../../../core/cleg/index.js";
 import { element } from "../../../web/dom.js";
 import { mountSetupFields, type InstallGameSetup } from "../../../web/setup/fields.js";
 import { installBoardConstructor } from "../../../web/setup/cleg-constructor.js";

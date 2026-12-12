@@ -39,6 +39,8 @@ test("a finished Goes record uses its board seed and preserves move vertex IDs",
 });
 
 test("Cleg rejects non-board programs and bounds graph size and loop execution", () => {
+  assert.throws(() => compileClegBoard("lineB(2)", NaN), /unsigned 32-bit/);
+  assert.throws(() => compileClegBoard("number f() { return f(); } lineB(f());"), /nesting/);
   assert.throws(() => compileClegBoard("1 + 2;"), /must produce an egr/);
   assert.throws(() => compileClegBoard("rectB(129, 128);"), /16,384 vertices/);
   assert.throws(() => compileClegBoard("number spin() { for (;;) { } return 1; } rectB(spin(), 3);"), /evaluation budget/);

@@ -1,0 +1,174 @@
+use crate::{game::*, graph::Graph, moves::*, Result};
+use serde_json::{json, Value};
+use std::collections::HashSet;
+
+struct Face {
+    vertices: Vec<usize>,
+    edges: Vec<usize>,
+}
+pub struct Dots {
+    info: Info,
+    faces: Vec<Face>,
+    edge_faces: Vec<Vec<usize>>,
+}
+#[derive(Clone)]
+pub struct Claims {
+    edges: Vec<Option<usize>>,
+    faces: Vec<Option<usize>>,
+    scores: [usize; 2],
+    closed: usize,
+}
+fn edge(a: usize, b: usize) -> [usize; 2] {
+    [a.min(b), a.max(b)]
+}
+impl Dots {
+    pub fn new(mut config: Value) -> Result<Self> {
+        let board = Graph::parse(config["board"].take())?;
+        let boundaries: Vec<Vec<usize>> =
+            serde_json::from_value(config["faces"].take()).map_err(|_| "Invalid board faces.")?;
+        if boundaries.is_empty() {
+            return Err("A custom board needs at least one face.".into());
+        }
+        let mut distinct = HashSet::new();
+        let mut faces = vec![];
+        let mut edge_faces = vec![vec![]; board.edges.len()];
+        for vertices in boundaries {
+            if vertices.len() < 3
+                || vertices.iter().collect::<HashSet<_>>().len() != vertices.len()
+                || vertices.iter().any(|&v| v >= board.len())
+            {
+                return Err("Each face needs at least three distinct board vertices.".into());
+            }
+            let mut edges = vec![];
+            for (i, &a) in vertices.iter().enumerate() {
+                let b = vertices[(i + 1) % vertices.len()];
+                let id = board
+                    .edges
+                    .binary_search(&edge(a, b))
+                    .map_err(|_| "Consecutive face vertices must be joined by edges.")?;
+                edges.push(id);
+                edge_faces[id].push(faces.len());
+            }
+            edges.sort_unstable();
+            if !distinct.insert(edges.clone()) {
+                return Err("Face boundaries must be distinct.".into());
+            }
+            faces.push(Face { vertices, edges });
+        }
+        let title = if faces.iter().all(|f| f.vertices.len() == 4) {
+            "Dots and Boxes"
+        } else {
+            "Dots and Polygons"
+        };
+        let mut info = Info::new("dots", title, board);
+        info.seats = vec!["Blue".into(), "Rust".into()];
+        info.colors = vec!["#315e95".into(), "#a65536".into()];
+        info.extra =
+            json!({"settings":[{"label":"Claimable shapes","value":faces.len().to_string()}]});
+        Ok(Self {
+            info,
+            faces,
+            edge_faces,
+        })
+    }
+}
+impl Game for Dots {
+    type State = Claims;
+    fn info(&self) -> &Info {
+        &self.info
+    }
+    fn initial(&self) -> Position<Claims> {
+        Position::new(
+            Claims {
+                edges: vec![None; self.edge_faces.len()],
+                faces: vec![None; self.faces.len()],
+                scores: [0; 2],
+                closed: 0,
+            },
+            0,
+            0,
+        )
+    }
+    fn view(&self, p: &Position<Claims>) -> Value {
+        let mut v = p.view(vec![Value::Null; self.info.board.len()]);
+        let s = &p.state;
+        let faces: Vec<_> = s
+            .faces
+            .iter()
+            .enumerate()
+            .filter_map(|(i, c)| {
+                c.map(|color| json!({"vertices":self.faces[i].vertices,"color":color}))
+            })
+            .collect();
+        v["decoration"] = json!({"edgeColors":s.edges,"faces":faces});
+        v["scores"] = json!(s.scores);
+        if p.result.is_none() && s.closed > 0 {
+            v["notice"] = json!(format!("{} claimed · Play again", s.closed))
+        }
+        v
+    }
+    fn fields(&self) -> &[&str] {
+        &["edge"]
+    }
+    fn draft(&self, p: &Position<Claims>, a: &[usize]) -> Draft {
+        let board = &self.info.board;
+        let available = |i, j| {
+            board
+                .edges
+                .binary_search(&edge(i, j))
+                .is_ok_and(|k| p.state.edges[k].is_none())
+        };
+        match *a {
+            [] => Draft::next(
+                (0..board.len())
+                    .filter(|&i| board.neighbors[i].iter().any(|&j| available(i, j)))
+                    .collect(),
+            ),
+            [i] => Draft::next(
+                board.neighbors[i]
+                    .iter()
+                    .copied()
+                    .filter(|&j| available(i, j))
+                    .collect(),
+            ),
+            [i, j] if available(i, j) => {
+                let pair = edge(i, j);
+                Draft::done(Choice::new(
+                    &pair,
+                    format!("{}–{}", board.name(pair[0]), board.name(pair[1])),
+                    [("edge", vertices(&pair))],
+                ))
+            }
+            _ => Draft::default(),
+        }
+    }
+    fn play(&self, p: &Position<Claims>, c: &Choice) -> Result<Position<Claims>> {
+        let id = self
+            .info
+            .board
+            .edges
+            .binary_search(&[c.selections[0], c.selections[1]])
+            .map_err(|_| "Invalid edge.")?;
+        let mut s = p.state.clone();
+        s.edges[id] = Some(p.actor);
+        s.closed = 0;
+        for &i in &self.edge_faces[id] {
+            if self.faces[i].edges.iter().all(|&j| s.edges[j].is_some()) {
+                s.faces[i] = Some(p.actor);
+                s.closed += 1
+            }
+        }
+        s.scores[p.actor] += s.closed;
+        let actor = if s.closed > 0 { p.actor } else { 1 - p.actor };
+        let mut next = Position::new(s, actor, p.ply + 1);
+        if next.ply == self.edge_faces.len() {
+            let scores = next.state.scores;
+            next.result = Some(Outcome::new(
+                "score",
+                (0..2).filter(|&i| scores[i] > scores[1 - i]).collect(),
+                "All edges claimed",
+            ))
+        }
+        Ok(next)
+    }
+}

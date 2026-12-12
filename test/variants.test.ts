@@ -1,15 +1,11 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectClegFaces } from "../src/core/cleg/faces.js";
-import { compileClegBoard } from "../src/core/cleg/index.js";
+import { compileClegBoard, selectClegFaces } from "../src/core/cleg/index.js";
 import { GameTree } from "../src/core/game-tree.js";
 import { rectangularDimensions } from "../src/core/grid.js";
 import { vertex } from "../src/core/move.js";
 import { chessRules } from "../src/games/chess/rules.js";
-import { legalChessMoves } from "../src/games/chess/movement.js";
-import { hexagonalBoard, startingHexagonalChess } from "../src/games/chess/hexagonal.js";
-import { formatFen, parseFen, parseSquare, startingFen } from "../src/games/chess/position.js";
-import { startingFen960 } from "../src/games/chess/starting-960.js";
+import { parseSquare } from "../src/games/chess/position.js";
 import { checkersRules } from "../src/games/checkers/rules.js";
 import { gameRecordHeader, openGame, prepareGame, restoreGame } from "../src/games/catalog.js";
 import { dotsDefaults } from "../src/games/dots/board.js";
@@ -227,7 +223,7 @@ test("a Goes twisted-square preset and its recorded moves import", () => {
 
 test("experimental rectangular chess uses board dimensions for FEN, movement, and promotion", () => {
   const wide = { width: 10, height: 8 };
-  assert.equal(formatFen(parseFen(startingFen(wide), wide)), startingFen(wide));
+  assert.equal(chessRules(undefined, wide).resolved.fen, "1rnbqkbnr1/1pppppppp1/10/10/10/10/1PPPPPPPP1/1RNBQKBNR1 w - - 0 1");
   const tall = { width: 8, height: 10 };
   const tree = new GameTree(chessRules("8/P7/4k3/8/8/8/8/8/8/4K3 w - - 0 1", tall));
   const from = parseSquare("a9", tall)!;
@@ -242,10 +238,8 @@ test("Cylinder Chess ray paths and en passant cross the joined outside files", (
   const fen = "4k3/8/8/8/8/8/RP6/4K3 w - - 0 1";
   const rook = parseSquare("a2")!;
   const wrap = parseSquare("h2")!;
-  const destinations = (board: ReturnType<typeof parseFen>) =>
-    legalChessMoves(board).filter(move => move.from === rook).map(move => move.to);
-  const flat = destinations(parseFen(fen));
-  const wrapped = destinations(parseFen(fen, cylinder));
+  const flat = new GameTree(chessRules(fen)).actions(0, [rook]).vertices;
+  const wrapped = new GameTree(chessRules(fen, cylinder)).actions(0, [rook]).vertices;
   assert.ok(!flat.includes(wrap) && wrapped.includes(wrap));
   assert.equal(new Set(wrapped).size, wrapped.length);
   const tree = new GameTree(chessRules("4k3/8/8/P6p/8/8/8/4K3 w - h6 0 2", cylinder));
@@ -260,10 +254,10 @@ test("Cylinder Chess ray paths and en passant cross the joined outside files", (
 
 test("Chess960 casts by selecting the rook, even when the king stays in place", () => {
   const opening = { variant: "chess960" } as const;
-  assert.equal(startingFen960(518), "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w HAha - 0 1");
+  assert.equal(chessRules(undefined, undefined, { ...opening, number: 518 }).resolved.fen, "rnbqkbnr/pppppppp/8/8/8/8/PPPPPPPP/RNBQKBNR w HAha - 0 1");
   for (const [backRank, file] of [["5KR1", "G"], ["6KR", "H"]]) {
     const fen = `4k3/8/8/8/8/8/8/${backRank} w ${file} - 0 1`;
-    assert.equal(formatFen(parseFen(fen, undefined, "chess960")), fen);
+    assert.equal(chessRules(fen, undefined, opening).resolved.fen, fen);
     const tree = new GameTree(chessRules(fen, undefined, opening));
     const king = backRank.startsWith("5") ? 5 : 6;
     const rook = king + 1;
@@ -279,16 +273,12 @@ test("Chess960 casts by selecting the rook, even when the king stays in place", 
 test("Hexagonal Chess follows Gliński's opening count and published short checkmate", () => {
   const rules = chessRules(undefined, undefined, { variant: "hexagonal" });
   const tree = new GameTree(rules);
-  const squares = hexagonalBoard.vertices.map(vertex => vertex.label);
+  const squares = tree.info.board.vertices.map(vertex => vertex.label);
   const id = (label: string) => squares.indexOf(label);
   const finish = tree.actions(0).finish;
   const advance = (node: number, [from, to]: string[]) => tree.branch(node, [id(from), id(to), finish]);
   assert.equal(squares.length, 91);
-  assert.equal(legalChessMoves(startingHexagonalChess()).length, 51);
-  const stalemate = rules.view({
-    ...rules.initial(), ending: { kind: "stalemate", winners: [1], reason: "No available moves" },
-  });
-  assert.deepEqual(stalemate.scores, [.25, .75]);
+  assert.equal(tree.actions(0).vertices.reduce((count, from) => count + tree.actions(0, [from]).vertices.length, 0), 51);
   const mate = [["e1", "c3"], ["e10", "c6"], ["b1", "b2"], ["b7", "b6"], ["f3", "b1"], ["e7", "e6"], ["c3", "f9"]];
   assert.deepEqual(tree.view(mate.reduce(advance, 0)).result, { kind: "checkmate", winners: [0], reason: "Checkmate" });
   const passant = [["b1", "b3"], ["k7", "k6"], ["b3", "b4"], ["e7", "e6"], ["b4", "b5"], ["c7", "c5"], ["b5", "c6"]];

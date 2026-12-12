@@ -4,7 +4,7 @@ Goes provides a reference for the capabilities Boards should support. A user can
 
 The main design choice is to share one rules implementation across live play, replay, and AI simulation. A game module supplies the rules, move selection schema, and player views. Board construction, match hosting, rendering, search, and model training use those contracts.
 
-The human-play implementation starts in the game catalog. Games implement `Rules` and provide a `MoveInput` adapter for building a `Move` from stable numbered selections. `GameTree` stores those moves and resolved rule events. `MatchSession` adds the live cursor, revision, and clock. The browser depends on `MatchAccess` for local and online play. The Node server uses the same session and keeps authorization, storage, and the network stream in separate modules. [Game catalog](src/games/catalog.ts) · [Rules API](src/core/rules.ts) · [Move input](src/core/move.ts) · [Game tree](src/core/game-tree.ts) · [Match session](src/match/session.ts) · [Browser match interface](src/web/match-access.ts)
+The human-play implementation starts in the game catalog. Each game implements the Rust [Game trait](src/engine/game.rs). One TypeScript [adapter](src/engine/adapter.ts) exposes `Rules` and `MoveInput` to both hosts. `GameTree` stores those moves and resolved rule events. `MatchSession` adds the live cursor, revision, and clock. The browser depends on `MatchAccess` for local and online play. The Node server uses the same session and keeps authorization, storage, and the network stream in separate modules. [Game catalog](src/games/catalog.ts) · [Rules API](src/core/rules.ts) · [Move input](src/core/move.ts) · [Game tree](src/core/game-tree.ts) · [Match session](src/match/session.ts) · [Browser match interface](src/web/match-access.ts)
 
 The shared setup dialog owns match settings such as clocks and online seat assignment. Each game's setup adapter reads its own fields and returns a typed game configuration. The dialog prepares one validated configuration for the preview and Start, and invalidates it as soon as a game field changes. [Setup contract](src/web/setup/fields.ts) · [Go setup](src/games/go/web/setup.ts)
 
@@ -20,15 +20,19 @@ The shared setup dialog owns match settings such as clocks and online seat assig
 | AI | Decision selection, search, feature encoding, inference, self-play, and training | An agent interface for play and an evaluator interface for batched policy and value predictions. |
 | App and adapters | Board editor and rendering, local hosting, network transport, accounts, bot workers, and storage | Configured entry points for local play, online play, and headless runs. |
 
-The [board module](src/core/board.ts) defines graph types, validates vertex IDs and edges, and builds adjacency lists. Reusable rectangular and hexagonal board constructors live in [topologies.ts](src/core/topologies.ts). [Grid helpers](src/core/grid.ts) handle coordinates, labels, and rectangular layout detection.
+The [Rust graph module](src/engine/graph.rs) validates vertices, normalizes undirected edges and builds sorted adjacency lists. It supplies rectangular, cylindrical, toroidal and hexagonal grids. TypeScript defines the [graph data shapes](src/core/board.ts) used for construction and display. Rust generates grid labels. [Grid helpers](src/core/grid.ts) support coordinate lookup and rectangular layout detection in the UI.
 
 Construction runs before a match begins and yields a fixed vertex table for that match. A game definition pins the resolved board, ruleset ID and version, validated rules options, and move-input version. Seat assignment, time controls, and hosting policy belong to match setup. Persist the resolved board or a versioned constructor and seed that reproduce its exact vertex ordering.
 
-The Cleg runtime in `src/core/cleg/runtime/` is adapted from Goes revision `515d8d00ff6efa280737ee9cd841b2baeb34ecd7`. Setup and imports use the same parser, type checker, and interpreter. The [built-in registry](src/core/cleg/runtime/builtins/registry.ts) pairs type checks with implementations. [Board constructors and modifiers](src/core/cleg/runtime/boards/), [fractal definitions](src/core/cleg/runtime/fractals/) and [shape selectors](src/core/cleg/runtime/selectors/) live in separate modules. Each run shares one seeded random stream. Evaluation has a work budget and supports boards of up to 16,384 vertices. [Cleg entry point](src/core/cleg/index.ts) · [Goes Cleg source](../Goes/shared/clegEval.ts)
+Graph construction accepts up to 16,384 vertices. Go also bounds the seat-by-stone placement table at one million entries before allocating default limits. Online rooms apply their own smaller limits.
+
+The [Rust Cleg compiler](src/core/cleg/mod.rs) implements the board language adapted from [Goes](../Goes/shared/clegEval.ts) revision `515d8d00ff6efa280737ee9cd841b2baeb34ecd7`. It [parses and checks](src/core/cleg/syntax/) the entire program before [evaluation](src/core/cleg/eval.rs). The [built-ins](src/core/cleg/builtins.rs) compose [constructors](src/core/cleg/boards/), [modifiers](src/core/cleg/modifiers/) and [products](src/core/cleg/products.rs). Construction and Dots and Boxes face selection share [selectors](src/core/cleg/selectors/) that traverse sorted sparse adjacency. Each evaluation has its own work budget and seeded random stream. The order of vertices and faces matters for replay.
+
+The [TypeScript adapter](src/core/cleg/index.ts) submits source and seed to a [board builder](src/engine/construction.rs) independent of live game sessions and returns the resolved graph or ordered face boundaries. When a program needs a font, the host reads the requested bundled file, passes the bytes directly to the builder and retries with the same seed. Rust [rasterizes the glyph outlines](src/core/cleg/fonts.rs) on both targets.
 
 The game catalog resolves defaults and freezes an owned copy of the match configuration. Boards JSON records include the record, rules, and action versions. A full snapshot must match the resolved definition and supported versions before it can update an existing session. [Game definitions](src/games/definition.ts) · [Match session](src/match/session.ts)
 
-A ruleset validates its board requirements at setup. The Go family can share liberty, capture, and history code on general graphs. Quantum Go can use applicable Go mechanics while storing alternative positions and defining its own measurements. Chess can require the standard square set and rank/file metadata. Keep reusable mechanics close to the games that share them, and extract a shared contract when their semantics agree. [Goes configuration and gameplay](../Goes/Readme.md)
+A ruleset validates its board requirements at setup. Go and Quantum Go share liberty, capture, scoring and history code. Quantum Go stores alternative positions and defines its own measurements. Chess can require the standard square set and rank/file metadata. Keep reusable mechanics close to the games that share them, and extract a shared contract when their semantics agree. [Goes configuration and gameplay](../Goes/Readme.md)
 
 ```mermaid
 flowchart LR
@@ -57,9 +61,11 @@ Arrows point from a caller to the contract it uses. The application selects and 
 
 ## Build and hosting
 
-The application currently uses TypeScript for the shared rules, browser client, and Node server. The online server stores accounts, sessions, and immutable game definitions in SQLite. It appends game-tree nodes in the same transaction as the live position and request receipt. After the initial snapshot, clients can receive new nodes and updated match information.
+The [Rust crate](src/engine/lib.rs) builds as a Node-API addon for the server and terminal, and as a WebAssembly module for browsers. The [host protocol](src/engine/runtime.rs) uses JSON requests and replies. Each engine instance holds the game definition and an append-only store of immutable positions. A TypeScript tree node holds a position handle scoped to that instance. A failed replay or automatic continuation rolls the store and tree back together. Records contain moves and chance outcomes, so a new instance can reconstruct the branches without sharing handles.
 
-The build checks and compiles the TypeScript modules and bundles the browser JavaScript and CSS with esbuild. The server serves the static assets with compression and cache validation. [esbuild](https://esbuild.github.io/)
+The browser, server, game tree, record adapters and match sessions use TypeScript. The online server stores accounts, sessions, and immutable game definitions in SQLite. It appends game-tree nodes in the same transaction as the live position and request receipt. After the initial snapshot, clients can receive new nodes and updated match information.
+
+The [build script](scripts/build-engine.mjs) compiles the two Rust targets and runs wasm-bindgen before TypeScript compilation. The browser bundle uses esbuild and loads `/build/boards_bg.wasm` before opening a game. The server serves the static assets with compression and cache validation. [esbuild](https://esbuild.github.io/)
 
 ## Board presentation
 
@@ -231,6 +237,8 @@ For games with many seats, the board header shows the active player and seat cou
 Check representative viewport sizes in CSS pixels, including 320×568 and 844×390 for phones, 768×1024 for a tablet, and 1366×768 for a laptop. Also test split-window widths and browser zoom. Include a dense 19×19 board, a spatial graph, a branching review, and a multi-step move. Exercise pane toggling, device rotation, resizing with a draft open, opening and dismissing the software keyboard, and playing with keyboard controls. Verify the board, essential controls, and command entry remain reachable at each size.
 
 ## AI APIs
+
+The plan is to run Monte Carlo tree search and self-play in native Rust, batch model evaluations, and use Python with PyTorch for training and model export.
 
 - **Agent.** A host requests a decision using the acting seat's observation, draft interface, and a time or search budget. The agent returns a structured decision or a complete sequence of Select and Finish actions. Identify the request by match ID, revision, live node, and seat. The host cancels obsolete work where possible and validates every response against that identity before submission.
 - **Search.** A trusted simulator provides branches using the same rules and move input APIs as live play. Perfect-information search can branch from the current position. For games with hidden state, give the agent simulation access through beliefs or sampled positions consistent with its observation. The agent and evaluator receive only their permitted information. Search reads explicit decision, chance, and terminal states.

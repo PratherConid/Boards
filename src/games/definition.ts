@@ -2,12 +2,12 @@ import { GameTree } from "../core/game-tree.js";
 import type { MoveChoice } from "../core/move.js";
 import type { Rules } from "../core/rules.js";
 import { amazonsRules } from "./amazons/rules.js";
-import { checkersRules, resolveCheckersConfig, type CheckersGameConfig } from "./checkers/rules.js";
-import { chessRules, resolveChessConfig, type ChessGameConfig } from "./chess/rules.js";
+import { checkersRules, type CheckersGameConfig } from "./checkers/rules.js";
+import { chessRules, type ChessGameConfig } from "./chess/rules.js";
 import { resolveDotsConfig, type DotsGameConfig } from "./dots/board.js";
 import { dotsRules } from "./dots/rules.js";
-import { prepareGo, resolvedGoConfig, type GoGameConfig } from "./go/config.js";
-import { goRulesFromSettings } from "./go/rules.js";
+import type { GoGameConfig } from "./go/config.js";
+import { goRules } from "./go/rules.js";
 import { gomokuDefaults, gomokuRules, type GomokuGameConfig } from "./gomoku/rules.js";
 import { hexDefaults, hexRules, type HexGameConfig } from "./hex/rules.js";
 import { othelloRules, standardOthelloDimensions, type OthelloGameConfig } from "./othello/rules.js";
@@ -42,18 +42,19 @@ export function prepareGame(input: unknown) {
   const config = input as GameConfig;
   switch (config.game) {
     case "chess": {
-      const resolved = resolveChessConfig(config);
-      return definition(resolved, chessRules(resolved.fen, resolved.dimensions, resolved));
+      const rules = chessRules(config.fen, config.dimensions, config);
+      return definition(rules.resolved, rules);
     }
     case "go": {
-      const settings = prepareGo(config.rules);
-      return definition({ game: "go", rules: resolvedGoConfig(settings) }, goRulesFromSettings(settings));
+      const rules = goRules(config.rules);
+      const { vertices, edges } = rules.board;
+      return definition({ game: "go", rules: { ...rules.resolved, board: { vertices, edges } } }, rules);
     }
     case "amazons":
       return definition({ game: "amazons" }, amazonsRules());
     case "checkers": {
-      const resolved = resolveCheckersConfig(config);
-      return definition(resolved, checkersRules(undefined, 1, resolved.variant, resolved.dimensions));
+      const rules = checkersRules(undefined, 1, config.variant, config.dimensions);
+      return definition(rules.resolved, rules);
     }
     case "othello": {
       const dimensions = config.dimensions === undefined ? standardOthelloDimensions : config.dimensions;
@@ -85,12 +86,4 @@ export function prepareGame(input: unknown) {
 
 export type OpenGame = ReturnType<typeof prepareGame>["game"];
 
-/** Object property order is irrelevant, while vertex, turn, and face order are significant. */
-export function gameConfigKey(config: GameConfig): string {
-  return JSON.stringify(config, (_, value: unknown) => {
-    if (!value || typeof value !== "object" || Array.isArray(value)) return value;
-    const entries = Object.entries(value);
-    entries.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0);
-    return Object.fromEntries(entries);
-  });
-}
+export { recordKey as gameConfigKey } from "../core/record-key.js";

@@ -1,0 +1,248 @@
+mod movement;
+use crate::{game::*, graph::Grid, moves::*, Result};
+use movement::Options;
+use serde_json::{json, Value};
+use std::rc::Rc;
+
+pub struct Checkers {
+    info: Info,
+    grid: Grid,
+    international: bool,
+    setup: Vec<i8>,
+    actor: usize,
+}
+#[derive(Clone)]
+pub struct State {
+    cells: Vec<i8>,
+    options: Options,
+    quiet: usize,
+    history: Vec<Rc<[i8]>>,
+    deadline: Option<usize>,
+}
+
+impl Checkers {
+    pub fn new(mut config: Value) -> Result<Self> {
+        let international = match config["variant"].as_str() {
+            Some("english") => false,
+            Some("international") => true,
+            _ => return Err("Unknown checkers variant.".into()),
+        };
+        let grid: Grid = serde_json::from_value(config["dimensions"].take()).map_err(|_| {
+            "Choose a whole-number board width of at least 2 and height of at least 3."
+        })?;
+        let grid = grid.check(3)?;
+        let Grid { width, height } = grid;
+        let playable = |i: usize| (i % width + i / width).is_multiple_of(2);
+        let invalid = "Invalid checkers position.";
+        let actor = match config["side"].as_i64() {
+            Some(1) => 0,
+            Some(-1) => 1,
+            _ => return Err(invalid.into()),
+        };
+        let setup = if config["setup"].is_null() {
+            let home = ((height - 2) / 2).max(1);
+            let mut cells: Vec<i8> = (0..grid.len())
+                .map(|i| {
+                    if !playable(i) {
+                        0
+                    } else if i / width < home {
+                        1
+                    } else if i / width >= height - home {
+                        -1
+                    } else {
+                        0
+                    }
+                })
+                .collect();
+            if width % 2 == 1 && height % 2 == 0 && home % 2 == 1 {
+                cells[0] = 0
+            }
+            cells
+        } else {
+            let cells: Vec<i8> =
+                serde_json::from_value(config["setup"].take()).map_err(|_| invalid)?;
+            if cells.len() != grid.len()
+                || cells
+                    .iter()
+                    .enumerate()
+                    .any(|(i, &n)| !(-2..=2).contains(&n) || (n != 0 && !playable(i)))
+            {
+                return Err(invalid.into());
+            }
+            cells
+        };
+        let title = if international {
+            "International draughts"
+        } else {
+            "Checkers"
+        };
+        let mut info = Info::new("checkers", title, grid.graph().lowercase());
+        info.seats = if international {
+            vec!["White".into(), "Black".into()]
+        } else {
+            vec!["Red".into(), "White".into()]
+        };
+        info.colors = if international {
+            vec!["#fff8e4".into(), "#282929".into()]
+        } else {
+            vec!["#a5403b".into(), "#fff8e4".into()]
+        };
+        info.features.preview = true;
+        info.features.draw = true;
+        Ok(Self {
+            info,
+            grid,
+            international,
+            setup,
+            actor,
+        })
+    }
+    fn deadline(&self, cells: &[i8], ply: usize, earlier: Option<usize>) -> Option<usize> {
+        if !self.international {
+            return None;
+        }
+        let white = cells.iter().filter(|&&n| n > 0).count();
+        let black = cells.iter().filter(|&&n| n < 0).count();
+        if white.min(black) != 1
+            || white.max(black) > 3
+            || !cells.contains(&2)
+            || !cells.contains(&-2)
+        {
+            return earlier;
+        }
+        Some(
+            earlier
+                .unwrap_or(usize::MAX)
+                .min(ply + if white.max(black) == 3 { 32 } else { 10 }),
+        )
+    }
+    fn position(
+        &self,
+        cells: Vec<i8>,
+        actor: usize,
+        ply: usize,
+        previous: Option<&State>,
+        progress: bool,
+    ) -> Position<State> {
+        let quiet = if progress {
+            0
+        } else {
+            previous.map_or(0, |s| s.quiet + 1)
+        };
+        let deadline = self.deadline(&cells, ply, previous.and_then(|s| s.deadline));
+        let options = self.options(&cells, actor);
+        // Captures and forward man moves are irreversible. Only king moves can repeat.
+        let mut history = previous
+            .filter(|_| !progress)
+            .map_or_else(Vec::new, |s| s.history.clone());
+        let result = if options.starts.is_empty() {
+            Some(Outcome::new("no-moves", vec![1 - actor], "No legal moves"))
+        } else if quiet >= if self.international { 50 } else { 80 } {
+            Some(Outcome::new(
+                "move-limit",
+                vec![],
+                if self.international {
+                    "Twenty-five king moves per player without a capture"
+                } else {
+                    "Forty moves per player without progress"
+                },
+            ))
+        } else if deadline.is_some_and(|n| ply >= n) {
+            Some(Outcome::new(
+                "move-limit",
+                vec![],
+                "Endgame move limit reached",
+            ))
+        } else if history
+            .iter()
+            .rev()
+            .skip(1)
+            .step_by(2)
+            .filter(|h| h.as_ref() == cells.as_slice())
+            .count()
+            >= 2
+        {
+            Some(Outcome::new("repetition", vec![], "Threefold repetition"))
+        } else {
+            None
+        };
+        history.push(Rc::from(cells.as_slice()));
+        Position {
+            state: State {
+                cells,
+                options,
+                history,
+                quiet,
+                deadline,
+            },
+            actor,
+            ply,
+            result,
+        }
+    }
+}
+fn render(cells: &[i8], targets: &[usize]) -> Vec<Value> {
+    cells
+        .iter()
+        .enumerate()
+        .map(|(i, &n)| {
+            if n == 0 {
+                return Value::Null;
+            }
+            let mut v =
+                json!({"kind":if n.abs()==1{"disc"}else{"king-disc"},"color":usize::from(n<0)});
+            if targets.contains(&i) {
+                v["captureTarget"] = json!(true)
+            }
+            v
+        })
+        .collect()
+}
+impl Game for Checkers {
+    type State = State;
+    fn info(&self) -> &Info {
+        &self.info
+    }
+    fn initial(&self) -> Position<State> {
+        self.position(self.setup.clone(), self.actor, 0, None, true)
+    }
+    fn view(&self, p: &Position<State>) -> Value {
+        p.view(render(&p.state.cells, &[]))
+    }
+    fn fields(&self) -> &[&str] {
+        &["squares"]
+    }
+    fn preview(&self, p: &Position<State>, a: &[usize]) -> Option<Vec<Value>> {
+        if p.result.is_some() || (!p.state.options.capture && a.len() == 1) {
+            return None;
+        }
+        let trail = self.follow(&p.state.cells, &p.state.options, a)?;
+        Some(render(&trail.cells, &trail.targets))
+    }
+    fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
+        let opts = &p.state.options;
+        if a.is_empty() {
+            return Draft::next(opts.starts.clone());
+        }
+        let Some(t) = self.follow(&p.state.cells, opts, a) else {
+            return Draft::default();
+        };
+        if !t.next.is_empty() {
+            return Draft::next(t.next);
+        }
+        let label = a
+            .iter()
+            .map(|&i| self.info.board.name(i))
+            .collect::<Vec<_>>()
+            .join(if opts.capture { "×" } else { "–" });
+        Draft::done(Choice::new(a, label, [("squares", vertices(a))]))
+    }
+    fn play(&self, p: &Position<State>, c: &Choice) -> Result<Position<State>> {
+        let s = &p.state;
+        let t = self
+            .follow(&s.cells, &s.options, &c.selections)
+            .ok_or("Invalid capture path.")?;
+        let progress = s.options.capture || s.cells[c.selections[0]].abs() == 1;
+        Ok(self.position(t.cells, 1 - p.actor, p.ply + 1, Some(s), progress))
+    }
+}

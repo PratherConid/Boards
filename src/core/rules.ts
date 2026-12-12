@@ -67,13 +67,18 @@ export interface Rules<Position, Choice extends MoveChoice = MoveChoice> {
   readonly markers?: readonly VertexMarker[];
   readonly settings?: readonly { readonly label: string; readonly value: string }[];
   initial(): Position;
+  /** Undo speculative positions if replay or an automatic continuation fails. */
+  checkpoint(): number;
+  rollback(checkpoint: number): void;
+  /** Replay can check the turn without projecting every piece. */
+  actor(position: Position): number | null;
   view(position: Position): PositionView;
   readonly input: MoveInput<Position, Choice>;
   readonly chance?: ChanceRules<Position>;
   preview?(position: Position, prefix: readonly ActionId[]): readonly (PieceView | null)[] | undefined;
   play(position: Position, choice: Choice): Position;
   resign(position: Position, seat: number): Position;
-  timeout?(position: Position, seat: number): Position;
+  timeout(position: Position, seat: number): Position;
   agreeDraw?(position: Position): Position;
   forcedMove?(position: Position): Choice["move"] | undefined;
   retainedResignations?(previous: Position, target: Position): readonly number[];

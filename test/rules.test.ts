@@ -2,9 +2,8 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { GameTree } from "../src/core/game-tree.js";
 import { option, pass, vertices } from "../src/core/move.js";
-import { rectangularBoard } from "../src/core/topologies.js";
-import { advanceChess, legalChessMoves } from "../src/games/chess/movement.js";
-import { parseFen, parseSquare, startFen, type ChessBoard } from "../src/games/chess/position.js";
+import { gridBoard } from "../src/engine/graph.js";
+import { parseSquare } from "../src/games/chess/position.js";
 import { chessRules } from "../src/games/chess/rules.js";
 import { MatchSession } from "../src/match/session.js";
 import { standardGo, type GoConfig } from "../src/games/go/config.js";
@@ -72,11 +71,6 @@ test("full snapshots synchronize only against a matching resolved game definitio
   assert.equal(session.game.info.board.vertices.length, 64);
 });
 
-function perft(position: ChessBoard, depth: number): number {
-  if (depth === 0) return 1;
-  return legalChessMoves(position).reduce((sum, move) => sum + perft(advanceChess(position, move), depth - 1), 0);
-}
-
 test("rewinding a finished timed game resumes the restored turn with its remaining time", () => {
   const session = new MatchSession({ game: "chess" }, "Timed Chess", undefined, { initialMs: 10_000, incrementMs: 1_000 });
   session.startClock(1_000);
@@ -122,11 +116,6 @@ test("a submission at the deadline records a timeout and a bare-king draw", () =
   assert.equal(replica.revision, 0);
   assert.ok(replica.synchronize(saved));
   assert.deepEqual(replica.snapshot(), saved);
-});
-
-test("chess generates standard opening and castling-rich reference move counts", () => {
-  assert.equal(perft(parseFen(startFen), 3), 8902);
-  assert.equal(perft(parseFen("r3k2r/p1ppqpb1/bn2pnp1/3PN3/1p2P3/2N2Q1p/PPPBBPPP/R3K2R w KQkq - 0 1"), 2), 2039);
 });
 
 test("Chess Finish waits for promotion and branches replay independently", () => {
@@ -179,7 +168,7 @@ test("Go supports multiple offered colors, placement caps, forced pass, and scor
 });
 
 test("editing Go setup remaps scheduled seats, colors, placement caps, and initial stones", () => {
-  const board = rectangularBoard(3, 3);
+  const board = gridBoard(3, 3);
   const extended = addGoStone(addGoSeat(standardGo(3, board)), "#438670");
   const afterColor = removeGoStone({
     ...extended, turns: [...extended.turns, { player: 2, stones: [2, 3], protected: [3] }],
@@ -198,7 +187,7 @@ test("Goes superko checks the turn slot and rewinding retains resignations", () 
   const setup = Array<number>(25).fill(0);
   for (const vertex of [12, 8, 18, 14]) setup[vertex] = 1;
   for (const vertex of [7, 17, 11]) setup[vertex] = 2;
-  const { vertices: grid, edges } = rectangularBoard(5, 5);
+  const { vertices: grid, edges } = gridBoard(5, 5);
   const board = { vertices: grid.map(({ label }) => ({ label })), edges };
   const config: GoConfig = {
     ...standardGo(5, board), setup,

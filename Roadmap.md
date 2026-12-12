@@ -4,6 +4,8 @@ Build Chess and generalized Go as playable local games first, then bring the sam
 
 The initial implementation includes the headless rules runtime, the responsive browser workspace, and a self-hosted server. The same move and replay APIs support local and online games. Run `npm test` for rules, record, and server checks, and `npm run test:browser` with a Chromium path for the browser smoke test. [Run Boards](Readme.md#run-boards)
 
+All current games and the Cleg board compiler use the [shared Rust engine](src/engine/lib.rs). Keep new rules in Rust under the corresponding game directory. Exercise the native and WebAssembly builds through the shared host adapter.
+
 ## 1. Implement game logic
 
 - Define the shared contracts for board graphs, positions, structured moves, Select/Finish input, player views, and game-tree replay. Give vertices and history nodes stable IDs.

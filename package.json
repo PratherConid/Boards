@@ -6,23 +6,27 @@
   "engines": {
     "node": ">=24"
   },
+  "imports": {
+    "#wasm": "./dist/engine/boards.js",
+    "#engine": {
+      "browser": "./dist/src/engine/browser.js",
+      "default": "./dist/src/engine/node.js"
+    }
+  },
   "scripts": {
-    "build": "tsc -p tsconfig.json && esbuild dist/src/web/main.js public/styles.css --bundle --format=esm --target=es2022 --minify --sourcemap --outdir=dist/browser --entry-names=[name]",
+    "build": "node scripts/build-engine.mjs && tsc -p tsconfig.json && esbuild dist/src/web/main.js public/styles.css --bundle --format=esm --target=es2022 --minify --sourcemap --outdir=dist/browser --entry-names=[name]",
     "cli": "npm run build && node dist/src/cli.js",
     "import:goes": "npm run build && node dist/src/games/go/terminal/import-goes.js",
-    "test": "npm run build && node --test \"dist/test/*.test.js\"",
+    "test:rust": "node scripts/build-engine.mjs --test",
+    "test": "npm run test:rust && npm run build && node --test \"dist/test/*.test.js\"",
     "test:browser": "npm run build && node test/browser-smoke.mjs",
     "start": "npm run build && node dist/src/server/main.js"
   },
   "devDependencies": {
     "@resvg/resvg-js": "2.6.2",
     "@types/node": "24.13.3",
-    "@types/opentype.js": "1.3.10",
     "d3-contour": "4.0.3",
     "esbuild": "0.28.2",
     "typescript": "5.9.3"
-  },
-  "dependencies": {
-    "opentype.js": "2.0.0"
   }
 }

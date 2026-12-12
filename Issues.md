@@ -18,7 +18,7 @@ These findings come from the repository review at `4d1c818`. Unchecked items rem
 
 - [ ] **06 · Camera motion updates every accessibility button each frame.** A 128×128 board triggers 32,768 CSS position assignments per frame. WebGL already handles pointer picking. Position the active control as needed and compute keyboard navigation coordinates on demand. Measure per-frame work while rotating and verify touch, pointer, and keyboard selection. The browser test currently uses these button positions to aim clicks. [Board surface](src/web/board/surface.ts#L173) · [Browser test](test/browser/page.mjs#L21)
 
-- [ ] **07 · Cleg face selection converts sparse graphs to dense matrices and back.** At 16,384 vertices, the intermediate byte matrix alone requires 256 MiB. Let shape enumeration consume sparse adjacency directly. Compare selected faces and their order for fixed seeds across triangle, quad, and randomized selectors. [Face selection](src/core/cleg/faces.ts#L19) · [Topology](src/core/cleg/runtime/topology.ts#L20)
+- [x] **07 · Use sparse adjacency for Cleg face selection.** The Rust [topology module](src/core/cleg/selectors/topology.rs) enumerates triangles and quads directly from sorted neighbor sets. Fixed-seed comparisons verified the order of randomized selections. [Binding tests](test/engine.test.ts) · [Face selection tests](test/variants.test.ts)
 
 ## Smaller issues
 

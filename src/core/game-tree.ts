@@ -1,6 +1,7 @@
+import { recordKey } from "./record-key.js";
 import { sampleOutcome, uniformIndex, type RandomIndex } from "./chance.js";
 import { selectByLabel } from "./commands.js";
-import { actionView, moveKey, type ActionId, type Move, type MoveChoice } from "./move.js";
+import { inactiveActions, type ActionId, type Move, type MoveChoice } from "./move.js";
 import { terminationKinds, type GameResult, type PositionView, type Rules } from "./rules.js";
 
 export type NodeId = number;
@@ -37,7 +38,9 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
   constructor(private readonly rules: Rules<Position, Choice>, record?: TreeRecord, private readonly random: RandomIndex = uniformIndex) {
     this.nodes = [{ position: rules.initial(), parent: null, children: [], label: "Start" }];
     if (record) {
-      for (const { parent, event } of record.nodes) this.restore(parent, event);
+      this.atomic(() => {
+        for (const { parent, event } of record.nodes) this.restore(parent, event);
+      });
     }
   }
 
@@ -79,9 +82,6 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
     if (event?.kind === "recorded-result") {
       return node.view = { ...view, actor: null, result: event.result, scores: undefined };
     }
-    if (event?.kind === "timeout" && view.result?.kind === "resignation") {
-      return node.view = { ...view, result: { ...view.result, kind: "timeout", reason: "Time expired" } };
-    }
     return node.view = view;
   }
 
@@ -100,7 +100,7 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
   actions(id: NodeId, selections: readonly ActionId[] = []) {
     const { position } = this.at(id);
     return !this.isDecision(id)
-      ? actionView(this.rules.board.vertices.length, this.rules.palette)
+      ? inactiveActions(this.finishId())
       : this.rules.input.inspect(position, selections);
   }
 
@@ -153,10 +153,10 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
   private recordedContinuation(parent: NodeId, move: Move): NodeId | undefined {
     const children = this.at(parent).children;
     if (!children.length) return undefined;
-    const key = moveKey(move);
+    const key = recordKey(move);
     const recorded = children.find(id => {
       const event = this.at(id).event;
-      return event?.kind === "move" && !event.automatic && moveKey(event.move) === key;
+      return event?.kind === "move" && !event.automatic && recordKey(event.move) === key;
     });
     if (recorded === undefined) return undefined;
 
@@ -215,8 +215,10 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
 
   private atomic<T>(action: () => T): T {
     const size = this.nodes.length;
+    const checkpoint = this.rules.checkpoint();
     try { return action(); }
     catch (error) {
+      this.rules.rollback(checkpoint);
       while (this.nodes.length > size) {
         const added = this.nodes.pop()!;
         this.at(added.parent!).children.pop();
@@ -243,10 +245,10 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
       next = this.rules.resign(position, event.actor);
       label = `${this.rules.seats[event.actor]} resigned`;
     } else if (event.kind === "timeout") {
-      if (!Number.isInteger(event.actor) || this.rules.view(position).actor !== event.actor) {
+      if (!Number.isInteger(event.actor) || this.rules.actor(position) !== event.actor) {
         throw new Error("Only the running seat can time out.");
       }
-      next = this.rules.timeout ? this.rules.timeout(position, event.actor) : this.rules.resign(position, event.actor);
+      next = this.rules.timeout(position, event.actor);
       label = `${this.rules.seats[event.actor]} ran out of time`;
     } else if (event.kind === "recorded-result") {
       const result = event.result;
@@ -261,13 +263,13 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
       label = reason;
       event = { kind: "recorded-result", result: { kind, winners: [...winners], reason, ...(margin !== undefined && { margin }) } };
     } else if (event.kind === "draw") {
-      if (!this.rules.agreeDraw || this.rules.view(position).actor === null) throw new Error("A draw by agreement is unavailable.");
+      if (!this.rules.agreeDraw || this.rules.actor(position) === null) throw new Error("A draw by agreement is unavailable.");
       next = this.rules.agreeDraw(position);
       label = "Draw by agreement";
     } else if (event.kind === "move") {
-      if (this.rules.view(position).actor !== event.actor) throw new Error("It is another player's turn.");
+      if (this.rules.actor(position) !== event.actor) throw new Error("It is another player's turn.");
       const forced = this.rules.forcedMove?.(position);
-      if (Boolean(forced) !== Boolean(event.automatic) || (forced && moveKey(event.move) !== moveKey(forced))) {
+      if (Boolean(forced) !== Boolean(event.automatic) || (forced && recordKey(event.move) !== recordKey(forced))) {
         throw new Error("Invalid automatic move.");
       }
       const choice = this.rules.input.validate(position, event.move);
@@ -304,8 +306,9 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
         continue;
       }
       const move = this.rules.forcedMove?.(position);
-      const actor = this.rules.view(position).actor;
-      if (!move || actor === null) return head;
+      if (!move) return head;
+      const actor = this.rules.actor(position);
+      if (actor === null) return head;
       head = this.restore(head, { kind: "move", actor, move, automatic: true });
     }
   }
@@ -331,7 +334,7 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
     for (let index = 0; index < overlap; index++) {
       const current = this.nodes[start + index + 1];
       const stored = nodes[index];
-      if (stored.parent !== current.parent || JSON.stringify(stored.event) !== JSON.stringify(current.event)) return false;
+      if (stored.parent !== current.parent || recordKey(stored.event) !== recordKey(current.event)) return false;
     }
     this.atomic(() => {
       for (const { parent, event } of nodes.slice(overlap)) this.restore(parent, event);

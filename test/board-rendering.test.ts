@@ -1,9 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { selectClegFaces } from "../src/core/cleg/faces.js";
-import { compileClegBoard } from "../src/core/cleg/index.js";
+import { compileClegBoard, selectClegFaces } from "../src/core/cleg/index.js";
 import { GameTree } from "../src/core/game-tree.js";
-import { rectangularBoard } from "../src/core/topologies.js";
+import { gridBoard } from "../src/engine/graph.js";
 import { openGame, type GameConfig } from "../src/games/catalog.js";
 import { checkersRules } from "../src/games/checkers/rules.js";
 import { standardGo } from "../src/games/go/config.js";
@@ -189,7 +188,7 @@ test("empty intersections remain selectable without vertex dots or legal move ma
 });
 
 test("Go uses the same stone geometry and picking targets across embeddings", () => {
-  const grid = rectangularBoard(9, 9);
+  const grid = gridBoard(9, 9);
   const marked = 40;
   const scene = (embed: (position: readonly number[], id: number) => readonly number[], ringCount = 1) => {
     const board = { ...grid, vertices: grid.vertices.map((vertex, id) => ({ ...vertex, position: embed(vertex.position, id) })) };

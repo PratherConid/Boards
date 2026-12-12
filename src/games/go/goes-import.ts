@@ -1,5 +1,6 @@
 import { compileClegBoard } from "../../core/cleg/index.js";
-import { prepareGo, type GoConfig, type KoRule, type ScoreRule } from "./config.js";
+import { goRules } from "./rules.js";
+import type { GoConfig, KoRule, ScoreRule } from "./config.js";
 
 const palette = [
   ["Black", "#282929"], ["White", "#f9f5e8"], ["Red", "#b65852"], ["Jade", "#438670"],
@@ -56,6 +57,6 @@ export function importGoesPreset(preset: GoesPreset, seed: number | null = 0): G
     forcedPassOnly: preset.forcedPassOnly, scoreRule: preset.scoreRule, komi: preset.komi,
     koRule: preset.koRule, allowSuicide: preset.allowSuicide, maxPlies: preset.maxPlies,
   };
-  prepareGo(config);
+  goRules(config);
   return config;
 }

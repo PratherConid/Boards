@@ -2,8 +2,8 @@ import { outcomeOf } from "../../core/rules.js";
 import type { OpenGame, SavedGame } from "../catalog.js";
 import { exchangeLines } from "../record-lines.js";
 import type { PgnResult } from "./pgn.js";
-import { isStandardBoard, parseFen, standardDimensions, startFen } from "./position.js";
-import { startingFen960 } from "./starting-960.js";
+import { isStandardBoard, standardDimensions } from "./position.js";
+import { chessRules } from "./rules.js";
 
 export function canExportPgn(config: SavedGame["config"]): config is Extract<SavedGame["config"], { game: "chess" }> {
   return config.game === "chess" && config.variant !== "hexagonal" && isStandardBoard(config.dimensions ?? standardDimensions);
@@ -23,6 +23,8 @@ function wrap(tokens: readonly string[]): string {
   return rows.join("\n");
 }
 
+let standardStart: string | undefined;
+
 type Task = string | { node: number; first: boolean; siblings: boolean };
 
 export function exportPgn(
@@ -31,9 +33,11 @@ export function exportPgn(
   const { config, title, head } = record;
   if (!canExportPgn(config)) throw new Error("PGN export supports standard Chess and Chess960.");
   const randomized = config.variant === "chess960";
-  const fen = config.fen || (randomized ? startingFen960(config.number ?? 518) : undefined);
-  const initial = parseFen(fen ?? startFen, standardDimensions, config.variant);
-  const firstActor = initial.side === 1 ? 0 : 1;
+  const startFen = standardStart ??= chessRules().resolved.fen!;
+  const fen = config.fen ?? (randomized ? chessRules(undefined, undefined, { variant: "chess960", number: config.number }).resolved.fen! : startFen);
+  // The engine validates the FEN when it opens the game. PGN only needs the initial turn number.
+  const [, side, , , , fullmove] = fen.split(/\s+/);
+  const firstActor = side === "w" ? 0 : 1;
   const lines = exchangeLines(game, head, event => event.kind === "move" && !event.move.fields.command);
   const finish = game.view(lines.terminal).result;
   const result: PgnResult = !finish ? "*" : outcomeOf(finish) !== "win" ? "1/2-1/2" : finish.winners[0] === 0 ? "1-0" : "0-1";
@@ -56,7 +60,7 @@ export function exportPgn(
     const parent = entry.parent!;
     const alternatives = siblings ? lines.children(parent).filter(id => id !== node) : [];
     const offset = firstActor + game.view(parent).ply;
-    if (first || offset % 2 === 0) tokens.push(`${initial.fullmove + Math.floor(offset / 2)}${offset % 2 === 0 ? "." : "..."}`);
+    if (first || offset % 2 === 0) tokens.push(`${Number(fullmove) + Math.floor(offset / 2)}${offset % 2 === 0 ? "." : "..."}`);
     tokens.push(entry.label);
     const next = lines.children(node)[0];
     if (next !== undefined) tasks.push({ node: next, first: alternatives.length > 0, siblings: true });

@@ -1,0 +1,160 @@
+use crate::{
+    game::*,
+    graph::{Grid, Layout},
+    moves::*,
+    Result,
+};
+use serde_json::{json, Value};
+const COLORS: [&str; 2] = ["Red", "Blue"];
+pub struct Hex {
+    info: Info,
+    swap: bool,
+    goals: [(Vec<usize>, Vec<usize>); 2],
+}
+#[derive(Clone)]
+pub struct State {
+    cells: Vec<usize>,
+    colors: [usize; 2],
+    chain: Vec<usize>,
+}
+impl Hex {
+    pub fn new(config: &Value) -> Result<Self> {
+        let size = config["size"]
+            .as_u64()
+            .filter(|n| (3..=19).contains(n))
+            .ok_or("Hex supports board widths from 3 to 19.")? as usize;
+        let swap = config["swap"]
+            .as_bool()
+            .ok_or("The Hex swap setting must be true or false.")?;
+        let board = Grid::square(size).build(Layout::Hex)?;
+        let mut info = Info::new("hex", "Hex", board);
+        let goals: [(Vec<_>, Vec<_>); 2] = [
+            (
+                (0..size).collect(),
+                (size * size - size..size * size).collect(),
+            ),
+            (
+                (0..size).map(|i| i * size).collect(),
+                (1..=size).map(|i| i * size - 1).collect(),
+            ),
+        ];
+        info.seats = vec!["Player 1".into(), "Player 2".into()];
+        info.colors = vec!["#b14b3f".into(), "#385d9c".into()];
+        info.palette = vec![("swap".into(), "Swap colors".into())];
+        let markers: Vec<_> = goals
+            .iter()
+            .enumerate()
+            .map(|(color, (first, last))| {
+                json!({
+                    "color": color,
+                    "label": format!("{} goal edge", COLORS[color]),
+                    "vertices": first.iter().chain(last).collect::<Vec<_>>(),
+                })
+            })
+            .collect();
+        info.extra = json!({"markers": markers});
+        Ok(Self { info, swap, goals })
+    }
+    fn connection(&self, cells: &[usize], color: usize) -> Vec<usize> {
+        let (first, last) = &self.goals[color];
+        let mut parent = vec![None; cells.len()];
+        let mut queue = std::collections::VecDeque::new();
+        for &i in first {
+            if cells[i] == color + 1 {
+                queue.push_back(i);
+                parent[i] = Some(i)
+            }
+        }
+        while let Some(i) = queue.pop_front() {
+            if last.contains(&i) {
+                let mut chain = vec![i];
+                let mut at = i;
+                while let Some(prev) = parent[at].filter(|&p| p != at) {
+                    chain.push(prev);
+                    at = prev
+                }
+                return chain;
+            }
+            for &j in &self.info.board.neighbors[i] {
+                if cells[j] == color + 1 && parent[j].is_none() {
+                    parent[j] = Some(i);
+                    queue.push_back(j)
+                }
+            }
+        }
+        vec![]
+    }
+}
+impl Game for Hex {
+    type State = State;
+    fn info(&self) -> &Info {
+        &self.info
+    }
+    fn initial(&self) -> Position<State> {
+        Position::new(
+            State {
+                cells: vec![0; self.info.board.len()],
+                colors: [0, 1],
+                chain: vec![],
+            },
+            0,
+            0,
+        )
+    }
+    fn view(&self, p: &Position<State>) -> Value {
+        let mut v = p.view(stones(&p.state.cells, &COLORS));
+        v["seatColors"] = json!(p.state.colors);
+        v["highlighted"] = json!(p.state.chain);
+        if self.swap && p.ply == 1 && p.result.is_none() {
+            v["notice"] = json!("Place a stone or swap colors")
+        }
+        v
+    }
+    fn fields(&self) -> &[&str] {
+        &["at", "opening"]
+    }
+    fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
+        let cells = &p.state.cells;
+        let swap = self.swap && p.ply == 1;
+        match *a {
+            [] => {
+                let mut next: Vec<_> = (0..cells.len()).filter(|&i| cells[i] == 0).collect();
+                if swap {
+                    next.push(cells.len())
+                }
+                Draft::next(next)
+            }
+            [i] if i == cells.len() && swap => {
+                Draft::done(Choice::new(a, "Swap colors", [("opening", option("swap"))]))
+            }
+            [i] if cells.get(i) == Some(&0) => Draft::done(Choice::at(
+                i,
+                format!(
+                    "{} {}",
+                    COLORS[p.state.colors[p.actor]],
+                    self.info.board.name(i)
+                ),
+            )),
+            _ => Draft::default(),
+        }
+    }
+    fn play(&self, p: &Position<State>, c: &Choice) -> Result<Position<State>> {
+        let mut next = Position::new(p.state.clone(), 1 - p.actor, p.ply + 1);
+        let i = c.selections[0];
+        if i == self.info.board.len() {
+            next.state.colors.swap(0, 1)
+        } else {
+            let color = p.state.colors[p.actor];
+            next.state.cells[i] = color + 1;
+            next.state.chain = self.connection(&next.state.cells, color);
+            if !next.state.chain.is_empty() {
+                next.result = Some(Outcome::new(
+                    "goal",
+                    vec![p.actor],
+                    "Connected opposite edges",
+                ))
+            }
+        }
+        Ok(next)
+    }
+}

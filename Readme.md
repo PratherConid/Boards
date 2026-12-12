@@ -6,7 +6,16 @@ Boards is a platform for graph-based board games. The current implementation sup
 
 ## Run Boards
 
-Install Node.js 24 or newer, then run these commands from the repository.
+Install Node.js 24 or newer and stable Rust with Cargo, rustup and your platform's native linker. The server and CLI load a native Rust addon. The browser loads the same rules and Cleg compiler compiled to WebAssembly.
+
+Set up the WebAssembly tools once. The CLI version must match `wasm-bindgen` in [Cargo.lock](Cargo.lock).
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+```
+
+Then run these commands from the repository.
 
 ```sh
 npm ci
@@ -14,7 +23,7 @@ npm test
 npm start
 ```
 
-In Windows PowerShell, use `npm.cmd` if the shell blocks `npm.ps1`.
+In Windows PowerShell, use `npm.cmd` if the shell blocks `npm.ps1`. The build also recognizes an optional project-local rustup installation under `.rust/cargo` and `.rust/rustup`.
 
 Open `http://127.0.0.1:4173`. The site opens a local Chess game. Use **New game** to choose a ruleset and board, or **Connect** to register or log in. Local games live in the current tab until you reload or close it. Use **More → Export game** to keep a JSON copy, then **Import game or preset** to reopen it.
 
@@ -41,7 +50,7 @@ In Amazons, each turn selects an amazon, its landing square, and the square to b
 
 Go includes multi-seat and multi-color presets and a **Board Constructor** with a board preview. Pick a Cleg preset or edit its program directly. Choose rules independently and configure seats, stone colors, scoring, limits, and turn order. Advanced rules are editable as JSON. Experimental Quantum Go supports local play, double and triple moves, and replay of recorded measurements. [Quantum Go rules, version 1.6](https://quantumgo.net/quantum_go_v1.6.pdf)
 
-Dots and Boxes shares the **Board Constructor** and adds a **Shape Selector**. The default 5×5 grid has 16 claimable boxes. Select both endpoints to claim an edge. Use `(all tri)` on a triangular board such as `triB(5);`, or `(rpkn 5 (all quad))` to keep five randomly chosen quadrilaterals. Cleg quads are four-edge cycles with neither diagonal present. The preview reports the number of claimable shapes. [Dots and Boxes rules](https://mathworld.wolfram.com/DotsandBoxes.html) · [Cleg selector syntax](src/core/cleg/runtime/selectors/parse.ts)
+Dots and Boxes shares the **Board Constructor** and adds a **Shape Selector**. The default 5×5 grid has 16 claimable boxes. Select both endpoints to claim an edge. Use `(all tri)` on a triangular board such as `triB(5);`, or `(rpkn 5 (all quad))` to keep five randomly chosen quadrilaterals. Cleg quads are four-edge cycles with neither diagonal present. The preview reports the number of claimable shapes. [Dots and Boxes rules](https://mathworld.wolfram.com/DotsandBoxes.html) · [Cleg selector syntax](src/core/cleg/selectors/parse.rs)
 
 Online Go supports up to 4,096 vertices, 12 seats, and 16 colors. The Cleg constructor can generate graphs of up to 16,384 vertices for local play.
 
@@ -90,4 +99,4 @@ Cleg programs can also use the Boards constructors `torusB(w, h)` and `hexGridB(
 
 ## Architecture
 
-See [Architecture](Architecture.md) for the module boundaries, interface design, and move formats.
+See [Architecture](Architecture.md) for the Rust engine, module boundaries and move formats. The [engine tests](test/engine.test.ts) compare native and WebAssembly results for every bundled Cleg preset and check that rejected replays roll back cleanly.

@@ -1,0 +1,82 @@
+//! The Cleg language and board compiler. Only the host's fonts persist across evaluations.
+mod boards;
+mod builtins;
+mod eval;
+mod fonts;
+mod limits;
+mod modifiers;
+mod products;
+mod selectors;
+mod syntax;
+mod value;
+
+use self::boards::Board;
+use crate::graph::{self, Graph, Vertex};
+use crate::Result;
+use eval::Evaluator;
+pub use fonts::Fonts;
+use limits::Context;
+use selectors::{Kind, Selector};
+use std::collections::{HashMap, HashSet};
+use std::rc::Rc;
+use syntax::{Program, Type};
+use value::Value;
+
+pub enum Output {
+    Graph(Graph),
+    Font(String),
+}
+
+pub fn compile(source: &str, seed: Option<u32>, fonts: &mut Fonts) -> Result<Output> {
+    limits::source_limit(source)?;
+    let program = syntax::compile(source)?;
+    fonts.missing = None;
+    let b = match Evaluator::run(&program, seed, fonts) {
+        Err(e) => return fonts.missing.take().map(Output::Font).ok_or(e),
+        Ok(board) => board,
+    };
+    if b.len() == 0 {
+        return Err("A board needs at least one vertex.".into());
+    }
+    let width = rectangular_width(&b.pos);
+    let vertices = b
+        .pos
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let label = width.map_or_else(|| format!("V{}", i + 1), |w| graph::label(i % w, i / w));
+            let position = if p.is_empty() {
+                let a = i as f64 * std::f64::consts::TAU / b.len() as f64;
+                vec![libm::cos(a), libm::sin(a)]
+            } else {
+                p.clone()
+            };
+            Vertex { label, position }
+        })
+        .collect();
+    let graph = Graph::new(vertices, b.edges().collect())?;
+    Ok(Output::Graph(graph))
+}
+
+fn rectangular_width(pos: &[Vec<f64>]) -> Option<usize> {
+    let origin = pos.first()?;
+    let y = origin.get(1)?;
+    let w = pos.iter().take_while(|p| p.get(1) == Some(y)).count();
+    (pos.len().is_multiple_of(w)
+        && pos.iter().enumerate().all(|(i, p)| {
+            p.len() >= 2
+                && (p[0] - origin[0] - (i % w) as f64).abs() < 1e-8
+                && (p[1] - y - (i / w) as f64).abs() < 1e-8
+                && p[2..] == origin[2..]
+        }))
+    .then_some(w)
+}
+
+pub fn faces(board: Graph, source: &str, seed: u32) -> Result<Vec<Vec<usize>>> {
+    let selector = selectors::parse(source)?;
+    if !matches!(selector.kind, Kind::Quad | Kind::Simp(2)) {
+        return Err("Enter a triangle or quad selector.".into());
+    }
+    let b = Board::from(board);
+    selector.select(&mut Context::new(Some(seed)), &b)
+}

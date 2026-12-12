@@ -1,4 +1,4 @@
-import { hexagonalBoard, hexagonalCellColor } from "../hexagonal.js";
+import { rectangularDimensions } from "../../../core/grid.js";
 import { tileMoveMarks } from "../../../web/board/highlights.js";
 import { lift, shape } from "../../../web/board/primitives.js";
 import type { BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
@@ -10,7 +10,13 @@ const hexPalette = ["#eadbb9", "#a5b3a1", "#738b78"];
 const selectionPalette = ["#afdc82", "#79bd73", "#429660"];
 
 const prepare: PrepareBoard = info => {
-  const hexagonal = info.board === hexagonalBoard;
+  const hexagonal = !rectangularDimensions(info.board);
+  const hexagonalCellColor = (id: number) => {
+    const [x, y] = info.board.vertices[id].position;
+    const q = Math.round(2 * x / Math.sqrt(3));
+    const r = Math.round(y - q / 2);
+    return (15 + q - r) % 3;
+  };
   const board = hexagonal
     ? hexTiles(info, "flat", info.board.vertices.map((_, id) => hexPalette[hexagonalCellColor(id)]))
     : squareTiles(info.board);

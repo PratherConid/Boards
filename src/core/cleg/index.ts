@@ -1,30 +1,44 @@
-import type { EmbeddedGraph } from "../board.js";
-import { gridLabel, rectangularDimensions } from "../grid.js";
-import { buildBoardFromCleg } from "./runtime/clegEval.js";
-import { parseCleg } from "./runtime/clegParser.js";
+import { BoardBuilder } from "#engine";
+import { channel } from "../../engine/transport.js";
+import type { EmbeddedGraph, VertexId } from "../board.js";
+import { clegFontNames, type ClegFontName } from "./font-names.js";
 
-/** Evaluates a board program and preserves the evaluator's vertex ordering. */
+const builder = new BoardBuilder();
+const request = channel(builder);
+
+class FontRequired extends Error {
+  constructor(readonly font: ClegFontName) { super(`Cleg needs the font '${font}'.`); }
+}
+
+/** Compile through the same Rust engine in Node and the browser. */
 export function compileClegBoard(source: string, seed: number | null = 0): EmbeddedGraph {
-  if (source.length > 128 * 1024) throw new Error("A Cleg program can contain at most 131,072 characters.");
+  // JSON would silently encode a nonfinite seed as the missing-seed sentinel.
   if (seed !== null && (!Number.isInteger(seed) || seed < 0 || seed >= 2 ** 32)) {
     throw new Error("A Cleg board seed must be an unsigned 32-bit integer.");
   }
-  const { emb, adlist } = buildBoardFromCleg(parseCleg(source), seed);
-  if (!adlist.length) throw new Error("A board needs at least one vertex.");
-  const vertices = emb.pos.map((coords, id) => {
-    const angle = id * 2 * Math.PI / adlist.length;
-    const position = coords.length ? coords : [Math.cos(angle), Math.sin(angle)];
-    if (!position.every(Number.isFinite)) throw new Error("Cleg produced nonfinite vertex coordinates.");
-    return { label: `V${id + 1}`, position };
-  });
-  const size = rectangularDimensions({ vertices });
-  if (size) {
-    const [width] = size;
-    for (const [id, vertex] of vertices.entries()) {
-      vertex.label = gridLabel(id % width, Math.floor(id / width));
+  const result = request<EmbeddedGraph | { font: string }>({ op: "cleg", source, seed });
+  if ("font" in result) {
+    const name = clegFontNames.find(font => font === result.font);
+    if (!name) throw new Error(`Unknown Cleg font '${result.font}'. Choose ${clegFontNames.join(", ")}.`);
+    throw new FontRequired(name);
+  }
+  return result;
+}
+
+export function selectClegFaces(
+  board: EmbeddedGraph, source: string, seed: number,
+): readonly (readonly VertexId[])[] {
+  return request({ op: "clegFaces", board: { vertices: board.vertices, edges: board.edges }, source, seed });
+}
+
+/** Retry the same program and seed once the host supplies the missing font. */
+export async function withClegFonts<T>(run: () => T, readFont: (font: ClegFontName) => Promise<ArrayBuffer>): Promise<T> {
+  for (;;) {
+    try { return run(); }
+    catch (error) {
+      if (!(error instanceof FontRequired)) throw error;
+      const bytes = new Uint8Array(await readFont(error.font));
+      builder.registerFont(error.font, bytes);
     }
   }
-  const edges = adlist.flatMap((neighbors, first) =>
-    neighbors.filter(second => second > first).map(second => [first, second] as const));
-  return { vertices, edges };
 }
