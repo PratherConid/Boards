@@ -59,7 +59,11 @@ impl<G: Game> Runtime for Store<G> {
             Request::Init { .. } => return Err("Game already initialized.".into()),
             Request::Rollback { length } => {
                 self.validated = None;
-                self.positions.truncate(length.max(1));
+                let length = length.max(1);
+                if length < self.positions.len() {
+                    self.positions.truncate(length);
+                    game.after_rollback(&self.positions);
+                }
                 return Ok(Value::Null);
             }
             Request::Preview { actions } => return Ok(json!(game.preview(p, &actions))),

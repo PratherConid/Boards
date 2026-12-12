@@ -154,11 +154,21 @@ A game can expose rule-visible control transitions alongside `play`, such as a r
 
 Store each game as a rooted tree. The root holds the initial game definition. Each child has a stable node ID, one parent, and the decision or rule transition that reached it, including any resolved chance outcome. A node can have multiple children. For example, the chess position after `1. e4` can have children for both `1…e5` and `1…c5`. Further decisions extend either child independently.
 
-- **Read and replay.** `position(nodeId)` reconstructs a node by following its root-to-node history, optionally from a cached rules snapshot. `children(nodeId)` lists available continuations. Two nodes with the same board layout can have different superko history, repetition counts, or castling rights. Give each node its own history identity.
+- **Read and replay.** Each live node refers to a stored Rust position. Loading a record rebuilds the positions by playing each event from its recorded parent. `children(nodeId)` lists available continuations. Two nodes with the same board layout can have different superko history, repetition counts, or castling rights.
 - **Create a variation.** Playing a different move from a reviewed position adds a child and preserves its siblings. Repeating a move follows its existing child and any recorded forced moves or chance outcomes. If an imported record has several matching children, play follows the first in tree order.
 - **Play a live line.** A match points at one live node in the tree. A successful submission advances that pointer along an existing or new continuation. Reviewing or exploring a variation leaves the live pointer alone. Multiple live matches can continue from different nodes with their own seats, clocks, and revisions.
 
 A path through a saved game tree is a line. The AI can analyze any permitted node using its position and history. Search can create temporary branches or share equivalent positions internally. Saving a variation is an explicit game-record operation.
+
+### Generalized Go positions
+
+Each position holds a [`GoAlgoState`](src/games/go/algo.rs) with occupancy, group membership, distinct empty liberties and the neighboring stones of other colors. The game supplies one immutable graph. Placing a stone merges adjacent groups of its color. A capture selects all eligible groups before releasing any liberties. Unchanged groups are shared across positions. The [rules layer](src/games/go/movement.rs) applies each turn's friendly and protected colors, placement limits and suicide policy.
+
+Each Go position keeps its legal placements and pass availability, including after play continues down a branch. A placement stores its site, color and self-capture flag. Move generation examines neighboring groups and uses temporary occupancy for repetition checks. It builds a successor only when the move is played. Quantum Go shares the board mechanics and checks the selected sites in each world before committing any outcomes.
+
+The [history manager](src/games/go/history.rs) assigns IDs to exact occupancies within one game. Situational superko includes the next turn-list slot in the key, even when two slots name the same player. Ordered maps compare the full contents without hashing. Candidate lookups never insert keys. A previously unseen key cannot repeat. For a known ID, simple ko compares against the predecessor and superko checks a [persistent set](src/games/go/id_set.rs) containing the root through the current position on this branch. Separate tree nodes can share a repetition ID and have different legal moves.
+
+Boards checks ko and superko against the final occupancy after all captures and any self-capture. This includes groups that already lacked liberties at turn start. An opposing capture can restore a liberty and save such a group. Goes checks for repetition earlier, before resolving those groups. Passes bypass the check and record the resulting position. A failed replay discards keys introduced by the rolled-back positions. Repetition IDs are internal to the Rust instance and are rebuilt on replay.
 
 ## Match and client API
 

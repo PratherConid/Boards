@@ -1,23 +1,29 @@
+mod algo;
 mod config;
 mod history;
+mod id_set;
 mod movement;
 mod regions;
+#[cfg(test)]
+mod tests;
 
 use crate::{game::*, moves::*, Result};
+use algo::GoAlgoState;
 use config::Config;
-use history::History;
+use history::{History, HistoryManager};
 use movement::{Legal, Placement};
 use serde_json::{json, Value};
-use std::{cell::RefCell, rc::Rc};
 
 pub struct Go {
     pub info: Info,
     config: Config,
+    history: HistoryManager,
 }
 
 #[derive(Clone)]
 pub struct World {
-    history: Rc<History>,
+    board: GoAlgoState,
+    history: History,
     placements: Vec<Vec<u64>>,
     totals: Vec<u64>,
     captures: Vec<usize>,
@@ -26,32 +32,41 @@ pub struct World {
 }
 impl World {
     pub fn cells(&self) -> &[usize] {
-        &self.history.cells
+        self.board.cells()
     }
 }
 #[derive(Clone)]
 pub struct State {
     world: World,
-    // Discard the potentially large placement list after committing a move.
-    legal: RefCell<Option<Rc<Legal>>>,
+    legal: Legal,
 }
 
 impl Go {
     pub fn new(raw: Value) -> Result<Self> {
         let (config, info) = Config::parse(raw)?;
-        Ok(Self { config, info })
+        let history = HistoryManager::new(config.ko_rule);
+        Ok(Self {
+            config,
+            info,
+            history,
+        })
     }
     pub fn start(&self) -> World {
         let n = self.config.seats.len();
         let m = self.config.stones.len();
+        let board = GoAlgoState::new(&self.info.board, &self.config.setup);
         World {
-            history: History::new(self.config.setup.clone(), 0, None),
+            history: self.history.record(&board, 0, None),
+            board,
             placements: vec![vec![0; n]; m],
             totals: vec![0; m],
             captures: vec![0; n],
             passes: 0,
             resigned: vec![],
         }
+    }
+    pub fn retain_worlds<'a>(&self, worlds: impl Iterator<Item = &'a World>) {
+        self.history.after_rollback(worlds.map(|w| &w.history))
     }
     fn position(&self, world: World, ply: usize) -> Position<State> {
         let cfg = &self.config;
@@ -79,32 +94,25 @@ impl Go {
         } else {
             None
         };
+        let legal = if result.is_some() {
+            Legal::default()
+        } else {
+            self.legal(&world, ply)
+        };
         Position {
-            state: State {
-                world,
-                legal: RefCell::default(),
-            },
+            state: State { world, legal },
             actor: cfg.turns[ply % cfg.turns.len()].player,
             ply,
             result,
         }
     }
-    fn choices(&self, p: &Position<State>) -> Rc<Legal> {
-        p.state
-            .legal
-            .borrow_mut()
-            .get_or_insert_with(|| Rc::new(self.legal(&p.state.world, p.ply, None)))
-            .clone()
-    }
     fn selected<'a>(&self, legal: &'a Legal, actions: &[usize]) -> Option<&'a Placement> {
-        let mut moves = legal
-            .placements
-            .iter()
-            .filter(|m| Some(&m.site) == actions.first());
+        let &site = actions.first()?;
+        let mut moves = legal.placements.iter().filter(|m| m.site() == site);
         match actions {
             [_] => moves.next().filter(|_| moves.next().is_none()),
             [_, color] if moves.clone().nth(1).is_some() => {
-                moves.find(|m| self.info.board.len() + m.stone - 1 == *color)
+                moves.find(|m| self.info.board.len() + m.stone() - 1 == *color)
             }
             _ => None,
         }
@@ -117,6 +125,9 @@ impl Game for Go {
     }
     fn initial(&self) -> Position<State> {
         self.position(self.start(), 0)
+    }
+    fn after_rollback(&self, retained: &[Position<State>]) {
+        self.retain_worlds(retained.iter().map(|p| &p.state.world))
     }
     fn view(&self, p: &Position<State>) -> Value {
         let world = &p.state.world;
@@ -136,34 +147,34 @@ impl Game for Go {
     }
     fn actions(&self, p: &Position<State>, m: &Move) -> Result<Vec<usize>> {
         let mut a = m.actions(&self.info, &["at", "stone"])?;
-        if a.len() == 2 && self.selected(&self.choices(p), &a[..1]).is_some() {
+        if a.len() == 2 && self.selected(&p.state.legal, &a[..1]).is_some() {
             a.pop();
         }
         Ok(a)
     }
     fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
-        let legal = self.choices(p);
+        let legal = &p.state.legal;
         if a.is_empty() {
             let mut seen = vec![false; self.info.board.len()];
             let mut draft = Draft::next(
                 legal
                     .placements
                     .iter()
-                    .map(|m| m.site)
+                    .map(|m| m.site())
                     .filter(|&i| !std::mem::replace(&mut seen[i], true))
                     .collect(),
             );
-            if !self.config.forced_pass_only || draft.next.is_empty() {
+            if legal.pass_allowed {
                 draft.complete = Some(Choice::pass())
             }
             return draft;
         }
-        if let Some(m) = self.selected(&legal, a) {
-            let (id, name) = &self.info.palette[m.stone - 1];
+        if let Some(m) = self.selected(legal, a) {
+            let (id, name) = &self.info.palette[m.stone() - 1];
             return Draft::done(Choice::new(
                 a,
-                format!("{} {}", name, self.info.board.name(m.site)),
-                [("at", vertex(m.site)), ("stone", option(id))],
+                format!("{} {}", name, self.info.board.name(m.site())),
+                [("at", vertex(m.site())), ("stone", option(id))],
             ));
         }
         if let &[site] = a {
@@ -171,8 +182,8 @@ impl Game for Go {
                 legal
                     .placements
                     .iter()
-                    .filter(|m| m.site == site)
-                    .map(|m| self.info.board.len() + m.stone - 1)
+                    .filter(|m| m.site() == site)
+                    .map(|m| self.info.board.len() + m.stone() - 1)
                     .collect(),
             );
         }
@@ -180,22 +191,16 @@ impl Game for Go {
     }
     fn play(&self, p: &Position<State>, choice: &Choice) -> Result<Position<State>> {
         let world = &p.state.world;
-        let legal = self.choices(p);
-        p.state.legal.take();
-        let pass = if world.passes + 1 < self.config.turns.len() {
-            &legal.pass_captures[..]
+        let legal = &p.state.legal;
+        let next = if choice.selections.is_empty() && legal.pass_allowed {
+            self.pass(world, p.ply, world.passes + 1 < self.config.turns.len())
         } else {
-            &[]
+            let m = self
+                .selected(legal, &choice.selections)
+                .ok_or("Illegal Go placement.")?;
+            self.place(world, p.ply, m).0
         };
-        Ok(self.position(
-            self.advance(
-                world,
-                p.ply,
-                self.selected(&legal, &choice.selections),
-                pass,
-            ),
-            p.ply + 1,
-        ))
+        Ok(self.position(next, p.ply + 1))
     }
     fn resign(&self, p: &Position<State>, actor: usize) -> Result<Position<State>> {
         let mut world = p.state.world.clone();

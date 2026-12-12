@@ -1,82 +1,148 @@
-use super::config::Ko;
-use std::rc::Rc;
+//! Exact repetition keys are shared by all branches of one game. Only played
+//! positions get IDs. A candidate can only look up an existing key.
+use super::{algo::GoAlgoState, config::Ko, id_set::IdSet};
+use std::{
+    cell::{Ref, RefCell},
+    collections::BTreeMap,
+    rc::Rc,
+};
 
-// A branch shares its exact predecessor boards. The fingerprint only filters candidates.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+struct PositionId(usize);
+
+// Slot and occupied count cheaply rule out most lookups. Within a bucket
+// equality is exact, including every vertex and its full color number.
+type Bucket = BTreeMap<Rc<[usize]>, PositionId>;
+#[derive(Default)]
+struct Index {
+    buckets: BTreeMap<(usize, usize), Bucket>,
+    next: usize,
+}
+
+pub(super) struct HistoryManager {
+    rule: Ko,
+    index: RefCell<Index>,
+}
+
 #[derive(Clone)]
-pub struct History {
-    pub cells: Vec<usize>,
-    hash: u64,
-    slot: usize,
-    previous: Option<Rc<History>>,
+pub(super) struct History {
+    current: PositionId,
+    previous: Option<PositionId>,
+    seen: IdSet,
 }
-// Long replays can release an entire ancestry at once. Stop at the first shared branch.
-impl Drop for History {
-    fn drop(&mut self) {
-        let mut link = self.previous.take();
-        while let Some(mut parent) = link.and_then(Rc::into_inner) {
-            link = parent.previous.take();
+
+impl HistoryManager {
+    pub fn new(rule: Ko) -> Self {
+        Self {
+            rule,
+            index: RefCell::default(),
         }
     }
-}
-fn key(site: usize, stone: usize) -> u64 {
-    if stone == 0 {
-        return 0;
-    }
-    let x = ((site as u64) << 32) | stone as u64;
-    let x = (x ^ (x >> 30)).wrapping_mul(0xbf58476d1ce4e5b9);
-    let x = (x ^ (x >> 27)).wrapping_mul(0x94d049bb133111eb);
-    x ^ (x >> 31)
-}
-impl History {
-    pub fn new(cells: Vec<usize>, slot: usize, previous: Option<Rc<Self>>) -> Rc<Self> {
-        let hash = cells
-            .iter()
-            .enumerate()
-            .fold(0, |hash, (i, &s)| hash ^ key(i, s));
-        Rc::new(Self {
-            cells,
-            slot,
-            hash,
-            previous,
-        })
-    }
-    pub fn repeats(
-        &self,
-        rule: Ko,
-        slot: usize,
-        at: usize,
-        stone: usize,
-        removed: &[usize],
-    ) -> bool {
-        let mut hash = self.hash ^ key(at, stone);
-        for &i in removed {
-            hash ^= key(i, if i == at { stone } else { self.cells[i] })
-        }
-        let mut prior = if rule == Ko::Simple {
-            self.previous.as_deref()
+
+    fn slot(&self, slot: usize) -> usize {
+        if self.rule == Ko::Situational {
+            slot
         } else {
-            Some(self)
-        };
-        while let Some(h) = prior {
-            if h.hash == hash
-                && (rule != Ko::Situational || slot == h.slot)
-                && h.cells.iter().enumerate().all(|(i, &v)| {
-                    v == if removed.contains(&i) {
-                        0
-                    } else if i == at {
-                        stone
-                    } else {
-                        self.cells[i]
-                    }
-                })
-            {
-                return true;
-            }
-            if rule == Ko::Simple {
-                break;
-            }
-            prior = h.previous.as_deref();
+            0
         }
-        false
+    }
+
+    pub fn record(&self, board: &GoAlgoState, slot: usize, parent: Option<&History>) -> History {
+        let Index { buckets, next } = &mut *self.index.borrow_mut();
+        let bucket = buckets
+            .entry((self.slot(slot), board.occupied()))
+            .or_default();
+        let current = *bucket.entry(board.shared_cells()).or_insert_with(|| {
+            let id = PositionId(*next);
+            *next += 1;
+            id
+        });
+        let mut seen = parent.map(|h| h.seen.clone()).unwrap_or_default();
+        if self.rule != Ko::Simple {
+            seen.insert(current.0);
+        }
+        History {
+            current,
+            previous: parent.map(|h| h.current),
+            seen,
+        }
+    }
+
+    // The store truncates a suffix. IDs are allocated in commit order, so all
+    // IDs up to the largest retained one still have their original position.
+    pub fn after_rollback<'a>(&self, retained: impl Iterator<Item = &'a History>) {
+        let next = retained.map(|h| h.current.0 + 1).max().unwrap_or(0);
+        let mut index = self.index.borrow_mut();
+        index.buckets.retain(|_, bucket| {
+            bucket.retain(|_, id| id.0 < next);
+            !bucket.is_empty()
+        });
+        index.next = next;
+    }
+
+    #[cfg(test)]
+    pub fn len(&self) -> usize {
+        self.index
+            .borrow()
+            .buckets
+            .values()
+            .map(BTreeMap::len)
+            .sum()
+    }
+
+    pub fn check<'a>(
+        &'a self,
+        board: &'a GoAlgoState,
+        history: &'a History,
+        slot: usize,
+    ) -> KoCheck<'a> {
+        KoCheck {
+            index: self.index.borrow(),
+            slot: self.slot(slot),
+            simple: self.rule == Ko::Simple,
+            board,
+            history,
+            scratch: Vec::new(),
+        }
+    }
+}
+
+pub(super) struct KoCheck<'a> {
+    index: Ref<'a, Index>,
+    slot: usize,
+    simple: bool,
+    board: &'a GoAlgoState,
+    history: &'a History,
+    scratch: Vec<usize>,
+}
+
+impl KoCheck<'_> {
+    pub fn repeats(&mut self, site: usize, stone: usize, removed: &[usize]) -> bool {
+        let occupied = self.board.occupied() + 1 - removed.len();
+        let Some(bucket) = self.index.buckets.get(&(self.slot, occupied)) else {
+            return false;
+        };
+        // Reuse a single occupancy buffer for the entire move list. It never
+        // becomes a key or a successor state.
+        let cells = self.board.cells();
+        if self.scratch.is_empty() {
+            self.scratch.extend_from_slice(cells);
+        }
+        self.scratch[site] = stone;
+        for &i in removed {
+            self.scratch[i] = 0;
+        }
+        let id = bucket.get(self.scratch.as_slice());
+        self.scratch[site] = 0;
+        for &i in removed {
+            self.scratch[i] = cells[i];
+        }
+        id.is_some_and(|id| {
+            if self.simple {
+                Some(*id) == self.history.previous
+            } else {
+                self.history.seen.contains(id.0)
+            }
+        })
     }
 }

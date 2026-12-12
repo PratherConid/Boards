@@ -77,7 +77,7 @@ impl Quantum {
             .state
             .worlds
             .iter()
-            .map(|w| self.go.advance(w, p.ply, None, &[]))
+            .map(|w| self.go.pass(w, p.ply, false))
             .collect();
         let mut next = Position::new(s, 1 - p.actor, p.ply + 1);
         let s = &mut next.state;
@@ -122,6 +122,10 @@ impl Game for Quantum {
     }
     fn fields(&self) -> &[&str] {
         &["sites"]
+    }
+    fn after_rollback(&self, retained: &[Position<State>]) {
+        self.go
+            .retain_worlds(retained.iter().flat_map(|p| &p.state.worlds))
     }
     fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
         let s = &p.state;
@@ -223,18 +227,21 @@ impl Game for Quantum {
             return Ok(self.pass(p, true));
         }
         let mut possible = vec![false; self.info().board.len()];
-        let mut worlds = vec![];
-        let mut captures = vec![];
+        let mut placements = vec![];
         for world in &p.state.worlds {
-            for m in self.go.legal(world, p.ply, Some(sites)).placements {
-                possible[m.site] = true;
-                worlds.push(self.go.advance(world, p.ply, Some(&m), &[]));
-                captures.push(m.removed);
+            for m in self.go.placements(world, p.ply, sites.iter().copied()) {
+                possible[m.site()] = true;
+                placements.push((world, m));
             }
         }
         if sites.iter().any(|&i| !possible[i]) {
             return Ok(self.pass(p, false));
         }
+        // An impossible selection passes. Only register worlds once every site is possible.
+        let (worlds, captures): (Vec<_>, Vec<_>) = placements
+            .into_iter()
+            .map(|(world, m)| self.go.place(world, p.ply, &m))
+            .unzip();
         let pending = if captures.iter().any(|v| !v.is_empty()) {
             Some(Measurement::Capture(captures))
         } else {

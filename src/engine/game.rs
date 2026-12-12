@@ -147,6 +147,8 @@ pub trait Game {
     type State: Clone;
     fn info(&self) -> &Info;
     fn initial(&self) -> Position<Self::State>;
+    /// Release game-local indexes for positions discarded by a failed replay.
+    fn after_rollback(&self, _retained: &[Position<Self::State>]) {}
     fn view(&self, p: &Position<Self::State>) -> Value;
     fn actor(&self, p: &Position<Self::State>) -> Option<usize> {
         p.result.is_none().then_some(p.actor)

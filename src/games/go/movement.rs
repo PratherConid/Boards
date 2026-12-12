@@ -1,51 +1,136 @@
-use super::{history::History, regions::regions, Go, World};
+use super::{
+    algo::{Captured, GoAlgoState, Group},
+    config::Turn,
+    Go, World,
+};
 use std::collections::BTreeSet;
 
-#[derive(Clone)]
+// Graph and configuration limits fit in u16 and u32 respectively. These
+// entries persist for every ply, including the many empty sites at the root.
+#[derive(Clone, Copy)]
 pub struct Placement {
-    pub site: usize,
-    pub stone: usize,
-    pub removed: Vec<usize>,
+    site: u16,
+    stone: u32,
+    self_capture: bool,
 }
+
+impl Placement {
+    pub fn site(self) -> usize {
+        self.site.into()
+    }
+    pub(super) fn stone(self) -> usize {
+        self.stone as usize
+    }
+}
+
 #[derive(Default, Clone)]
-pub struct Legal {
-    pub placements: Vec<Placement>,
-    pub pass_captures: Vec<usize>,
+pub(super) struct Legal {
+    pub placements: Box<[Placement]>,
+    pub pass_allowed: bool,
+}
+
+impl Turn {
+    fn has_friendly_border(&self, group: &Group, cells: &[usize]) -> bool {
+        !self.friendly.is_empty()
+            && group
+                .border
+                .iter()
+                .any(|&i| self.friendly.contains(&cells[i]))
+    }
+
+    fn capturable(&self, group: &Group, cells: &[usize]) -> bool {
+        !self.protected.contains(&group.color) && !self.has_friendly_border(group, cells)
+    }
+}
+
+// A group with no liberties cannot touch an empty placement site. For a given
+// color, start with the same cleanup for every site. Only a capture that opens
+// a liberty for one of our groups can change this list.
+struct Cleanup<'a> {
+    sites: Vec<usize>,
+    opponents: usize,
+    own: Vec<&'a Group>,
+}
+
+impl<'a> Cleanup<'a> {
+    fn new(stone: usize, dead: &[&'a Group], dead_sites: &BTreeSet<usize>) -> Self {
+        let mut sites = vec![];
+        let mut own = vec![];
+        for &group in dead {
+            if group.color != stone {
+                sites.extend(&group.members);
+            } else if group.border.is_disjoint(dead_sites) {
+                // Removing the other colors does not by itself rescue this group.
+                own.push(group);
+            }
+        }
+        let opponents = sites.len();
+        sites.extend(own.iter().flat_map(|g| &g.members));
+        Self {
+            sites,
+            opponents,
+            own,
+        }
+    }
+
+    fn resolve<'b>(&'b self, removed: &'b mut Vec<usize>, self_capture: bool) -> &'b [usize] {
+        if removed.is_empty() {
+            return &self.sites;
+        }
+        if self_capture || self.own.is_empty() {
+            removed.extend(&self.sites);
+        } else {
+            let direct = removed.len();
+            removed.extend(&self.sites[..self.opponents]);
+            for group in &self.own {
+                if !removed[..direct].iter().any(|i| group.border.contains(i)) {
+                    removed.extend(&group.members);
+                }
+            }
+        }
+        removed
+    }
 }
 
 impl Go {
-    pub fn legal(&self, world: &World, ply: usize, targets: Option<&[usize]>) -> Legal {
+    pub(super) fn legal(&self, world: &World, ply: usize) -> Legal {
+        let placements = self.placements(world, ply, 0..self.info.board.len());
+        let pass_allowed = !self.config.forced_pass_only || placements.is_empty();
+        Legal {
+            placements: placements.into_boxed_slice(),
+            pass_allowed,
+        }
+    }
+
+    /// Read only the groups touching each candidate. Quantum Go asks about
+    /// just the sites selected in the current superposition.
+    pub fn placements(
+        &self,
+        world: &World,
+        ply: usize,
+        sites: impl Iterator<Item = usize> + Clone,
+    ) -> Vec<Placement> {
         let cfg = &self.config;
         let t = &cfg.turns[ply % cfg.turns.len()];
-        let next_slot = (ply + 1) % cfg.turns.len();
-        let neighbors = &self.info.board.neighbors;
-        let cells = &world.history.cells;
-        let groups: Vec<_> = regions(cells, neighbors)
-            .into_iter()
-            .filter(|r| r.color != 0)
-            .collect();
-        let mut at = vec![None; cells.len()];
-        let mut dead = vec![];
-        let mut liberties = vec![];
-        let mut legal = Legal::default();
-        for (index, g) in groups.iter().enumerate() {
-            for &i in &g.members {
-                at[i] = Some(index)
-            }
-            let count = g
-                .border
-                .iter()
-                .filter(|&&i| cells[i] == 0 || t.friendly.contains(&cells[i]))
-                .count();
-            liberties.push(count);
-            if count == 0 && !t.protected.contains(&g.color) {
-                dead.push(g);
-                legal.pass_captures.extend(&g.members);
-            }
-        }
         if world.resigned.contains(&t.player) {
-            return legal;
+            return vec![];
         }
+        let cells = world.cells();
+        let dead: Vec<_> = world
+            .board
+            .without_liberties()
+            .filter(|g| t.capturable(g, cells))
+            .collect();
+        let dead_sites: BTreeSet<_> = dead
+            .iter()
+            .flat_map(|g| g.members.iter().copied())
+            .collect();
+        let mut ko = self
+            .history
+            .check(&world.board, &world.history, (ply + 1) % cfg.turns.len());
+        let mut legal = vec![];
+        let mut removed = vec![];
+        let mut adjacent: Vec<&Group> = vec![];
         for &stone in &t.stones {
             let k = stone - 1;
             if cfg.global_limits[k].is_some_and(|n| world.totals[k] >= n)
@@ -54,96 +139,118 @@ impl Go {
             {
                 continue;
             }
-            let early: BTreeSet<_> = legal
-                .pass_captures
-                .iter()
-                .copied()
-                .filter(|&i| cells[i] != stone)
-                .collect();
-            for (site, &cell) in cells.iter().enumerate() {
-                if cell != 0 || targets.is_some_and(|s| !s.contains(&site)) {
+            let cleanup = Cleanup::new(stone, &dead, &dead_sites);
+            for site in sites.clone() {
+                if cells[site] != 0 {
                     continue;
                 }
-                let adjacent: BTreeSet<_> = neighbors[site].iter().filter_map(|&i| at[i]).collect();
-                let mut removed = BTreeSet::new();
-                let mut own = vec![];
-                let mut survives = neighbors[site].iter().any(|&i| cells[i] == 0);
-                for i in adjacent {
-                    let group = &groups[i];
+                removed.clear();
+                adjacent.clear();
+                let neighbors = &self.info.board.neighbors[site];
+                adjacent.extend(neighbors.iter().filter_map(|&i| world.board.group_at(i)));
+                let touches_empty = adjacent.len() < neighbors.len();
+                adjacent.sort_unstable_by_key(|g| g.root());
+                adjacent.dedup_by_key(|g| g.root());
+                let mut survives = touches_empty || t.protected.contains(&stone);
+                for group in &adjacent {
                     if group.color == stone {
-                        own.push(group);
-                        survives |= liberties[i] > 1 || !group.border.is_disjoint(&early);
-                    } else if !t.friendly.contains(&stone)
-                        && !t.protected.contains(&group.color)
-                        && liberties[i] == 1
+                        survives |= group.liberties.len() > 1
+                            || t.has_friendly_border(group, cells)
+                            || !group.border.is_disjoint(&dead_sites);
+                    } else if group.liberties.len() == 1
+                        && !t.friendly.contains(&stone)
+                        && t.capturable(group, cells)
                     {
-                        removed.extend(group.members.iter().copied());
+                        removed.extend(&group.members);
                     }
                 }
-                if !survives && removed.is_empty() && !t.protected.contains(&stone) {
+                let self_capture = !survives && removed.is_empty();
+                if self_capture {
                     if !cfg.allow_suicide {
                         continue;
                     }
-                    removed.insert(site);
-                    for group in own {
-                        removed.extend(&group.members)
+                    removed.push(site);
+                    for group in adjacent.iter().filter(|g| g.color == stone) {
+                        removed.extend(&group.members);
                     }
                 }
-                // Goes checks ko before clearing groups that already lacked liberties.
-                if world.history.repeats(
-                    cfg.ko_rule,
-                    next_slot,
-                    site,
-                    stone,
-                    &removed.iter().copied().collect::<Vec<_>>(),
-                ) {
-                    continue;
+                let captures = cleanup.resolve(&mut removed, self_capture);
+                if !ko.repeats(site, stone, captures) {
+                    legal.push(Placement {
+                        site: u16::try_from(site).expect("validated board size"),
+                        stone: u32::try_from(stone).expect("validated stone count"),
+                        self_capture,
+                    });
                 }
-                for group in dead.iter().filter(|g| g.color == stone) {
-                    if group.border.is_disjoint(&removed) && group.border.is_disjoint(&early) {
-                        removed.extend(&group.members)
-                    }
-                }
-                removed.extend(&early);
-                legal.placements.push(Placement {
-                    site,
-                    stone,
-                    removed: removed.into_iter().collect(),
-                });
             }
         }
         legal
     }
 
-    pub fn advance(
+    fn capture(
         &self,
-        world: &World,
-        ply: usize,
-        placement: Option<&Placement>,
-        pass_captures: &[usize],
-    ) -> World {
-        let mut next = world.clone();
-        let mut cells = world.history.cells.clone();
-        let t = &self.config.turns[ply % self.config.turns.len()];
-        let removed = if let Some(m) = placement {
-            cells[m.site] = m.stone;
-            next.placements[m.stone - 1][t.player] += 1;
-            next.totals[m.stone - 1] += 1;
-            next.passes = 0;
-            &m.removed[..]
-        } else {
-            next.passes += 1;
-            pass_captures
-        };
-        for &i in removed {
-            cells[i] = 0
+        board: GoAlgoState,
+        t: &Turn,
+        except: Option<usize>,
+    ) -> (GoAlgoState, Vec<Captured>) {
+        if t.friendly.is_empty() {
+            return board.capture(&self.info.board, |color| {
+                Some(color) != except && !t.protected.contains(&color)
+            });
         }
-        next.captures[t.player] += removed.len();
-        next.history = History::new(
-            cells,
-            (ply + 1) % self.config.turns.len(),
-            Some(world.history.clone()),
-        );
+        board.capture_where(&self.info.board, |group, cells| {
+            Some(group.color) != except && t.capturable(group, cells)
+        })
+    }
+
+    pub fn place(&self, world: &World, ply: usize, m: &Placement) -> (World, Vec<usize>) {
+        let t = &self.config.turns[ply % self.config.turns.len()];
+        let graph = &self.info.board;
+        let stone = m.stone();
+        let placed = world.board.raw_place(graph, m.site(), stone);
+        let (board, mut removed) = self.capture(placed, t, Some(stone));
+
+        // Check our groups only after opposing captures have restored liberties.
+        // Friendly liberties of the merged group are assessed before placement.
+        // Other groups of this color may already have been dead at turn start.
+        let (board, own) = board.capture_where(graph, |g, cells| {
+            if g.members.contains(&m.site()) {
+                m.self_capture
+            } else {
+                g.color == stone && t.capturable(g, cells)
+            }
+        });
+        removed.extend(own);
+        let mut next = self.advance(world, ply, board, removed.len());
+        next.placements[stone - 1][t.player] += 1;
+        next.totals[stone - 1] += 1;
+        next.passes = 0;
+
+        let mut sites: Vec<_> = removed.into_iter().map(|c| c.site).collect();
+        sites.sort_unstable();
+        (next, sites)
+    }
+
+    pub fn pass(&self, world: &World, ply: usize, cleanup: bool) -> World {
+        let t = &self.config.turns[ply % self.config.turns.len()];
+        let (board, removed) = if cleanup {
+            self.capture(world.board.clone(), t, None)
+        } else {
+            (world.board.clone(), vec![])
+        };
+        let mut next = self.advance(world, ply, board, removed.len());
+        next.passes += 1;
+        next
+    }
+
+    fn advance(&self, world: &World, ply: usize, board: GoAlgoState, captures: usize) -> World {
+        let turns = &self.config.turns;
+        let mut next = world.clone();
+        next.history = self
+            .history
+            .record(&board, (ply + 1) % turns.len(), Some(&world.history));
+        next.board = board;
+        next.captures[turns[ply % turns.len()].player] += captures;
         next
     }
 }

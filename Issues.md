@@ -1,5 +1,17 @@
 # Boards code quality issues
 
+## Generalized Go · GoAlgoState
+
+- [x] Store a compact, immutable [`GoAlgoState`](src/games/go/algo.rs) in every [Go position](src/games/go/mod.rs). Share the fixed board graph across positions. Track occupancy, the group at each occupied vertex, and each connected same-color group's members and distinct empty liberties. Update affected groups incrementally and share unchanged data across branches where practical.
+- [x] Implement `raw_place` to return a new state with a stone on an empty vertex. Merge adjacent groups of that color and update neighboring liberties. Allow groups to have zero liberties until capture resolution.
+- [x] Implement `capture` to remove all eligible groups with zero liberties simultaneously. Return the new state and the captured stones with their vertices and colors. Restore liberties along the removed groups' boundaries.
+- [x] Expose occupancy, group and liberty queries. Compose an ordinary Go placement by calling `raw_place`, capturing the opponent's groups, then checking the placed stone's group for a liberty. Verify that trying a move leaves the parent and sibling positions unchanged.
+- [x] Store legal placements and pass availability on each position. Use [exact repetition IDs](src/games/go/history.rs) and branch-local history for ko and superko without storing hypothetical successor boards.
+
+The [rules layer](src/games/go/movement.rs) derives friendly liberties from each group's occupied boundary. Quantum Go uses the same board mechanics. [Design](Architecture.md#generalized-go-positions) · [Regression tests](src/games/go/tests.rs)
+
+## Repository review
+
 These findings come from the repository review at `4d1c818`. Unchecked items remain open. [Code quality guidelines](Roadmap.md#code-quality) · [Module boundaries](Architecture.md#module-boundaries)
 
 ## Medium-priority bugs

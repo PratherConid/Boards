@@ -7,11 +7,15 @@ pub struct Region {
     pub border: BTreeSet<usize>,
 }
 
-pub fn regions(cells: &[usize], neighbors: &[Vec<usize>]) -> Vec<Region> {
+pub fn regions(
+    cells: &[usize],
+    neighbors: &[Vec<usize>],
+    include: impl Fn(usize) -> bool,
+) -> Vec<Region> {
     let mut seen = vec![false; cells.len()];
     let mut result = vec![];
     for (i, &color) in cells.iter().enumerate() {
-        if seen[i] {
+        if seen[i] || !include(color) {
             continue;
         }
         let mut members = vec![i];
@@ -39,16 +43,17 @@ pub fn regions(cells: &[usize], neighbors: &[Vec<usize>]) -> Vec<Region> {
 }
 impl Go {
     pub fn score(&self, world: &World) -> (Vec<f64>, Vec<usize>) {
-        let cells = &world.history.cells;
+        let cells = world.cells();
         let mut territory = vec![0; cells.len()];
         let mut points = vec![0; self.config.stones.len()];
         let rule = self.config.score_rule;
-        for r in regions(cells, &self.info.board.neighbors) {
-            if r.color != 0 {
-                if matches!(rule, Scoring::Stone | Scoring::Area) {
-                    points[r.color - 1] += r.members.len()
-                }
-            } else if let Some(&first) = r.border.first() {
+        if matches!(rule, Scoring::Stone | Scoring::Area) {
+            for group in world.board.groups() {
+                points[group.color - 1] += group.members.len();
+            }
+        }
+        for r in regions(cells, &self.info.board.neighbors, |color| color == 0) {
+            if let Some(&first) = r.border.first() {
                 let owner = cells[first];
                 if r.border.iter().all(|&i| cells[i] == owner) {
                     if rule != Scoring::Stone {
