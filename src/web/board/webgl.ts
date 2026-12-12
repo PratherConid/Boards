@@ -10,6 +10,7 @@ interface Batch {
   readonly count: number;
   readonly visible: boolean;
   readonly pick: boolean;
+  readonly circle: boolean;
 }
 
 type GL = WebGL2RenderingContext;
@@ -21,6 +22,7 @@ class BoardContext {
   private readonly program: WebGLProgram;
   private readonly camera: WebGLUniformLocation | null;
   private readonly pickMode: WebGLUniformLocation | null;
+  private readonly circle: WebGLUniformLocation | null;
   private readonly meshBuffers = new WeakMap<Float32Array, WebGLBuffer>();
   private readonly artworkTexture: WebGLTexture;
   private readonly pickTarget: WebGLFramebuffer;
@@ -47,6 +49,7 @@ class BoardContext {
     this.program = program;
     this.camera = gl.getUniformLocation(program, "uCamera");
     this.pickMode = gl.getUniformLocation(program, "uPick");
+    this.circle = gl.getUniformLocation(program, "uCircle");
     this.artworkTexture = gl.createTexture()!;
     this.pickTarget = gl.createFramebuffer()!;
     this.pickColor = gl.createTexture()!;
@@ -134,7 +137,7 @@ class BoardContext {
     }
     gl.bindVertexArray(null);
     return { input, buffer, vertices: geometry.length / 8, count: instances.length,
-      visible: !onlyPick, pick: !overlay };
+      visible: !onlyPick, pick: !overlay, circle: mesh === "circle" };
   }
 
   draw(matrix: Float32Array, width: number, height: number, picking = false, backgroundColor?: string): void {
@@ -163,6 +166,7 @@ class BoardContext {
     for (const layer of [this.base, this.state]) {
       for (const batch of layer) {
         if (!include(batch)) continue;
+        gl.uniform1i(this.circle, Number(batch.circle));
         gl.bindVertexArray(batch.input);
         gl.drawArraysInstanced(gl.TRIANGLES, 0, batch.vertices, batch.count);
       }

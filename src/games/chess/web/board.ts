@@ -2,7 +2,7 @@ import { hexagonalBoard, hexagonalCellColor } from "../hexagonal.js";
 import { lift, shape } from "../../../web/board/primitives.js";
 import type { BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
 import { hexTiles, squareTiles } from "../../../web/board/surfaces.js";
-import { vertexScene } from "../../../web/board/vertex-scene.js";
+import { squareMoveMarks, vertexScene } from "../../../web/board/vertex-scene.js";
 import { chessPiece, chessPieceGraphics } from "./piece-meshes.js";
 
 const tilePalette = ["#eadbb9", "#a5b3a1", "#738b78"];
@@ -27,7 +27,12 @@ const prepare: PrepareBoard = info => {
         { ...shape("quad", lift(center, halfThickness + .002 * spacing), radius, radius, halfThickness, "#fff"),
           graphic: top, overlay: true },
       ];
-    }, { ringRadius: hexagonal ? .49 : .48, showLegal: view.selected.length > 0 }),
+    }, {
+      ...squareMoveMarks,
+      ...(hexagonal && { ringRadius: .49 }),
+      showLegal: view.selected.length > 0,
+      occupiedMarker: hexagonal ? "ring" : "squareCorners",
+    }),
   };
 };
 

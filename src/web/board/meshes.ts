@@ -76,6 +76,24 @@ function rounded(torus: boolean, steps: number, bands: number): Float32Array {
   return mesh.finish();
 }
 
+/** The part of a square outside a concentric circle, in units of half a side. */
+function squareCorners(diameterRatio: number): Float32Array {
+  const mesh = new Mesh();
+  const start = Math.acos(1 / diameterRatio);
+  const sweep = Math.PI / 2 - 2 * start;
+  const steps = 16;
+  const corners = [[1, 1], [-1, 1], [-1, -1], [1, -1]];
+  for (const [index, [x, y]] of corners.entries()) {
+    const corner = vertex(point(x, y, 0), top);
+    const arc = (step: number) => {
+      const angle = index * Math.PI / 2 + start + sweep * step / steps;
+      return vertex(point(diameterRatio * Math.cos(angle), diameterRatio * Math.sin(angle), 0), top);
+    };
+    for (let i = 0; i < steps; i++) mesh.triangle(corner, arc(i + 1), arc(i));
+  }
+  return mesh.finish();
+}
+
 function quad(): Float32Array {
   const mesh = new Mesh();
   mesh.quad(vertex([-1, -1, 0], top), vertex([1, -1, 0], top), vertex([1, 1, 0], top), vertex([-1, 1, 0], top));
@@ -89,6 +107,9 @@ function triangle(): Float32Array {
   return mesh.finish();
 }
 
+// The fragment shader clips the circle to unit radius on the same plane as a quad.
+const plane = quad();
+
 export const boardMeshes = {
   box: prism(4, Math.PI / 4, Math.SQRT2),
   hexFlat: prism(6, 0),
@@ -98,7 +119,9 @@ export const boardMeshes = {
   sphere: rounded(false, 24, 16),
   pickSphere: rounded(false, 12, 6),
   ring: rounded(true, 24, 8),
-  quad: quad(),
+  squareCorners: squareCorners(1.05),
+  quad: plane,
+  circle: plane,
   triangle: triangle(),
 };
 

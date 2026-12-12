@@ -139,10 +139,12 @@ export class PlayroomView {
       });
       element("game-exports").replaceChildren(...exports);
     }
-    element<HTMLButtonElement>("previous-node").disabled = node.parent === null;
-    element<HTMLButtonElement>("first-node").disabled = node.parent === null;
-    element<HTMLButtonElement>("next-node").disabled = !node.children.length;
-    element<HTMLButtonElement>("last-node").disabled = !node.children.length;
+    for (const id of ["first-node", "back-ten", "previous-node"]) {
+      element<HTMLButtonElement>(id).disabled = node.parent === null;
+    }
+    for (const id of ["next-node", "forward-ten", "last-node"]) {
+      element<HTMLButtonElement>(id).disabled = !node.children.length;
+    }
     element<HTMLButtonElement>("live-node").disabled = live;
     this.renderHistory(game, path, viewed, head, node.children);
     element("game-summary").replaceChildren(

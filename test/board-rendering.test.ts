@@ -1,11 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compileClegBoard } from "../src/core/cleg/index.js";
+import { GameTree } from "../src/core/game-tree.js";
 import { rectangularBoard } from "../src/core/topologies.js";
 import { openGame, type GameConfig } from "../src/games/catalog.js";
+import { checkersRules } from "../src/games/checkers/rules.js";
 import { standardGo } from "../src/games/go/config.js";
 import { BoardCamera, project } from "../src/web/board/camera.js";
 import { cross, faceTriangles, sub, type Vec3 } from "../src/web/board/geometry.js";
+import { boardMeshes } from "../src/web/board/meshes.js";
 import { boardPresenter } from "../src/web/board-presenters.js";
 
 test("the camera starts and resets directly overhead with the board axes aligned to the screen", () => {
@@ -106,6 +109,34 @@ test("Chess uses image-derived prisms and matching top artwork on square and hex
   }
 });
 
+test("Chess marks a capture with four corners around a 1.05-square circle and an empty target with a dot", () => {
+  const game = openGame({ game: "chess", fen: "4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 2" });
+  const board = boardPresenter(game.info.id).prepare(game.info);
+  const selected = game.selectLabels(0, [], ["e4"]);
+  const enabled = game.actions(0, selected).vertices;
+  const frame = board.frame({ position: game.view(0), enabled, selected }, 0);
+  const markers = frame.instances.filter(item => item.overlay && !item.graphic).map(item => {
+    const id = board.layout.points.findIndex(([x, y]) => x === item.at[0] && y === item.at[1]);
+    return [game.info.board.vertices[id].label, item.mesh];
+  });
+  assert.deepEqual(markers, [["e4", "ring"], ["d5", "squareCorners"], ["e5", "circle"]]);
+  const dot = frame.instances.find(item => item.mesh === "circle")!;
+  assert.equal(dot.axes[0][0], .148 * board.layout.spacing);
+  assert.equal(dot.axes[1][1], dot.axes[0][0]);
+  const capture = frame.instances.find(item => item.mesh === "squareCorners")!;
+  assert.equal(capture.axes[0][0], board.layout.spacing / 2);
+  assert.equal(capture.axes[1][1], board.layout.spacing / 2);
+  const corners = new Set<string>();
+  const mesh = boardMeshes.squareCorners;
+  for (let i = 0; i < mesh.length; i += 8) {
+    const x = mesh[i], y = mesh[i + 1];
+    assert.ok(Math.abs(x) <= 1 && Math.abs(y) <= 1);
+    if (Math.abs(x * y) === 1) corners.add(`${x},${y}`);
+    else assert.ok(Math.abs(Math.hypot(x, y) - 1.05) < 1e-6);
+  }
+  assert.equal(corners.size, 4);
+});
+
 test("Chess and Chess960 clear selection rings after castling", () => {
   for (const variant of ["standard", "chess960"] as const) {
     const rights = variant === "standard" ? "K" : "H";
@@ -191,11 +222,34 @@ test("a graph projection remaps higher dimensions for drawing and picking", () =
   assert.deepEqual(frame.instances.find(instance => instance.vertex === ninth && instance.onlyPick)?.at, frame.anchors[ninth]);
 });
 
+test("Checkers marks the next jumped disc and its landing separately throughout a double jump", () => {
+  const squares = Array<number>(64).fill(0);
+  squares[9] = 1;
+  squares[18] = squares[36] = -1;
+  const game = new GameTree(checkersRules(squares));
+  const board = boardPresenter("checkers").prepare(game.info);
+  const { points, spacing } = board.layout;
+  for (const [selected, target, landing] of [[[9], 18, 27], [[9, 27], 36, 45]] as const) {
+    const position = { ...game.view(0), pieces: game.preview(0, selected)! };
+    const enabled = game.actions(0, selected).vertices;
+    assert.deepEqual(enabled, [landing]);
+    const { instances } = board.frame({ position, enabled, selected }, 0);
+    const locations = (mesh: string) => instances.filter(item => item.mesh === mesh).map(item => item.at.slice(0, 2));
+    assert.deepEqual(locations("squareCorners"), [points[target].slice(0, 2)]);
+    assert.deepEqual(locations("circle"), [points[landing].slice(0, 2)]);
+    assert.equal(instances.find(item => item.mesh === "circle")!.axes[0][0], .148 * spacing);
+  }
+});
+
 test("Othello presenters animate disc flips independently for each board surface", () => {
   const game = openGame({ game: "othello" });
   const present = boardPresenter(game.info.id).prepare;
   const board = present(game.info), preview = present(game.info);
-  const from = game.view(0), move = game.actions(0).vertices[0];
+  const from = game.view(0), enabled = game.actions(0).vertices;
+  const dots = board.frame({ position: from, enabled, selected: [] }, 0).instances.filter(item => item.mesh === "circle");
+  assert.equal(dots.length, enabled.length);
+  assert.ok(dots.every(dot => dot.axes[0][0] === .148 * board.layout.spacing));
+  const move = enabled[0];
   const to = game.view(game.branch(0, [move, game.actions(0, [move]).finish]));
   const flipped = from.pieces.findIndex((piece, id) => piece && piece.color !== to.pieces[id]?.color);
   assert.ok(flipped >= 0);

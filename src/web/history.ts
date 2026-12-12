@@ -10,6 +10,16 @@ export function branchPath(game: OpenGame, node: number): number[] {
   return path;
 }
 
+/** Stay on the selected line. A move and its resolved chance event can share a ply. */
+export function jumpByPlies(game: OpenGame, path: readonly number[], viewed: number, delta: number): number {
+  const target = game.view(viewed).ply + delta;
+  if (target <= 0) return path[0];
+  let index = path.indexOf(viewed);
+  while (index > 0 && game.view(path[index]).ply > target) index--;
+  while (index + 1 < path.length && game.view(path[index + 1]).ply <= target) index++;
+  return path[index];
+}
+
 function stylePosition(item: HTMLButtonElement, id: number, viewed: number, live: number): void {
   if (id === viewed) item.setAttribute("aria-current", "step");
   else item.removeAttribute("aria-current");

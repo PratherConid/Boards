@@ -7,6 +7,8 @@ export interface PieceView {
   readonly color: number;
   readonly label?: string;
   readonly proportions?: readonly [number, number];
+  /** A legal next selection can capture this piece, even if it lands elsewhere. */
+  readonly captureTarget?: boolean;
 }
 
 export const terminationKinds = [

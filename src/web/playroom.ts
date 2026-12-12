@@ -5,7 +5,7 @@ import { ChatPanel } from "./chat-panel.js";
 import { chooseResignation } from "./resignation.js";
 import { updateClocks } from "./clock.js";
 import { element } from "./dom.js";
-import { branchPath } from "./history.js";
+import { branchPath, jumpByPlies } from "./history.js";
 import type { MatchAccess } from "./match-access.js";
 import { PlayroomView } from "./playroom-view.js";
 
@@ -31,6 +31,8 @@ export class Playroom {
   private line?: { game: OpenGame; anchor: number; size: number; path: readonly number[] };
 
   constructor(private readonly changed: () => void) {
+    this.when("back-ten", () => this.jump(-10));
+    this.when("forward-ten", () => this.jump(10));
     this.when("previous-node", () => this.navigateParent());
     this.when("next-node", () => this.navigateChild());
     this.when("first-node", () => this.show(0));
@@ -124,6 +126,10 @@ export class Playroom {
   }
 
   live(): void { this.go(this.ready().session.head); }
+
+  private jump(plies: number): void {
+    this.show(jumpByPlies(this.ready().session.game, this.historyPath(), this.viewed, plies));
+  }
 
   navigateParent(): void {
     const { game } = this.ready().session;

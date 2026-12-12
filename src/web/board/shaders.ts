@@ -38,6 +38,7 @@ export const boardFragmentShader = `#version 300 es
 precision highp float;
 precision highp int;
 uniform bool uPick;
+uniform bool uCircle;
 uniform sampler2D uArtwork;
 flat in vec3 vColor;
 flat in int vVertex;
@@ -50,6 +51,13 @@ in vec2 vLocal;
 out vec4 fragment;
 void main() {
   vec3 color = vColor;
+  float opacity = 1.;
+  if (uCircle) {
+    float radius = length(vLocal);
+    float edge = max(.5 * fwidth(radius), 1e-5);
+    opacity = 1. - smoothstep(1. - edge, 1. + edge, radius);
+    if (opacity <= 0.) discard;
+  }
   if (vFractions.x >= 0.) {
     float sector = fract(atan(vLocal.x, vLocal.y) / 6.2831853 + 1.);
     if (sector > vFractions.x + vFractions.y) discard;
@@ -67,6 +75,6 @@ void main() {
   }
   vec3 light = normalize(vec3(-.42, -.35, .83));
   float diffuse = max(0., dot(normalize(vNormal), light));
-  fragment = vec4(color * (.62 + .38 * diffuse), 1.);
+  fragment = vec4(color * (.62 + .38 * diffuse), opacity);
 }
 `;

@@ -1,7 +1,7 @@
 import type { BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
 import { disc } from "../../../web/board/pieces.js";
 import { squareTiles } from "../../../web/board/surfaces.js";
-import { vertexScene } from "../../../web/board/vertex-scene.js";
+import { squareMoveMarks, vertexScene } from "../../../web/board/vertex-scene.js";
 
 const crown = "\u2726";
 
@@ -13,7 +13,7 @@ const prepare: PrepareBoard = info => {
     frame: view => vertexScene(board.layout, view, (at, id, piece) => piece
       ? disc(at, id, board.layout.spacing, info.colors[piece.color],
         { glyph: piece.kind === "king-disc" ? crown : undefined, ink: "#d8a954" })
-      : [], { ringRadius: .48 }),
+      : [], { ...squareMoveMarks, showLegal: view.selected.length > 0, occupiedMarker: "squareCorners" }),
   };
 };
 

@@ -17,7 +17,6 @@ import { dotsRules } from "../src/games/dots/rules.js";
 import { gomokuRules } from "../src/games/gomoku/rules.js";
 import { importGoesPreset } from "../src/games/go/goes-import.js";
 import { convertGoes } from "../src/games/go/goes-record.js";
-import { goRules } from "../src/games/go/rules.js";
 import { hexRules } from "../src/games/hex/rules.js";
 import { othelloRules } from "../src/games/othello/rules.js";
 import { quantumRules } from "../src/games/quantum-go/rules.js";
@@ -46,7 +45,9 @@ test("international draughts requires maximum capture and crowns only after the 
   const options = tree.actions(0);
   assert.deepEqual(options.vertices, [73], "the other starting piece captures only once");
   assert.deepEqual(tree.actions(0, [73, 95]).vertices, [77], "the man can capture backwards after touching its promotion rank");
-  assert.equal(tree.preview(0, [73, 95])?.[95]?.kind, "disc");
+  const preview = tree.preview(0, [73, 95])!;
+  assert.equal(preview[95]?.kind, "disc");
+  assert.deepEqual(preview.flatMap((piece, id) => piece?.captureTarget ? [id] : []), [86]);
   const next = tree.branch(0, [73, 95, 77, options.finish]);
   assert.equal(tree.view(next).pieces[77]?.kind, "disc");
   assert.equal(tree.view(next).pieces[84], null);
@@ -57,6 +58,7 @@ test("international draughts requires maximum capture and crowns only after the 
   blockers[33] = blockers[55] = -1;
   const flying = new GameTree(checkersRules(blockers, 1, "international"));
   assert.ok(flying.actions(0, [44]).vertices.includes(77));
+  assert.deepEqual(flying.preview(0, [44])!.flatMap((piece, id) => piece?.captureTarget ? [id] : []), [33, 55]);
   assert.equal(flying.actions(0, [44, 77]).canFinish, true, "the jumped disc still blocks a return along that diagonal");
 });
 

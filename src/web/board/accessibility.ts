@@ -33,7 +33,9 @@ export function describeBoard(
 ): void {
   const available = new Set(enabled), draft = new Set(selected), labels = annotations(info, position);
   for (const [id, node] of nodes.entries()) {
-    const text = [info.board.vertices[id].label, describePiece(position.pieces[id], info.seats, custom), ...(labels.get(id) ?? [])].join(", ");
+    const piece = position.pieces[id];
+    const text = [info.board.vertices[id].label, describePiece(piece, info.seats, custom),
+      ...(piece?.captureTarget ? ["capture target"] : []), ...(labels.get(id) ?? [])].join(", ");
     if (node.getAttribute("aria-label") !== text) node.setAttribute("aria-label", text);
     const disabled = String(!available.has(id)), pressed = String(draft.has(id));
     if (node.getAttribute("aria-disabled") !== disabled) node.setAttribute("aria-disabled", disabled);

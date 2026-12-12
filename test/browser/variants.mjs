@@ -63,7 +63,7 @@ export async function variants(page) {
   await waitFor('document.getElementById("setup-submit").disabled && document.getElementById("setup-error").textContent.includes("positive integer")');
   await setupFields({ "gomoku-win-length": "1" });
   await submitSetup();
-  await waitFor('!document.getElementById("setup-dialog").open');
+  await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=A1]")?.style.left');
   await mouseClick("A1");
   await waitFor('document.getElementById("turn-status").textContent.includes("1 in a row · Black")');
 

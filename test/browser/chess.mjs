@@ -98,6 +98,23 @@ export async function desktop(page) {
   assert.deepEqual(await historyState(), { rows: [[0], [1, 2], [3, 4], [5]], path: [0, 2, 4, 5], viewed: 0 });
   await click("#last-node");
   assert.equal(await evaluate(viewedNode), "5");
+
+  // Extend the selected variation to ply 12. Siblings make the node IDs differ from the plies.
+  for (const move of ["e7e6", "b1c3", "d7d5", "g1f3", "b8c6", "e2e3", "f8d6", "f1d3", "a7a6"]) {
+    await square(move.slice(0, 2));
+    await square(move.slice(2));
+  }
+  await waitFor(`${viewedNode} === "14"`);
+  assert.ok(await evaluate('document.getElementById("forward-ten").disabled'));
+  await click("#back-ten");
+  assert.equal(await evaluate(viewedNode), "4");
+  await click("#back-ten");
+  assert.equal(await evaluate(viewedNode), "0");
+  assert.ok(await evaluate('document.getElementById("back-ten").disabled'));
+  await click("#forward-ten");
+  assert.equal(await evaluate(viewedNode), "12");
+  await click("#forward-ten");
+  assert.equal(await evaluate(viewedNode), "14");
   await click("#first-node");
   assert.equal(await evaluate('document.getElementById("branch-select").options.length'), 3);
   await click("#live-node");
@@ -135,6 +152,16 @@ export async function mobile(page) {
   await square("d5");
   await waitFor(`${viewedNode} === "2"`);
   await phone();
+  assert.ok(await evaluate(`(() => {
+    const controls = document.querySelector(".history-controls");
+    const buttons = [...controls.querySelectorAll("button")];
+    return buttons.length === 6 && controls.scrollWidth <= controls.clientWidth
+      && buttons.every(button => button.offsetTop === buttons[0].offsetTop && button.scrollWidth <= button.clientWidth);
+  })()`), "All six navigation buttons fit on one row on a narrow phone");
+  await tap("#back-ten");
+  await waitFor(`${viewedNode} === "0"`);
+  await tap("#forward-ten");
+  await waitFor(`${viewedNode} === "2"`);
   const mobileBoard = await boardBounds();
   await tap('#board [data-label="e2"]');
   await waitFor('!document.getElementById("cancel-move").hidden');

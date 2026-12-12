@@ -1,6 +1,6 @@
 import { uniformIndex } from "../../../core/chance.js";
 import { element } from "../../../web/dom.js";
-import { mountSetupFields, setting, type InstallGameSetup } from "../../../web/setup/fields.js";
+import { mountSetupFields, type InstallGameSetup } from "../../../web/setup/fields.js";
 import { fields as markup } from "./setup-fields.js";
 
 export const installChessSetup: InstallGameSetup = (host, changed) => {

@@ -74,17 +74,20 @@
         </div>
         <div class="game-controls-bottom">
           <nav class="history-controls" aria-label="Position history">
-            <button type="button" id="first-node" aria-label="Start of game" title="Start of game">⇤</button>
-            <button type="button" id="previous-node" aria-label="Previous position" title="Previous position">←</button>
+            <!-- VS15 keeps the triangles and bars monochrome on mobile browsers. -->
+            <button type="button" id="first-node" aria-label="Start of game" title="Start of game">❚&#xFE0E;◀&#xFE0E;</button>
+            <button type="button" id="back-ten" aria-label="Back 10 plies" title="Back 10 plies">◀&#xFE0E;◀&#xFE0E;</button>
+            <button type="button" id="previous-node" aria-label="Previous position" title="Previous position">◀&#xFE0E;</button>
             <span id="ply-number" class="ply-number"></span>
-            <button type="button" id="next-node" aria-label="Next position" title="Next position">→</button>
-            <button type="button" id="last-node" aria-label="End of this line" title="End of this line">⇥</button>
-            <button type="button" id="live-node" class="live-button">Live</button>
-            <label id="branch-choice" class="branch-choice" hidden>
-              <span class="visually-hidden">Choose continuation</span>
-              <select id="branch-select"></select>
-            </label>
+            <button type="button" id="next-node" aria-label="Next position" title="Next position">▶&#xFE0E;</button>
+            <button type="button" id="forward-ten" aria-label="Forward 10 plies" title="Forward 10 plies">▶&#xFE0E;▶&#xFE0E;</button>
+            <button type="button" id="last-node" aria-label="End of this line" title="End of this line">▶&#xFE0E;❚&#xFE0E;</button>
           </nav>
+          <button type="button" id="live-node" class="live-button">Live</button>
+          <label id="branch-choice" class="branch-choice" hidden>
+            <span class="visually-hidden">Choose continuation</span>
+            <select id="branch-select"></select>
+          </label>
           <div class="board-controls">
             <details class="tool-menu" id="view-menu">
               <summary>View</summary>

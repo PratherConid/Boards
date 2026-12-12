@@ -10,11 +10,20 @@
 }
 /* Reserve one button row before draft controls appear. */
 .game-controls-top { min-height: calc(var(--button-min-height) + 2 * var(--control-padding-block)); }
-.game-controls-bottom { border-top: 1px solid var(--divider); }
+.game-controls-bottom { border-top: 1px solid var(--divider); justify-content: flex-start; }
+.board-controls { margin-left: auto; }
 .turn-status { min-width: 0; overflow-wrap: anywhere; font-size: .9rem; font-weight: 650; }
-.move-options, .primary-controls, .history-controls, .board-controls { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
+.move-options, .primary-controls, .board-controls { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; min-width: 0; }
 .move-options { margin-left: auto; }
-.move-options button, .history-controls button, .board-controls summary { padding: 5px 8px; min-height: 30px; }
+.move-options button, .live-button, .board-controls summary { padding: 5px 8px; min-height: 30px; }
+.history-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) auto repeat(3, minmax(0, 1fr));
+  align-items: center;
+  gap: 3px;
+  width: min(100%, 20rem);
+}
+.history-controls button { padding: 5px 0; min-height: 30px; font-size: .85rem; }
 .ply-number { min-width: 3.2em; text-align: center; color: var(--muted); font-size: .82rem; white-space: nowrap; }
 .live-button { color: var(--accent); }
 .branch-choice select { max-width: min(65vw, 12rem); font-size: .8rem; }

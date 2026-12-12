@@ -2,7 +2,7 @@ import { lift } from "../../../web/board/primitives.js";
 import type { BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
 import { disc } from "../../../web/board/pieces.js";
 import { squareTiles } from "../../../web/board/surfaces.js";
-import { vertexScene } from "../../../web/board/vertex-scene.js";
+import { squareMoveMarks, vertexScene } from "../../../web/board/vertex-scene.js";
 
 const flipDuration = 180;
 
@@ -33,7 +33,7 @@ const prepare: PrepareBoard = info => {
         const radius = model.axes[0][0], height = model.axes[2][2];
         return [{ ...model, at: lift(model.at, radius * q),
           axes: [[radius, 0, 0], [0, radius * c, radius * q], [0, -height * q, height * c]] }];
-      }, { ringRadius: .48 });
+      }, { ...squareMoveMarks, legalColor: "#0b3928" });
       return { ...frame, animating: flips.size > 0 };
     },
   };

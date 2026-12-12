@@ -11,10 +11,15 @@ interface VertexMarks {
   readonly ringRadius?: number;
   readonly ringLift?: number;
   readonly showLegal?: boolean;
+  readonly dotRadius?: number;
+  readonly legalColor?: string;
+  readonly occupiedMarker?: "ring" | "squareCorners";
 }
 
+export const squareMoveMarks = { ringRadius: .48, dotRadius: .148 } as const;
+
 export function intersectionScene(
-  layout: BoardLayout, view: BoardView, drawVertex?: DrawVertex, marks: Omit<VertexMarks, "showLegal"> = {},
+  layout: BoardLayout, view: BoardView, drawVertex?: DrawVertex, marks: Pick<VertexMarks, "ringRadius" | "ringLift"> = {},
 ): BoardFrame {
   return vertexScene(layout, view, (at, id, piece) => {
     const geometry = drawVertex?.(at, id, piece) ?? [];
@@ -27,7 +32,8 @@ export function intersectionScene(
 export function vertexScene(
   { points, spacing: s }: BoardLayout, { position, enabled, selected, focus }: BoardView,
   drawVertex: DrawVertex,
-  { ringRadius = .49, ringLift = .09, showLegal = true }: VertexMarks = {},
+  { ringRadius = .49, ringLift = .09, showLegal = true, dotRadius = .074,
+    legalColor = "#4a7962", occupiedMarker }: VertexMarks = {},
 ): BoardFrame {
   const instances: BoardInstance[] = [], anchors: Vec3[] = [];
   const legal = new Set(showLegal ? enabled : []), draft = new Set(selected);
@@ -37,11 +43,17 @@ export function vertexScene(
     const geometry = drawVertex(at, id, piece);
     instances.push(...geometry);
     anchors.push(geometry[0]?.at ?? at);
-    const color = focus === id ? "#226aa2" : draft.has(id) ? "#1c775d" : highlighted.has(id) ? "#d16b38" : undefined;
+    const marker = showLegal && piece && (piece.captureTarget || legal.has(id)) ? occupiedMarker : undefined;
+    const color = focus === id ? "#226aa2" : draft.has(id) ? "#1c775d" : highlighted.has(id) ? "#d16b38"
+      : marker === "ring" ? legalColor : undefined;
     if (color) {
       instances.push({ ...shape("ring", lift(at, ringLift * s), ringRadius * s, ringRadius * s, .34 * s, color), overlay: true });
-    } else if (!piece && legal.has(id)) {
-      instances.push({ ...shape("rod", lift(at, .041 * s), .074 * s, .074 * s, .022 * s, "#4a7962"), overlay: true });
+    } else if (marker === "squareCorners") {
+      instances.push({ ...shape(marker, lift(at, .004 * s), s / 2, s / 2, s, legalColor), overlay: true });
+    }
+    // A jump can land back on a square already marked as part of the draft.
+    if (!piece && legal.has(id)) {
+      instances.push({ ...shape("circle", lift(at, .041 * s), dotRadius * s, dotRadius * s, s, legalColor), overlay: true });
     }
   }
   return { instances, anchors };

@@ -3,6 +3,7 @@ import { captureStep, finishedBoard, jumps, quietMoves, type CaptureStyle, type 
 interface PathView {
   readonly squares: readonly number[];
   readonly next: readonly number[];
+  readonly captureTargets?: ReadonlySet<number>;
   readonly complete: boolean;
 }
 
@@ -37,6 +38,7 @@ function capturePaths(initial: Trail, style: CaptureStyle) {
       return {
         squares: complete ? finishedBoard(current, style) : current.squares,
         next: options.map(jump => jump.to),
+        captureTargets: new Set(options.map(jump => jump.captured)),
         complete,
       };
     },

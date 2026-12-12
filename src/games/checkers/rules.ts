@@ -56,8 +56,11 @@ function startingPieces(width: number, height: number): number[] {
   return squares;
 }
 
-function pieces(squares: readonly number[]) {
-  return squares.map(piece => piece ? { kind: Math.abs(piece) === man ? "disc" : "king-disc", color: piece > 0 ? 0 : 1 } : null);
+function pieces(squares: readonly number[], captureTargets?: ReadonlySet<number>) {
+  return squares.map((piece, at) => piece ? {
+    kind: Math.abs(piece) === man ? "disc" : "king-disc", color: piece > 0 ? 0 : 1,
+    ...(captureTargets?.has(at) && { captureTarget: true }),
+  } : null);
 }
 
 export function checkersRules(
@@ -125,9 +128,11 @@ export function checkersRules(
       return { actor: end ? null : player(position.side), result: end, pieces: pieces(position.squares), ply: position.ply };
     },
     preview(position, prefix) {
-      if (prefix.length < 2) return undefined;
-      const trail = options(position).follow(prefix);
-      return trail && pieces(trail.squares);
+      if (!prefix.length) return undefined;
+      const { capture, follow } = options(position);
+      if (!capture && prefix.length === 1) return undefined;
+      const trail = follow(prefix);
+      return trail && pieces(trail.squares, trail.captureTargets);
     },
     play(position, { selections: path, after, capture }) {
       const side = position.side === 1 ? -1 : 1;

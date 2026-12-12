@@ -24,7 +24,7 @@ These findings come from the repository review at `4d1c818`. Unchecked items rem
 
 - [x] **08 · Castling highlights differed by Chess variant.** Standard Chess and Chess960 now leave the board unmarked after castling. The rendering test covers both variants from the same starting position. [Rendering tests](test/board-rendering.test.ts)
 - [x] **09 · Use the server clock for match records.** Chat timestamps, rate limits, match ordering, and deadlines now use the same injected clock. [Chat](src/server/room-records.ts) · [Store](src/server/match-store.ts) · [Record tests](test/online-records.test.ts)
-- [ ] **10 · Remove two unused imports.** The stricter TypeScript check reports `setting` in [Chess setup](src/games/chess/web/setup.ts#L3) and `goRules` in [variant tests](test/variants.test.ts#L20). Verify with `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`.
+- [x] **10 · Remove two unused imports.** Removed `setting` from [Chess setup](src/games/chess/web/setup.ts) and `goRules` from [variant tests](test/variants.test.ts). The project passes `npx tsc --noEmit --noUnusedLocals --noUnusedParameters`.
 
 ## Review baseline
 
@@ -54,7 +54,7 @@ Compared Goes `515d8d0` with Boards `2d70646`. All 65 Goes board programs are in
 
 - [ ] **17 · Inspect layers of a spatial board.** Add Goes’ adjustable depth fading and slice view so players can see interior vertices. The projection editor already works. The remaining camera controls include roll, numeric focus coordinates, distance, scale, and field of view. [Goes depth controls](../Goes/src/renderer.ts#L3068) · [Goes roll](../Goes/src/camera.ts#L250) · [Boards camera](src/web/board/camera.ts)
 
-- [ ] **18 · Jump through a long game.** Goes supports ten-ply jumps and lets players page through history by up to 100 entries. Add relative jumps along the displayed branch. Boards’ `goto` takes a node ID, which can differ from the move number after branching. [Goes navigation](../Goes/src/renderer.ts#L1371) · [Boards navigation](src/web/playroom.ts#L120)
+- [ ] **18 · Page through long histories.** The main controls now jump 10 plies in either direction along the displayed branch. The remaining work is to let players page through up to 100 entries at a time in the History panel. [Goes history controls](../Goes/index.html#L814) · [Boards navigation](src/web/history.ts)
 
 - [ ] **19 · Resume each game where it was left.** Switching games returns to the live node and can reset the camera. Remember the reviewed branch and node, camera pose, zoom, and view lock per match in the current tab, as Boards already does for projection matrices. [Goes per-game state](../Goes/src/renderer.ts#L764) · [Boards game switching](src/web/playroom.ts#L78) · [Boards camera reset](src/web/board/surface.ts#L78)
 
