@@ -250,5 +250,5 @@ export class BoardSurface {
     this.schedule();
   }
 
-  lock(): boolean { return this.locked = !this.locked; }
+  setLocked(locked: boolean): void { this.locked = locked; }
 }

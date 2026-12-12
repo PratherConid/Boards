@@ -27,6 +27,7 @@ export class Playroom {
   private lastRewindTarget?: number;
   private draft: number[] = [];
   private readonly pending = new Set<MatchAccess>();
+  private readonly lockedViews = new Set<string>();
   private lineAnchor = 0;
   private line?: { game: OpenGame; anchor: number; size: number; path: readonly number[] };
 
@@ -48,7 +49,12 @@ export class Playroom {
     this.when("reset-view", () => this.board.reset());
     this.when("zoom-in", () => this.board.changeZoom(1.25));
     this.when("zoom-out", () => this.board.changeZoom(.8));
-    this.when("lock-view", () => element("lock-view").setAttribute("aria-pressed", String(this.board.lock())));
+    this.when("lock-view", () => {
+      const { id } = this.ready();
+      if (this.lockedViews.has(id)) this.lockedViews.delete(id);
+      else this.lockedViews.add(id);
+      this.applyViewLock(id);
+    });
     window.setInterval(() => {
       if (!this.current?.session.clock) return;
       if (this.current.tick?.()) this.update();
@@ -85,8 +91,15 @@ export class Playroom {
 
   feedback(text: string): void { element("command-output").textContent = text; }
 
+  private applyViewLock(matchId: string): void {
+    const locked = this.lockedViews.has(matchId);
+    this.board.setLocked(locked);
+    element("lock-view").setAttribute("aria-pressed", String(locked));
+  }
+
   open(access: MatchAccess): void {
     this.current = access;
+    this.applyViewLock(access.id);
     this.lineAnchor = this.lastHead = this.viewed = access.session.head;
     this.lastRevision = access.session.revision;
     this.lastRewindTarget = access.pendingRewindTarget;

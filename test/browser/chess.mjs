@@ -30,16 +30,20 @@ export async function desktop(page) {
   assert.equal(await evaluate('document.getElementById("command-input").value'), "play e2 e4 ");
   await evaluate('document.getElementById("command-input").value=""');
   const chessAtReset = await boardCenter("a1");
+  const viewLocked = () => evaluate('document.getElementById("lock-view").getAttribute("aria-pressed") === "true"');
+  const wheelZoom = async () => {
+    await evaluate('document.querySelector("#board canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: -180, cancelable: true }))');
+    await boardBounds();
+  };
   assert.equal(await evaluate('document.querySelector("#view-menu").textContent.includes("Find on board")'), false);
   await click("#lock-view");
-  assert.equal(await evaluate('document.getElementById("lock-view").getAttribute("aria-pressed")'), "true");
+  assert.ok(await viewLocked());
   await click("#zoom-in");
   await waitFor(`document.querySelector('#board [data-label="a1"]').getBoundingClientRect().x < ${chessAtReset.x - 2}`);
   await click("#zoom-out");
   await boardBounds();
   assert.deepEqual(await boardCenter("a1"), chessAtReset, "zoom out restores the locked view");
-  await evaluate('document.querySelector("#board canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: -180, cancelable: true }))');
-  await boardBounds();
+  await wheelZoom();
   assert.deepEqual(await boardCenter("a1"), chessAtReset, "the view lock blocks wheel zoom");
   await click("#lock-view");
   await click("#reset-view");
@@ -137,13 +141,23 @@ export async function desktop(page) {
   assert.match(await evaluate('document.querySelector("#board [data-label=e4]").getAttribute("aria-label")'), /pawn/);
   await click("#first-node");
   await historyNode(2);
+  await click("#lock-view");
   await click("#more-menu summary");
   await click("#copy-position");
   await waitFor('document.querySelector("#board [data-label=d4]").getAttribute("aria-label").includes("pawn")');
+  assert.equal(await viewLocked(), false, "the new Chess game starts unlocked");
+  await wheelZoom();
+  assert.ok((await boardCenter("a1")).x < chessAtReset.x - 2);
   await square("d7");
   await square("d5");
   await waitFor('document.getElementById("ply-number").textContent === "Ply 2"');
   assert.equal(await evaluate('document.querySelectorAll("#local-games button").length'), 2);
+  await click("#local-games button:last-child");
+  assert.ok(await viewLocked(), "returning to the original game restores its lock");
+  await boardBounds();
+  const beforeWheel = await boardCenter("a1");
+  await wheelZoom();
+  assert.deepEqual(await boardCenter("a1"), beforeWheel);
 
   assert.equal(await evaluate("window.countStorageAccesses()"), 0);
   await send("Page.reload");

@@ -47,7 +47,7 @@ Online Go supports up to 4,096 vertices, 12 seats, and 16 colors. The Cleg const
 
 All boards and setup previews use WebGL 2 and open with the camera directly overhead. **Reset view** returns to that angle. In Go, Quantum Go, Gomoku, and Dots and Boxes, you can select unmarked intersections directly. Go marks hoshi with small spheres and centers stones on their vertices.
 
-Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. **Lock board view** disables camera gestures. **Zoom in** and **Zoom out** work while the view is locked. Arrow keys move focus across the board, and Enter selects the focused point.
+Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. **Lock board view** disables camera gestures for the current game. Each game starts unlocked and remembers its own lock setting in this tab until you reload. **Zoom in** and **Zoom out** work while the view is locked. Arrow keys move focus across the board, and Enter selects the focused point.
 
 Choose **Focused** next to **Panels** to hide the sidebars and secondary controls while keeping the board in the current browser window. Cancel, Rewind, Resign, and any choices needed to complete a move are centered below the board. Use **Exit focused mode** or Escape to return to the workspace.
 
