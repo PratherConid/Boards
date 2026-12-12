@@ -1,5 +1,6 @@
 import type { PieceView } from "../../core/rules.js";
 import type { Vec3 } from "./geometry.js";
+import type { VertexHighlight } from "./highlights.js";
 import type { BoardLayout } from "./layout.js";
 import { intersectionTarget } from "./pieces.js";
 import { lift, shape } from "./primitives.js";
@@ -7,32 +8,13 @@ import type { BoardFrame, BoardInstance, BoardView } from "./scene.js";
 
 type DrawVertex = (at: Vec3, id: number, piece: PieceView | null) => readonly BoardInstance[];
 
-interface RingStyle {
-  readonly ringRadius?: number;
-  readonly ringLift?: number;
-}
-
-interface VertexMarks extends RingStyle {
+interface VertexMarks {
+  readonly highlight: VertexHighlight;
   readonly selection: readonly BoardInstance[];
   readonly showLegal?: boolean;
   readonly dotRadius?: number;
   readonly legalColor?: string;
-  readonly occupiedMarker?: "ring" | "squareCorners";
-}
-
-export const squareMoveMarks = { ringRadius: .48, dotRadius: .148 } as const;
-
-function ring(at: Vec3, s: number, color: string, { ringRadius = .49, ringLift = .09 }: RingStyle): BoardInstance {
-  return { ...shape("ring", lift(at, ringLift * s), ringRadius * s, ringRadius * s, .34 * s, color), overlay: true };
-}
-
-export function ringMarks(
-  { points, spacing }: BoardLayout, { selected, focus }: BoardView, style: RingStyle = {},
-): VertexMarks {
-  const ids = new Set(selected);
-  if (focus !== undefined) ids.delete(focus);
-  const selection = [...ids].map(id => ring(points[id], spacing, "#1c775d", style));
-  return { ...style, selection };
+  readonly occupiedMarker?: "highlight" | "squareCorners";
 }
 
 export function intersectionScene(
@@ -61,9 +43,9 @@ export function vertexScene(
     anchors.push(geometry[0]?.at ?? at);
     const marker = showLegal && piece && (piece.captureTarget || legal.has(id)) ? occupiedMarker : undefined;
     const color = focus === id ? "#226aa2" : highlighted.has(id) ? "#d16b38"
-      : marker === "ring" ? legalColor : undefined;
+      : marker === "highlight" ? legalColor : undefined;
     if (color) {
-      instances.push(ring(at, s, color, marks));
+      instances.push(...marks.highlight(id, color));
     } else if (marker === "squareCorners") {
       instances.push({ ...shape(marker, lift(at, .004 * s), s / 2, s / 2, s, legalColor), overlay: true });
     }

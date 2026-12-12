@@ -1,8 +1,9 @@
 import { hexagonalBoard, hexagonalCellColor } from "../hexagonal.js";
+import { tileMoveMarks } from "../../../web/board/highlights.js";
 import { lift, shape } from "../../../web/board/primitives.js";
 import type { BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
 import { hexTiles, lightSquare, squareTiles } from "../../../web/board/surfaces.js";
-import { squareMoveMarks, vertexScene } from "../../../web/board/vertex-scene.js";
+import { vertexScene } from "../../../web/board/vertex-scene.js";
 import { chessPiece, chessPieceGraphics } from "./piece-meshes.js";
 
 const hexPalette = ["#eadbb9", "#a5b3a1", "#738b78"];
@@ -13,7 +14,8 @@ const prepare: PrepareBoard = info => {
   const board = hexagonal
     ? hexTiles(info, "flat", info.board.vertices.map((_, id) => hexPalette[hexagonalCellColor(id)]))
     : squareTiles(info.board);
-  const highlight = (id: number) => {
+  const marks = tileMoveMarks(board.layout, hexagonal ? .49 : .48);
+  const selectedTile = (id: number) => {
     const tone = hexagonal ? hexagonalCellColor(id) : lightSquare(info.board, id) ? 0 : 2;
     return board.highlight(id, selectionPalette[tone]);
   };
@@ -33,11 +35,10 @@ const prepare: PrepareBoard = info => {
           graphic: top, overlay: true },
       ];
     }, {
-      ...squareMoveMarks,
-      ...(hexagonal && { ringRadius: .49 }),
-      selection: view.selected.map(highlight),
+      ...marks,
+      selection: view.selected.map(selectedTile),
       showLegal: view.selected.length > 0,
-      occupiedMarker: hexagonal ? "ring" : "squareCorners",
+      occupiedMarker: hexagonal ? "highlight" : "squareCorners",
     }),
   };
 };

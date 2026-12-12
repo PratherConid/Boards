@@ -1,10 +1,11 @@
 import type { BoardGraph } from "../../core/board.js";
-import { add, length, scale, sub, type Vec3 } from "./geometry.js";
+import { add, cross, dot, length, scale, sub, unit, type Vec3 } from "./geometry.js";
 
 export interface BoardLayout {
   readonly points: readonly Vec3[];
   readonly spacing: number;
   readonly bounds: Vec3;
+  readonly spatial: boolean;
 }
 
 export type ProjectionMatrix = readonly [readonly number[], readonly number[], readonly number[]];
@@ -13,6 +14,22 @@ export function defaultProjection(dimensions: number): ProjectionMatrix {
   const row = (axis: number) => Array.from({ length: dimensions }, (_, dimension) =>
     dimension % 3 === axis ? 2 ** -Math.floor(dimension / 3) : 0);
   return [row(0), row(1), row(2)];
+}
+
+// A higher-dimensional embedding can project onto a plane, even one tilted away from XY.
+function spansVolume(points: readonly Vec3[]): boolean {
+  const tolerance = 1e-8;
+  let axis: Vec3 | undefined, normal: Vec3 | undefined;
+  for (const at of points) {
+    const offset = sub(at, points[0]);
+    if (!axis) {
+      if (length(offset) > tolerance) axis = unit(offset);
+    } else if (!normal) {
+      const perpendicular = cross(axis, offset);
+      if (length(perpendicular) > tolerance) normal = unit(perpendicular);
+    } else if (Math.abs(dot(normal, offset)) > tolerance) return true;
+  }
+  return false;
 }
 
 export function boardLayout(
@@ -62,6 +79,7 @@ export function boardLayout(
   const margin = spacing * marginInSpacings;
   return {
     points, spacing,
+    spatial: dimensions > 2 && spansVolume(points),
     bounds: [half[0] / extent + margin, half[1] / extent + margin, half[2] / extent + spacing * .45],
   };
 }

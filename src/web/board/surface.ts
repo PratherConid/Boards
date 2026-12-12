@@ -46,6 +46,10 @@ export class BoardSurface {
     });
     new ResizeObserver(() => this.schedule()).observe(this.frame);
     if (select) {
+      // Keep focus on the vertex during camera gestures. A completed tap moves it in tap().
+      this.canvas.addEventListener("pointerdown", event => {
+        if (event.button === 0 && document.activeElement === this.nodes[this.roving]) event.preventDefault();
+      });
       boardGestures(this.canvas, {
         enabled: () => Boolean(this.prepared) && !this.locked,
         drag: (dx, dy, pan) => {

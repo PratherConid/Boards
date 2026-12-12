@@ -1,14 +1,16 @@
+import { flatRing, selectionMarks } from "../../../web/board/highlights.js";
 import type { BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
 import { graphStone } from "../../../web/board/pieces.js";
 import { graphEdges } from "../../../web/board/surfaces.js";
-import { intersectionScene, ringMarks } from "../../../web/board/vertex-scene.js";
+import { intersectionScene } from "../../../web/board/vertex-scene.js";
 
 const prepare: PrepareBoard = (info, projection) => {
   const board = graphEdges(info.board, projection);
+  const highlight = flatRing(board.layout);
   const s = board.layout.spacing;
   return {
     ...board,
-    frame: view => intersectionScene(board.layout, view, ringMarks(board.layout, view), (at, id, piece) => piece
+    frame: view => intersectionScene(board.layout, view, selectionMarks(view, highlight), (at, id, piece) => piece
       ? [graphStone(at, id, s, info.colors[piece.color])] : []),
   };
 };

@@ -1,11 +1,13 @@
 import { cross, faceTriangles, length, sub, unit } from "../../../web/board/geometry.js";
+import { flatRing, selectionMarks, spatialRings } from "../../../web/board/highlights.js";
 import { lift, line } from "../../../web/board/primitives.js";
 import type { BoardInstance, BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
 import { graphEdges } from "../../../web/board/surfaces.js";
-import { intersectionScene, ringMarks } from "../../../web/board/vertex-scene.js";
+import { intersectionScene } from "../../../web/board/vertex-scene.js";
 
 const prepare: PrepareBoard = (info, projection) => {
   const board = graphEdges(info.board, projection);
+  const highlight = board.layout.spatial ? spatialRings(board.layout) : flatRing(board.layout);
   const { points, spacing: s } = board.layout;
   return {
     ...board,
@@ -23,7 +25,7 @@ const prepare: PrepareBoard = (info, projection) => {
         const [a, b] = info.board.edges[id];
         instances.push(line(lift(points[a], .018 * s), lift(points[b], .018 * s), .08 * s, info.colors[color]));
       }
-      const frame = intersectionScene(board.layout, view, ringMarks(board.layout, view));
+      const frame = intersectionScene(board.layout, view, selectionMarks(view, highlight));
       return { ...frame, instances: instances.concat(frame.instances) };
     },
   };

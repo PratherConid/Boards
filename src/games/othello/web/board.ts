@@ -1,13 +1,15 @@
+import { tileMoveMarks } from "../../../web/board/highlights.js";
 import { lift } from "../../../web/board/primitives.js";
 import type { BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
 import { disc } from "../../../web/board/pieces.js";
 import { squareTiles } from "../../../web/board/surfaces.js";
-import { squareMoveMarks, vertexScene } from "../../../web/board/vertex-scene.js";
+import { vertexScene } from "../../../web/board/vertex-scene.js";
 
 const flipDuration = 180;
 
 const prepare: PrepareBoard = info => {
   const board = squareTiles(info.board, ["#4a8c67", "#5b9d79"]);
+  const marks = tileMoveMarks(board.layout);
   const s = board.layout.spacing;
   const flips = new Map<number, { before: number; started: number }>();
   return {
@@ -34,7 +36,7 @@ const prepare: PrepareBoard = info => {
         return [{ ...model, at: lift(model.at, radius * q),
           axes: [[radius, 0, 0], [0, radius * c, radius * q], [0, -height * q, height * c]] }];
       }, {
-        ...squareMoveMarks,
+        ...marks,
         selection: view.selected.map(id => board.highlight(id, "#b4df75")),
         legalColor: "#0b3928",
       });

@@ -89,6 +89,13 @@ export async function projection(page) {
   await openLocal(page);
   await startGame("go", { "go-preset": "standard", "go-cleg-source": "cublatB(4, 4, 4);" });
   await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board .board-vertex")?.style.left && document.querySelectorAll("#board .board-vertex").length === 64');
+  await waitFor('document.activeElement.matches("#board .board-vertex")');
+  for (const type of ["keyDown", "keyUp"]) {
+    await send("Input.dispatchKeyEvent", { type, key: "ArrowRight", code: "ArrowRight" });
+  }
+  const focus = 'document.querySelector("#board .board-vertex:focus-visible")?.dataset.label';
+  const focusedVertex = await evaluate(focus);
+  assert.ok(focusedVertex);
   const firstVertex = 'document.querySelector("#board .board-vertex").style.left';
   const beforeOrbit = await evaluate(firstVertex);
   const start = await evaluate(`(() => {
@@ -99,10 +106,12 @@ export async function projection(page) {
   await send("Input.dispatchMouseEvent", { type: "mousePressed", ...start, button: "left", buttons: 1, clickCount: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: start.x, y: start.y + 4, buttons: 1 });
   await waitFor(`${firstVertex} !== ${JSON.stringify(beforeOrbit)}`);
+  assert.equal(await evaluate(focus), focusedVertex, "dragging keeps keyboard focus on the same vertex");
   const afterThreshold = await evaluate(firstVertex);
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", x: start.x + 35, y: start.y + 8, buttons: 1 });
   await send("Input.dispatchMouseEvent", { type: "mouseReleased", x: start.x + 35, y: start.y + 8, button: "left", clickCount: 1 });
   await waitFor(`${firstVertex} !== ${JSON.stringify(afterThreshold)}`);
+  assert.equal(await evaluate(focus), focusedVertex, "releasing the drag preserves the navigation ring");
   assert.equal(await evaluate('document.getElementById("ply-number").textContent'), "Ply 0");
   assert.equal(await evaluate('document.querySelector("#board canvas").dispatchEvent(new DragEvent("dragstart", { bubbles: true, cancelable: true }))'), false);
 

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { selectClegFaces } from "../src/core/cleg/faces.js";
 import { compileClegBoard } from "../src/core/cleg/index.js";
 import { GameTree } from "../src/core/game-tree.js";
 import { rectangularBoard } from "../src/core/topologies.js";
@@ -187,10 +188,10 @@ test("empty intersections remain selectable without vertex dots or legal move ma
   }
 });
 
-test("Go uses the same geometry and picking targets across embeddings", () => {
+test("Go uses the same stone geometry and picking targets across embeddings", () => {
   const grid = rectangularBoard(9, 9);
   const marked = 40;
-  const scene = (embed: (position: readonly number[], id: number) => readonly number[]) => {
+  const scene = (embed: (position: readonly number[], id: number) => readonly number[], ringCount = 1) => {
     const board = { ...grid, vertices: grid.vertices.map((vertex, id) => ({ ...vertex, position: embed(vertex.position, id) })) };
     const game = openGame({ game: "go", rules: standardGo(9, board) });
     const head = game.branch(0, [marked, game.actions(0).finish]);
@@ -216,16 +217,44 @@ test("Go uses the same geometry and picking targets across embeddings", () => {
     assert.deepEqual(prepared.frame({ ...view, enabled: [0] }, 0), state);
     for (const mark of [{ selected: [marked] }, { focus: marked }]) {
       const markedFrame = prepared.frame({ ...view, ...mark }, 0);
-      assert.deepEqual(markedFrame.instances.find(instance => instance.mesh === "ring")?.at, layout.points[marked]);
+      const rings = markedFrame.instances.filter(instance => instance.mesh === "ring");
+      assert.equal(rings.length, ringCount);
+      for (const ring of rings) assert.deepEqual(ring.at, layout.points[marked]);
     }
     return { base, ...state, visibleVertices: visible.map(marker => marker.vertex) };
   };
   const gridScene = scene(position => position);
   assert.deepEqual(gridScene.visibleVertices, [20, 24, marked, 56, 60]);
   assert.deepEqual(scene(position => [...position, 0]), gridScene);
-  const raised = scene((position, id) => [...position, id === marked ? .5 : 0]);
+  const raised = scene((position, id) => [...position, id === marked ? .5 : 0], 3);
   assert.deepEqual(raised.visibleVertices, [marked]);
   assert.ok(raised.anchors[marked][2] > raised.anchors[marked - 1][2]);
+});
+
+test("spatial Go and Dots highlights surround the vertex on all three axes until projected onto a plane", () => {
+  const board = compileClegBoard("cublatB(3, 3, 3);");
+  const games: GameConfig[] = [
+    { game: "go", rules: standardGo(3, board) },
+    { game: "dots", board, faces: selectClegFaces(board, "(all quad)", 0) },
+  ];
+  for (const config of games) {
+    const game = openGame(config);
+    const { prepare } = boardPresenter(game.info.id);
+    const spatial = prepare(game.info);
+    const flat = prepare(game.info, [[1, 0, 0], [0, 1, 0], [1, 1, 0]]);
+    for (const mark of [{ selected: [0] }, { selected: [], focus: 0 }, { selected: [0], focus: 0 }]) {
+      const view = { position: game.view(0), enabled: [], ...mark };
+      const rings = spatial.frame(view, 0).instances.filter(item => item.mesh === "ring");
+      assert.equal(rings.length, 3);
+      const normals = rings.map(({ at, overlay, axes: [a, b] }) => {
+        assert.deepEqual(at, spatial.layout.points[0]);
+        assert.ok(overlay);
+        return cross(a, b).map(Math.sign);
+      });
+      assert.deepEqual(normals, [[0, 0, 1], [1, 0, 0], [0, 1, 0]]);
+      assert.equal(flat.frame(view, 0).instances.filter(item => item.mesh === "ring").length, 1);
+    }
+  }
 });
 
 test("a graph projection remaps higher dimensions for drawing and picking", () => {
