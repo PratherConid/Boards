@@ -7,29 +7,42 @@ import type { BoardBase, BoardInfo, BoardInstance } from "./scene.js";
 
 const ink = "#594932";
 
-export function squareTiles(board: BoardGraph, palette: readonly [string, string] = ["#b8916c", "#eedfc2"]): BoardBase {
-  const layout = boardLayout(board, .62);
-  const { points, spacing: s, bounds } = layout;
-  const base = [shape("box", [0, 0, -.13 * s], bounds[0], bounds[1], .105 * s, "#5b4937")];
-  for (const [id, at] of points.entries()) {
-    const [x, y] = board.vertices[id].position;
-    const color = (x + y) % 2 !== 0 ? palette[1] : palette[0];
-    base.push(shape("box", lift(at, -.012 * s), s / 2, s / 2, .013 * s, color, id));
-  }
-  base.push(...gridLabels(board, layout, true));
-  return { layout, base, pointName: "squares" };
+interface TiledBoard extends BoardBase {
+  highlight(id: number, color: string): BoardInstance;
 }
 
-export function hexTiles(info: BoardInfo, orientation: "flat" | "point", fills?: readonly string[]): BoardBase {
+// Reuse the tile's exact geometry in the visible pass. The base tile still handles picking.
+function tileHighlight(tiles: readonly BoardInstance[]): TiledBoard["highlight"] {
+  return (id, color) => ({ ...tiles[id], color, overlay: true });
+}
+
+export function lightSquare(board: BoardGraph, id: number): boolean {
+  const [x, y] = board.vertices[id].position;
+  return (x + y) % 2 !== 0;
+}
+
+export function squareTiles(board: BoardGraph, palette: readonly [string, string] = ["#b8916c", "#eedfc2"]): TiledBoard {
+  const layout = boardLayout(board, .62);
+  const { points, spacing: s, bounds } = layout;
+  const tiles = points.map((at, id) => shape("box", lift(at, -.012 * s), s / 2, s / 2, .013 * s,
+    lightSquare(board, id) ? palette[1] : palette[0], id));
+  const support = shape("box", [0, 0, -.13 * s], bounds[0], bounds[1], .105 * s, "#5b4937");
+  const base = [support, ...tiles, ...gridLabels(board, layout, true)];
+  return { layout, base, pointName: "squares", highlight: tileHighlight(tiles) };
+}
+
+export function hexTiles(info: BoardInfo, orientation: "flat" | "point", fills?: readonly string[]): TiledBoard {
   const layout = boardLayout(info.board, .62);
-  const { points, spacing: s } = layout, base: BoardInstance[] = [];
+  const { points, spacing: s } = layout;
   const mesh = orientation === "flat" ? "hexFlat" : "hexPoint";
+  const tiles = points.map((at, id) =>
+    shape(mesh, lift(at, -.075 * s), .568 * s, .568 * s, .075 * s, fills?.[id] ?? "#e1cca5", id));
+  const base = [...tiles];
   const markers = new Map<number, number[]>();
   for (const mark of info.markers ?? []) {
     for (const id of mark.vertices) markers.set(id, [...(markers.get(id) ?? []), mark.color]);
   }
   for (const [id, at] of points.entries()) {
-    base.push(shape(mesh, lift(at, -.075 * s), .568 * s, .568 * s, .075 * s, fills?.[id] ?? "#e1cca5", id));
     for (const [index, color] of (markers.get(id) ?? []).entries()) {
       const dx = index === 0 ? -.28 * s : .28 * s;
       base.push({ ...shape(mesh, add(at, [dx, 0, .011 * s]), .078 * s, .078 * s, .008 * s, info.colors[color]), overlay: true });
@@ -40,7 +53,7 @@ export function hexTiles(info: BoardInfo, orientation: "flat" | "point", fills?:
       base.push(text(add(at, [0, -.34 * s, .005 * s]), .13 * s, info.board.vertices[id].label, ink));
     }
   }
-  return { layout, base, pointName: "cells" };
+  return { layout, base, pointName: "cells", highlight: tileHighlight(tiles) };
 }
 
 export function graphEdges(board: BoardGraph, projection?: ProjectionMatrix): BoardBase {

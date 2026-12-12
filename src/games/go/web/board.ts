@@ -4,7 +4,7 @@ import { shape } from "../../../web/board/primitives.js";
 import type { BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
 import { graphStone } from "../../../web/board/pieces.js";
 import { graphEdges } from "../../../web/board/surfaces.js";
-import { intersectionScene } from "../../../web/board/vertex-scene.js";
+import { intersectionScene, ringMarks } from "../../../web/board/vertex-scene.js";
 
 const prepare: PrepareBoard = (info, projection) => {
   const board = graphEdges(info.board, projection);
@@ -14,12 +14,12 @@ const prepare: PrepareBoard = (info, projection) => {
   return {
     ...board,
     backgroundColor: "#e5b24c",
-    frame: view => intersectionScene(board.layout, view, (at, id, piece) => {
+    frame: view => intersectionScene(board.layout, view, ringMarks(board.layout, view, { ringLift: 0 }), (at, id, piece) => {
       if (piece) return [graphStone(at, id, spacing, info.colors[piece.color])];
       return stars.has(id)
         ? [shape("sphere", at, hoshiRadius, hoshiRadius, hoshiRadius, "#594932", id)]
         : [];
-    }, { ringLift: 0 }),
+    }),
   };
 };
 

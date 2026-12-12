@@ -47,6 +47,21 @@ export async function desktop(page) {
   await mouseClick("e2");
   await waitFor('!document.getElementById("cancel-move").hidden');
   assert.deepEqual(await boardBounds(), desktopBoard, "selecting a Chess piece keeps the desktop board still");
+  const { x, y } = await boardCenter("e2");
+  const selectedTile = async () => (await send("Page.captureScreenshot", {
+    clip: { x: x - 24, y: y - 24, width: 48, height: 48, scale: 1 },
+  })).data;
+  const clicked = await selectedTile();
+  for (const key of ["ArrowRight", "ArrowLeft"]) {
+    await send("Input.dispatchKeyEvent", { type: "keyDown", key, code: key });
+    await send("Input.dispatchKeyEvent", { type: "keyUp", key, code: key });
+  }
+  await boardBounds();
+  assert.equal(await evaluate("document.activeElement.dataset.label"), "e2");
+  assert.ok(await selectedTile() !== clicked, "keyboard navigation draws a focus ring over the selection");
+  await evaluate("document.activeElement.blur()");
+  await boardBounds();
+  assert.ok(await selectedTile() === clicked, "pointer selection does not draw a keyboard focus ring");
   await mouseClickControl("#focused-toggle");
   await waitFor('document.activeElement?.id === "exit-focused"');
   assert.ok((await boardBounds())[2] > desktopBoard[2], "Focused mode widens the canvas");

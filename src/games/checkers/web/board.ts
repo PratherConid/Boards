@@ -13,7 +13,12 @@ const prepare: PrepareBoard = info => {
     frame: view => vertexScene(board.layout, view, (at, id, piece) => piece
       ? disc(at, id, board.layout.spacing, info.colors[piece.color],
         { glyph: piece.kind === "king-disc" ? crown : undefined, ink: "#d8a954" })
-      : [], { ...squareMoveMarks, showLegal: view.selected.length > 0, occupiedMarker: "squareCorners" }),
+      : [], {
+        ...squareMoveMarks,
+        selection: view.selected.slice(-1).map(id => board.highlight(id, "#429660")),
+        showLegal: view.selected.length > 0,
+        occupiedMarker: "squareCorners",
+      }),
   };
 };
 

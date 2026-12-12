@@ -25,6 +25,7 @@ export class BoardSurface {
   private displayed: (Point | undefined)[] = [];
   private matrix: Float32Array = new Float32Array(16);
   private roving = 0;
+  private pointerFocus = false;
   private locked = false;
   private queued = false;
   private dirty = true;
@@ -55,7 +56,12 @@ export class BoardSurface {
         zoom: factor => this.changeZoom(factor),
         tap: (x, y) => this.tap(x, y),
       });
-      for (const event of ["focusin", "focusout"]) this.frame.addEventListener(event, () => this.invalidate());
+      for (const event of ["focusin", "focusout", "keydown"]) {
+        this.frame.addEventListener(event, () => {
+          this.pointerFocus = false;
+          this.invalidate();
+        });
+      }
     } else {
       this.frame.setAttribute("aria-label", "Board preview");
     }
@@ -159,7 +165,8 @@ export class BoardSurface {
     if (!this.prepared || !this.syncCamera()) return;
     if (this.view && (this.dirty || this.animating)) {
       const active = this.nodes[this.roving];
-      const focus = active === document.activeElement && active?.matches(":focus-visible") ? this.roving : undefined;
+      const focus = !this.pointerFocus && active === document.activeElement && active?.matches(":focus-visible")
+        ? this.roving : undefined;
       const { instances, anchors, animating = false } = this.prepared.frame({ ...this.view, focus }, now);
       this.anchors = anchors;
       this.renderer.setState(instances);
@@ -186,7 +193,10 @@ export class BoardSurface {
     const id = this.renderer.pick(this.matrix, x, y);
     if (id === undefined || !this.nodes[id]) return;
     this.setRoving(id);
+    // Keep arrow navigation anchored here. A programmatic focus can match :focus-visible even on a tap.
     this.nodes[id].focus({ preventScroll: true });
+    this.pointerFocus = true;
+    this.invalidate();
     this.select?.(id);
   }
 

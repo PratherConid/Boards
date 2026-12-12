@@ -33,7 +33,11 @@ const prepare: PrepareBoard = info => {
         const radius = model.axes[0][0], height = model.axes[2][2];
         return [{ ...model, at: lift(model.at, radius * q),
           axes: [[radius, 0, 0], [0, radius * c, radius * q], [0, -height * q, height * c]] }];
-      }, { ...squareMoveMarks, legalColor: "#0b3928" });
+      }, {
+        ...squareMoveMarks,
+        selection: view.selected.map(id => board.highlight(id, "#b4df75")),
+        legalColor: "#0b3928",
+      });
       return { ...frame, animating: flips.size > 0 };
     },
   };

@@ -2,7 +2,7 @@ import { cross, faceTriangles, length, sub, unit } from "../../../web/board/geom
 import { lift, line } from "../../../web/board/primitives.js";
 import type { BoardInstance, BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
 import { graphEdges } from "../../../web/board/surfaces.js";
-import { intersectionScene } from "../../../web/board/vertex-scene.js";
+import { intersectionScene, ringMarks } from "../../../web/board/vertex-scene.js";
 
 const prepare: PrepareBoard = (info, projection) => {
   const board = graphEdges(info.board, projection);
@@ -23,7 +23,7 @@ const prepare: PrepareBoard = (info, projection) => {
         const [a, b] = info.board.edges[id];
         instances.push(line(lift(points[a], .018 * s), lift(points[b], .018 * s), .08 * s, info.colors[color]));
       }
-      const frame = intersectionScene(board.layout, view);
+      const frame = intersectionScene(board.layout, view, ringMarks(board.layout, view));
       return { ...frame, instances: instances.concat(frame.instances) };
     },
   };

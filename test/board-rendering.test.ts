@@ -109,6 +109,29 @@ test("Chess uses image-derived prisms and matching top artwork on square and hex
   }
 });
 
+test("Chess colors the selected tile according to its shade and keeps keyboard focus separate", () => {
+  for (const variant of ["standard", "hexagonal"] as const) {
+    const game = openGame({ game: "chess", variant });
+    const board = boardPresenter(game.info.id).prepare(game.info);
+    const shades = new Map<string, string>();
+    for (const id of game.actions(0).vertices) {
+      const tile = board.base.find(item => item.vertex === id)!;
+      const view = { position: game.view(0), enabled: [], selected: [id] };
+      const frame = board.frame(view, 0);
+      const marks = frame.instances.filter(item => item.overlay && !item.graphic);
+      assert.equal(marks.length, 1);
+      const [mark] = marks;
+      assert.deepEqual(mark, { ...tile, color: mark.color, overlay: true });
+      assert.notEqual(mark.color, tile.color);
+      shades.set(tile.color, mark.color);
+      const focused = board.frame({ ...view, focus: id }, 0);
+      assert.ok(focused.instances.some(item => item.mesh === "ring"));
+      assert.ok(focused.instances.some(item => item.color === mark.color));
+    }
+    assert.equal(new Set(shades.values()).size, variant === "standard" ? 2 : 3);
+  }
+});
+
 test("Chess marks a capture with four corners around a 1.05-square circle and an empty target with a dot", () => {
   const game = openGame({ game: "chess", fen: "4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 2" });
   const board = boardPresenter(game.info.id).prepare(game.info);
@@ -119,7 +142,7 @@ test("Chess marks a capture with four corners around a 1.05-square circle and an
     const id = board.layout.points.findIndex(([x, y]) => x === item.at[0] && y === item.at[1]);
     return [game.info.board.vertices[id].label, item.mesh];
   });
-  assert.deepEqual(markers, [["e4", "ring"], ["d5", "squareCorners"], ["e5", "circle"]]);
+  assert.deepEqual(markers, [["e4", "box"], ["d5", "squareCorners"], ["e5", "circle"]]);
   const dot = frame.instances.find(item => item.mesh === "circle")!;
   assert.equal(dot.axes[0][0], .148 * board.layout.spacing);
   assert.equal(dot.axes[1][1], dot.axes[0][0]);
@@ -137,7 +160,7 @@ test("Chess marks a capture with four corners around a 1.05-square circle and an
   assert.equal(corners.size, 4);
 });
 
-test("Chess and Chess960 clear selection rings after castling", () => {
+test("Chess and Chess960 clear selection highlights after castling", () => {
   for (const variant of ["standard", "chess960"] as const) {
     const rights = variant === "standard" ? "K" : "H";
     const game = openGame({ game: "chess", variant, fen: `4k3/8/8/8/8/8/8/4K2R w ${rights} - 0 1` });
@@ -146,7 +169,7 @@ test("Chess and Chess960 clear selection rings after castling", () => {
     const head = game.branch(0, [...selections, game.actions(0).finish]);
     const view = { position: game.view(head), enabled: game.actions(head).vertices, selected: [] };
     assert.equal(game.describe(head).label, "O-O");
-    assert.ok(!board.frame(view, 0).instances.some(instance => instance.mesh === "ring"), variant);
+    assert.ok(!board.frame(view, 0).instances.some(instance => instance.overlay && !instance.graphic), variant);
   }
 });
 
@@ -235,6 +258,8 @@ test("Checkers marks the next jumped disc and its landing separately throughout 
     assert.deepEqual(enabled, [landing]);
     const { instances } = board.frame({ position, enabled, selected }, 0);
     const locations = (mesh: string) => instances.filter(item => item.mesh === mesh).map(item => item.at.slice(0, 2));
+    assert.deepEqual(locations("box"), [points[selected.at(-1)!].slice(0, 2)]);
+    assert.deepEqual(locations("ring"), []);
     assert.deepEqual(locations("squareCorners"), [points[target].slice(0, 2)]);
     assert.deepEqual(locations("circle"), [points[landing].slice(0, 2)]);
     assert.equal(instances.find(item => item.mesh === "circle")!.axes[0][0], .148 * spacing);
@@ -250,6 +275,8 @@ test("Othello presenters animate disc flips independently for each board surface
   assert.equal(dots.length, enabled.length);
   assert.ok(dots.every(dot => dot.axes[0][0] === .148 * board.layout.spacing));
   const move = enabled[0];
+  const selection = board.frame({ position: from, enabled: [], selected: [move] }, 0);
+  assert.deepEqual(selection.instances.filter(item => item.overlay).map(item => [item.mesh, item.vertex]), [["box", move]]);
   const to = game.view(game.branch(0, [move, game.actions(0, [move]).finish]));
   const flipped = from.pieces.findIndex((piece, id) => piece && piece.color !== to.pieces[id]?.color);
   assert.ok(flipped >= 0);
