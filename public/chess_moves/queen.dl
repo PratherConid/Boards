@@ -1,0 +1,4 @@
+slide(A,A,T) :- source(A), neighbor(A,T).
+slide(A,B,T) :- slide(A,X,B), empty(B), next(X,B,T), different(A,T).
+attacks(A,T) :- slide(A,B,T).
+pseudoLegalMove(A,T) :- attacks(A,T), available(T).

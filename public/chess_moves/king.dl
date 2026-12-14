@@ -1,0 +1,6 @@
+attacks(A,T) :- source(A), neighbor(A,T).
+pseudoLegalMove(A,T) :- attacks(A,T), available(T).
+
+% With Check Attack on King enabled, the engine also checks the route and destination for attacks.
+castleMove(C) :- castle(C,S,A,T,R), side(S), source(A),
+                 right(C), rookAt(R), clearRoute(C).

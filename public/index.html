@@ -1,0 +1,295 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, interactive-widget=resizes-content">
+  <meta name="theme-color" content="#f5f4ee">
+  <title>Boards · Playroom</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script type="module" src="/build/main.js"></script>
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand" aria-label="Boards">
+      <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
+      <span>Boards</span>
+    </div>
+    <nav class="header-actions" aria-label="Workspace">
+      <button id="games-toggle" type="button" aria-controls="games-panel" aria-expanded="true">Games</button>
+      <button id="panel-toggle" type="button" aria-controls="game-panel" aria-expanded="true">Panels</button>
+      <button id="focused-toggle" type="button" aria-controls="main-area" aria-pressed="false" aria-label="Focused" title="Focused mode">
+        <span class="focused-icon" aria-hidden="true">◉</span><span class="focused-label">Focused</span>
+      </button>
+      <button id="connect" type="button" class="connect">Connect</button>
+    </nav>
+  </header>
+
+  <div id="workspace" class="workspace">
+    <aside id="games-panel" class="games-panel" aria-label="Games">
+      <div class="side-heading">
+        <h2>Games</h2>
+        <button type="button" id="games-close" class="close-panel" aria-label="Close games">×</button>
+      </div>
+      <button type="button" class="primary new-game" id="new-game"><span aria-hidden="true">＋</span> New game</button>
+      <h3>Local games</h3>
+      <div id="local-games" class="game-list"></div>
+      <section id="online-section" hidden aria-label="Online games">
+        <h3>Online games</h3>
+        <div id="online-games" class="game-list" aria-live="polite"></div>
+        <button type="button" id="online-refresh" class="quiet">Browse games</button>
+      </section>
+      <div class="library-footer">
+        <button type="button" id="import-game" class="quiet">Import game or preset</button>
+        <button type="button" id="open-help" class="quiet">Command reference</button>
+        <input id="import-file" type="file" hidden>
+      </div>
+    </aside>
+
+    <main id="main-area">
+      <div class="game-header">
+        <div>
+          <p class="game-mode" id="game-mode">Local game</p>
+          <h1 id="game-title">Chess</h1>
+        </div>
+        <div class="seat-status" id="seats" aria-label="Players"></div>
+      </div>
+      <section class="board-area" aria-label="Game board">
+        <div class="board-holder" id="board-holder">
+          <div id="board" class="visual-board"></div>
+        </div>
+      </section>
+      <section class="game-controls" aria-label="Game controls">
+        <div class="game-controls-top">
+          <div id="turn-status" class="turn-status" aria-live="polite"></div>
+          <div class="move-options" id="move-options" aria-label="Move options"></div>
+          <div class="primary-controls">
+            <button type="button" id="cancel-move" class="quiet" hidden>Cancel</button>
+            <button type="button" id="stop-self-play" class="primary" hidden>Stop self-play</button>
+            <button type="button" id="finish-move" class="primary" hidden>Finish</button>
+            <div class="focused-actions">
+              <button type="button" id="focused-rewind" data-match-action="rewind" aria-label="Rewind to viewed position">Rewind</button>
+              <button type="button" id="focused-resign" data-match-action="resign">Resign</button>
+              <button type="button" id="exit-focused">Exit focused mode</button>
+            </div>
+          </div>
+        </div>
+        <div class="game-controls-bottom">
+          <nav class="history-controls" aria-label="Position history">
+            <!-- VS15 keeps the triangles and bars monochrome on mobile browsers. -->
+            <button type="button" id="first-node" aria-label="Start of game" title="Start of game">❚&#xFE0E;◀&#xFE0E;</button>
+            <button type="button" id="back-ten" aria-label="Back 10 plies" title="Back 10 plies">◀&#xFE0E;◀&#xFE0E;</button>
+            <button type="button" id="previous-node" aria-label="Previous position" title="Previous position">◀&#xFE0E;</button>
+            <span id="ply-number" class="ply-number"></span>
+            <button type="button" id="next-node" aria-label="Next position" title="Next position">▶&#xFE0E;</button>
+            <button type="button" id="forward-ten" aria-label="Forward 10 plies" title="Forward 10 plies">▶&#xFE0E;▶&#xFE0E;</button>
+            <button type="button" id="last-node" aria-label="End of this line" title="End of this line">▶&#xFE0E;❚&#xFE0E;</button>
+          </nav>
+          <button type="button" id="live-node" class="live-button">Live</button>
+          <label id="branch-choice" class="branch-choice" hidden>
+            <span class="visually-hidden">Choose continuation</span>
+            <select id="branch-select"></select>
+          </label>
+          <div class="board-controls">
+            <details class="tool-menu" id="view-menu">
+              <summary>View</summary>
+              <div class="tool-popover">
+                <button id="zoom-in" type="button">Zoom in</button>
+                <button id="zoom-out" type="button">Zoom out</button>
+                <button id="reset-view" type="button">Reset view</button>
+                <button id="lock-view" type="button" aria-pressed="false">Lock board view</button>
+                <p class="view-gestures">Drag to orbit. Shift+drag or two fingers to pan. Scroll or pinch to zoom.</p>
+              </div>
+            </details>
+            <details class="tool-menu" id="more-menu">
+              <summary>More</summary>
+              <div class="tool-popover">
+                <button id="rewind-node" type="button" data-match-action="rewind">Rewind to viewed position</button>
+                <button id="resign-game" type="button" data-match-action="resign">Resign</button>
+                <button id="draw-game" type="button" hidden>Agree to a draw</button>
+                <button id="copy-position" type="button" hidden>Play from this position locally</button>
+                <button id="export-game" type="button" data-export-format="json">Export game</button>
+                <div id="game-exports"></div>
+              </div>
+            </details>
+          </div>
+        </div>
+      </section>
+      <section class="command-area" aria-label="Command entry">
+        <form id="command-form" class="command-form">
+          <label for="command-input">Command</label>
+          <input id="command-input" class="code-input" name="command" type="text" placeholder="Type a command, e.g. help" spellcheck="false" autocomplete="off">
+          <button type="submit">Run</button>
+        </form>
+        <output id="command-output" class="command-output" aria-live="polite"></output>
+      </section>
+    </main>
+
+    <aside id="game-panel" class="game-panel" aria-label="Game panels">
+      <div class="side-heading">
+        <h2>Game details</h2>
+        <button type="button" id="panel-expand" class="quiet" aria-pressed="false">Expand</button>
+        <button type="button" id="panel-close" class="close-panel" aria-label="Close panels">×</button>
+      </div>
+      <nav class="panel-tabs" aria-label="Game details" role="tablist">
+        <button type="button" id="history-tab-button" data-tab="history" role="tab" aria-controls="history-tab" aria-selected="true">History</button>
+        <button type="button" id="game-tab-button" data-tab="game" role="tab" aria-controls="game-tab" aria-selected="false" tabindex="-1">Game</button>
+        <button type="button" id="chat-tab-button" data-tab="chat" role="tab" aria-controls="chat-tab" aria-selected="false" tabindex="-1">Chat</button>
+      </nav>
+      <section id="history-tab" class="panel-content" role="tabpanel" aria-labelledby="history-tab-button">
+        <div class="panel-row">
+          <h3>Move tree</h3>
+          <span id="history-count" class="small-meta"></span>
+          <span id="history-paused" class="small-meta" hidden>Paused during self-play</span>
+        </div>
+        <nav id="history-pages" class="history-pages" aria-label="Move tree pages" hidden>
+          <button type="button" id="history-newest" title="Newest page" aria-label="Newest page">❙&#xFE0E;◀&#xFE0E;</button>
+          <button type="button" id="history-newer" title="Newer page" aria-label="Newer page">◀&#xFE0E;</button>
+          <span id="history-page" class="small-meta" aria-live="polite"></span>
+          <button type="button" id="history-older" title="Older page" aria-label="Older page">▶&#xFE0E;</button>
+          <button type="button" id="history-oldest" title="Oldest page" aria-label="Oldest page">▶&#xFE0E;❙&#xFE0E;</button>
+        </nav>
+        <ol id="move-tree" class="move-tree" role="list" aria-label="Move tree"></ol>
+        <p class="panel-note">Highlighted positions form the line. Select any position to review it.</p>
+      </section>
+      <section id="game-tab" class="panel-content" role="tabpanel" aria-labelledby="game-tab-button" hidden>
+        <div id="game-summary"></div>
+        <details id="board-projection" class="projection-editor" hidden>
+          <summary>Projection matrix</summary>
+          <div class="projection-scroll">
+            <table aria-label="Board projection coefficients">
+              <thead><tr id="projection-columns"></tr></thead>
+              <tbody id="projection-rows"></tbody>
+            </table>
+          </div>
+          <button type="button" id="reset-projection" class="quiet">Reset matrix</button>
+          <p id="projection-error" class="error" role="status" hidden></p>
+        </details>
+        <div id="match-actions"></div>
+      </section>
+      <section id="chat-tab" class="panel-content chat-content" role="tabpanel" aria-labelledby="chat-tab-button" hidden>
+        <p id="chat-status" class="panel-note"></p>
+        <button type="button" id="chat-earlier" hidden>Load earlier messages</button>
+        <div id="chat-log" role="log" class="chat-log"></div>
+        <form id="chat-form" class="chat-form" hidden>
+          <label for="chat-text">Message</label>
+          <textarea id="chat-text" rows="2" maxlength="600" required></textarea>
+          <button type="submit" class="primary">Send</button>
+        </form>
+      </section>
+    </aside>
+    <button type="button" id="panel-backdrop" class="panel-backdrop" aria-label="Close overlay" hidden></button>
+  </div>
+
+  <dialog id="setup-dialog" aria-labelledby="setup-heading">
+    <form id="setup-form" class="dialog-grid">
+      <div class="dialog-heading">
+        <h2 id="setup-heading">New game</h2>
+        <button type="button" class="quiet dialog-close" aria-label="Close setup">×</button>
+      </div>
+      <label>Game
+        <select id="setup-game"></select>
+      </label>
+      <label>Game name<input id="setup-title" autocomplete="off"></label>
+      <label id="setup-mode-label">Play mode
+        <select id="setup-mode"><option value="local">Local</option><option value="online">Online</option></select>
+      </label>
+      <label>Clock
+        <select id="setup-clock">
+          <option value="">Untimed</option>
+          <option value="3+2">3 minutes + 2 seconds per move</option>
+          <option value="5+3">5 minutes + 3 seconds per move</option>
+          <option value="10+5">10 minutes + 5 seconds per move</option>
+          <option value="15+10">15 minutes + 10 seconds per move</option>
+        </select>
+      </label>
+      <div id="setup-game-fields"></div>
+      <div id="setup-preview-holder" class="setup-preview" role="img" aria-label="Board preview">
+        <div id="setup-preview-board" class="visual-board"></div>
+      </div>
+      <p id="setup-preview" class="panel-note"></p>
+      <fieldset id="setup-online" hidden disabled>
+        <legend>Seats</legend>
+        <div id="setup-seats"></div>
+        <p class="panel-note">Repeat a username to invite someone to several seats. Leave yourself off the list to spectate.</p>
+        <label class="choice"><input id="setup-random-seats" type="checkbox"> Assign seats randomly when the game starts</label>
+        <label class="choice"><input id="setup-public" type="checkbox" checked> List this match for other users</label>
+      </fieldset>
+      <p id="setup-error" class="error" role="alert"></p>
+      <button class="primary dialog-submit" id="setup-submit" type="submit">Start game</button>
+    </form>
+  </dialog>
+
+  <dialog id="connect-dialog" aria-labelledby="connect-heading">
+    <div class="dialog-grid">
+      <div class="dialog-heading"><h2 id="connect-heading">Online play</h2><button type="button" class="quiet dialog-close" aria-label="Close online play">×</button></div>
+      <form id="account-form" class="dialog-grid">
+        <label>Username<input id="account-name" required maxlength="24" autocomplete="username"></label>
+        <label>Password<input id="account-password" type="password" required maxlength="256" autocomplete="current-password"></label>
+        <div class="inline-actions">
+          <button id="account-login" class="primary" type="submit" value="login">Log in</button>
+          <button id="account-register" type="submit" value="register">Register</button>
+        </div>
+      </form>
+      <div id="account-active" class="dialog-grid" hidden>
+        <p id="signed-in"></p>
+        <div class="inline-actions">
+          <button type="button" id="browse-games" aria-pressed="true">Browse games</button>
+          <button type="button" id="my-archive" aria-pressed="false">My archive</button>
+        </div>
+        <div id="lobby-games" class="game-list"></div>
+        <div id="archive" hidden>
+          <p class="panel-note">Finished games you played, hosted or followed</p>
+          <div id="archive-games" class="game-list"></div>
+          <button type="button" id="archive-more" hidden>Load more games</button>
+        </div>
+        <div class="inline-actions">
+          <button id="account-switch" type="button">Switch account</button>
+          <button id="account-logout" type="button">Log out</button>
+        </div>
+      </div>
+      <form id="join-by-id" class="inline-actions">
+        <label>Match ID or server link<input id="match-id" required spellcheck="false" autocapitalize="off"></label>
+        <button type="submit">Open</button>
+      </form>
+      <p id="account-error" class="error" role="alert"></p>
+    </div>
+  </dialog>
+
+  <dialog id="help-dialog" aria-labelledby="help-heading">
+    <div class="dialog-grid">
+      <div class="dialog-heading"><h2 id="help-heading">Command reference</h2><button type="button" class="quiet dialog-close" aria-label="Close command reference">×</button></div>
+      <dl class="command-reference">
+        <dt>play e2 e4, play Nf3</dt><dd>Select chess squares or enter a move in algebraic notation.</dd>
+        <dt>play D4</dt><dd>Select a Go vertex. Add a stone name when offered a choice.</dd>
+        <dt>moves</dt><dd>List the selections available for the current draft.</dd>
+        <dt>s</dt><dd>Start random self-play from the viewed position in a local game. In review it plays a variation. Enter s again or press Escape to stop.</dd>
+        <dt>pass, finish, cancel</dt><dd>Pass where allowed, finish the draft, or clear it.</dd>
+        <dt>back, next, goto 5, live</dt><dd>Navigate the tree or return to the live position.</dd>
+        <dt>rewind, resign, draw</dt><dd>Request a rewind, resign, or confirm a draw in a local game that allows it.</dd>
+      </dl>
+      <p class="panel-note">Use Tab to complete a command or selection. Up and Down recall recent commands.</p>
+    </div>
+  </dialog>
+
+  <dialog id="resign-dialog" aria-labelledby="resign-heading">
+    <form method="dialog" class="dialog-grid">
+      <h2 id="resign-heading">Resign a seat</h2>
+      <label>Seat to resign<select id="resign-seat"></select></label>
+      <div class="inline-actions">
+        <button value="cancel">Cancel</button>
+        <button value="resign" class="primary">Resign this seat</button>
+      </div>
+    </form>
+  </dialog>
+
+  <dialog id="invite-dialog" aria-labelledby="invite-heading">
+    <form id="invite-form" class="dialog-grid">
+      <div class="dialog-heading"><h2 id="invite-heading">Invite player</h2><button type="button" class="quiet dialog-close" aria-label="Close invitation">×</button></div>
+      <p id="invite-seat"></p>
+      <label>Username<input id="invite-name" required maxlength="24" autocomplete="off"></label>
+      <p id="invite-error" class="error" role="alert"></p>
+      <button class="primary dialog-submit" type="submit">Send invitation</button>
+    </form>
+  </dialog>
+</body>
+</html>

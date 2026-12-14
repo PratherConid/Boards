@@ -1,0 +1,198 @@
+use crate::graph::{Graph, Grid, Layout, TileShape, Tiling, Vertex, MAX_VERTICES};
+use crate::Result;
+
+pub(super) type Dir = (i32, i32);
+// Cyclic order distinguishes adjacent directions even across a cylinder's seam.
+const SQUARE: [Dir; 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
+const HEX: [Dir; 6] = [(0, 1), (1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1)];
+
+pub(crate) enum Geometry {
+    Rectangle(Grid),
+    Cylinder(Grid),
+    Hexagon(Hexagon),
+    Graph,
+}
+
+/// Axial coordinates are kept separate from the compact vertex numbering.
+pub(crate) struct Hexagon {
+    cells: Vec<Dir>,
+    radius: i32,
+    index: Vec<Vec<Option<usize>>>,
+}
+
+impl Hexagon {
+    pub(super) fn len(&self) -> usize {
+        self.cells.len()
+    }
+
+    fn first_rank(&self, q: i32) -> i32 {
+        (-self.radius).max(-q - self.radius)
+    }
+
+    pub(super) fn radius(&self) -> i32 {
+        self.radius
+    }
+
+    pub(crate) fn from_size(size: usize) -> Result<Self> {
+        if size < 2 || size.saturating_mul(size - 1).saturating_mul(3) >= MAX_VERTICES {
+            return Err(
+                "A hexagon needs at least two cells per edge and at most 16,384 cells.".into(),
+            );
+        }
+        Ok(Self::new(size as i32 - 1))
+    }
+
+    fn new(radius: i32) -> Self {
+        let span = (radius * 2 + 1) as usize;
+        let mut index = vec![vec![None; span]; span];
+        let mut cells = vec![];
+        for q in -radius..=radius {
+            for r in (-radius).max(-q - radius)..=radius.min(radius - q) {
+                index[(q + radius) as usize][(r + radius) as usize] = Some(cells.len());
+                cells.push((q, r));
+            }
+        }
+        Self {
+            cells,
+            radius,
+            index,
+        }
+    }
+
+    fn at(&self, (q, r): Dir) -> Option<usize> {
+        self.index
+            .get((q + self.radius) as usize)?
+            .get((r + self.radius) as usize)
+            .copied()
+            .flatten()
+    }
+
+    pub(super) fn label(&self, id: usize) -> String {
+        let (q, r) = self.cells[id];
+        // Gliński's file names skip j.
+        let file = (q + self.radius) as usize;
+        crate::graph::label(
+            file + usize::from(file >= 9),
+            (r - self.first_rank(q)) as usize,
+        )
+        .to_ascii_lowercase()
+    }
+
+    pub(super) fn promotion_cell(&self, id: usize, side: i8) -> bool {
+        let (q, r) = self.cells[id];
+        self.at((q, r + side as i32)).is_none()
+    }
+
+    fn graph(&self) -> Result<Graph> {
+        let mut vertices = vec![];
+        let mut edges = vec![];
+        for (i, &(q, r)) in self.cells.iter().enumerate() {
+            vertices.push(Vertex {
+                label: self.label(i),
+                position: vec![q as f64 * 3f64.sqrt() / 2., r as f64 + q as f64 / 2.],
+            });
+            for (x, y) in HEX {
+                if let Some(j) = self.at((q + x, r + y)).filter(|&j| j > i) {
+                    edges.push([i, j]);
+                }
+            }
+        }
+        Graph::new(vertices, edges)
+    }
+
+    pub(super) fn mirrored_pair(&self, q: i32, rank: i32) -> [usize; 2] {
+        let r = self.first_rank(q) + rank - 1;
+        [self.at((q, r)).unwrap(), self.at((q, -q - r)).unwrap()]
+    }
+}
+
+impl Geometry {
+    pub(super) fn axes(&self) -> &'static [Dir] {
+        match self {
+            Self::Rectangle(_) | Self::Cylinder(_) => &SQUARE,
+            Self::Hexagon(_) => &HEX,
+            Self::Graph => &[],
+        }
+    }
+
+    pub(super) fn directions(&self) -> impl Iterator<Item = Dir> {
+        let axes = self.axes();
+        let diagonals = axes.iter().enumerate().map(move |(i, &(x, y))| {
+            let (u, v) = axes[(i + 1) % axes.len()];
+            (x + u, y + v)
+        });
+        axes.iter().copied().chain(diagonals)
+    }
+
+    pub(crate) fn grid(grid: Grid, cylinder: bool) -> Result<(Self, Graph)> {
+        let grid = grid.check(2)?;
+        if cylinder && grid.width < 3 {
+            return Err("A cylinder needs at least three files.".into());
+        }
+        let (geo, layout) = if cylinder {
+            (Self::Cylinder(grid), Layout::Cylinder)
+        } else {
+            (Self::Rectangle(grid), Layout::Rectangle)
+        };
+        let graph = grid.build(layout)?.lowercase();
+        Ok(geo.tiled(graph, TileShape::Square))
+    }
+
+    pub(crate) fn wraparound_files(&self) -> Option<Vec<usize>> {
+        let Self::Cylinder(grid) = self else {
+            return None;
+        };
+        Some(
+            (0..grid.height)
+                .flat_map(|rank| {
+                    let first = rank * grid.width;
+                    [first, first + grid.width - 1]
+                })
+                .collect(),
+        )
+    }
+
+    pub(crate) fn hexagonal(hex: Hexagon) -> Result<(Self, Graph)> {
+        let graph = hex.graph()?;
+        Ok(Self::Hexagon(hex).tiled(graph, TileShape::Hexagon))
+    }
+
+    fn tiled(self, mut graph: Graph, shape: TileShape) -> (Self, Graph) {
+        graph.tiling = Some(Tiling {
+            shape,
+            shades: (0..graph.len()).map(|i| self.shade(i)).collect(),
+        });
+        (self, graph)
+    }
+
+    pub(super) fn shade(&self, id: usize) -> u8 {
+        match self {
+            Self::Graph => 0,
+            Self::Rectangle(grid) | Self::Cylinder(grid) => {
+                ((id % grid.width + id / grid.width) % 2) as u8
+            }
+            Self::Hexagon(hex) => {
+                let (q, r) = hex.cells[id];
+                (q - r).rem_euclid(3) as u8
+            }
+        }
+    }
+
+    pub(super) fn offset(&self, id: usize, (x, y): Dir) -> Option<usize> {
+        match self {
+            Self::Graph => None,
+            Self::Rectangle(grid) => grid.step(id, (x, y)),
+            Self::Cylinder(grid) => {
+                let w = grid.width;
+                grid.at(
+                    ((id % w) as i32 + x).rem_euclid(w as i32),
+                    (id / w) as i32 + y,
+                )
+            }
+            Self::Hexagon(hex) => {
+                let (q, r) = hex.cells[id];
+                hex.at((q + x, r + y))
+            }
+        }
+    }
+}

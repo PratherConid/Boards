@@ -1,0 +1,2 @@
+attacks(A,T) :- source(A), jump(A,T).
+pseudoLegalMove(A,T) :- attacks(A,T), available(T).

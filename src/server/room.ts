@@ -1,0 +1,150 @@
+import type { MatchCursor, MatchListing, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
+import type { RandomIndex } from "../core/chance.js";
+import type { MatchSession } from "../match/session.js";
+import type { User } from "./accounts.js";
+import type { RoomRecords } from "./room-records.js";
+import { HttpError } from "./errors.js";
+
+export interface Slot {
+  user: User | null;
+  invitation: User | null;
+}
+
+export interface PendingRewind {
+  proposal: number;
+  target: number;
+  requester: User;
+  remaining: User[];
+}
+
+export interface RoomData {
+  readonly sequence: number;
+  readonly owner: User;
+  readonly listed: boolean;
+  readonly randomizeSeats?: boolean;
+  readonly slots: Slot[];
+  readonly rewind: PendingRewind | null;
+  readonly draw: User | null;
+  readonly cancelled?: boolean;
+}
+
+export class Room {
+  readonly slots: Slot[];
+  readonly owner: User;
+  readonly listed: boolean;
+  readonly randomizeSeats: boolean;
+  sequence: number;
+  rewind: PendingRewind | null;
+  draw: User | null;
+  cancelled: boolean;
+
+  constructor(readonly id: string, readonly session: MatchSession, data: RoomData, readonly records: RoomRecords, private readonly now = Date.now) {
+    this.slots = data.slots.map(slot => ({ ...slot }));
+    this.owner = data.owner;
+    this.listed = data.listed;
+    this.randomizeSeats = data.randomizeSeats ?? false;
+    this.sequence = data.sequence;
+    this.rewind = data.rewind && { ...data.rewind, remaining: [...data.rewind.remaining] };
+    this.draw = data.draw;
+    this.cancelled = data.cancelled ?? false;
+  }
+
+  serialize(): RoomData & { readonly mode: MatchListing["mode"] } {
+    const mode = this.mode;
+    return {
+      sequence: this.sequence, slots: this.slots, rewind: this.rewind,
+      owner: this.owner, listed: this.listed, mode,
+      draw: mode === "playing" ? this.draw : null,
+      ...(this.randomizeSeats && { randomizeSeats: true }),
+      ...(this.cancelled && { cancelled: true }),
+    };
+  }
+
+  seatsOf(user: User | undefined): number[] {
+    return user ? this.slots.flatMap((slot, seat) => slot.user?.key === user.key ? [seat] : []) : [];
+  }
+
+  participants(): Set<string> {
+    const keys = new Set([this.owner.key]);
+    for (const slot of this.slots) {
+      if (slot.user) keys.add(slot.user.key);
+      if (slot.invitation) keys.add(slot.invitation.key);
+    }
+    return keys;
+  }
+
+  startIfReady(random: RandomIndex): void {
+    if (this.mode !== "playing") return;
+    this.session.startClock(this.now());
+    if (!this.randomizeSeats) return;
+    for (let i = this.slots.length - 1; i > 0; i--) {
+      const other = random(i + 1);
+      [this.slots[i], this.slots[other]] = [this.slots[other], this.slots[i]];
+    }
+  }
+
+  invited(user: User | undefined): boolean {
+    return Boolean(user && this.slots.some(slot => slot.invitation?.key === user.key));
+  }
+
+  mayView(user: User | undefined): boolean {
+    return this.listed || this.seatsOf(user).length > 0 || this.invited(user) || this.owner.key === user?.key;
+  }
+
+  get mode(): MatchListing["mode"] {
+    if (this.cancelled) return "cancelled";
+    if (this.slots.some(slot => !slot.user)) return "waiting";
+    return this.session.game.view(this.session.head).result ? "finished" : "playing";
+  }
+
+  private header(user: User | undefined): Omit<OnlineMatchView, "game" | "chat"> {
+    if (!this.mayView(user)) throw new HttpError(404, "Match not found.");
+    const mode = this.mode;
+    const viewerSeats = this.seatsOf(user);
+    const unresolved = this.randomizeSeats && (mode === "waiting" || mode === "cancelled");
+    return {
+      id: this.id, sequence: this.sequence, owner: this.owner.name, listed: this.listed, mode, revision: this.session.revision,
+      randomizeSeats: this.randomizeSeats,
+      serverTime: this.now(),
+      viewerSeats, following: this.records.follows(user), chatVersion: this.records.chatVersion,
+      previousMoveTarget: mode === "playing" && viewerSeats.length
+        ? this.session.game.beforeLastMove(this.session.head, viewerSeats) : null,
+      seats: this.slots.map((slot, seat) => ({
+        label: unresolved ? `Player ${seat + 1}` : this.session.game.info.seats[seat],
+        user: slot.user?.name ?? null,
+        reserved: mode === "waiting" && slot.invitation !== null,
+        invited: mode === "waiting" && (user?.key === slot.invitation?.key || user?.key === this.owner.key)
+          ? slot.invitation?.name ?? null : null,
+      })),
+      rewind: this.rewind && {
+        proposal: this.rewind.proposal, target: this.rewind.target, requestedBy: this.rewind.requester.name,
+        waitingFor: this.rewind.remaining.map(participant => participant.name),
+      },
+      draw: mode === "playing" && this.draw ? { offeredBy: this.draw.name } : null,
+    };
+  }
+
+  view(user: User | undefined): OnlineMatchView {
+    const header = this.header(user);
+    return { ...header, game: this.session.snapshot(), chat: this.records.messages(header.chatVersion) };
+  }
+
+  stream(user: User | undefined, cursor?: MatchCursor): OnlineMatchView | OnlineMatchPatch {
+    if (!cursor || cursor.after >= this.session.game.size || (cursor.chatVersion ?? 0) > this.records.chatVersion) return this.view(user);
+    const { after, chatVersion } = cursor;
+    const header = this.header(user);
+    const { title: _title, config: _config, ...record } = this.session.header();
+    return { ...header, kind: "tree-patch", game: { ...record, start: after, nodes: this.session.game.eventsAfter(after) },
+      ...(header.chatVersion !== chatVersion && { chat: this.records.messages(header.chatVersion, chatVersion) }) };
+  }
+
+  requireSeats(user: User): number[] {
+    const seats = this.seatsOf(user);
+    if (!seats.length) throw new HttpError(403, "A player seat is required.");
+    return seats;
+  }
+
+  checkRevision(revision: number) {
+    if (revision !== this.session.revision) throw new HttpError(409, "The game changed. Review its current position.");
+  }
+}

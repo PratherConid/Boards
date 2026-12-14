@@ -1,0 +1,7 @@
+#go-turns > details { background: var(--paper); border-radius: 7px; padding: 6px 8px; }
+#go-turns .rule-fields, #go-turns .inline-actions, #go-add-turn { margin-top: 6px; }
+#go-stones { display: grid; gap: 7px; margin: 8px 0; }
+#go-stones > fieldset { min-width: 0; border: 1px solid var(--divider); border-radius: 7px; }
+#go-stones input[type="color"] { flex: 1; min-width: 52px; padding: 3px; }
+#go-turns .stone-swatch { width: 1em; height: 1em; border: 1px solid var(--divider); border-radius: 50%; }
+#go-stones .rule-fields { grid-template-columns: minmax(0, 1fr); margin: 5px 0; }

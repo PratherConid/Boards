@@ -1,0 +1,83 @@
+@media (max-width: 1080px), (max-height: 510px) {
+  .workspace, .workspace.games-hidden { grid-template-columns: 0 minmax(0, 1fr) minmax(225px, 31vw); }
+  .workspace.panels-hidden, .workspace.games-hidden.panels-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
+  .games-panel { visibility: hidden; padding: 0; border: 0; overflow: hidden; }
+  .workspace.games-overlay .games-panel {
+    visibility: visible;
+    position: fixed;
+    z-index: 7;
+    top: var(--header);
+    bottom: var(--safe-bottom);
+    left: var(--safe-left);
+    width: min(var(--safe-width), 92vw, 340px);
+    padding: 14px;
+    overflow: auto;
+  }
+}
+@media (max-width: 720px), (max-height: 510px) {
+  :root { --header-content: 48px; }
+  .workspace, .workspace.games-hidden, .workspace.panels-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
+  .game-panel { visibility: hidden; padding: 0; border: 0; overflow: hidden; }
+  .workspace.panels-overlay .game-panel {
+    visibility: visible;
+    position: fixed;
+    z-index: 7;
+    top: auto;
+    right: var(--safe-right);
+    bottom: var(--safe-bottom);
+    left: var(--safe-left);
+    width: var(--safe-width);
+    max-height: min(var(--safe-height), 79dvh, 620px);
+    height: auto;
+    padding: 13px;
+    border-radius: 14px 14px 0 0;
+    overflow: auto;
+  }
+  .workspace.panel-expanded .game-panel {
+    top: var(--header);
+    max-height: calc(100dvh - var(--header) - var(--safe-bottom));
+    border-radius: 0;
+  }
+  #main-area { padding-top: 8px; max-height: none; grid-template-rows: auto minmax(190px, 1fr) auto auto; }
+  .board-area { min-height: 190px; }
+  .game-header { align-items: center; }
+  #game-title { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .game-mode { font-size: .73rem; }
+  .seat-chip { font-size: .74rem; padding: 3px 6px; }
+}
+@media (max-height: 510px) and (min-width: 480px) {
+  .workspace.panels-overlay .game-panel { inset: var(--header) var(--safe-right) var(--safe-bottom) auto; width: min(48vw, 420px); max-height: none; border-radius: 0; }
+  .workspace.panel-expanded .game-panel { width: var(--safe-width); }
+  #main-area { grid-template-columns: minmax(0, 1fr) minmax(0, min(49%, 360px)); grid-template-rows: auto 1fr auto; column-gap: 10px; }
+  .game-header { grid-column: 2; grid-row: 1; }
+  .board-area { grid-column: 1; grid-row: 1 / -1; }
+  .game-controls { grid-column: 2; grid-row: 2; align-self: end; }
+  .game-controls-top .turn-status { flex: 1 1 7em; }
+  .move-options:empty { display: none; }
+  .command-area { grid-column: 2; grid-row: 3; }
+}
+@media (max-height: 510px) and (min-width: 480px) and (max-width: 540px) {
+  #main-area { grid-template-columns: minmax(0, 1fr) minmax(0, 55%); }
+}
+@media (max-width: 400px) {
+  .app-header { gap: 6px; padding-inline: 7px; }
+  .brand, .header-actions { gap: 5px; }
+  .header-actions button { padding-inline: 6px; }
+}
+@media (max-height: 360px) {
+  #main-area:has(#command-input:focus) .command-area {
+    position: sticky;
+    bottom: var(--safe-bottom);
+    z-index: 3;
+    background: var(--paper);
+  }
+}
+@media (pointer: coarse) {
+  :root { --button-min-height: 42px; }
+  button:not(.board-vertex), .tool-menu summary { min-height: var(--button-min-height); }
+  .header-actions button { padding-inline: 7px; }
+  input:not([type="checkbox"], [type="file"]), textarea, select { font-size: 16px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; transition: none !important; }
+}

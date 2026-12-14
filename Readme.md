@@ -1,0 +1,165 @@
+# Boards
+
+Boards is a platform for graph-based board games. It supports human play and local random self-play, with shared move and replay APIs designed for a future AI engine.
+
+**Pre-production.** Backward compatibility with earlier Boards versions is optional during development. Edits may change APIs, network protocols, database schemas, and saved-game formats. Keep the code readable and maintainable, with clear interfaces between modules. [Code quality guidelines](Roadmap.md#code-quality)
+
+## Run Boards
+
+Install Node.js 24 or newer and stable Rust with Cargo, rustup and your platform's native linker. The server and CLI load a native Rust addon. The browser loads the same rules and Cleg compiler compiled to WebAssembly.
+
+Set up the WebAssembly tools once. The CLI version must match `wasm-bindgen` in [Cargo.lock](Cargo.lock).
+
+```sh
+rustup target add wasm32-unknown-unknown
+cargo install wasm-bindgen-cli --version 0.2.130 --locked
+```
+
+Then run these commands from the repository.
+
+```sh
+npm ci
+npm test
+npm start
+```
+
+In Windows PowerShell, use `npm.cmd` if the shell blocks `npm.ps1`. The build also recognizes an optional project-local rustup installation under `.rust/cargo` and `.rust/rustup`.
+
+Open `http://127.0.0.1:4173`. The site opens a local Chess game. Use **New game** to choose a ruleset and board, or **Connect** to register or log in. Local games live in the current tab until you reload or close it. Use **More → Export game** to keep a JSON copy, then **Import game or preset** to reopen it.
+
+For online play, connect to the same Boards server. You can sign in as different players in two tabs or windows of one browser. If a copied tab opens with the first player's account, choose **Switch account** to sign in as the second player there. **Connect** accepts a server URL, match link, or match ID.
+
+- **Set up a room.** Choose **Online** in **New game**. Set each seat to **Me**, **Open**, or **Invite**. Repeat a username to offer several seats together. Choose no seats for yourself to host as a spectator. For a private game, turn off listing and invite the other players by username. You can change invitations in the **Game** panel while waiting.
+- **Play several seats.** Accept once to take every seat reserved for you. If the host enabled random assignment, the server shuffles the seats when everyone joins. When you control multiple active seats, **Resign** asks which one to give up.
+- **Track games.** The games sidebar shows invitations, rewind votes, and updates while you play or review another game. Open a listed match as a spectator and choose **Follow game** in the **Game** panel to receive updates. Click your account name and choose **My archive** to reopen finished games you played, hosted, or followed.
+- **Read chat.** Each local game keeps a conversation for the life of the tab. The server saves online conversations with their games. Open **Chat** and choose **Load earlier messages** to read older pages.
+
+While reviewing an earlier position in a local game, make a move to explore a branch. Seated players can also branch from earlier positions in a finished online game. The single triangles step through positions. The double triangles jump 10 plies along the displayed branch, stopping at its start or end. The triangles with bars go directly to either end. Use **Live** to return to the live position. Open **More** and choose **Play from this position locally** to copy the tree and continue from the viewed node in an untimed local game.
+
+**History** shows the selected line newest first, with up to 25 rows per page. Alternatives share a row. Use the page buttons above the tree to browse newer or older positions without changing the board. Select a position to review it. The board's navigation controls bring the selected row into view.
+
+Playing the same move again reuses its branch. If the move involves chance, such as a random group resolution in Quantum Go, the game draws again. The tree branches at the first new outcome. To revisit a particular result without drawing again, select it in **History**.
+
+Enter `s` in the browser command bar or terminal to start **random self-play** from the position you’re viewing in a local game. Starting at **Live** advances the match. Starting at an earlier position or on a variation leaves the live position unchanged, even if the run follows existing moves back to it. You can explore a playable position after the live game has ended.
+
+Self-play clears an unfinished selection and plays all seats. Enter `s` again to stop at the current position. In the browser you can also click **Stop self-play** or press Escape. The board updates while play runs and the history panel catches up when it stops. Switching games stops the run. Go passes only when no placement is available, so games can run for a long time. Set `maxPlies` in the Go rules for a fixed upper bound.
+
+The game picker includes Chess, generalized Go, Quantum Go, English checkers, international draughts, Othello, Gomoku, Hex, Dots and Boxes, and Amazons.
+
+In **Chess**, choose a preset in **Board Constructor** or edit the Cleg program. Start with `rectB(8, 8);` for standard chess or `prod(lineB(8), regpolyB(8));` for a cylinder with adjacent outer files. Use `trihexB(5);` for Gliński’s 91-cell hexagon. The 5 is the radius, so each side has six cells. [Cylinder Chess reference](https://www.chessvariants.com/dictionary/cv-guide.pdf#page=9) · [Hexagonal Chess rules](https://www.chessvariants.com/books.dir/cecv/203212.pdf#page=2)
+
+Choose a **Starting Position** and check the preview. If the opening does not fit or leaves the side that just moved in check, the game cannot start. Edit the position, change the board or try another shuffle.
+
+- **Ordinary** is available on every board. White starts at the lowest ranks and Black at the highest. Include all vertices tied for eighth place at each end. Take the middle eight in ascending `(x1, x0, x2, …)` order for White and descending order for Black. Reverse Black’s piece order so both queens start on the d-file in standard chess. On a nine-file board White uses files a–h and Black uses b–i. Each empty vertex adjacent to just one side’s pieces gets a pawn of that color. Vertices touching both sides stay empty. On a 10×10 rectangle each player has ten pawns, including one beside each rook. The formation needs at least 16 vertices and the two sets of eight must not overlap.
+- **Randomized** uses [Chess960](https://handbook.fide.com/chapter/E012023) on an 8×8 rectangle. You can enter a number from 0 to 959 or draw again. To castle, select the king and then its rook. Other tiled boards shuffle the back pieces symmetrically. On arbitrary graphs, both standard armies scatter over 32 distinct vertices. Only an 8×8 rectangle supports castling.
+- **Custom** accepts six-field FEN on rectangles and cylinders. For hexagons and other graphs, enter `w` or `b` for the side to move, then a space-separated list of pieces with their vertex labels. White uses `K Q R B N P` and Black uses lowercase. Try `w KV1 RV2 PV5 kV9` on `lineB(9);` or `w Ka1 ka3 qd2` on `trihexB(5);`. Hexagonal files skip j.
+
+On other graphs, such as `cublatB(4, 4, 4);`, pieces sit at vertices. Pieces, legal move dots and selection rings face the camera as you rotate the board. Arbitrary graphs have no castling, initial double pawn advance or en passant.
+
+White pawns move toward larger second coordinates (ranks) and Black pawns toward smaller ones. On rectangles, cylinders and hexagons, pawns advance along their file. On arbitrary graphs, a pawn may follow **any edge ahead** to an empty vertex, even when a straight step is available. Pawns can capture along a slanted edge ahead or one same-rank edge to the side of a straight step ahead.
+
+A pawn promotes when it lands somewhere with no further forward step in the board geometry. On arbitrary graphs this means no edge leads to a higher rank for White or a lower rank for Black. An occupied vertex ahead still counts. On a one-dimensional board all vertices share a rank, so pawns have no moves by default. Rotating the view leaves these rules unchanged.
+
+**Check Attack on King** is on by default. Turn it off to play every pseudo-legal move, even if it exposes your king or castles through an attacked square. There is no check or checkmate. Capturing the opposing king wins immediately, so even two lone kings can keep playing.
+
+In **Draw limits**, choose how many moves each player must make without a capture or pawn move. **Allow Draw Claim After** defaults to 50 and **Automatic draw after** defaults to 75. Enter a positive whole number for each. A player can also claim by declaring a move that would reach the claim limit. Any capture or pawn move resets the count. Checkmate takes precedence over an automatic draw. Repetition rules are independent of both settings.
+
+Open **Move Rules (Datalog)** to edit **Move Independent** or any of the six piece programs. **Move Independent** runs once when a game opens. Each piece can use the resulting board geometry and the current position. Switching programs keeps your edits. **Reset program** restores just the selected program. The [default programs](public/chess_moves/) are embedded in the engine. Run `npm run build` after editing those files. See the [predicate reference](Architecture.md#chess-movement-rules) for the available inputs and outputs.
+
+For example, replace the Knight program with these two clauses to let knights jump exactly two cells along any board axis. The first clause defines the attacked cells. The second allows landing on empty cells or capturing an opposing piece.
+
+```prolog
+attacks(A,T) :- source(A), straight(A,B,T).
+pseudoLegalMove(A,T) :- attacks(A,T), available(T).
+```
+
+Use **Export game** to save custom rules and variations in Boards JSON. PGN export requires the default movement programs and **Check Attack on King** enabled. Custom games skip the usual material and forced-line draw tests because pieces may have different capabilities.
+
+With the default rules, standard Chess automatically recognizes common dead material, forced lines that eliminate mating possibilities, and sealed pawn walls. Players can use an agreed draw for other dead positions. [FIDE Laws of Chess](https://handbook.fide.com/chapter/E012023)
+
+International draughts uses maximum captures and flying kings. Hex offers the swap opening rule and highlights the completed connection. [International draughts rules](https://www.fmjd.org/docs/Annex_1.pdf) · [Hex rules](https://webhomes.maths.ed.ac.uk/~csangwin/hex/index.html)
+
+Othello and Checkers let you set board width and height independently, up to 16,384 squares in total. Othello starts with four discs near the center. Checkers offers **English checkers · 8×8** and **International draughts · 10×10** as presets. You can resize either preset and play with its rules. Checkers starts both sides with the same number of pieces and crowns on the far rank.
+
+In Gomoku, set **Stones in a row to win** to a positive integer. The default is 5. Freestyle counts longer lines too. Exact length and Swap2 require exactly the chosen length. If a line wins during the Swap2 opening, the player who takes the first winning color wins when colors are chosen.
+
+In Amazons, select a queen, its landing cell and the cell to block with an arrow. The preview moves the queen before you choose the arrow, so you can shoot back at the vacated cell. [Amazons rules](https://nestorgames.com/rulebooks/AMAZONS_EN.pdf)
+
+Use **Board Constructor** to choose a Cleg preset or enter a program. The default is `rectB(10, 10);`. Amazons uses the same square, cylindrical, hexagonal and graph layouts as Chess.
+
+- **Ordinary** places four queens per side on rectangles and cylinders. On each edge the distance from either corner is the number of cells along that edge divided by three, rounded down. For example, on an 8×11 board White starts on c1, f1, a4 and h4. Choose another opening if the queens overlap.
+- **Randomized** scatters four queens per side on eight distinct cells. **Randomize again** draws a new placement.
+- **Custom** accepts labeled positions on any board. Start with `w` or `b` for the side to move. Prefix each cell with `Q` for White, `q` for Black or `X` for a blocked cell. Include at least one queen per side. For example, use `w QV1 qV7 XV5` on `lineB(7);`.
+
+Under **Move Rules (Datalog)**, edit **Move Independent** to change board relations or **Queen** to change both movement and shooting. Only empty cells can be targets. A landing appears only if the queen has a legal shot from there. Boards JSON saves both programs and the previewed position.
+
+Go includes multi-seat and multi-color presets and a **Board Constructor** with a board preview. Pick a Cleg preset or edit its program directly. Choose rules independently and configure seats, stone colors, scoring, limits, and turn order. Advanced rules are editable as JSON.
+
+In **Rule settings**, set **Number of seats** just after **Ply limit**. **Turn schedule** uses seat numbers starting at 1. Changing the count keeps the same number of turns, so add turns as needed for new seats. For solo play, set the count to 1 and play every turn.
+
+**Stone Colors** numbers colors independently of seats. Choose a color for each number, the seats that score for it, and their placement limits. In **Advanced rules JSON**, `stones` lists hex values in order, starting with color 1. `seatCount` is the number of seats and the indices in `turns[].player` and `stoneOwners` start at 0.
+
+**Quantum Go** supports two to four local players. Each seat plays its matching color number. The numbers on disks identify entangled groups. The Quantum Go rules in Boards are vaguely based on [André Ranchin’s *Quantum Go*](https://arxiv.org/abs/1603.04751). In **New game**, choose whether each group’s owner picks the surviving stone or the game picks one uniformly at random.
+
+- **Choose a board.** Use the same **Board Constructor** as Go. Start with the default 9×9 grid, choose a Cleg preset, or enter a program such as `triB(5);` or `cublatB(3, 3, 3);`. Contact and liberties follow the graph edges, even when two vertices overlap on screen.
+- **Choose allowed group sizes.** In **New game**, enter positive integers separated by commas. The default is `1, 2, 3`. For example, `1, 4` allows a single stone or a group of four. A group must fit the eligible empty intersections.
+- **Place stones.** Select distinct empty intersections. Choose **Finish** at an allowed size or keep selecting. The move submits automatically when no larger allowed size fits. A single stone is ordinary from the start. It can force touching groups to resolve, but never needs a resolution choice itself. Larger placements form independent entangled groups. Matching numbers appear on disks that face you as you rotate the board. Resolved stones appear as spheres. Every stone occupies its intersection.
+- **Touch autocollapse** is on by default. If the first selected intersection touches a relevant stone, the game immediately plays one ordinary stone there, even if `1` is absent from the size list. Any affected older groups still resolve. Once you start a group elsewhere, you cannot add a site that touches a relevant stone. Turn autocollapse off to allow contact at any selection and resolve groups after placement.
+- **Resolve contact.** Contact along a board edge counts between separate placements, including ordinary stones. **Resolve on same-color contact** is on by default. Turn it off to count only contact with opponents. Stones placed together never trigger each other. In owner mode, click one highlighted stone to keep it and remove the others. Each group resolves only if contact remains when its turn comes.
+  - **Opponents first** (default) starts with the next seat and proceeds around the table. The placing player resolves any affected older groups of their own, then the new group if it still needs resolution.
+  - **Placing player first** starts with the new group if it needs resolution, then the player’s affected older groups, then the other seats in turn. In both orders, each player resolves older groups in placement order.
+- **Settle the move.** After all choices, apply Go captures, then check suicide and situational superko. Under **On suicide or superko**, the default restores the board and counts a pass. You can instead keep the resolutions of earlier groups and pass, or choose **Restore the board and retry**. Retry undoes the entire attempt, including group resolutions, and lets the placing player move again. The attempt stays in the move tree without advancing the turn or counting a pass.
+- **Score the board.** One full round of consecutive passes ends the game. Go area scoring counts every remaining stone and empty territory bordered only by its color. Unresolved stones count individually without a final choice. Seat 2 gets 4 komi in two-player games. Games with three or four players have no komi.
+
+Dots and Boxes shares the **Board Constructor** and adds a **Shape Selector**. The default 5×5 grid has 16 claimable boxes. Select both endpoints to claim an edge. Use `(all tri)` on a triangular board such as `triB(5);`, or `(rpkn 5 (all quad))` to keep five randomly chosen quadrilaterals. Cleg quads are four-edge cycles with neither diagonal present. The preview reports the number of claimable shapes. [Dots and Boxes rules](https://mathworld.wolfram.com/DotsandBoxes.html) · [Cleg selector syntax](src/core/cleg/selectors/parse.rs)
+
+Online Go supports up to 4,096 vertices, 12 seats, and 16 colors. The Cleg constructor can generate graphs of up to 16,384 vertices for local play.
+
+All boards and setup previews use WebGL 2 and open with the camera directly overhead. **Reset view** returns to that angle. In Go, Quantum Go, Gomoku, and Dots and Boxes, you can select unmarked intersections directly. Go marks hoshi with small spheres and centers stones on their vertices.
+
+Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. **Lock board view** disables camera gestures for the current game. Each game starts unlocked and remembers its own lock setting in this tab until you reload. **Zoom in** and **Zoom out** work while the view is locked. Arrow keys move focus across the board, and Enter selects the focused point.
+
+Choose **Focused** next to **Panels** to hide the sidebars and secondary controls while keeping the board in the current browser window. Cancel, Rewind, Resign, and any choices needed to complete a move are centered below the board. Use **Exit focused mode** or Escape to return to the workspace.
+
+For graph boards, open **Game details → Game → Projection matrix** to change how board dimensions map to X, Y, and Z. Press Enter or leave a field to apply it. Up and Down nudge a coefficient by 0.05. **Reset matrix** restores the Goes defaults. The projection stays with the match in the current tab.
+
+Choose a clock in **New game** for timed play. Online clocks start when all seats are filled and pause while a rewind vote is pending. An accepted rewind preserves time already spent. The host records timeouts in game history so they replay with the rest of the match. In Chess and draughts, use the **Game** panel to offer or accept a draw online.
+
+At the live position in an online game, **Rewind before your last move** proposes returning to just before the most recent move you played with any of your seats. To pick a different target, navigate to an earlier position on the live line and choose **Rewind to viewed position**. Each other account with an active seat votes once. Approval preserves the previous continuation in the game tree.
+
+Set `BOARDS_DATA` to change the default database path of `data/boards.sqlite`. The default listener is `127.0.0.1:4173`. Set `BOARDS_HOST` and `BOARDS_PORT` for a different listener.
+
+To play across a local network, set `BOARDS_HOST=0.0.0.0` on the server and open its LAN address from both devices.
+
+For a public deployment, serve Boards through an HTTPS reverse proxy and set `BOARDS_SECURE_COOKIES=1`. Preserve the incoming `Host` header and stream match updates without buffering.
+
+For terminal play, run `npm run cli -- chess` or `npm run cli -- go 9`. Use `npm run cli -- gomoku 9 4` to play four in a row on a 9×9 board. Run `npm run cli -- record game.json` to open a saved game. Type `help` to see the commands.
+
+For Quantum Go, the first argument accepts a Cleg program, a `.cleg` file path, or a square width. Try `npm run cli -- quantum-go "cublatB(3, 3, 3);"` or `npm run cli -- quantum-go public/board_presets/soccer_ball.cleg`. In `npm run cli -- quantum-go 9 random 3 keep mover-first 1,2,4 opponents-only`, the arguments after the board set resolution (`owner` or `random`), player count, failed placement rule (`restore`, `keep`, or `retry`), resolution order (`opponents-first` or `mover-first`), allowed group sizes, and contact rule (`all-colors` by default or `opponents-only`). Add `--no-touch-autocollapse` to disable immediate single-stone placement on contact.
+
+Run `npm run test:browser -- /path/to/chromium` for a browser smoke test using a temporary local server. You can also set `BOARDS_CHROMIUM` to an executable path and run `npm run test:browser`. It covers WebGL camera controls and depth picking, Chess branches, keyboard command completion, mobile Go touch play, landscape command entry, and reconnect after a temporary server failure. Each scenario starts with a fresh browser profile and server. To run a subset, append one or more [scenario names](test/browser-smoke.mjs), as in `npm run test:browser -- /path/to/chromium mobile rewind`.
+
+### Exchange Chess and Go records
+
+**Import game or preset** and the terminal `record` command accept one PGN or Go SGF game per file. PGN imports Chess and Chess960 moves, including FEN starts and nested variations. Go SGF imports rectangular boards, root setup stones, komi, passes, and variations. Both import the declared main-line result. Comments and board markup are omitted. [PGN specification](https://www.saremba.de/chessgml/standards/pgn/pgn-complete.htm) · [SGF specification](https://www.red-bean.com/sgf/sgf4.html) · [Go SGF properties](https://www.red-bean.com/sgf/go.html)
+
+Use **More** to export PGN from standard Chess or Chess960 and SGF from compatible two-color rectangular Go. The terminal `save` command chooses the format from the filename. Interchange files follow the live line and can extend it through a stored continuation. Boards JSON preserves the exact live position, each control and chance event, and clocks.
+
+### Import from Goes
+
+**Import game or preset** accepts Boards JSON records, Goes presets and finished games, and Cleg board files. The **Board Constructor** offers all 65 Goes board presets, additional square, cylindrical and hexagonal boards, and an editable Cleg program. Changes update the board preview. Programs can define functions and compose board constructors and modifiers. Text boards load their fonts from the Boards server. [Bundled font licenses](public/fonts/cleg/) · [Board presets](public/board_presets/)
+
+Each **New game** setup for Go, Quantum Go, or Dots and Boxes draws a fresh 32-bit board seed. The preview and the game use the same seed for construction and optional shape selection. Boards saves the resolved graph and, for Dots and Boxes, the selected boundaries for replay.
+
+The command-line importer writes a Boards record with resolved vertices and edges. Standalone Cleg files use seed `0`. Goes records use the recorded `boardSeed`, and replay of a randomized finished game requires that seed.
+
+```sh
+npm run import:goes -- board.cleg board.json
+npm run import:goes -- finished-game.json boards-game.json
+```
+
+Cleg programs can also use the Boards constructors `torusB(w, h)` and `hexGridB(w, h)`.
+
+## Architecture
+
+See [Architecture](Architecture.md) for the Rust engine, module boundaries and move formats. The [engine tests](test/engine.test.ts) compare native and WebAssembly results for every bundled Cleg preset and check that rejected replays roll back cleanly.

@@ -1,0 +1,7 @@
+node_modules/
+.npm-cache/
+dist/
+data/
+*.log
+.rust/
+target/

@@ -1,0 +1,45 @@
+.board-area { min-height: 200px; min-width: 0; display: grid; place-items: center; overflow: hidden; padding: 5px 4px 10px; }
+.board-holder { width: 100%; height: 100%; min-width: 0; min-height: 0; position: relative; overflow: hidden; }
+.visual-board {
+  width: 100%;
+  height: 100%;
+  max-width: 960px;
+  max-height: 800px;
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-50%, -50%);
+}
+.board-frame {
+  width: 100%;
+  height: 100%;
+  position: relative;
+  overflow: clip;
+  border-radius: 6px;
+  background: #f0ece3;
+  border: 1px solid #d9d1c3;
+  touch-action: none;
+  user-select: none;
+}
+.board-frame canvas { display: block; width: 100%; height: 100%; touch-action: none; }
+.board-frame[aria-busy="true"] canvas { cursor: progress; }
+.board-status { position: absolute; inset: 50% 12px auto; margin: 0; text-align: center; }
+.board-vertices {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform-origin: 0 0;
+  transform-style: preserve-3d;
+  pointer-events: none;
+}
+.board-vertex {
+  position: absolute;
+  min-height: 0;
+  width: 2px;
+  height: 2px;
+  padding: 0;
+  border: 0;
+  opacity: 0;
+  pointer-events: none;
+  transform: translate(-50%, -50%);
+}

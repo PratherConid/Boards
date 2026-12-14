@@ -1,0 +1,9 @@
+attacks(A,T) :- source(A), side(S), pawnDiagonal(A,S,T).
+advance(A,T) :- source(A), side(S), forward(A,S,T), empty(T).
+advance(A,T) :- source(A), side(S), home(A,S),
+                forward(A,S,B), empty(B), forward(B,S,T), empty(T).
+advance(A,T) :- attacks(A,T), enemy(T).
+advance(A,T) :- attacks(A,T), enPassant(T).
+
+pseudoLegalMove(A,T) :- advance(A,T), side(S), hasForward(T,S).
+promote(A,T,P) :- advance(A,T), side(S), not hasForward(T,S), promotion(P).

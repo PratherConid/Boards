@@ -1,0 +1,46 @@
+% Board geometry, evaluated once. Adjacent directions in cyclic order
+% give a 90 degree turn on squares and a 120 degree turn on hexagons.
+edge(A,D,B) :- step(A,D,B), axis(D).
+adjacent(A,B) :- edge(A,D,B).
+turn(A,B,C) :- edge(A,D,B), bend(D,E), edge(B,E,C).
+straight(A,B,C) :- edge(A,D,B), edge(B,D,C).
+
+% On undirected graphs, two different paths of length two identify
+% opposite corners of a quadrilateral. Stop a line at an ambiguous fork.
+adjacent(A,B) :- link(A,B).
+via(A,B,C) :- link(A,B), link(B,C), different(A,C), not link(A,C).
+turn(A,B,C) :- via(A,B,C), via(A,X,C), different(B,X).
+continuation(A,B,C) :- via(A,B,C), not turn(A,B,C).
+fork(A,B) :- continuation(A,B,C), continuation(A,B,D), different(C,D).
+straight(A,B,C) :- continuation(A,B,C), not fork(A,B), not fork(C,B).
+diagonal(A,C) :- link(A,B), turn(A,B,C).
+
+% Continue the two sides of a diagonal through its endpoint. Their next
+% common corner closes the next quadrilateral, also on a cubic lattice.
+extend(A,B,Y) :- link(A,X), turn(A,X,B), straight(X,B,Y).
+diagonalPath(A,B,C) :- extend(A,B,Y), extend(A,B,Z), different(Y,Z),
+                       turn(Y,C,Z), different(B,C).
+diagFork(A,B) :- diagonalPath(A,B,C), diagonalPath(A,B,D), different(C,D).
+diagStraight(A,B,C) :- diagonalPath(A,B,C), not diagFork(A,B), not diagFork(C,B).
+
+jump(A,T) :- straight(A,B,C), turn(B,C,T).
+
+diagonal(A,B) :- step(A,D,B), diagonalDir(D).
+diagStraight(A,B,C) :- step(A,D,B), diagonalDir(D), step(B,D,C).
+next(A,B,C) :- straight(A,B,C).
+next(A,B,C) :- diagStraight(A,B,C).
+neighbor(A,B) :- adjacent(A,B).
+neighbor(A,B) :- diagonal(A,B).
+
+% Tiled boards allow advances along the file. Only arbitrary graphs
+% supply link, allowing an advance along any edge ahead.
+ahead(A,white,B) :- adjacent(A,B), higher(A,B).
+ahead(A,black,B) :- adjacent(A,B), higher(B,A).
+fileStep(A,S,B) :- ahead(A,S,B), sameFile(A,B).
+forward(A,S,B) :- fileStep(A,S,B).
+forward(A,S,B) :- ahead(A,S,B), link(A,B).
+hasForward(A,S) :- forward(A,S,T).
+
+% Capture along a slanted edge or one horizontal step from a file step.
+pawnDiagonal(A,S,B) :- ahead(A,S,B), not sameFile(A,B).
+pawnDiagonal(A,S,B) :- fileStep(A,S,C), adjacent(C,B), sameRank(C,B).
