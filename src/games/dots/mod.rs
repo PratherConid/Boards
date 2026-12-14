@@ -1,30 +1,30 @@
-use crate::{game::*, graph::Graph, moves::*, Result};
+use crate::{game::*, graph::Graph, moves::*, Id, Result};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
 struct Face {
-    vertices: Vec<usize>,
-    edges: Vec<usize>,
+    vertices: Vec<Id>,
+    edges: Vec<Id>,
 }
 pub struct Dots {
     info: Info,
     faces: Vec<Face>,
-    edge_faces: Vec<Vec<usize>>,
+    edge_faces: Vec<Vec<Id>>,
 }
 #[derive(Clone)]
 pub struct Claims {
-    edges: Vec<Option<usize>>,
-    faces: Vec<Option<usize>>,
+    edges: Vec<Option<Id>>,
+    faces: Vec<Option<Id>>,
     scores: [usize; 2],
     closed: usize,
 }
-fn edge(a: usize, b: usize) -> [usize; 2] {
+fn edge<T: Ord + Copy>(a: T, b: T) -> [T; 2] {
     [a.min(b), a.max(b)]
 }
 impl Dots {
     pub fn new(mut config: Value) -> Result<Self> {
         let board = Graph::parse(config["board"].take())?;
-        let boundaries: Vec<Vec<usize>> =
+        let boundaries: Vec<Vec<Id>> =
             serde_json::from_value(config["faces"].take()).map_err(|_| "Invalid board faces.")?;
         if boundaries.is_empty() {
             return Err("A custom board needs at least one face.".into());
@@ -35,7 +35,7 @@ impl Dots {
         for vertices in boundaries {
             if vertices.len() < 3
                 || vertices.iter().collect::<HashSet<_>>().len() != vertices.len()
-                || vertices.iter().any(|&v| v >= board.len())
+                || vertices.iter().any(|&v| v >= Id::from(board.len()))
             {
                 return Err("Each face needs at least three distinct board vertices.".into());
             }
@@ -46,8 +46,8 @@ impl Dots {
                     .edges
                     .binary_search(&edge(a, b))
                     .map_err(|_| "Consecutive face vertices must be joined by edges.")?;
-                edges.push(id);
-                edge_faces[id].push(faces.len());
+                edges.push(Id::from(id));
+                edge_faces[id].push(Id::from(faces.len()));
             }
             edges.sort_unstable();
             if !distinct.insert(edges.clone()) {
@@ -119,29 +119,23 @@ impl Game for Dots {
                 .zip(&p.state.edges)
                 .filter_map(|(edge, owner)| owner.is_none().then_some(edge)),
         )?;
-        rng.complete(self, p, pair.to_vec())
+        rng.complete(self, p, pair.map(Id::index).to_vec())
     }
     fn draft(&self, p: &Position<Claims>, a: &[usize]) -> Draft {
         let board = &self.info.board;
         let available = |i, j| {
             board
                 .edges
-                .binary_search(&edge(i, j))
+                .binary_search(&edge(i, j).map(Id::from))
                 .is_ok_and(|k| p.state.edges[k].is_none())
         };
         match *a {
             [] => Draft::next(
                 (0..board.len())
-                    .filter(|&i| board.neighbors[i].iter().any(|&j| available(i, j)))
+                    .filter(|&i| board.adjacent(i).any(|j| available(i, j)))
                     .collect(),
             ),
-            [i] => Draft::next(
-                board.neighbors[i]
-                    .iter()
-                    .copied()
-                    .filter(|&j| available(i, j))
-                    .collect(),
-            ),
+            [i] => Draft::next(board.adjacent(i).filter(|&j| available(i, j)).collect()),
             [i, j] if available(i, j) => {
                 let pair = edge(i, j);
                 Draft::done(Choice::new(
@@ -164,13 +158,21 @@ impl Game for Dots {
         s.edges[id] = Some(p.actor);
         s.closed = 0;
         for &i in &self.edge_faces[id] {
-            if self.faces[i].edges.iter().all(|&j| s.edges[j].is_some()) {
-                s.faces[i] = Some(p.actor);
+            if self.faces[i.index()]
+                .edges
+                .iter()
+                .all(|&j| s.edges[j.index()].is_some())
+            {
+                s.faces[i.index()] = Some(p.actor);
                 s.closed += 1
             }
         }
-        s.scores[p.actor] += s.closed;
-        let actor = if s.closed > 0 { p.actor } else { 1 - p.actor };
+        s.scores[p.actor.index()] += s.closed;
+        let actor = if s.closed > 0 {
+            p.actor.index()
+        } else {
+            1 - p.actor.index()
+        };
         let mut next = Position::new(s, actor, p.ply + 1);
         if next.ply == self.edge_faces.len() {
             let scores = next.state.scores;

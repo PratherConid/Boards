@@ -18,6 +18,7 @@ async function timedChess(t: TestContext) {
     title: "Evening Chess", config: { game: "chess" }, seats: ["host", "open"], listed: false,
     clock: { initialMs: 10_000, incrementMs: 1_000 },
   }, host, 201);
+  assert.match(created.id, /^[0-9a-f]{16}$/);
   assert.equal(created.game.clock?.running, null);
   const match = `/matches/${created.id}`;
   await request(match, undefined, guest, 404);
@@ -158,7 +159,7 @@ test("a running clock expires after restart and publishes the committed timeout"
 
 test("large Go rooms reconnect with incremental moves and chat on both streams", { timeout: 15_000 }, async t => {
   const { database, host, guest, request, watch } = await players(t);
-  const size = 37;
+  const size = 65;
   const { data: goRoom } = await request<OnlineMatchView>("/matches", {
     title: "Large board Go", config: { game: "go", rules: standardGo(size) }, seats: ["open", "open"], listed: true,
   }, host, 201);

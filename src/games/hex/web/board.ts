@@ -1,4 +1,4 @@
-import { dot, scale, sub, unit, type Point, type Vec3 } from "../../../web/board/geometry.js";
+import { scale, type Point, type Vec3 } from "../../../web/board/geometry.js";
 import { flatRing, selectionMarks } from "../../../web/board/highlights.js";
 import type { BoardLayout } from "../../../web/board/layout.js";
 import { outlinePrism } from "../../../web/board/meshes.js";
@@ -28,11 +28,11 @@ function goalBorders(info: BoardInfo, { points, spacing }: BoardLayout): BoardIn
   const mesh = goalBorder(size);
   const borders: BoardInstance[] = [];
   for (const { vertices, color } of info.markers ?? []) {
-    // Each marker lists both opposite sides in the same order. Start each at its acute corner.
-    for (const [start, end] of [[vertices[0], vertices[size - 1]], [vertices[2 * size - 1], vertices[size]]]) {
-      const along = unit(sub(points[end], points[start]));
-      const normal: Vec3 = [-along[1], along[0], 0];
-      const outward = scale(normal, Math.sign(dot(normal, points[start])));
+    // Use the row and column directions even when both ends are the same cell.
+    const direction: Vec3 = color === 0 ? [1, 0, 0] : [.5, Math.sqrt(3) / 2, 0];
+    for (const [start, sign] of [[vertices[0], 1], [vertices[2 * size - 1], -1]]) {
+      const along = scale(direction, sign);
+      const outward = scale([-along[1], along[0], 0], color === 0 ? -1 : 1);
       borders.push({
         mesh, color: info.colors[color], overlay: true, at: lift(points[start], -.075 * spacing),
         axes: [scale(along, spacing), scale(outward, spacing), [0, 0, .075 * spacing]],

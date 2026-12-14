@@ -258,7 +258,8 @@ export async function variants(page) {
 export async function webgl(page) {
   const { evaluate, waitFor, mouseClick, startGame, send, boardCenter, boardBounds } = page;
   await openLocal(page);
-  await startGame("hex");
+  await startGame("hex", { "hex-size": 30 });
+  assert.equal(await evaluate('document.querySelectorAll("#board .board-vertex").length'), 900);
   const contextStatus = 'document.querySelector("#board .board-status").hidden';
   await evaluate(`(() => {
     window.boardContext = document.querySelector("#board canvas").getContext("webgl2").getExtension("WEBGL_lose_context");
@@ -267,8 +268,8 @@ export async function webgl(page) {
   await waitFor(`!(${contextStatus})`);
   await evaluate("window.boardContext.restoreContext()");
   await waitFor(contextStatus);
-  await mouseClick("A1");
-  await waitFor('document.querySelector("#board [data-label=A1]").getAttribute("aria-label").includes("Red stone")');
+  await mouseClick("AD30");
+  await waitFor('document.querySelector("#board [data-label=AD30]").getAttribute("aria-label").includes("Red stone")');
 
   await startGame("quantum-go", { "quantum-go-board-preset": "rect_5_5", "quantum-group-sizes": "2" });
   assert.equal(await evaluate('document.querySelectorAll("#board .board-vertex").length'), 25);

@@ -6,8 +6,8 @@ use crate::{
 use std::collections::HashMap;
 
 pub(super) struct Opening {
-    pub cells: Vec<usize>,
-    pub actor: usize,
+    pub cells: Vec<u64>,
+    pub actor: Id,
 }
 
 impl Opening {
@@ -42,11 +42,14 @@ impl Opening {
                 _ => return Err("Ordinary Amazons needs a rectangular or cylindrical board. Choose Randomized or Custom.".into()),
             },
         };
-        Ok(Self { cells, actor: 0 })
+        Ok(Self {
+            cells,
+            actor: 0.into(),
+        })
     }
 
     pub fn text(&self, graph: &Graph) -> String {
-        let mut lines = vec![if self.actor == 0 { "w" } else { "b" }.to_string()];
+        let mut lines = vec![if self.actor.index() == 0 { "w" } else { "b" }.to_string()];
         for (piece, symbol) in [(1, 'Q'), (2, 'q'), (ARROW, 'X')] {
             let entries: Vec<_> = self
                 .cells
@@ -91,11 +94,14 @@ impl Opening {
         if !cells.contains(&1) || !cells.contains(&2) {
             return Err("Enter at least one queen for each side.".into());
         }
-        Ok(Self { cells, actor })
+        Ok(Self {
+            cells,
+            actor: actor.into(),
+        })
     }
 }
 
-fn ordinary(grid: Grid) -> Result<Vec<usize>> {
+fn ordinary(grid: Grid) -> Result<Vec<u64>> {
     let Grid { width, height } = grid;
     let mut cells = vec![0; grid.len()];
     let (dx, dy) = (width / 3, height / 3);

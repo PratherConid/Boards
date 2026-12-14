@@ -1,11 +1,11 @@
-import type { NodeId } from "../core/game-tree.js";
+import type { NodeIndex } from "../core/game-tree.js";
 import type { MatchSession } from "./session.js";
 
 export class RandomSelfPlay {
   private readonly live: boolean;
-  private current: NodeId;
+  private current: NodeIndex;
 
-  constructor(private readonly session: MatchSession, from: NodeId) {
+  constructor(private readonly session: MatchSession, from: NodeIndex) {
     if (!session.game.isDecision(from)) throw new Error("Choose a playable position for self-play.");
     // Reusing a recorded continuation can bring a review run to the live node.
     // Only a run started there may advance the match.
@@ -13,7 +13,7 @@ export class RandomSelfPlay {
     this.current = from;
   }
 
-  get node(): NodeId { return this.current; }
+  get node(): NodeIndex { return this.current; }
 
   /** Finish each decision (including forced moves and chance) before yielding to the host. */
   advance(budgetMs = 8): boolean {

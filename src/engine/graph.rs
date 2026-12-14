@@ -1,8 +1,7 @@
-use crate::Result;
+use crate::{Id, Result};
 use serde::{Deserialize, Serialize};
 use std::collections::HashSet;
 
-pub const MAX_VERTICES: usize = 16384;
 pub const ORTHOGONAL: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 pub const DIAGONAL: [(i32, i32); 4] = [(1, 1), (1, -1), (-1, 1), (-1, -1)];
 pub fn compass() -> impl Iterator<Item = (i32, i32)> {
@@ -30,12 +29,17 @@ impl Grid {
             height: size,
         }
     }
+    pub fn square_from_size(value: &serde_json::Value) -> Result<Self> {
+        let size = value
+            .as_u64()
+            .and_then(|n| usize::try_from(n).ok())
+            .filter(|&n| n > 0)
+            .ok_or("Board width must be a positive integer.")?;
+        Ok(Self::square(size))
+    }
     pub fn check(self, min_height: usize) -> Result<Self> {
         if self.width < 2 || self.height < min_height {
             return Err(format!("Choose a whole-number board width of at least 2 and height of at least {min_height}."));
-        }
-        if self.width.saturating_mul(self.height) > MAX_VERTICES {
-            return Err("Choose a board with at most 16,384 squares.".into());
         }
         Ok(self)
     }
@@ -52,18 +56,24 @@ impl Grid {
     pub fn step(self, id: usize, (dx, dy): (i32, i32)) -> Option<usize> {
         self.at((id % self.width) as i32 + dx, (id / self.width) as i32 + dy)
     }
-    pub fn graph(self) -> Graph {
-        self.build(Layout::Rectangle).expect("validated grid")
+    pub fn graph(self) -> Result<Graph> {
+        self.build(Layout::Rectangle)
     }
 
     pub fn build(self, layout: Layout) -> Result<Graph> {
         let Grid { width, height } = self;
-        if width == 0 || height == 0 || width.saturating_mul(height) > MAX_VERTICES {
-            return Err("This board needs positive dimensions and at most 16,384 vertices.".into());
+        if width == 0 || height == 0 {
+            return Err("Board dimensions must be positive integers.".into());
         }
-        let mut vertices = Vec::with_capacity(self.len());
+        let n = width
+            .checked_mul(height)
+            .ok_or("Board dimensions overflow the vertex count.")?;
+        let mut vertices = vec![];
+        vertices
+            .try_reserve_exact(n)
+            .map_err(|_| "Not enough memory for this board.")?;
         let mut edges = vec![];
-        for i in 0..self.len() {
+        for i in 0..n {
             let (x, y) = (i % width, i / width);
             let position = match layout {
                 Layout::Hex => vec![x as f64 + y as f64 / 2., y as f64 * 3f64.sqrt() / 2.],
@@ -125,8 +135,8 @@ pub struct Tiling {
 #[derive(Serialize)]
 pub struct Graph {
     pub vertices: Vec<Vertex>,
-    pub edges: Vec<[usize; 2]>,
-    pub neighbors: Vec<Vec<usize>>,
+    pub edges: Vec<[Id; 2]>,
+    pub neighbors: Vec<Vec<Id>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tiling: Option<Tiling>,
 }
@@ -154,9 +164,9 @@ impl Graph {
         }
         let vertices = serde_json::from_value(raw["vertices"].take())
             .map_err(|_| "Each vertex needs a label and matching finite coordinates.")?;
-        let edges = serde_json::from_value(raw["edges"].take())
+        let edges: Vec<[Id; 2]> = serde_json::from_value(raw["edges"].take())
             .map_err(|_| "Each edge needs two vertex IDs.")?;
-        Self::new(vertices, edges)
+        Self::from_ids(vertices, edges)
     }
     pub fn len(&self) -> usize {
         self.vertices.len()
@@ -165,12 +175,15 @@ impl Graph {
         &self.vertices[i].label
     }
     pub fn new(vertices: Vec<Vertex>, edges: Vec<[usize; 2]>) -> Result<Self> {
+        Self::from_ids(vertices, edges.into_iter().map(|pair| pair.map(Id::from)))
+    }
+    pub fn adjacent(&self, offset: usize) -> impl ExactSizeIterator<Item = usize> + '_ {
+        self.neighbors[offset].iter().map(|id| id.index())
+    }
+    fn from_ids(vertices: Vec<Vertex>, edges: impl IntoIterator<Item = [Id; 2]>) -> Result<Self> {
         let n = vertices.len();
         if n == 0 {
             return Err("A board needs at least one vertex.".into());
-        }
-        if n > MAX_VERTICES {
-            return Err("A board can have at most 16,384 vertices.".into());
         }
         let mut labels = HashSet::new();
         for v in &vertices {
@@ -187,16 +200,17 @@ impl Graph {
         }
         let mut neighbors = vec![vec![]; n];
         for [a, b] in edges {
-            if a >= n || b >= n || a == b {
+            if a >= Id::from(n) || b >= Id::from(n) || a == b {
                 return Err("Edges must join two different vertices on the board.".into());
             }
-            neighbors[a].push(b);
-            neighbors[b].push(a);
+            neighbors[a.index()].push(b);
+            neighbors[b.index()].push(a);
         }
         let mut edges = vec![];
         for (i, row) in neighbors.iter_mut().enumerate() {
             row.sort_unstable();
             row.dedup();
+            let i = Id::from(i);
             edges.extend(row.iter().filter(|&&j| i < j).map(|&j| [i, j]));
         }
         Ok(Self {

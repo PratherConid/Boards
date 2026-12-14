@@ -20,12 +20,16 @@ impl Sampler {
 
     // Use rejection to give every index the same number of accepted words.
     pub fn index(&mut self, count: usize) -> usize {
-        let n = count as u64;
+        self.index_u64(count as u64) as usize
+    }
+
+    // A set of move sequences can outgrow a 32-bit WebAssembly index.
+    pub fn index_u64(&mut self, n: u64) -> u64 {
         let threshold = n.wrapping_neg() % n;
         loop {
             let word = self.word();
             if word >= threshold {
-                return (word % n) as usize;
+                return word % n;
             }
         }
     }

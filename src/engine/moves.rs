@@ -1,4 +1,4 @@
-use crate::{Info, Result};
+use crate::{Id, Info, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
@@ -6,15 +6,17 @@ use std::collections::BTreeMap;
 #[derive(Clone, Serialize, Deserialize, PartialEq, Debug)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 pub enum Selection {
-    Vertex { id: usize },
-    Vertices { ids: Vec<usize> },
+    Vertex { id: Id },
+    Vertices { ids: Vec<Id> },
     Option { id: String },
 }
 pub fn vertex(id: usize) -> Selection {
-    Selection::Vertex { id }
+    Selection::Vertex { id: id.into() }
 }
 pub fn vertices(ids: &[usize]) -> Selection {
-    Selection::Vertices { ids: ids.into() }
+    Selection::Vertices {
+        ids: ids.iter().copied().map(Id::from).collect(),
+    }
 }
 pub fn option(id: &str) -> Selection {
     Selection::Option { id: id.into() }
@@ -31,8 +33,14 @@ impl Move {
         let mut actions = vec![];
         for key in order {
             match self.fields.get(*key) {
-                Some(Selection::Vertex { id }) => actions.push(*id),
-                Some(Selection::Vertices { ids }) => actions.extend(ids),
+                Some(Selection::Vertex { id }) => {
+                    actions.push(id.checked(info.board.len()).ok_or("Invalid vertex ID.")?)
+                }
+                Some(Selection::Vertices { ids }) => {
+                    for id in ids {
+                        actions.push(id.checked(info.board.len()).ok_or("Invalid vertex ID.")?);
+                    }
+                }
                 Some(Selection::Option { id }) => {
                     actions.push(info.action(id).ok_or("That move is illegal.")?)
                 }
@@ -47,9 +55,12 @@ impl Move {
 pub struct Choice {
     pub r#move: Move,
     pub label: String,
-    pub selections: Vec<usize>,
+    pub selections: Vec<Id>,
 }
 impl Choice {
+    pub fn offsets(&self) -> Vec<usize> {
+        Id::offsets(&self.selections)
+    }
     pub fn new<const N: usize>(
         actions: &[usize],
         label: impl Into<String>,
@@ -60,7 +71,7 @@ impl Choice {
                 fields: fields.into_iter().map(|(k, v)| (k.into(), v)).collect(),
             },
             label: label.into(),
-            selections: actions.into(),
+            selections: actions.iter().copied().map(Id::from).collect(),
         }
     }
     pub fn at(i: usize, label: impl Into<String>) -> Self {

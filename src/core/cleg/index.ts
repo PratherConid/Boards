@@ -1,6 +1,6 @@
 import { BoardBuilder } from "#engine";
 import { channel } from "../../engine/transport.js";
-import type { EmbeddedGraph, VertexId } from "../board.js";
+import type { EmbeddedGraph, VertexIndex } from "../board.js";
 import { clegFontNames, type ClegFontName } from "./font-names.js";
 
 const builder = new BoardBuilder();
@@ -27,7 +27,7 @@ export function compileClegBoard(source: string, seed: number | null = 0): Embed
 
 export function selectClegFaces(
   board: EmbeddedGraph, source: string, seed: number,
-): readonly (readonly VertexId[])[] {
+): readonly (readonly VertexIndex[])[] {
   return request({ op: "clegFaces", board: { vertices: board.vertices, edges: board.edges }, source, seed });
 }
 

@@ -1,4 +1,4 @@
-import type { ActionId, ActionView } from "./move.js";
+import type { ActionIndex, ActionView } from "./move.js";
 import type { Vertex } from "./board.js";
 
 export type Command =
@@ -35,7 +35,7 @@ export function parseCommand(text: string): Command {
 
 export function selectByLabel(
   vertices: readonly Vertex[], actions: ActionView, target: string,
-): ActionId {
+): ActionIndex {
   const name = target.toLowerCase();
   const available = actions.vertices.find(id => vertices[id].label.toLowerCase() === name);
   if (available !== undefined) return available;

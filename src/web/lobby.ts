@@ -1,12 +1,10 @@
-import type { AccountView, MatchDirectory, OnlineMatchView, OnlineSetup, SignInView } from "../match/protocol.js";
+import { validMatchId, type AccountView, type MatchDirectory, type OnlineMatchView, type OnlineSetup, type SignInView } from "../match/protocol.js";
 import { element } from "./dom.js";
 import { GameDirectory } from "./game-directory.js";
 import { RemoteMatch } from "./network.js";
 import { OnlineClient } from "./online-client.js";
 import { OnlinePanel } from "./online-panel.js";
 import type { Playroom } from "./playroom.js";
-
-const validMatchId = /^[a-f0-9]{14}$/;
 
 export class OnlineLobby {
   private client = OnlineClient.restore();

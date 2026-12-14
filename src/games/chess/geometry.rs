@@ -1,4 +1,4 @@
-use crate::graph::{Graph, Grid, Layout, TileShape, Tiling, Vertex, MAX_VERTICES};
+use crate::graph::{Graph, Grid, Layout, TileShape, Tiling, Vertex};
 use crate::Result;
 
 pub(super) type Dir = (i32, i32);
@@ -17,7 +17,7 @@ pub(crate) enum Geometry {
 pub(crate) struct Hexagon {
     cells: Vec<Dir>,
     radius: i32,
-    index: Vec<Vec<Option<usize>>>,
+    index: Vec<Vec<Option<crate::Id>>>,
 }
 
 impl Hexagon {
@@ -34,29 +34,32 @@ impl Hexagon {
     }
 
     pub(crate) fn from_size(size: usize) -> Result<Self> {
-        if size < 2 || size.saturating_mul(size - 1).saturating_mul(3) >= MAX_VERTICES {
-            return Err(
-                "A hexagon needs at least two cells per edge and at most 16,384 cells.".into(),
-            );
+        if size < 2 {
+            return Err("A hexagon needs at least two cells per edge.".into());
         }
-        Ok(Self::new(size as i32 - 1))
-    }
-
-    fn new(radius: i32) -> Self {
+        let count = size
+            .checked_mul(size - 1)
+            .and_then(|n| n.checked_mul(3))
+            .and_then(|n| n.checked_add(1))
+            .ok_or("Hexagon dimensions overflow the cell count.")?;
+        let mut cells = vec![];
+        cells
+            .try_reserve_exact(count)
+            .map_err(|_| "Not enough memory for this hexagon.")?;
+        let radius = (size - 1) as i32;
         let span = (radius * 2 + 1) as usize;
         let mut index = vec![vec![None; span]; span];
-        let mut cells = vec![];
         for q in -radius..=radius {
             for r in (-radius).max(-q - radius)..=radius.min(radius - q) {
-                index[(q + radius) as usize][(r + radius) as usize] = Some(cells.len());
+                index[(q + radius) as usize][(r + radius) as usize] = Some(cells.len().into());
                 cells.push((q, r));
             }
         }
-        Self {
+        Ok(Self {
             cells,
             radius,
             index,
-        }
+        })
     }
 
     fn at(&self, (q, r): Dir) -> Option<usize> {
@@ -65,6 +68,7 @@ impl Hexagon {
             .get((r + self.radius) as usize)
             .copied()
             .flatten()
+            .map(crate::Id::index)
     }
 
     pub(super) fn label(&self, id: usize) -> String {

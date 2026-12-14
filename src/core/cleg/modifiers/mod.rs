@@ -176,7 +176,12 @@ impl Modifier {
                 if !d.is_finite() || *d <= 0. {
                     return Err("Merge distance must be positive.".into());
                 }
-                cx.spend((b.len() * b.len()).saturating_mul(b.dim()).div_ceil(256))?;
+                cx.spend(
+                    b.len()
+                        .saturating_mul(b.len())
+                        .saturating_mul(b.dim())
+                        .div_ceil(256),
+                )?;
                 let pairs = (0..b.len()).flat_map(|i| {
                     (0..i)
                         .filter(move |&j| distance2(&b.pos[i], &b.pos[j]) < d * d)
@@ -184,7 +189,7 @@ impl Modifier {
                 });
                 b.quotient(pairs)
             }
-            Self::Split(n) => transforms::split(b, *n),
+            Self::Split(n) => transforms::split(cx, b, *n),
             Self::Rectify | Self::Truncate => {
                 transforms::cut(cx, b, matches!(self, Self::Truncate))
             }

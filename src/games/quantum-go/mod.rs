@@ -40,8 +40,8 @@ impl State {
 }
 
 impl Quantum {
-    fn relevant_stone(&self, actor: usize, color: usize) -> bool {
-        color != 0 && (self.resolve_same_color || color != actor + 1)
+    fn relevant_stone(&self, actor: crate::Id, color: u64) -> bool {
+        color != 0 && (self.resolve_same_color || color != actor.value() + 1)
     }
 
     fn automatic(&self, p: &Position<State>) -> bool {
@@ -72,7 +72,7 @@ impl Quantum {
     // changes the Go history, checks liberties and advances to the next regular seat.
     fn advance(&self, state: &State, mut turn: Turn, ply: usize) -> Position<State> {
         if let Some(group) = turn.active() {
-            let owner = group.owner;
+            let owner = group.owner.index();
             return Position::new(
                 State {
                     world: state.world.clone(),
@@ -122,7 +122,7 @@ impl Quantum {
         turn.groups.retain_mut(|group| {
             group
                 .sites
-                .retain(|&site| world.cells()[site] == group.owner + 1);
+                .retain(|&site| world.cells()[site.index()] == group.owner.value() + 1);
             group.sites.len() > 1
         });
         self.completed(
@@ -179,7 +179,7 @@ impl Game for Quantum {
     fn random_move(&self, p: &Position<State>, rng: &mut Sampler) -> Result<Choice> {
         self.sample(p, rng)
     }
-    fn actor(&self, p: &Position<State>) -> Option<usize> {
+    fn actor(&self, p: &Position<State>) -> Option<crate::Id> {
         (p.result.is_none() && !self.automatic(p)).then_some(p.actor)
     }
     fn view(&self, p: &Position<State>) -> Value {
@@ -187,7 +187,7 @@ impl Game for Quantum {
     }
 
     fn play(&self, p: &Position<State>, choice: &Choice) -> Result<Position<State>> {
-        match choice.selections.as_slice() {
+        match choice.offsets().as_slice() {
             [] => Ok(self.pass(&p.state, p.ply, None)),
             &[site] if p.state.active().is_some() => self.keep(p, site),
             sites => Ok(self.advance(&p.state, Turn::place(self, p, sites), p.ply + 1)),
@@ -208,7 +208,8 @@ impl Game for Quantum {
         group
             .sites
             .iter()
-            .map(|&site| Chance {
+            .map(|id| id.index())
+            .map(|site| Chance {
                 id: format!("keep:{site}"),
                 label: self.keep_label(group, site),
                 weight: 1,
@@ -243,7 +244,7 @@ impl Game for Quantum {
         }
         Ok(next)
     }
-    fn retained(&self, previous: &Position<State>, target: &Position<State>) -> Vec<usize> {
+    fn retained(&self, previous: &Position<State>, target: &Position<State>) -> Vec<crate::Id> {
         previous
             .state
             .world

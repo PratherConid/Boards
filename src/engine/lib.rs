@@ -20,6 +20,7 @@ mod gomoku;
 mod graph;
 #[path = "../games/hex/mod.rs"]
 mod hex;
+mod id;
 mod moves;
 #[path = "../games/othello/mod.rs"]
 mod othello;
@@ -29,6 +30,7 @@ mod runtime;
 mod sampling;
 
 use game::Info;
+use id::Id;
 use runtime::{store, Runtime, Session};
 use serde_json::Value;
 

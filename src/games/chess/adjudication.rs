@@ -115,7 +115,7 @@ impl Chess {
                 in_check: false,
                 notation: None,
             },
-            actor,
+            actor: actor.into(),
             ply,
             result: Some(Outcome::new("king-capture", vec![winner], "King captured")),
         }
@@ -188,7 +188,10 @@ impl Chess {
         }
         if choices.is_empty() {
             let outcome = self.no_moves(current, self.check(current, current.side, work)?);
-            return Ok([outcome.winners.contains(&0), outcome.winners.contains(&1)]);
+            return Ok([
+                outcome.winners.contains(&0.into()),
+                outcome.winners.contains(&1.into()),
+            ]);
         }
         if self.adjudication.stalemate == Stalemate::Draw && self.sealed(current) {
             return Ok([false; 2]);

@@ -12,7 +12,7 @@ use crate::{
 };
 use std::collections::BTreeMap;
 
-pub(super) type Routes = BTreeMap<usize, BTreeMap<usize, Vec<usize>>>;
+pub(super) type Routes = BTreeMap<Id, BTreeMap<Id, Vec<Id>>>;
 
 pub(super) struct Movement {
     geometry: Facts,
@@ -56,7 +56,7 @@ impl Movement {
 
     fn query(
         &self,
-        cells: &[usize],
+        cells: &[u64],
         actor: usize,
         shooter: Option<usize>,
         work: &mut Budget,
@@ -82,8 +82,8 @@ impl Movement {
                 add(self.blocked, &[id]);
                 continue;
             }
-            add(inputs.piece, &[id, 1, piece - 1]);
-            if piece == actor + 1 {
+            add(inputs.piece, &[id, 1, Id::new(piece - 1).index()]);
+            if piece == actor as u64 + 1 {
                 add(inputs.friendly, &[id]);
                 if shooter.is_none_or(|from| from == id) {
                     add(inputs.source, &[id]);
@@ -96,31 +96,39 @@ impl Movement {
             .run(&self.geometry, &mut facts, Some(&self.needed), work)?;
         let mut moves = Vec::new();
         for row in facts.rows(self.moves) {
-            let (from, to) = (row[0], row[1]);
-            if from >= cells.len() || to >= cells.len() {
-                return Err("Move outside the board.".into());
-            }
+            let cell = |n| {
+                Id::new(n)
+                    .checked(cells.len())
+                    .ok_or("Move outside the board.")
+            };
+            let (from, to) = (cell(row[0])?, cell(row[1])?);
             // Edited rules cannot move an opponent, fire from a different queen,
             // capture a piece, or overwrite a previous arrow.
-            if cells[from] == actor + 1 && shooter.is_none_or(|id| id == from) && cells[to] == 0 {
+            if cells[from] == actor as u64 + 1
+                && shooter.is_none_or(|id| id == from)
+                && cells[to] == 0
+            {
                 moves.push([from, to]);
             }
         }
         Ok(moves)
     }
 
-    pub fn routes(&self, cells: &mut [usize], actor: usize) -> Result<Routes> {
-        let mut work = evaluation_budget(cells.len(), 5_000_000, 4);
+    pub fn routes(&self, cells: &mut [u64], actor: usize) -> Result<Routes> {
+        let mut work = evaluation_budget(cells.len(), 5_000_000);
         let mut routes = Routes::new();
         for [from, to] in self.query(cells, actor, None, &mut work)? {
             cells.swap(from, to);
             let shots = self.query(cells, actor, Some(to), &mut work)?;
             cells.swap(from, to);
             if !shots.is_empty() {
-                routes
-                    .entry(from)
-                    .or_default()
-                    .insert(to, shots.into_iter().map(|[_, arrow]| arrow).collect());
+                routes.entry(from.into()).or_default().insert(
+                    to.into(),
+                    shots
+                        .into_iter()
+                        .map(|[_, arrow]| Id::from(arrow))
+                        .collect(),
+                );
             }
         }
         Ok(routes)

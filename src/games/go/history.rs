@@ -8,15 +8,15 @@ use std::{
 };
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
-struct PositionId(usize);
+struct PositionId(u64);
 
 // Slot and occupied count cheaply rule out most lookups. Within a bucket
 // equality is exact, including every vertex and its full color number.
-type Bucket = BTreeMap<Rc<[usize]>, PositionId>;
+type Bucket = BTreeMap<Rc<[u64]>, PositionId>;
 #[derive(Default)]
 struct Index {
     buckets: BTreeMap<(usize, usize), Bucket>,
-    next: usize,
+    next: u64,
 }
 
 pub(super) struct HistoryManager {
@@ -121,7 +121,7 @@ pub(super) struct KoCheck<'a> {
     simple: bool,
     board: &'a GoAlgoState,
     history: &'a History,
-    scratch: Vec<usize>,
+    scratch: Vec<u64>,
 }
 
 impl KoCheck<'_> {
@@ -141,7 +141,7 @@ impl KoCheck<'_> {
             .is_some_and(|id| self.forbidden(id))
     }
 
-    pub fn repeats(&mut self, site: usize, stone: usize, removed: &[usize]) -> bool {
+    pub fn repeats(&mut self, site: usize, stone: u64, removed: &[crate::Id]) -> bool {
         let occupied = self.board.occupied() + 1 - removed.len();
         let Some(bucket) = self.index.buckets.get(&(self.slot, occupied)) else {
             return false;
@@ -154,12 +154,12 @@ impl KoCheck<'_> {
         }
         self.scratch[site] = stone;
         for &i in removed {
-            self.scratch[i] = 0;
+            self.scratch[i.index()] = 0;
         }
         let id = bucket.get(self.scratch.as_slice());
         self.scratch[site] = 0;
         for &i in removed {
-            self.scratch[i] = cells[i];
+            self.scratch[i.index()] = cells[i.index()];
         }
         id.is_some_and(|id| self.forbidden(id))
     }

@@ -10,7 +10,7 @@ pub fn flake(cx: &mut Context, name: &str, ns: &[usize]) -> Result<Board> {
         "octaflakeB" => (polytopes::orthoplex(cx, 3)?, 1., None),
         "cpentflakeB" | "polyflakeB" | "cpolyflakeB" => {
             let n = if name == "cpentflakeB" { 5 } else { ns[0] };
-            let base = polytopes::polygon("regpolyB", n)?;
+            let base = polytopes::polygon(cx, "regpolyB", n)?;
             let sum: f64 = (1..=(n - 1) / 4)
                 .map(|k| libm::cos(TAU * k as f64 / n as f64))
                 .sum();
@@ -91,11 +91,29 @@ impl Pattern {
         Ok(())
     }
     fn build(self, cx: &mut Context, order: usize, growth: f64) -> Result<Board> {
-        if !(1..=32).contains(&order) {
-            return Err("Choose a positive fractal order within the board size limit.".into());
+        if order == 0 {
+            return Err("Choose a positive fractal order.".into());
         }
         if order == 1 {
             return Ok(self.base);
+        }
+        // Account for the full traversal before recursing. A single copy
+        // only needs repeated rescaling of the same base.
+        let depth = u32::try_from(order - 1).map_err(|_| "Cleg exceeded its evaluation budget.")?;
+        cx.spend(self.copies.len().saturating_pow(depth))?;
+        if let [(r, shift)] = self.copies.as_slice() {
+            cx.spend((order - 1).saturating_mul(self.base.dim()))?;
+            let mut scale = growth.powi(depth as i32);
+            let mut offset = vec![0.; self.base.dim()];
+            for _ in 0..depth {
+                for (x, y) in offset.iter_mut().zip(shift) {
+                    *x += scale * y;
+                }
+                scale *= r;
+            }
+            let mut out = Assembly::default();
+            out.place(&self.base, scale, &offset)?;
+            return Ok(out.board);
         }
         let mut out = Assembly::default();
         self.visit(
@@ -128,8 +146,8 @@ pub fn repeat(
 }
 
 pub fn menger(cx: &mut Context, order: usize, d: usize, indicator: &str) -> Result<Board> {
-    if !(1..=14).contains(&d)
-        || indicator.len() != d + 1
+    if d == 0
+        || indicator.len().checked_sub(1) != Some(d)
         || indicator.bytes().any(|b| !matches!(b, b'0' | b'1'))
     {
         return Err(
@@ -137,8 +155,10 @@ pub fn menger(cx: &mut Context, order: usize, d: usize, indicator: &str) -> Resu
                 .into(),
         );
     }
+    let corners = 2usize.saturating_pow(d as u32);
+    cx.spend(corners.saturating_mul(d))?;
     let mut base = Board::default();
-    for i in 0..1usize << d {
+    for i in 0..corners {
         base.push((0..d).rev().map(|k| ((i >> k) & 1) as f64 - 0.5).collect())?;
         for k in 0..d {
             let j = i ^ (1 << k);
@@ -149,7 +169,7 @@ pub fn menger(cx: &mut Context, order: usize, d: usize, indicator: &str) -> Resu
     }
     let mut copies = vec![];
     if order > 1 {
-        let count = 3usize.pow(d as u32);
+        let count = 3usize.saturating_pow(d as u32);
         cx.spend(count)?;
         for mut i in 0..count {
             let mut p = vec![0.; d];
@@ -163,7 +183,7 @@ pub fn menger(cx: &mut Context, order: usize, d: usize, indicator: &str) -> Resu
                 *x = (v as f64 - 1.) / 3.
             }
             if indicator.as_bytes()[off] == b'1' {
-                check_size(copies.len() + 1)?;
+                cx.spend(d)?;
                 copies.push((1. / 3., p))
             }
         }

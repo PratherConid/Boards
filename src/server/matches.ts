@@ -2,7 +2,7 @@ import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { uniformIndex, type RandomIndex } from "../core/chance.js";
 import type { TimeControl } from "../match/clock.js";
-import { maxMatchTitleLength, type ActivityChange, type MatchCursor, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
+import { matchIdBytes, maxMatchTitleLength, type ActivityChange, type MatchCursor, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
 import { MatchSession } from "../match/session.js";
 import { findAccount, type User } from "./accounts.js";
 import { activityCard, Directory } from "./match-directory.js";
@@ -86,7 +86,7 @@ export class Matches {
     const session = newSession(title, body.config, body.clock);
     if (session.game.view(session.head).result) throw new HttpError(400, "Start online games from a playable position.");
     const slots = planSeats(body.seats, session.game.info.seats.length, user, name => findAccount(this.db, name));
-    const id = randomBytes(7).toString("hex");
+    const id = randomBytes(matchIdBytes).toString("hex");
     const room = new Room(id, session, {
       sequence: 0, owner: user, listed: body.listed, randomizeSeats: body.randomizeSeats, slots,
       rewind: null, draw: null,

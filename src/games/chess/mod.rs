@@ -15,7 +15,7 @@ mod setup;
 #[cfg(test)]
 mod tests;
 
-use crate::{datalog::Budget, game::*, moves::*, Result};
+use crate::{datalog::Budget, game::*, moves::*, Id, Result};
 use adjudication::{Adjudication, DrawLimits};
 use castling::Castle;
 use geometry::Geometry;
@@ -34,9 +34,9 @@ const KING: i8 = 6;
 const NAMES: [&str; 7] = ["", "pawn", "knight", "bishop", "rook", "queen", "king"];
 const PROMOTIONS: [i8; 4] = [QUEEN, ROOK, BISHOP, KNIGHT];
 
-// Scale work in blocks of 512 vertices, with a hard cap for each stage.
-pub(crate) fn evaluation_budget(vertices: usize, per_block: usize, max_blocks: usize) -> Budget {
-    Budget::new(per_block * vertices.div_ceil(512).min(max_blocks))
+// Even the built-in rules need more joins as the board grows.
+pub(crate) fn evaluation_budget(vertices: usize, per_block: usize) -> Budget {
+    Budget::new(per_block.saturating_mul(vertices.div_ceil(512)))
 }
 
 fn seat(side: i8) -> usize {
@@ -48,14 +48,14 @@ struct Board {
     cells: Vec<i8>,
     side: i8,
     rights: u8,
-    ep: Option<usize>,
+    ep: Option<Id>,
     half: u64,
     full: u64,
 }
 impl Board {
     fn budget(&self) -> Budget {
         // Allow for an attack query per candidate when king safety is enabled.
-        evaluation_budget(self.cells.len(), 5_000_000, 4)
+        evaluation_budget(self.cells.len(), 5_000_000)
     }
 
     fn validate_kings(cells: &[i8]) -> Result<()> {
@@ -127,7 +127,7 @@ impl Chess {
         }
         Ok(Position {
             state: s,
-            actor,
+            actor: actor.into(),
             ply,
             result,
         })
@@ -181,13 +181,14 @@ impl Game for Chess {
             return Ok(next);
         }
         let s = &p.state;
+        let offsets = choice.offsets();
         let &m = s
             .moves
             .iter()
-            .find(|&&m| self.selections(m, false) == choice.selections)
+            .find(|&&m| self.selections(m, false) == offsets)
             .ok_or("That move is illegal.")?;
         let b = self.advance(&s.board, m);
-        let mut next = if s.board.cells[m.to] == -s.board.side * KING {
+        let mut next = if s.board.cells[m.to.index()] == -s.board.side * KING {
             Self::king_capture(b, p.ply + 1)
         } else {
             let history = if b.half == 0 || b.rights != s.board.rights {

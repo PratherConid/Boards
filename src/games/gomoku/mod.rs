@@ -15,30 +15,28 @@ enum Phase {
 }
 #[derive(Clone)]
 pub struct State {
-    cells: Vec<usize>,
+    cells: Vec<u64>,
     phase: Phase,
-    black: Option<usize>,
-    opening_winner: Option<usize>,
+    black: Option<crate::Id>,
+    opening_winner: Option<u64>,
 }
 
 impl Gomoku {
     pub fn new(config: &Value) -> Result<Self> {
-        let invalid = "Choose a Gomoku variant and a square board from 5 to 30 intersections wide.";
         let variant = config["variant"]
             .as_str()
             .filter(|v| matches!(*v, "freestyle" | "exact" | "swap2"))
-            .ok_or(invalid)?;
-        let size = config["size"]
-            .as_u64()
-            .filter(|n| (5..=30).contains(n))
-            .ok_or(invalid)?;
+            .ok_or("Choose a Gomoku variant.")?;
+        let grid = Grid::square_from_size(&config["size"])?;
+        if variant == "swap2" && grid.width == 1 {
+            return Err("The Swap2 opening needs three distinct intersections.".into());
+        }
         let target = config["winLength"]
             .as_u64()
             .filter(|n| (1..=9007199254740991).contains(n))
             .ok_or("Stones in a row to win must be a positive integer.")?;
-        let grid = Grid::square(size as usize);
         let freestyle = variant == "freestyle";
-        let mut info = Info::new("gomoku", "Gomoku", grid.graph());
+        let mut info = Info::new("gomoku", "Gomoku", grid.graph()?);
         if variant == "swap2" {
             info.title.push_str(" · Swap2");
             info.seats = vec!["Player 1".into(), "Player 2".into()];
@@ -62,7 +60,7 @@ impl Gomoku {
             target,
         })
     }
-    fn line(&self, cells: &[usize], i: usize) -> bool {
+    fn line(&self, cells: &[u64], i: usize) -> bool {
         [(1, 0), (0, 1), (1, 1), (1, -1)].iter().any(|&(x, y)| {
             let mut length = 1;
             for d in [(x, y), (-x, -y)] {
@@ -90,7 +88,7 @@ impl Game for Gomoku {
             State {
                 cells: vec![0; self.grid.len()],
                 phase: if normal { Phase::Play } else { Phase::Place },
-                black: normal.then_some(0),
+                black: normal.then_some(0.into()),
                 opening_winner: None,
             },
             0,
@@ -102,7 +100,7 @@ impl Game for Gomoku {
         v["seatColors"] = p
             .state
             .black
-            .map_or_else(|| json!([-1, -1]), |b| json!([b, 1 - b]));
+            .map_or_else(|| json!([-1, -1]), |b| json!([b, 1 - b.index()]));
         v
     }
     fn fields(&self) -> &[&str] {
@@ -113,8 +111,8 @@ impl Game for Gomoku {
         if p.state.phase == Phase::Respond {
             // Swap2 offers two color choices and one extension per ordered pair.
             let empty = p.state.cells.iter().filter(|&&cell| cell == 0).count();
-            let index = rng.index(2 + empty * empty.saturating_sub(1));
-            prefix.push(p.state.cells.len() + index.min(2));
+            let choices = 2 + empty as u64 * empty.saturating_sub(1) as u64;
+            prefix.push(p.state.cells.len() + rng.index_u64(choices).min(2) as usize);
         }
         rng.complete(self, p, prefix)
     }
@@ -175,26 +173,26 @@ impl Game for Gomoku {
         Draft::next(empty().filter(|i| !selected.contains(i)).collect())
     }
     fn play(&self, p: &Position<State>, c: &Choice) -> Result<Position<State>> {
-        let mut next = Position::new(p.state.clone(), 1 - p.actor, p.ply + 1);
+        let mut next = Position::new(p.state.clone(), 1 - p.actor.index(), p.ply + 1);
         let s = &mut next.state;
-        let a = &c.selections;
+        let a = c.offsets();
         if s.phase == Phase::Play {
             let i = a[0];
             s.cells[i] = if Some(p.actor) == s.black { 1 } else { 2 };
             if self.line(&s.cells, i) {
-                next.result = Some(self.win(p.actor))
+                next.result = Some(self.win(p.actor.index()))
             } else if !s.cells.contains(&0) {
                 next.result = Some(Outcome::new("board-full", vec![], "Board is full"))
             }
         } else if a.len() == 1 {
             let black = if a[0] == self.grid.len() {
-                p.actor
+                p.actor.index()
             } else {
-                1 - p.actor
+                1 - p.actor.index()
             };
-            s.black = Some(black);
+            s.black = Some(black.into());
             s.phase = Phase::Play;
-            next.actor = 1 - black;
+            next.actor = (1 - black).into();
             if let Some(w) = s.opening_winner {
                 next.result = Some(self.win(if w == 1 { black } else { 1 - black }))
             }

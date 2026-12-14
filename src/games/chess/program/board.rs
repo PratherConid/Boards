@@ -38,10 +38,10 @@ impl Sources {
             let point = &board.vertices[id].position;
             (point[0], point.get(1).copied().unwrap_or(0.0))
         };
-        for (a, neighbors) in board.neighbors.iter().enumerate() {
+        for a in 0..board.len() {
             facts.insert(cell, &[a]);
             let (file, rank) = coordinates(a);
-            for &to in neighbors {
+            for to in board.adjacent(a) {
                 if matches!(geo, Geometry::Graph) {
                     facts.insert(link, &[a, to]);
                 }
@@ -72,7 +72,7 @@ impl Sources {
             &base,
             &mut facts,
             None,
-            &mut evaluation_budget(board.len(), 3_000_000, 2),
+            &mut evaluation_budget(board.len(), 3_000_000),
         )?;
         Ok((schema, facts))
     }

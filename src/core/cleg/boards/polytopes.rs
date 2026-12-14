@@ -2,13 +2,13 @@ use super::*;
 use libm::{cos, sin};
 use std::f64::consts::{FRAC_1_SQRT_2, PI, TAU};
 
-pub fn polygon(name: &str, n: usize) -> Result<Board> {
+pub fn polygon(cx: &mut Context, name: &str, n: usize) -> Result<Board> {
     let star = name == "starB";
     let prism = name == "apB";
     if n < if star { 1 } else { 3 } {
         return Err("Invalid polygon or star size.".into());
     }
-    check_size(n)?;
+    cx.spend(n)?;
     let mut b = Board::default();
     let r = if star {
         1.
@@ -46,8 +46,7 @@ pub fn polygon(name: &str, n: usize) -> Result<Board> {
 }
 
 pub fn orthoplex(cx: &mut Context, n: usize) -> Result<Board> {
-    check_size(n.saturating_mul(2))?;
-    cx.spend(4 * n * n)?;
+    cx.spend(n.saturating_mul(n).saturating_mul(4))?;
     let mut b = Board::default();
     for axis in 0..n {
         for sign in [1., -1.] {

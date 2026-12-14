@@ -17,7 +17,7 @@ fn normalize(s: &str) -> String {
 impl Chess {
     pub fn label(&self, m: Step) -> String {
         if let Some(i) = m.castle {
-            return if self.castles[i].rook > m.from {
+            return if self.castles[i.index()].rook > m.from {
                 "O-O"
             } else {
                 "O-O-O"
@@ -25,7 +25,11 @@ impl Chess {
             .into();
         }
         let board = &self.info.board;
-        let mut label = format!("{}–{}", board.name(m.from), board.name(m.to));
+        let mut label = format!(
+            "{}–{}",
+            board.name(m.from.index()),
+            board.name(m.to.index())
+        );
         if let Some(piece) = m.promote {
             label.push('=');
             label.push(letter(piece))
@@ -37,9 +41,9 @@ impl Chess {
             return self.label(m);
         }
         let cells = &s.board.cells;
-        let piece = cells[m.from].abs();
-        let capture = cells[m.to] != 0 || (piece == PAWN && Some(m.to) == s.board.ep);
-        let origin = self.info.board.name(m.from);
+        let piece = cells[m.from.index()].abs();
+        let capture = cells[m.to.index()] != 0 || (piece == PAWN && Some(m.to) == s.board.ep);
+        let origin = self.info.board.name(m.from.index());
         let mut text = String::new();
         if piece == PAWN {
             if capture {
@@ -54,23 +58,31 @@ impl Chess {
                     other.castle.is_none()
                         && other.from != m.from
                         && other.to == m.to
-                        && cells[other.from] == cells[m.from]
+                        && cells[other.from.index()] == cells[m.from.index()]
                 })
                 .collect();
             if !alternatives.is_empty() {
-                text.push_str(if alternatives.iter().all(|o| o.from % 8 != m.from % 8) {
-                    &origin[..1]
-                } else if alternatives.iter().all(|o| o.from / 8 != m.from / 8) {
-                    &origin[1..]
-                } else {
-                    origin
-                })
+                text.push_str(
+                    if alternatives
+                        .iter()
+                        .all(|o| o.from.index() % 8 != m.from.index() % 8)
+                    {
+                        &origin[..1]
+                    } else if alternatives
+                        .iter()
+                        .all(|o| o.from.index() / 8 != m.from.index() / 8)
+                    {
+                        &origin[1..]
+                    } else {
+                        origin
+                    },
+                )
             }
         }
         if capture {
             text.push('x')
         }
-        text.push_str(self.info.board.name(m.to));
+        text.push_str(self.info.board.name(m.to.index()));
         if let Some(kind) = m.promote {
             text.push('=');
             text.push(letter(kind))

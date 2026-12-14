@@ -59,7 +59,6 @@ pub fn call(cx: &mut Context, name: &str, args: &[Value]) -> Result<Value> {
             }
             let boards: Vec<_> = factors.iter().map(Value::graph).collect();
             let selection = op.evaluate(cx, &boards)?;
-            limits::check_size(selection.nodes.len())?;
             let mut b = Board::default();
             let mut ids = HashMap::new();
             for tuple in selection.nodes {
@@ -126,7 +125,6 @@ impl Op {
                 for item in items {
                     let s = item.op.evaluate(cx, boards)?;
                     union.nodes.extend(s.nodes);
-                    limits::check_size(union.nodes.len())?;
                     union.edges.extend(s.edges);
                 }
                 Ok(union)
@@ -165,7 +163,7 @@ fn expand(
     restriction: Option<Restriction>,
 ) -> Result<Selection> {
     let mut s = Selection::default();
-    let mut count = 1;
+    let mut count = 1usize;
     for (k, b) in boards.iter().enumerate() {
         let n = restriction
             .as_ref()
@@ -174,7 +172,7 @@ fn expand(
         if n == 0 {
             return Ok(s);
         }
-        count = limits::check_size(count * n)?;
+        count = count.saturating_mul(n);
     }
     cx.spend(
         count.saturating_mul(

@@ -1,9 +1,8 @@
 use super::*;
 use std::f64::consts::SQRT_2;
 
-pub fn triangle(w: usize) -> Result<Board> {
-    check_size(w)?;
-    check_size(w * (w + 1) / 2)?;
+pub fn triangle(cx: &mut Context, w: usize) -> Result<Board> {
+    cx.spend(w.saturating_mul(w.saturating_add(1)) / 2)?;
     let mut b = Board::default();
     for i in 0..w {
         for j in 0..=i {
@@ -24,8 +23,13 @@ pub fn triangle(w: usize) -> Result<Board> {
 }
 
 const DIRS: [(i32, i32); 6] = [(1, 0), (1, -1), (0, -1), (-1, 0), (-1, 1), (0, 1)];
-pub fn hex(name: &str, d: usize) -> Result<Board> {
-    let d = check_size(d)? as i32;
+pub fn hex(cx: &mut Context, name: &str, d: usize) -> Result<Board> {
+    cx.spend(
+        d.saturating_mul(d.saturating_add(1))
+            .saturating_mul(3)
+            .saturating_add(1),
+    )?;
+    let d = d as i32;
     let mut ids = HashMap::new();
     let mut b = Board::default();
     let mut add = |q: i32, r: i32| -> Result<()> {
@@ -60,7 +64,7 @@ pub fn hex(name: &str, d: usize) -> Result<Board> {
 }
 
 pub fn squares(cx: &mut Context, name: &str, w: usize, h: usize, g: usize) -> Result<Board> {
-    check_size(cx.lattice(&[w, h, g, g])?)?;
+    cx.lattice(&[w, h, g, g])?;
     let snub = name == "snubsqB";
     let glue = name == "gtsqB";
     let spacing = if snub {

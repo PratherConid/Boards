@@ -28,12 +28,12 @@ pub fn fill(cx: &mut Context, b: &Board, w: usize, forms: &[Form]) -> Result<Boa
     if w == 0 {
         return Err("Face width must be positive.".into());
     }
-    limits::check_size(w)?;
     let mut out = Board::new(b.pos.clone())?;
     out.scale((w - 1).max(1) as f64);
     let mut seams = Seams::default();
     for Form(pattern, sel) in forms {
         for ids in sel.select(cx, b)? {
+            cx.spend(w.saturating_mul(w))?;
             let n = w - 1;
             let start = out.len();
             let tri = *pattern == Triangle;

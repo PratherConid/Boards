@@ -77,19 +77,23 @@ impl Piece {
     }
 
     fn collect(&self, facts: &Facts, b: &Board, game: &Chess, moves: &mut Vec<Step>) -> Result<()> {
-        let mut add = |from: usize, to: usize, promote: Option<i8>| -> Result<()> {
-            let Some(&target) = b.cells.get(to) else {
-                return Err("Destination is outside the board.".into());
+        let mut add = |from: u64, to: u64, promote: Option<i8>| -> Result<()> {
+            let to = Id::new(to)
+                .checked(b.cells.len())
+                .ok_or("Destination is outside the board.")?;
+            let Some(from) = Id::new(from).checked(b.cells.len()) else {
+                return Ok(());
             };
-            if b.cells.get(from) != Some(&(b.side * self.kind))
+            let target = b.cells[to];
+            if b.cells[from] != b.side * self.kind
                 || from == to
                 || (target != 0 && !game.can_capture(target, b.side))
             {
                 return Ok(());
             }
             moves.push(Step {
-                from,
-                to,
+                from: from.into(),
+                to: to.into(),
                 promote,
                 castle: None,
             });
@@ -102,28 +106,30 @@ impl Piece {
             for row in facts.rows(id) {
                 let p = PROMOTIONS
                     .into_iter()
-                    .find(|&p| p as usize == row[2])
+                    .find(|&p| p as u64 == row[2])
                     .ok_or("Invalid promotion piece.")?;
                 add(row[0], row[1], Some(p))?;
             }
         }
         if let Some(id) = self.castle {
             for row in facts.rows(id) {
-                let i = row[0];
-                let c = game.castles.get(i).ok_or("Invalid castle route.")?;
+                let i = Id::new(row[0])
+                    .checked(game.castles.len())
+                    .ok_or("Invalid castle route.")?;
+                let c = &game.castles[i];
                 // An edited rule cannot invent a missing rook or overwrite a piece.
                 if c.side == b.side
-                    && b.cells[c.from] == KING * b.side
-                    && b.cells[c.rook] == ROOK * b.side
+                    && b.cells[c.from.index()] == KING * b.side
+                    && b.cells[c.rook.index()] == ROOK * b.side
                     && [c.to, c.landing]
                         .iter()
-                        .all(|&j| j == c.from || j == c.rook || b.cells[j] == 0)
+                        .all(|&j| j == c.from || j == c.rook || b.cells[j.index()] == 0)
                 {
                     moves.push(Step {
                         from: c.from,
                         to: c.to,
                         promote: None,
-                        castle: Some(i),
+                        castle: Some(i.into()),
                     });
                 }
             }
@@ -153,8 +159,9 @@ impl Movement {
             .relation(relation, 3)
             .expect("default pawn relation");
         self.geometry.rows(id).filter_map(move |row| {
-            let pawn = board.cells[row[0]];
-            (pawn.abs() == PAWN && seat(pawn) == row[1]).then_some((pawn, row[2]))
+            let pawn = board.cells[Id::new(row[0]).checked(board.cells.len())?];
+            (pawn.abs() == PAWN && seat(pawn) as u64 == row[1])
+                .then_some((pawn, Id::new(row[2]).checked(board.cells.len())?))
         })
     }
 
@@ -235,9 +242,12 @@ impl Chess {
         work: &mut Budget,
     ) -> Result<bool> {
         self.query(b, by, true, work, |p, facts| {
-            Ok(facts
-                .rows(p.attacks)
-                .any(|r| r[1] == target && b.cells.get(r[0]) == Some(&(by * p.kind))))
+            Ok(facts.rows(p.attacks).any(|r| {
+                r[1] == target as u64
+                    && Id::new(r[0])
+                        .checked(b.cells.len())
+                        .is_some_and(|i| b.cells[i] == by * p.kind)
+            }))
         })
     }
 

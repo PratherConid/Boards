@@ -7,12 +7,12 @@ layout(location=4) in vec3 aX;
 layout(location=5) in vec3 aY;
 layout(location=6) in vec3 aZ;
 layout(location=7) in vec3 aColor;
-layout(location=8) in float aVertex;
+layout(location=8) in uvec3 aVertex;
 layout(location=9) in vec4 aGraphic;
 layout(location=10) in float aBillboardDepth;
 uniform mat4 uCamera;
 flat out vec3 vColor;
-flat out int vVertex;
+flat out uvec3 vVertex;
 flat out vec4 vGraphic;
 out vec3 vNormal;
 out vec2 vUV;
@@ -37,7 +37,7 @@ void main() {
   }
   vNormal = axes * (aNormal / vec3(dot(aX, aX), dot(aY, aY), dot(aZ, aZ)));
   vColor = aColor;
-  vVertex = int(aVertex);
+  vVertex = aVertex;
   vGraphic = aGraphic;
   vUV = aUV;
   vLocal = aPoint.xy;
@@ -51,12 +51,13 @@ uniform bool uPick;
 uniform float uInnerRadius;
 uniform sampler2D uArtwork;
 flat in vec3 vColor;
-flat in int vVertex;
+flat in uvec3 vVertex;
 flat in vec4 vGraphic;
 in vec3 vNormal;
 in vec2 vUV;
 in vec2 vLocal;
-out vec4 fragment;
+layout(location=0) out vec4 fragment;
+layout(location=1) out uvec4 pick;
 void main() {
   vec3 color = vColor;
   float opacity = 1.;
@@ -70,7 +71,7 @@ void main() {
     if (opacity <= 0.) discard;
   }
   if (uPick) {
-    fragment = vec4(vec3(vVertex & 255, (vVertex >> 8) & 255, (vVertex >> 16) & 255) / 255., 1.);
+    pick = uvec4(vVertex, 0u);
     return;
   }
   if (vGraphic.z > 0.) {

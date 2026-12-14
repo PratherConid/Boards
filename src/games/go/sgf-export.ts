@@ -1,3 +1,4 @@
+import { indexOfId } from "../../core/id.js";
 import { outcomeOf } from "../../core/rules.js";
 import type { BoardGraph } from "../../core/board.js";
 import type { OpenGame, SavedGame } from "../catalog.js";
@@ -85,7 +86,7 @@ export function exportSgf(
     const move = lines.event(node);
     if (move?.kind === "move") {
       const at = move.move.fields.at;
-      chunks.push(`;${move.actor === 0 ? "B" : "W"}[${at?.kind === "vertex" ? labels[at.id] : ""}]`);
+      chunks.push(`;${move.actor === 0 ? "B" : "W"}[${at?.kind === "vertex" ? labels[indexOfId(at.id)] : ""}]`);
     }
     const children = lines.children(node);
     if (children.length === 1) work.push(children[0]);

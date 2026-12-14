@@ -1,4 +1,4 @@
-import type { NodeId, RecordedNode } from "../core/game-tree.js";
+import type { NodeIndex, RecordedNode } from "../core/game-tree.js";
 import type { ActionId, Move } from "../core/move.js";
 import { gameConfigKey, gameRecordHeader, prepareGame, restoreGameState, validateVersions, type GameConfig, type OpenGame, type SavedGame } from "../games/catalog.js";
 import { clockDeadline, initialClock, readClock, switchClock, type ClockSnapshot, type TimeControl } from "./clock.js";
@@ -20,7 +20,7 @@ function revision(value: number): number {
 }
 
 export class MatchSession {
-  private position: NodeId;
+  private position: NodeIndex;
   private version: number;
   private timing?: ClockSnapshot;
   private readonly definitionKey: string;
@@ -53,7 +53,7 @@ export class MatchSession {
     return MatchSession.restore({ ...record, revision: 0 });
   }
 
-  get head(): NodeId {
+  get head(): NodeIndex {
     return this.position;
   }
 
@@ -64,7 +64,7 @@ export class MatchSession {
   get clock(): ClockSnapshot | undefined { return this.timing; }
   get deadline(): number | null { return clockDeadline(this.timing); }
 
-  private validClock(clock: ClockSnapshot, node: NodeId): ClockSnapshot {
+  private validClock(clock: ClockSnapshot, node: NodeIndex): ClockSnapshot {
     if (!clock || typeof clock !== "object") throw new Error("Invalid saved match clock.");
     const checked = readClock(clock, this.game.info.seats.length);
     if (checked.running && checked.running.seat !== this.game.view(node).actor) {
@@ -102,7 +102,7 @@ export class MatchSession {
     if (this.timing?.running) this.timing = switchClock(this.timing, this.game.actor(this.head), now, increment);
   }
 
-  submit(expected: number, decision: Decision, now = Date.now()): NodeId {
+  submit(expected: number, decision: Decision, now = Date.now()): NodeIndex {
     this.check(expected);
     if (this.expireClock(now)) return this.head;
     const actor = this.timing?.running?.seat;
@@ -112,7 +112,7 @@ export class MatchSession {
     return this.position;
   }
 
-  resign(expected: number, actor: number, now = Date.now()): NodeId {
+  resign(expected: number, actor: number, now = Date.now()): NodeIndex {
     this.check(expected);
     if (this.expireClock(now)) return this.head;
     this.position = this.game.resign(this.position, actor);
@@ -121,7 +121,7 @@ export class MatchSession {
     return this.position;
   }
 
-  agreeDraw(expected: number, now = Date.now()): NodeId {
+  agreeDraw(expected: number, now = Date.now()): NodeIndex {
     this.check(expected);
     if (this.expireClock(now)) return this.head;
     this.position = this.game.agreeDraw(this.position);
@@ -130,7 +130,7 @@ export class MatchSession {
     return this.position;
   }
 
-  rewind(expected: number, target: NodeId, now = Date.now()): NodeId {
+  rewind(expected: number, target: NodeIndex, now = Date.now()): NodeIndex {
     this.check(expected);
     if (this.expireClock(now)) return this.head;
     const wasFinished = this.game.view(this.head).result !== null;
@@ -141,7 +141,7 @@ export class MatchSession {
     return this.position;
   }
 
-  variation(parent: NodeId, decision: Decision): NodeId {
+  variation(parent: NodeIndex, decision: Decision): NodeIndex {
     return this.game.branch(parent, decision);
   }
 
@@ -156,7 +156,7 @@ export class MatchSession {
     return this.synchronizeAfter(saved, 0, saved.tree.nodes);
   }
 
-  synchronizeAfter(saved: Omit<MatchHeader, "title" | "config">, start: NodeId, nodes: readonly RecordedNode[]): boolean {
+  synchronizeAfter(saved: Omit<MatchHeader, "title" | "config">, start: NodeIndex, nodes: readonly RecordedNode[]): boolean {
     if (saved.version !== 1) return false;
     const nextRevision = revision(saved.revision);
     if (nextRevision < this.revision) return true;

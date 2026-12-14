@@ -1,24 +1,25 @@
 //! Only the current placement can create contact. A resolution can break it,
 //! so check each queued group again before requesting a choice.
 use super::*;
+use crate::Id;
 use std::collections::VecDeque;
 
 #[derive(Clone)]
 pub(super) struct Group {
-    pub owner: usize,
-    pub number: usize,
+    pub owner: Id,
+    pub number: u64,
     // Placement input sorts these sites. Resolution reduces them to one site.
-    pub sites: Vec<usize>,
+    pub sites: Vec<Id>,
 }
 
 impl Group {
-    fn in_contact(&self, game: &Quantum, cells: &[usize]) -> bool {
+    fn in_contact(&self, game: &Quantum, cells: &[u64]) -> bool {
         let graph = &game.info().board;
         self.sites.iter().any(|&site| {
-            graph.neighbors[site].iter().any(|&neighbor| {
+            graph.adjacent(site.index()).any(|neighbor| {
                 // Adjacent sites within this placement never trigger one another.
                 game.relevant_stone(self.owner, cells[neighbor])
-                    && self.sites.binary_search(&neighbor).is_err()
+                    && self.sites.binary_search(&Id::from(neighbor)).is_err()
             })
         })
     }
@@ -26,9 +27,9 @@ impl Group {
 
 #[derive(Clone)]
 pub(super) struct Turn {
-    pub cells: Vec<usize>,
+    pub cells: Vec<u64>,
     pub groups: Vec<Group>,
-    queue: VecDeque<usize>,
+    queue: VecDeque<Id>,
 }
 
 impl Turn {
@@ -38,8 +39,8 @@ impl Turn {
         let mut cells = world.cells().to_vec();
         let mut adjacent = vec![false; cells.len()];
         for &site in sites {
-            cells[site] = p.actor + 1;
-            for &neighbor in &graph.neighbors[site] {
+            cells[site] = p.actor.value() + 1;
+            for neighbor in graph.adjacent(site) {
                 adjacent[neighbor] = true;
             }
         }
@@ -51,19 +52,20 @@ impl Turn {
             ResolutionOrder::MoverFirst => 0,
         };
         for offset in first..first + seats {
-            let owner = (p.actor + offset) % seats;
-            if !game.relevant_stone(p.actor, owner + 1) {
+            let owner = (p.actor.index() + offset) % seats;
+            if !game.relevant_stone(p.actor, owner as u64 + 1) {
                 continue;
             }
             for (i, group) in groups.iter().enumerate() {
-                if group.owner == owner && group.sites.iter().any(|&v| adjacent[v]) {
-                    queue.push_back(i);
+                if group.owner.index() == owner && group.sites.iter().any(|&v| adjacent[v.index()])
+                {
+                    queue.push_back(Id::from(i));
                 }
             }
         }
         // A single stone can force other groups to resolve, but is fixed itself.
         if sites.len() > 1 {
-            let placed = groups.len();
+            let placed = Id::from(groups.len());
             match game.order {
                 ResolutionOrder::OpponentsFirst => queue.push_back(placed),
                 ResolutionOrder::MoverFirst => queue.push_front(placed),
@@ -72,16 +74,16 @@ impl Turn {
         // Stable short labels make neighboring placements distinguishable.
         let mut taken = vec![false; groups.len() + 1];
         for group in groups.iter() {
-            if group.number <= taken.len() {
-                taken[group.number - 1] = true;
+            if let Some(slot) = Id::new(group.number - 1).checked(taken.len()) {
+                taken[slot] = true;
             }
         }
         let number = taken.iter().position(|&used| !used).unwrap() + 1;
         let mut groups = groups.to_vec();
         groups.push(Group {
             owner: p.actor,
-            number,
-            sites: sites.to_vec(),
+            number: number as u64,
+            sites: sites.iter().copied().map(Id::from).collect(),
         });
         let mut turn = Self {
             cells,
@@ -93,13 +95,13 @@ impl Turn {
     }
 
     pub fn active(&self) -> Option<&Group> {
-        self.queue.front().map(|&i| &self.groups[i])
+        self.queue.front().map(|&i| &self.groups[i.index()])
     }
 
     pub fn discard_placement(&mut self) {
         let placed = self.groups.pop().expect("a turn always has a new group");
         for site in placed.sites {
-            self.cells[site] = 0;
+            self.cells[site.index()] = 0;
         }
     }
 
@@ -114,13 +116,14 @@ impl Turn {
 
     pub fn keep(&mut self, game: &Quantum, site: usize) -> Result<()> {
         let index = self.queue.pop_front().ok_or("No group needs resolution.")?;
-        let group = &mut self.groups[index];
+        let group = &mut self.groups[index.index()];
+        let site = Id::from(site);
         if !group.sites.contains(&site) {
             return Err("Choose a stone in the highlighted group.".into());
         }
         for &other in &group.sites {
             if other != site {
-                self.cells[other] = 0;
+                self.cells[other.index()] = 0;
             }
         }
         group.sites = vec![site];

@@ -1,5 +1,7 @@
-export type VertexId = number;
-export const maxBoardVertices = 16_384;
+import type { Id64 } from "./id.js";
+
+export type VertexId = Id64;
+export type VertexIndex = number;
 
 export interface VertexDefinition {
   readonly label: string;
@@ -17,10 +19,11 @@ export interface GraphDefinition {
 
 export interface EmbeddedGraph extends GraphDefinition {
   readonly vertices: readonly Vertex[];
+  readonly edges: readonly (readonly [VertexIndex, VertexIndex])[];
 }
 
 export interface BoardGraph extends EmbeddedGraph {
-  readonly neighbors: readonly (readonly VertexId[])[];
+  readonly neighbors: readonly (readonly VertexIndex[])[];
   /** A regular tiling with one palette index per vertex. */
   readonly tiling?: {
     readonly shape: "square" | "hexagon";

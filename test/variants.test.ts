@@ -142,6 +142,20 @@ test("Gomoku validates the target and replays custom wins, including short Swap2
   assert.deepEqual(swap.view(swap.branch(opening, [black, finish])).result?.winners, [1]);
 });
 
+test("Hex and Gomoku accept positive widths beyond the old ranges and play at the far corner", () => {
+  for (const game of ["hex", "gomoku"] as const) {
+    for (const size of [1, 30, 31]) {
+      const tree = openGame({ game, size });
+      const last = size * size - 1;
+      const child = tree.branch(0, [last, tree.actions(0).finish]);
+      assert.equal(tree.view(child).pieces[last]?.color, 0);
+      if (size === 1) assert.equal(tree.view(child).result?.kind, game === "hex" ? "goal" : "board-full");
+    }
+    for (const size of [0, -1, 1.5]) assert.throws(() => openGame({ game, size }), /positive integer/);
+  }
+  assert.throws(() => gomokuRules("swap2", 1), /three distinct/);
+});
+
 test("Hex assigns a winning connection to the seat that owns its color after a swap", () => {
   const tree = new GameTree(hexRules(3));
   const finish = tree.actions(0).finish;

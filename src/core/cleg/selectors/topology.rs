@@ -33,7 +33,7 @@ fn cliques(
     if current.len() + candidates.len() < size {
         return Ok(());
     }
-    cx.spend(candidates.len() * candidates.len())?;
+    cx.spend(candidates.len().saturating_mul(candidates.len()))?;
     for (i, &v) in candidates.iter().enumerate() {
         let next: Vec<_> = candidates[i + 1..]
             .iter()
@@ -60,7 +60,7 @@ fn quads(cx: &mut Context, b: &Board) -> Result<Items> {
             }
         }
         for (q, common) in paths {
-            cx.spend(common.len() * (common.len() - 1) / 2)?;
+            cx.spend(common.len().saturating_mul(common.len() - 1) / 2)?;
             for (i, &r) in common.iter().enumerate() {
                 for &s in &common[i + 1..] {
                     if !b.adj[r].contains(&s) {

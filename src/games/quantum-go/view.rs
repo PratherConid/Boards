@@ -11,7 +11,7 @@ impl Quantum {
         if p.result.is_none() {
             for group in groups.iter().filter(|g| g.sites.len() > 1) {
                 for &site in &group.sites {
-                    stones[site] = json!({"kind":"quantum","color":group.owner,"label":group.number.to_string()});
+                    stones[site.index()] = json!({"kind":"quantum","color":group.owner,"label":group.number.to_string()});
                 }
             }
         }

@@ -1,4 +1,4 @@
-use crate::{game::*, moves::*, Result};
+use crate::{game::*, moves::*, Id, Result};
 use serde::Deserialize;
 use serde_json::{json, Value};
 
@@ -7,39 +7,39 @@ use serde_json::{json, Value};
 pub enum Request {
     Init { config: Value },
     Rollback { length: usize },
-    Preview { actions: Vec<usize> },
+    Preview { actions: Vec<Id> },
     View,
     Actor,
-    Inspect { actions: Vec<usize> },
-    Decode { actions: Vec<usize> },
+    Inspect { actions: Vec<Id> },
+    Decode { actions: Vec<Id> },
     RandomMove { seed: u32 },
     Validate { r#move: Move },
     Play { r#move: Move },
-    Retained { target: usize },
+    Retained { target: Id },
     Outcomes,
     Resolve { outcome: String },
     Transition { r#move: Move },
     Notation { text: String },
-    Timeout { actor: usize },
+    Timeout { actor: Id },
     Draw,
     Forced,
-    Resign { actor: usize },
+    Resign { actor: Id },
 }
 #[derive(Deserialize)]
 pub struct Query {
     #[serde(default)]
-    position: usize,
+    position: Id,
     #[serde(flatten)]
     request: Request,
 }
 
 pub trait Runtime {
     fn info(&self) -> &crate::Info;
-    fn request(&mut self, position: usize, request: Request) -> Result<Value>;
+    fn request(&mut self, position: Id, request: Request) -> Result<Value>;
 }
 struct Store<G: Game> {
     game: G,
-    validated: Option<(usize, Choice)>,
+    validated: Option<(Id, Choice)>,
     positions: Vec<Position<G::State>>,
 }
 pub fn store<G: Game + 'static>(game: G) -> Result<Box<dyn Runtime>> {
@@ -53,9 +53,18 @@ impl<G: Game> Runtime for Store<G> {
     fn info(&self) -> &crate::Info {
         self.game.info()
     }
-    fn request(&mut self, id: usize, request: Request) -> Result<Value> {
+    fn request(&mut self, id: Id, request: Request) -> Result<Value> {
         let game = &self.game;
-        let p = self.positions.get(id).ok_or("Unknown game position.")?;
+        let position = |id: Id| {
+            id.checked(self.positions.len())
+                .map(|i| &self.positions[i])
+                .ok_or("Unknown game position.")
+        };
+        let p = position(id)?;
+        let seat = |id: Id| id.checked(game.info().seats.len()).ok_or("Unknown seat.");
+        let actions = |ids: &[Id]| {
+            Id::checked_offsets(ids, game.info().finish() + 1).ok_or("Invalid action ID.")
+        };
         let next = match request {
             Request::Init { .. } => return Err("Game already initialized.".into()),
             Request::Rollback { length } => {
@@ -67,23 +76,22 @@ impl<G: Game> Runtime for Store<G> {
                 }
                 return Ok(Value::Null);
             }
-            Request::Preview { actions } => return Ok(json!(game.preview(p, &actions))),
+            Request::Preview { actions: ids } => {
+                return Ok(json!(game.preview(p, &actions(&ids)?)))
+            }
             Request::Actor => return Ok(json!(game.actor(p))),
             Request::View => return Ok(game.view(p)),
-            Request::Retained { target } => {
-                return Ok(json!(game.retained(
-                    p,
-                    self.positions.get(target).ok_or("Unknown game position.")?
-                )))
-            }
+            Request::Retained { target } => return Ok(json!(game.retained(p, position(target)?))),
             Request::Outcomes => return Ok(json!(game.outcomes(p))),
             Request::Resolve { outcome } => game.resolve(p, &outcome)?,
             Request::Transition { r#move } => return Ok(json!(game.transition(p, &r#move))),
             Request::Notation { text } => return Ok(json!(game.notation(p, &text)?)),
-            Request::Timeout { actor } => game.timeout(p, actor)?,
+            Request::Timeout { actor } => game.timeout(p, seat(actor)?)?,
             Request::Draw => game.draw(p)?,
             Request::Forced => return Ok(json!(game.forced(p))),
-            Request::Inspect { actions } => return Ok(game.inspect(p, &actions).view(game.info())),
+            Request::Inspect { actions: ids } => {
+                return Ok(game.inspect(p, &actions(&ids)?).view(game.info()))
+            }
             Request::RandomMove { seed } => {
                 if game.actor(p).is_none() || game.forced(p).is_some() {
                     return Ok(Value::Null);
@@ -93,8 +101,8 @@ impl<G: Game> Runtime for Store<G> {
                 self.validated = Some((id, choice));
                 return Ok(value);
             }
-            Request::Decode { actions } => {
-                let choice = game.decode(p, &actions)?;
+            Request::Decode { actions: ids } => {
+                let choice = game.decode(p, &actions(&ids)?)?;
                 let value = json!(choice);
                 self.validated = Some((id, choice));
                 return Ok(value);
@@ -118,9 +126,9 @@ impl<G: Game> Runtime for Store<G> {
                 };
                 game.play(p, &choice)?
             }
-            Request::Resign { actor } => game.resign(p, actor)?,
+            Request::Resign { actor } => game.resign(p, seat(actor)?)?,
         };
-        let id = self.positions.len();
+        let id = Id::from(self.positions.len());
         self.positions.push(next);
         Ok(json!(id))
     }

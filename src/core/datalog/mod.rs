@@ -17,7 +17,7 @@ const MAX_VARS: usize = 32;
 #[derive(Clone, Copy)]
 enum Term {
     Var(usize),
-    Constant(usize),
+    Constant(u64),
 }
 struct Atom {
     relation: usize,
@@ -52,7 +52,7 @@ impl Budget {
 pub(crate) struct Schema {
     names: HashMap<String, usize>,
     arities: Vec<usize>,
-    constants: HashMap<String, usize>,
+    constants: HashMap<String, u64>,
 }
 
 impl Schema {
@@ -60,7 +60,7 @@ impl Schema {
         self.arities.len()
     }
     pub fn constant(&mut self, name: &str, value: usize) {
-        self.constants.insert(name.into(), value);
+        self.constants.insert(name.into(), value as u64);
     }
 
     pub fn input(&mut self, name: &str, arity: usize) -> Result<usize> {
@@ -121,10 +121,14 @@ pub(crate) struct Facts {
 
 impl Facts {
     pub fn insert(&mut self, relation: usize, values: &[usize]) {
-        self.tables[relation - self.offset].insert(values);
+        let mut row = [0; 8];
+        for (slot, &value) in row.iter_mut().zip(values) {
+            *slot = value as u64;
+        }
+        self.tables[relation - self.offset].insert(&row[..values.len()]);
     }
 
-    pub fn rows(&self, id: usize) -> impl Iterator<Item = &[usize]> {
+    pub fn rows(&self, id: usize) -> impl Iterator<Item = &[u64]> {
         self.tables[id - self.offset].rows()
     }
 

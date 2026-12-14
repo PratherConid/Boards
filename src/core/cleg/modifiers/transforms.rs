@@ -3,14 +3,11 @@ use super::*;
 fn interpolate(a: &[f64], b: &[f64], t: f64) -> Vec<f64> {
     a.iter().zip(b).map(|(x, y)| x + (y - x) * t).collect()
 }
-pub fn split(b: &Board, n: usize) -> Result<Board> {
+pub fn split(cx: &mut Context, b: &Board, n: usize) -> Result<Board> {
     if n == 0 {
         return Err("Edge split count must be positive.".into());
     }
-    limits::check_size(
-        b.len()
-            .saturating_add(b.edges().count().saturating_mul(n - 1)),
-    )?;
+    cx.spend(b.edges().count().saturating_mul(n - 1))?;
     let mut out = Board::new(b.pos.clone())?;
     out.scale(n as f64);
     for [a, j] in b.edges() {

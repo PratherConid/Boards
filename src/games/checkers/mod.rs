@@ -9,7 +9,7 @@ pub struct Checkers {
     grid: Grid,
     international: bool,
     setup: Vec<i8>,
-    actor: usize,
+    actor: crate::Id,
 }
 #[derive(Clone)]
 pub struct State {
@@ -31,6 +31,7 @@ impl Checkers {
             "Choose a whole-number board width of at least 2 and height of at least 3."
         })?;
         let grid = grid.check(3)?;
+        let board = grid.graph()?.lowercase();
         let Grid { width, height } = grid;
         let playable = |i: usize| (i % width + i / width).is_multiple_of(2);
         let invalid = "Invalid checkers position.";
@@ -76,7 +77,7 @@ impl Checkers {
         } else {
             "Checkers"
         };
-        let mut info = Info::new("checkers", title, grid.graph().lowercase());
+        let mut info = Info::new("checkers", title, board);
         info.seats = if international {
             vec!["White".into(), "Black".into()]
         } else {
@@ -94,7 +95,7 @@ impl Checkers {
             grid,
             international,
             setup,
-            actor,
+            actor: actor.into(),
         })
     }
     fn deadline(&self, cells: &[i8], ply: usize, earlier: Option<usize>) -> Option<usize> {
@@ -175,7 +176,7 @@ impl Checkers {
                 quiet,
                 deadline,
             },
-            actor,
+            actor: actor.into(),
             ply,
             result,
         }
@@ -204,7 +205,7 @@ impl Game for Checkers {
         &self.info
     }
     fn initial(&self) -> Result<Position<State>> {
-        Ok(self.position(self.setup.clone(), self.actor, 0, None, true))
+        Ok(self.position(self.setup.clone(), self.actor.index(), 0, None, true))
     }
     fn view(&self, p: &Position<State>) -> Value {
         p.view(render(&p.state.cells, &[]))
@@ -240,7 +241,7 @@ impl Game for Checkers {
     fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
         let opts = &p.state.options;
         if a.is_empty() {
-            return Draft::next(opts.starts.clone());
+            return Draft::next(crate::Id::offsets(&opts.starts));
         }
         let Some(t) = self.follow(&p.state.cells, opts, a) else {
             return Draft::default();
@@ -258,9 +259,9 @@ impl Game for Checkers {
     fn play(&self, p: &Position<State>, c: &Choice) -> Result<Position<State>> {
         let s = &p.state;
         let t = self
-            .follow(&s.cells, &s.options, &c.selections)
+            .follow(&s.cells, &s.options, &c.offsets())
             .ok_or("Invalid capture path.")?;
-        let progress = s.options.capture || s.cells[c.selections[0]].abs() == 1;
-        Ok(self.position(t.cells, 1 - p.actor, p.ply + 1, Some(s), progress))
+        let progress = s.options.capture || s.cells[c.selections[0].index()].abs() == 1;
+        Ok(self.position(t.cells, 1 - p.actor.index(), p.ply + 1, Some(s), progress))
     }
 }

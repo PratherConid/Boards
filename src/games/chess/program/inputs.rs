@@ -24,7 +24,16 @@ pub(super) fn geometry(
             facts.insert(promotion, &[p as usize]);
         }
         for (id, c) in castles.iter().enumerate() {
-            facts.insert(castle, &[id, seat(c.side), c.from, c.to, c.rook]);
+            facts.insert(
+                castle,
+                &[
+                    id,
+                    seat(c.side),
+                    c.from.index(),
+                    c.to.index(),
+                    c.rook.index(),
+                ],
+            );
         }
     })
 }
@@ -105,7 +114,7 @@ impl Inputs {
             }
         }
         if let Some(t) = b.ep.filter(|_| b.side == by) {
-            add(self.ep, &[t]);
+            add(self.ep, &[t.index()]);
         }
         for (i, c) in game.castles.iter().enumerate() {
             if c.side != by {
@@ -114,7 +123,7 @@ impl Inputs {
             if b.rights & c.right != 0 {
                 add(self.right, &[i]);
             }
-            if c.empty.iter().all(|&i| b.cells[i] == 0) {
+            if c.empty.iter().all(|&i| b.cells[i.index()] == 0) {
                 add(self.clear, &[i]);
             }
         }

@@ -3,23 +3,22 @@ use super::{
     config::Turn,
     Go, World,
 };
+use crate::Id;
 use std::collections::BTreeSet;
 
-// Graph and configuration limits fit in u16 and u32 respectively. These
-// entries persist for every ply, including the many empty sites at the root.
 #[derive(Clone, Copy)]
 pub struct Placement {
-    site: u16,
-    stone: u32,
+    site: Id,
+    stone: u64,
     self_capture: bool,
 }
 
 impl Placement {
     pub fn site(self) -> usize {
-        self.site.into()
+        self.site.index()
     }
-    pub(super) fn stone(self) -> usize {
-        self.stone as usize
+    pub(super) fn color_index(self) -> usize {
+        Id::new(self.stone - 1).index()
     }
 }
 
@@ -30,15 +29,15 @@ pub(super) struct Legal {
 }
 
 impl Turn {
-    fn has_friendly_border(&self, group: &Group, cells: &[usize]) -> bool {
+    fn has_friendly_border(&self, group: &Group, cells: &[u64]) -> bool {
         !self.friendly.is_empty()
             && group
                 .border
                 .iter()
-                .any(|&i| self.friendly.contains(&cells[i]))
+                .any(|&i| self.friendly.contains(&cells[i.index()]))
     }
 
-    fn capturable(&self, group: &Group, cells: &[usize]) -> bool {
+    fn capturable(&self, group: &Group, cells: &[u64]) -> bool {
         !self.protected.contains(&group.color) && !self.has_friendly_border(group, cells)
     }
 }
@@ -47,13 +46,13 @@ impl Turn {
 // color, start with the same cleanup for every site. Only a capture that opens
 // a liberty for one of our groups can change this list.
 struct Cleanup<'a> {
-    sites: Vec<usize>,
+    sites: Vec<Id>,
     opponents: usize,
     own: Vec<&'a Group>,
 }
 
 impl<'a> Cleanup<'a> {
-    fn new(stone: usize, dead: &[&'a Group], dead_sites: &BTreeSet<usize>) -> Self {
+    fn new(stone: u64, dead: &[&'a Group], dead_sites: &BTreeSet<Id>) -> Self {
         let mut sites = vec![];
         let mut own = vec![];
         for &group in dead {
@@ -73,7 +72,7 @@ impl<'a> Cleanup<'a> {
         }
     }
 
-    fn resolve<'b>(&'b self, removed: &'b mut Vec<usize>, self_capture: bool) -> &'b [usize] {
+    fn resolve<'b>(&'b self, removed: &'b mut Vec<Id>, self_capture: bool) -> &'b [Id] {
         if removed.is_empty() {
             return &self.sites;
         }
@@ -126,10 +125,10 @@ impl Go {
         let mut removed = vec![];
         let mut adjacent: Vec<&Group> = vec![];
         for &stone in &t.stones {
-            let k = stone - 1;
+            let k = Id::new(stone - 1).index();
             if cfg.global_limits[k].is_some_and(|n| world.totals[k] >= n)
-                || cfg.player_limits[k][t.player]
-                    .is_some_and(|n| world.placements[k][t.player] >= n)
+                || cfg.player_limits[k][t.player.index()]
+                    .is_some_and(|n| world.placements[k][t.player.index()] >= n)
             {
                 continue;
             }
@@ -141,7 +140,11 @@ impl Go {
                 removed.clear();
                 adjacent.clear();
                 let neighbors = &self.info.board.neighbors[site];
-                adjacent.extend(neighbors.iter().filter_map(|&i| world.board.group_at(i)));
+                adjacent.extend(
+                    neighbors
+                        .iter()
+                        .filter_map(|&i| world.board.group_at(i.index())),
+                );
                 let touches_empty = adjacent.len() < neighbors.len();
                 adjacent.sort_unstable_by_key(|g| g.root());
                 adjacent.dedup_by_key(|g| g.root());
@@ -163,7 +166,7 @@ impl Go {
                     if !cfg.allow_suicide {
                         continue;
                     }
-                    removed.push(site);
+                    removed.push(site.into());
                     for group in adjacent.iter().filter(|g| g.color == stone) {
                         removed.extend(&group.members);
                     }
@@ -171,8 +174,8 @@ impl Go {
                 let captures = cleanup.resolve(&mut removed, self_capture);
                 if !ko.repeats(site, stone, captures) {
                     legal.push(Placement {
-                        site: u16::try_from(site).expect("validated board size"),
-                        stone: u32::try_from(stone).expect("validated stone count"),
+                        site: site.into(),
+                        stone,
                         self_capture,
                     });
                 }
@@ -185,7 +188,7 @@ impl Go {
         &self,
         board: GoAlgoState,
         t: &Turn,
-        except: Option<usize>,
+        except: Option<u64>,
     ) -> (GoAlgoState, Vec<Captured>) {
         if t.friendly.is_empty() {
             return board.capture(&self.info.board, |color| {
@@ -200,7 +203,7 @@ impl Go {
     pub(super) fn place(&self, world: &World, ply: usize, m: &Placement) -> World {
         let t = &self.config.turns[ply % self.config.turns.len()];
         let graph = &self.info.board;
-        let stone = m.stone();
+        let stone = m.stone;
         let placed = world.board.raw_place(graph, m.site(), stone);
         let (board, mut removed) = self.capture(placed, t, Some(stone));
 
@@ -208,7 +211,7 @@ impl Go {
         // Friendly liberties of the merged group are assessed before placement.
         // Other groups of this color may already have been dead at turn start.
         let (board, own) = board.capture_where(graph, |g, cells| {
-            if g.members.contains(&m.site()) {
+            if g.members.contains(&m.site) {
                 m.self_capture
             } else {
                 g.color == stone && t.capturable(g, cells)
@@ -224,12 +227,15 @@ impl Go {
         ply: usize,
         board: GoAlgoState,
         captures: usize,
-        stone: usize,
+        stone: u64,
     ) -> World {
-        let actor = self.config.turns[ply % self.config.turns.len()].player;
+        let actor = self.config.turns[ply % self.config.turns.len()]
+            .player
+            .index();
         let mut next = self.advance(world, ply, board, captures);
-        next.placements[stone - 1][actor] += 1;
-        next.totals[stone - 1] += 1;
+        let k = Id::new(stone - 1).index();
+        next.placements[k][actor] += 1;
+        next.totals[k] += 1;
         next.passes = 0;
 
         next
@@ -241,11 +247,11 @@ impl Go {
         &self,
         world: &World,
         ply: usize,
-        cells: &[usize],
+        cells: &[u64],
     ) -> Result<World, &'static str> {
         let graph = &self.info.board;
         let turns = &self.config.turns;
-        let actor = turns[ply % turns.len()].player;
+        let actor = turns[ply % turns.len()].player.value();
         let board = GoAlgoState::new(graph, cells);
         let (board, removed) = board.capture(graph, |color| color != actor + 1);
         if board.without_liberties().next().is_some() {
@@ -263,7 +269,7 @@ impl Go {
     }
 
     /// Losing alternatives to resolution changes occupancy without scoring captures.
-    pub fn pass_after_removals(&self, world: &World, ply: usize, cells: &[usize]) -> World {
+    pub fn pass_after_removals(&self, world: &World, ply: usize, cells: &[u64]) -> World {
         let board = GoAlgoState::new(&self.info.board, cells);
         self.commit_pass(world, ply, board, 0)
     }
@@ -291,7 +297,7 @@ impl Go {
             .history
             .record(&board, (ply + 1) % turns.len(), Some(&world.history));
         next.board = board;
-        next.captures[turns[ply % turns.len()].player] += captures;
+        next.captures[turns[ply % turns.len()].player.index()] += captures;
         next
     }
 }

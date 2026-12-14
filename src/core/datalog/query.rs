@@ -4,7 +4,7 @@ pub(super) fn derive(
     rule: &Rule,
     tables: &Tables,
     seen: &[usize],
-    output: &mut Vec<usize>,
+    output: &mut Vec<u64>,
     budget: &mut Budget,
 ) -> Result<()> {
     let mut q = Query {
@@ -33,14 +33,14 @@ struct Query<'a> {
     rule: &'a Rule,
     tables: &'a Tables<'a>,
     seen: &'a [usize],
-    bindings: [Option<usize>; MAX_VARS],
+    bindings: [Option<u64>; MAX_VARS],
     trail: [usize; MAX_VARS],
     bound: usize,
-    output: &'a mut Vec<usize>,
+    output: &'a mut Vec<u64>,
     budget: &'a mut Budget,
 }
 impl Query<'_> {
-    fn lookup(&self, t: Term) -> Option<usize> {
+    fn lookup(&self, t: Term) -> Option<u64> {
         match t {
             Term::Var(v) => self.bindings[v],
             Term::Constant(n) => Some(n),
@@ -96,7 +96,7 @@ impl Query<'_> {
         }
         Ok(())
     }
-    fn try_row(&mut self, row: &[usize], atom: &Atom, index: usize, delta: usize) -> Result<()> {
+    fn try_row(&mut self, row: &[u64], atom: &Atom, index: usize, delta: usize) -> Result<()> {
         self.budget.spend(1)?;
         let mark = self.bound;
         let matched = atom.terms.iter().zip(row).all(|(&t, &n)| {

@@ -31,6 +31,21 @@ fn reachable_with_changing_blockers() {
 }
 
 #[test]
+fn large_terms_are_distinct_in_indexed_joins() {
+    let mut schema = Schema::default();
+    let program = schema.compile("n(7). n(4294967303). n(18446744073709551615). distinct(X) :- n(X), different(X,7), n(X).").unwrap();
+    let mut facts = Facts::default();
+    program
+        .run(&Facts::default(), &mut facts, None, &mut Budget::new(200))
+        .unwrap();
+    let id = schema.relation("distinct", 1).unwrap();
+    assert_eq!(
+        facts.rows(id).flatten().copied().collect::<Vec<_>>(),
+        [4294967303, u64::MAX]
+    );
+}
+
+#[test]
 fn rejects_invalid_rules_and_limits_joins() {
     for source in [
         "p(X) :- edge(X).",

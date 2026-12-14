@@ -11,12 +11,12 @@ pub struct Castle {
     pub select_rook: bool,
     pub side: i8,
     pub right: u8,
-    pub from: usize,
-    pub to: usize,
-    pub rook: usize,
-    pub landing: usize,
-    pub empty: Vec<usize>,
-    pub transit: Vec<usize>,
+    pub from: Id,
+    pub to: Id,
+    pub rook: Id,
+    pub landing: Id,
+    pub empty: Vec<Id>,
+    pub transit: Vec<Id>,
 }
 fn span(a: usize, b: usize) -> std::ops::RangeInclusive<usize> {
     a.min(b)..=a.max(b)
@@ -29,17 +29,21 @@ fn line(side: i8, from: usize, rook: usize, method: Castling) -> Castle {
     let empty = span(from, to)
         .chain(span(rook, landing))
         .filter(|&i| i != from && i != rook)
+        .map(Id::from)
         .collect();
-    let transit = span(from, to).filter(|&i| i != to || i == from).collect();
+    let transit = span(from, to)
+        .filter(|&i| i != to || i == from)
+        .map(Id::from)
+        .collect();
     let right = 1 << (2 * seat(side) + usize::from(!short));
     Castle {
         select_rook: method == Castling::Chess960,
         side,
         right,
-        from,
-        to,
-        rook,
-        landing,
+        from: from.into(),
+        to: to.into(),
+        rook: rook.into(),
+        landing: landing.into(),
         empty,
         transit,
     }

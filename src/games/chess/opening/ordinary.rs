@@ -42,7 +42,7 @@ impl Opening {
                     );
                 }
                 cells[id] = side * piece;
-                for &neighbor in &graph.neighbors[id] {
+                for neighbor in graph.adjacent(id) {
                     touches[neighbor][seat(side)] = true;
                 }
             }

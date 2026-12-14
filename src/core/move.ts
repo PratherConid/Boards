@@ -1,4 +1,5 @@
-import type { VertexId } from "./board.js";
+import type { Id64 } from "./id.js";
+import type { VertexId, VertexIndex } from "./board.js";
 
 export type VertexSelection = { readonly kind: "vertex"; readonly id: VertexId };
 export type VertexList<Ids extends readonly VertexId[] = readonly VertexId[]> = { readonly kind: "vertices"; readonly ids: Ids };
@@ -11,7 +12,8 @@ export interface Move<Fields extends MoveFields = MoveFields> {
   readonly fields: Readonly<Fields>;
 }
 
-export type ActionId = number;
+export type ActionId = Id64;
+export type ActionIndex = number;
 export const actionVersion = 1;
 
 export interface MoveOption {
@@ -22,13 +24,13 @@ export interface MoveOption {
 export interface MoveChoice<Structured extends Move = Move> {
   readonly move: Structured;
   readonly label: string;
-  readonly selections: readonly ActionId[];
+  readonly selections: readonly ActionIndex[];
 }
 
 export interface ActionView {
-  readonly vertices: readonly VertexId[];
-  readonly options: readonly (MoveOption & { action: ActionId })[];
-  readonly finish: ActionId;
+  readonly vertices: readonly VertexIndex[];
+  readonly options: readonly (MoveOption & { action: ActionIndex })[];
+  readonly finish: ActionIndex;
   readonly canFinish: boolean;
   readonly finishLabel: string;
   readonly hint?: string;
@@ -45,6 +47,6 @@ export const vertex = (id: VertexId): VertexSelection => ({ kind: "vertex", id }
 export const vertices = <const Ids extends readonly VertexId[]>(...ids: Ids): VertexList<Ids> => ({ kind: "vertices", ids });
 export const option = <Id extends string>(id: Id): OptionSelection<Id> => ({ kind: "option", id });
 
-export function inactiveActions(finish: ActionId): ActionView {
+export function inactiveActions(finish: ActionIndex): ActionView {
   return { vertices: [], options: [], finish, canFinish: false, finishLabel: "Finish" };
 }

@@ -55,6 +55,12 @@ test("native and WebAssembly bindings agree on Othello branches and invalid requ
   const config = { game: "othello", dimensions: { width: 5, height: 9 } };
   assert.equal(query({ op: "init", config }).Ok.board.vertices.length, 45);
   const { finish, vertices } = query({ op: "inspect", actions: [] }).Ok;
+  // High bits must never alias a legal vertex or the root on wasm32.
+  for (const id of [2 ** 32 + vertices[0], "18446744073709551615"]) {
+    assert.ok(query({ op: "decode", actions: [id, finish] }).Err);
+    assert.ok(query({ op: "play", move: { fields: { at: { kind: "vertex", id } } } }).Err);
+  }
+  assert.ok(query({ op: "view", position: 2 ** 32 }).Err);
   const sampled = query({ op: "randomMove", seed: 0xffffffff }).Ok;
   assert.ok(vertices.includes(sampled.fields.at.id));
   for (const site of vertices.slice(0, 2)) {

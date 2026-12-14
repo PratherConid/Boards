@@ -1,5 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { sessionParameter, type MatchCursor, type SignInView } from "../match/protocol.js";
+import { sessionParameter, validMatchId, type MatchCursor, type SignInView } from "../match/protocol.js";
 import { type Accounts, sessionCookie, sessionToken } from "./accounts.js";
 import { HttpError, nonnegativeInteger } from "./errors.js";
 import type { MatchEvents } from "./events.js";
@@ -63,7 +63,8 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
       json(response, matches.create(user, await jsonBody(request)), 201);
       return true;
     }
-    const match = /^\/api\/matches\/([a-f0-9]{14})(?:\/(events|join|leave|cancel|invite|uninvite|decline|action|chat|follow))?$/.exec(pathname);
+    const match = /^\/api\/matches\/([a-f0-9]+)(?:\/(events|join|leave|cancel|invite|uninvite|decline|action|chat|follow))?$/.exec(pathname);
+    if (match && !validMatchId.test(match[1])) throw new HttpError(404, "Unknown match.");
     if (match && get) {
       const [, id, action] = match;
       if (action === "events") {

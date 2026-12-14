@@ -1,4 +1,4 @@
-import type { NodeId } from "../core/game-tree.js";
+import type { NodeIndex } from "../core/game-tree.js";
 import type { ChatMessage } from "../match/protocol.js";
 import type { Decision, MatchSession } from "../match/session.js";
 import { RandomSelfPlay } from "../match/self-play.js";
@@ -17,18 +17,18 @@ export interface MatchAccess extends MatchChat {
   readonly session: MatchSession;
   readonly names?: readonly (string | null)[];
   readonly notice?: string;
-  readonly pendingRewindTarget?: NodeId;
+  readonly pendingRewindTarget?: NodeIndex;
   clockTime(): number;
   tick?(): boolean;
-  startSelfPlay?(from: NodeId): RandomSelfPlay;
+  startSelfPlay?(from: NodeIndex): RandomSelfPlay;
   canPlay(seat: number): boolean;
   readonly resignableSeats: readonly number[];
-  rewindTarget(viewed: NodeId): NodeId | null;
+  rewindTarget(viewed: NodeIndex): NodeIndex | null;
   canVary(): boolean;
   submit(revision: number, decision: Decision): Promise<void>;
-  vary(parent: NodeId, decision: Decision): Promise<NodeId>;
+  vary(parent: NodeIndex, decision: Decision): Promise<NodeIndex>;
   /** A completed rewind returns its settled node. A pending vote has no node yet. */
-  rewind(revision: number, target: NodeId): Promise<NodeId | undefined>;
+  rewind(revision: number, target: NodeIndex): Promise<NodeIndex | undefined>;
   resign(revision: number, seat: number): Promise<void>;
   agreeDraw?(revision: number): Promise<void>;
 }
@@ -43,7 +43,7 @@ export class LocalMatch implements MatchAccess {
     const actor = this.session.game.view(this.session.head).actor;
     return actor === null ? [] : [actor];
   }
-  rewindTarget(viewed: NodeId): NodeId | null {
+  rewindTarget(viewed: NodeIndex): NodeIndex | null {
     return this.session.game.canRewind(this.session.head, viewed) ? viewed : null;
   }
   readonly messages: ChatMessage[] = [];
@@ -58,17 +58,17 @@ export class LocalMatch implements MatchAccess {
     if (!this.session.expireClock()) this.session.startClock();
   }
   tick(): boolean { return this.session.expireClock(); }
-  startSelfPlay(from: NodeId): RandomSelfPlay { return new RandomSelfPlay(this.session, from); }
+  startSelfPlay(from: NodeIndex): RandomSelfPlay { return new RandomSelfPlay(this.session, from); }
 
   async submit(revision: number, decision: Decision): Promise<void> {
     this.session.submit(revision, decision);
   }
 
-  async vary(parent: NodeId, decision: Decision): Promise<NodeId> {
+  async vary(parent: NodeIndex, decision: Decision): Promise<NodeIndex> {
     return this.session.variation(parent, decision);
   }
 
-  async rewind(revision: number, target: NodeId): Promise<NodeId> {
+  async rewind(revision: number, target: NodeIndex): Promise<NodeIndex> {
     return this.session.rewind(revision, target);
   }
 

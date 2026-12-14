@@ -1,3 +1,5 @@
+import type { VertexId } from "../../core/board.js";
+import { readPick } from "./picking.js";
 import { boardArtworkAtlas, type AtlasRect } from "./artwork.js";
 import { InstanceLayer, rgb, type InstanceBatch } from "./instance-layer.js";
 import type { BoardGraphic, BoardInstance } from "./scene.js";
@@ -12,13 +14,10 @@ class BoardContext {
   private readonly innerRadius: WebGLUniformLocation | null;
   private readonly artworkTexture: WebGLTexture;
   private readonly pickTarget: WebGLFramebuffer;
-  private readonly pickColor: WebGLTexture;
-  private readonly pickDepth: WebGLRenderbuffer;
-  private readonly pixel = new Uint8Array(4);
+  private readonly pixel = new Uint32Array(4);
   private artwork: ReadonlyMap<BoardGraphic, AtlasRect> = new Map();
   private readonly base: InstanceLayer;
   private readonly state: InstanceLayer;
-  private pickSize = "";
 
   constructor(private readonly gl: GL) {
     const program = gl.createProgram()!;
@@ -41,8 +40,18 @@ class BoardContext {
     this.innerRadius = gl.getUniformLocation(program, "uInnerRadius");
     this.artworkTexture = gl.createTexture()!;
     this.pickTarget = gl.createFramebuffer()!;
-    this.pickColor = gl.createTexture()!;
-    this.pickDepth = gl.createRenderbuffer()!;
+    // Translate the viewport to render only the queried pixel. The integer
+    // output is attachment 1, separate from the visible canvas color.
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.pickTarget);
+    for (const [attachment, format] of [[gl.COLOR_ATTACHMENT1, gl.RGBA32UI], [gl.DEPTH_ATTACHMENT, gl.DEPTH_COMPONENT24]]) {
+      const buffer = gl.createRenderbuffer()!;
+      gl.bindRenderbuffer(gl.RENDERBUFFER, buffer);
+      gl.renderbufferStorage(gl.RENDERBUFFER, format, 1, 1);
+      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, attachment, gl.RENDERBUFFER, buffer);
+    }
+    gl.drawBuffers([gl.NONE, gl.COLOR_ATTACHMENT1]);
+    gl.readBuffer(gl.COLOR_ATTACHMENT1);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, null);
     gl.enable(gl.DEPTH_TEST);
     gl.depthFunc(gl.LEQUAL);
     gl.disable(gl.DITHER);
@@ -60,21 +69,24 @@ class BoardContext {
     this.state.update(instances, this.artwork);
   }
 
-  draw(matrix: Float32Array, width: number, height: number, picking = false, backgroundColor?: string): void {
+  draw(matrix: Float32Array, width: number, height: number, backgroundColor?: string, pointer?: readonly [number, number]): void {
     const { gl } = this;
+    const picking = pointer !== undefined;
     gl.bindFramebuffer(gl.FRAMEBUFFER, picking ? this.pickTarget : null);
-    gl.viewport(0, 0, width, height);
+    gl.viewport(pointer ? -pointer[0] : 0, pointer ? -pointer[1] : 0, width, height);
     gl.bindTexture(gl.TEXTURE_2D, this.artworkTexture);
     if (picking) {
-      gl.clearColor(0, 0, 0, 0);
       gl.disable(gl.BLEND);
+      this.pixel.fill(0);
+      gl.clearBufferuiv(gl.COLOR, 1, this.pixel);
+      gl.clear(gl.DEPTH_BUFFER_BIT);
     } else {
       const [red, green, blue] = backgroundColor ? rgb(backgroundColor) : [.94, .925, .89];
       gl.clearColor(red, green, blue, 1);
       gl.enable(gl.BLEND);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
+      gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     }
-    gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.useProgram(this.program);
     gl.uniformMatrix4fv(this.camera, false, matrix);
     gl.uniform1i(this.pickMode, Number(picking));
@@ -94,38 +106,21 @@ class BoardContext {
     gl.bindVertexArray(null);
   }
 
-  pick(matrix: Float32Array, width: number, height: number, x: number, y: number): number | undefined {
-    const { gl } = this, size = `${width}x${height}`;
-    if (size !== this.pickSize) {
-      gl.bindTexture(gl.TEXTURE_2D, this.pickColor);
-      gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA8, width, height, 0, gl.RGBA, gl.UNSIGNED_BYTE, null);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.NEAREST);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.NEAREST);
-      gl.bindRenderbuffer(gl.RENDERBUFFER, this.pickDepth);
-      gl.renderbufferStorage(gl.RENDERBUFFER, gl.DEPTH_COMPONENT24, width, height);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, this.pickTarget);
-      gl.framebufferTexture2D(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.TEXTURE_2D, this.pickColor, 0);
-      gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, this.pickDepth);
-      gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-      this.pickSize = size;
-    }
-    // Sample the same nearest surface as the displayed scene, at the pointer pixel.
-    gl.enable(gl.SCISSOR_TEST);
-    gl.scissor(x, y, 1, 1);
-    this.draw(matrix, width, height, true);
+  pick(matrix: Float32Array, width: number, height: number, x: number, y: number): VertexId | undefined {
+    const { gl } = this;
+    this.draw(matrix, width, height, undefined, [x, y]);
     const sample = () => {
-      gl.readPixels(x, y, 1, 1, gl.RGBA, gl.UNSIGNED_BYTE, this.pixel);
-      return this.pixel[0] | this.pixel[1] << 8 | this.pixel[2] << 16;
+      gl.readPixels(0, 0, 1, 1, gl.RGBA_INTEGER, gl.UNSIGNED_INT, this.pixel);
+      return readPick(this.pixel);
     };
     let id = sample();
-    if (!id && this.state.active.some(batch => batch.mode === "pick")) {
+    if (id === undefined && this.state.active.some(batch => batch.mode === "pick")) {
       // Expand empty intersection targets after trying the visible pieces and board.
       this.drawBatches(batch => batch.mode === "pick");
       id = sample();
     }
-    gl.disable(gl.SCISSOR_TEST);
     gl.bindFramebuffer(gl.FRAMEBUFFER, null);
-    return id ? id - 1 : undefined;
+    return id;
   }
 }
 
@@ -171,10 +166,10 @@ export class WebGLBoard {
   }
 
   draw(matrix: Float32Array, backgroundColor?: string): void {
-    this.context?.draw(matrix, this.canvas.width, this.canvas.height, false, backgroundColor);
+    this.context?.draw(matrix, this.canvas.width, this.canvas.height, backgroundColor);
   }
 
-  pick(matrix: Float32Array, x: number, y: number): number | undefined {
+  pick(matrix: Float32Array, x: number, y: number): VertexId | undefined {
     const { width, height } = this.canvas;
     if (x < 0 || x >= width || y < 0 || y >= height) return undefined;
     return this.context?.pick(matrix, width, height, x, height - y - 1);

@@ -1,12 +1,4 @@
 use super::*;
-use crate::graph::MAX_VERTICES;
-pub fn check_size(n: usize) -> Result<usize> {
-    if n > MAX_VERTICES {
-        Err("A Cleg board can have at most 16,384 vertices.".into())
-    } else {
-        Ok(n)
-    }
-}
 pub fn checked_product(dims: &[usize]) -> Result<usize> {
     if dims.is_empty() || dims.contains(&0) {
         return Err("Cleg lattice dimensions must be positive integers.".into());
@@ -38,8 +30,7 @@ impl Context {
             .ok_or("Cleg exceeded its evaluation budget.")?;
         Ok(())
     }
-    /// Charge actual sparse storage. Large boxes can be scanned and filtered
-    /// before the vertex limit is applied to the surviving lattice.
+    /// Charge actual sparse storage, including all coordinates and arcs.
     pub fn account(&mut self, board: &Board) -> Result<()> {
         let coords = board.len().saturating_mul(board.dim());
         let arcs = board.adj.iter().map(|row| row.len()).sum::<usize>();

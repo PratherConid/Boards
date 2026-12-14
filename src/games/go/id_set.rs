@@ -15,7 +15,7 @@ enum Node {
 }
 
 impl IdSet {
-    pub fn contains(&self, id: usize) -> bool {
+    pub fn contains(&self, id: u64) -> bool {
         let word = id / 64;
         if word >> self.height != 0 {
             return false;
@@ -24,12 +24,12 @@ impl IdSet {
         let mut level = self.height;
         while let Some(Node::Branch(children)) = node {
             level -= 1;
-            node = children[(word >> level) & 1].as_deref();
+            node = children[((word >> level) & 1) as usize].as_deref();
         }
         matches!(node, Some(Node::Bits(bits)) if bits & (1 << (id % 64)) != 0)
     }
 
-    pub fn insert(&mut self, id: usize) {
+    pub fn insert(&mut self, id: u64) {
         if self.contains(id) {
             return;
         }
@@ -44,7 +44,7 @@ impl IdSet {
             let Node::Branch(children) = Rc::make_mut(node) else {
                 unreachable!()
             };
-            link = &mut children[(word >> level) & 1];
+            link = &mut children[((word >> level) & 1) as usize];
         }
         let leaf = link.get_or_insert_with(|| Rc::new(Node::Bits(0)));
         let Node::Bits(bits) = Rc::make_mut(leaf) else {

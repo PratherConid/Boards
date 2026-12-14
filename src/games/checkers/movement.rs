@@ -9,7 +9,7 @@ struct Jump {
 }
 #[derive(Clone)]
 pub struct Options {
-    pub starts: Vec<usize>,
+    pub starts: Vec<crate::Id>,
     pub capture: bool,
     longest: usize,
 }
@@ -139,7 +139,7 @@ impl Checkers {
             let mut path = self.path(cells, i);
             if path.jumps(i).is_empty() {
                 if longest == 0 && !self.quiet(cells, i).is_empty() {
-                    starts.push(i)
+                    starts.push(i.into())
                 }
                 continue;
             }
@@ -153,7 +153,7 @@ impl Checkers {
                 longest = length
             }
             if length == longest {
-                starts.push(i)
+                starts.push(i.into())
             }
         }
         Options {
@@ -164,7 +164,7 @@ impl Checkers {
     }
     pub fn follow(&self, cells: &[i8], opts: &Options, a: &[usize]) -> Option<Trail> {
         let (&from, rest) = a.split_first()?;
-        if !opts.starts.contains(&from) || rest.len() > cells.len() / 2 {
+        if !opts.starts.contains(&from.into()) || rest.len() > cells.len() / 2 {
             return None;
         }
         let mut at = from;

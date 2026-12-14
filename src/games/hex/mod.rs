@@ -2,40 +2,38 @@ use crate::{
     game::*,
     graph::{Grid, Layout},
     moves::*,
-    Result,
+    Id, Result,
 };
 use serde_json::{json, Value};
 const COLORS: [&str; 2] = ["Red", "Blue"];
 pub struct Hex {
     info: Info,
     swap: bool,
-    goals: [(Vec<usize>, Vec<usize>); 2],
+    goals: [(Vec<Id>, Vec<Id>); 2],
 }
 #[derive(Clone)]
 pub struct State {
-    cells: Vec<usize>,
-    colors: [usize; 2],
-    chain: Vec<usize>,
+    cells: Vec<u64>,
+    colors: [Id; 2],
+    chain: Vec<Id>,
 }
 impl Hex {
     pub fn new(config: &Value) -> Result<Self> {
-        let size = config["size"]
-            .as_u64()
-            .filter(|n| (3..=19).contains(n))
-            .ok_or("Hex supports board widths from 3 to 19.")? as usize;
+        let grid = Grid::square_from_size(&config["size"])?;
+        let size = grid.width;
         let swap = config["swap"]
             .as_bool()
             .ok_or("The Hex swap setting must be true or false.")?;
-        let board = Grid::square(size).build(Layout::Hex)?;
+        let board = grid.build(Layout::Hex)?;
         let mut info = Info::new("hex", "Hex", board);
         let goals: [(Vec<_>, Vec<_>); 2] = [
             (
-                (0..size).collect(),
-                (size * size - size..size * size).collect(),
+                (0..size).map(Id::from).collect(),
+                (size * size - size..size * size).map(Id::from).collect(),
             ),
             (
-                (0..size).map(|i| i * size).collect(),
-                (1..=size).map(|i| i * size - 1).collect(),
+                (0..size).map(|i| i * size).map(Id::from).collect(),
+                (1..=size).map(|i| i * size - 1).map(Id::from).collect(),
             ),
         ];
         info.seats = vec!["Player 1".into(), "Player 2".into()];
@@ -55,28 +53,29 @@ impl Hex {
         info.extra = json!({"markers": markers});
         Ok(Self { info, swap, goals })
     }
-    fn connection(&self, cells: &[usize], color: usize) -> Vec<usize> {
-        let (first, last) = &self.goals[color];
+    fn connection(&self, cells: &[u64], color: Id) -> Vec<Id> {
+        let (first, last) = &self.goals[color.index()];
         let mut parent = vec![None; cells.len()];
         let mut queue = std::collections::VecDeque::new();
-        for &i in first {
-            if cells[i] == color + 1 {
+        for &id in first {
+            let i = id.index();
+            if cells[i] == color.value() + 1 {
                 queue.push_back(i);
                 parent[i] = Some(i)
             }
         }
         while let Some(i) = queue.pop_front() {
-            if last.contains(&i) {
-                let mut chain = vec![i];
+            if last.contains(&i.into()) {
+                let mut chain = vec![Id::from(i)];
                 let mut at = i;
                 while let Some(prev) = parent[at].filter(|&p| p != at) {
-                    chain.push(prev);
+                    chain.push(prev.into());
                     at = prev
                 }
                 return chain;
             }
-            for &j in &self.info.board.neighbors[i] {
-                if cells[j] == color + 1 && parent[j].is_none() {
+            for j in self.info.board.adjacent(i) {
+                if cells[j] == color.value() + 1 && parent[j].is_none() {
                     parent[j] = Some(i);
                     queue.push_back(j)
                 }
@@ -94,7 +93,7 @@ impl Game for Hex {
         Ok(Position::new(
             State {
                 cells: vec![0; self.info.board.len()],
-                colors: [0, 1],
+                colors: [0, 1].map(Id::from),
                 chain: vec![],
             },
             0,
@@ -131,7 +130,7 @@ impl Game for Hex {
                 i,
                 format!(
                     "{} {}",
-                    COLORS[p.state.colors[p.actor]],
+                    COLORS[p.state.colors[p.actor.index()].index()],
                     self.info.board.name(i)
                 ),
             )),
@@ -139,18 +138,18 @@ impl Game for Hex {
         }
     }
     fn play(&self, p: &Position<State>, c: &Choice) -> Result<Position<State>> {
-        let mut next = Position::new(p.state.clone(), 1 - p.actor, p.ply + 1);
-        let i = c.selections[0];
+        let mut next = Position::new(p.state.clone(), 1 - p.actor.index(), p.ply + 1);
+        let i = c.selections[0].index();
         if i == self.info.board.len() {
             next.state.colors.swap(0, 1)
         } else {
-            let color = p.state.colors[p.actor];
-            next.state.cells[i] = color + 1;
+            let color = p.state.colors[p.actor.index()];
+            next.state.cells[i] = color.value() + 1;
             next.state.chain = self.connection(&next.state.cells, color);
             if !next.state.chain.is_empty() {
                 next.result = Some(Outcome::new(
                     "goal",
-                    vec![p.actor],
+                    vec![p.actor.index()],
                     "Connected opposite edges",
                 ))
             }

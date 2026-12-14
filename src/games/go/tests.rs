@@ -1,5 +1,5 @@
 use super::{algo::Captured, id_set::IdSet, *};
-use crate::graph::Graph;
+use crate::{graph::Graph, Id};
 use std::collections::BTreeSet;
 
 fn board(size: usize, edges: &[[usize; 2]]) -> Value {
@@ -26,24 +26,42 @@ fn merging_deduplicates_liberties_and_capture_is_simultaneous() {
     .unwrap();
     let parent = GoAlgoState::new(&graph, &[0, 1, 1, 0, 2, 3, 4]);
     let placed = parent.raw_place(&graph, 0, 1);
-    assert_eq!(placed.group_at(2).unwrap().liberties, BTreeSet::from([3]));
+    assert_eq!(
+        placed.group_at(2).unwrap().liberties,
+        BTreeSet::from([3].map(Id::from))
+    );
     assert_eq!(placed.group_at(1).unwrap().members.len(), 3);
     let (child, captured) = placed.capture(&graph, |c| [2, 3].contains(&c));
     assert_eq!(
         captured,
         [
-            Captured { site: 4, color: 2 },
-            Captured { site: 5, color: 3 }
+            Captured {
+                site: Id::from(4),
+                color: 2
+            },
+            Captured {
+                site: Id::from(5),
+                color: 3
+            }
         ]
     );
-    assert_eq!(child.group_at(0).unwrap().liberties, BTreeSet::from([3, 4]));
-    assert_eq!(child.group_at(6).unwrap().liberties, BTreeSet::from([4, 5]));
+    assert_eq!(
+        child.group_at(0).unwrap().liberties,
+        BTreeSet::from([3, 4].map(Id::from))
+    );
+    assert_eq!(
+        child.group_at(6).unwrap().liberties,
+        BTreeSet::from([4, 5].map(Id::from))
+    );
     assert!(child.group_at(4).is_none());
     assert_eq!(
         parent.group_at(1).unwrap().liberties,
-        BTreeSet::from([0, 3])
+        BTreeSet::from([0, 3].map(Id::from))
     );
-    assert_eq!(parent.group_at(4).unwrap().liberties, BTreeSet::from([0]));
+    assert_eq!(
+        parent.group_at(4).unwrap().liberties,
+        BTreeSet::from([0].map(Id::from))
+    );
 }
 
 fn rules(graph: Value) -> Value {
@@ -57,6 +75,17 @@ fn rules(graph: Value) -> Value {
 fn play(go: &Go, p: &Position<State>, prefix: &[usize]) -> Position<State> {
     let choice = go.inspect(p, prefix).complete.unwrap();
     go.play(p, &choice).unwrap()
+}
+
+#[test]
+fn large_board_preserves_placement_and_group_ids() {
+    let site = 1 << 16;
+    let go = Go::new(rules(board(site + 1, &[[site - 1, site]]))).unwrap();
+    let start = go.initial().unwrap();
+    let placed = play(&go, &start, &[site]);
+    let group = placed.state.world.board.group_at(site).unwrap();
+    assert_eq!(group.root(), Id::from(site));
+    assert_eq!(group.liberties, BTreeSet::from([site - 1].map(Id::from)));
 }
 
 #[test]
@@ -181,6 +210,12 @@ fn branch_ids_can_span_sparse_words_and_reuse_earlier_ids() {
     child.insert(10240);
     child.insert(128);
     child.insert(255);
+    for high in [1 << 32, 1 << 53, u64::MAX] {
+        child.insert(high);
+        assert!(child.contains(high));
+        assert!(!child.contains(high - 1));
+        assert!(!parent.contains(high));
+    }
     for id in 0..=10241 {
         let shared = [0, 63, 64, 129, 10240].contains(&id);
         assert_eq!(parent.contains(id), shared);

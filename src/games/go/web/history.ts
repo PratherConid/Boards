@@ -1,3 +1,4 @@
+import { indexOfId } from "../../../core/id.js";
 import type { Move } from "../../../core/move.js";
 import type { OpenGame } from "../../catalog.js";
 import { label } from "../../../web/dom.js";
@@ -17,6 +18,6 @@ export function goMoveLabel({ board, colors }: OpenGame["info"], move: Move): HT
   marker.setAttribute("aria-label", `Color ${index + 1}`);
   marker.append(circle, `(${index + 1})`);
   const text = label("span", "");
-  text.append(marker, ` · ${board.vertices[at.id].label}`);
+  text.append(marker, ` · ${board.vertices[indexOfId(at.id)].label}`);
   return text;
 }

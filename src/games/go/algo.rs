@@ -1,6 +1,6 @@
 //! Board mechanics only. The game supplies the same immutable graph to every state.
 use super::regions::regions;
-use crate::graph::Graph;
+use crate::{graph::Graph, Id};
 use std::{
     collections::{BTreeMap, BTreeSet},
     rc::Rc,
@@ -8,7 +8,7 @@ use std::{
 
 #[derive(Clone)]
 pub(super) struct GoAlgoState {
-    cells: Rc<[usize]>,
+    cells: Rc<[u64]>,
     groups: Rc<Groups>,
     occupied: usize,
 }
@@ -16,42 +16,41 @@ pub(super) struct GoAlgoState {
 // A group's representative is one of its vertices. Only occupied vertices have a root.
 #[derive(Clone)]
 struct Groups {
-    roots: Vec<u16>,
-    by_root: BTreeMap<usize, Rc<Group>>,
-    without_liberties: BTreeSet<usize>,
+    roots: Vec<Id>,
+    by_root: BTreeMap<Id, Rc<Group>>,
+    without_liberties: BTreeSet<Id>,
 }
 
 #[derive(Clone, Default)]
 pub(super) struct Group {
-    pub color: usize,
-    pub members: Vec<usize>,
-    pub liberties: BTreeSet<usize>,
+    pub color: u64,
+    pub members: Vec<Id>,
+    pub liberties: BTreeSet<Id>,
     // Adjacent stones of other colors. Turn-specific friendly colors can grant liberties.
-    pub border: BTreeSet<usize>,
+    pub border: BTreeSet<Id>,
 }
 
 impl Group {
-    pub fn root(&self) -> usize {
+    pub fn root(&self) -> Id {
         self.members[0]
     }
 }
 
 #[derive(Debug, PartialEq)]
 pub(super) struct Captured {
-    pub site: usize,
-    pub color: usize,
+    pub site: Id,
+    pub color: u64,
 }
 
 impl Groups {
-    fn root(&self, site: usize) -> usize {
-        self.roots[site].into()
+    fn root(&self, site: usize) -> Id {
+        self.roots[site]
     }
 
     fn insert(&mut self, group: Group) {
         let root = group.root();
-        let index = u16::try_from(root).expect("validated board size");
         for &site in &group.members {
-            self.roots[site] = index;
+            self.roots[site.index()] = root;
         }
         if group.liberties.is_empty() {
             self.without_liberties.insert(root);
@@ -59,7 +58,7 @@ impl Groups {
         self.by_root.insert(root, Rc::new(group));
     }
 
-    fn update_neighbor(&mut self, neighbor: usize, site: usize, occupied: bool) {
+    fn update_neighbor(&mut self, neighbor: usize, site: Id, occupied: bool) {
         let root = self.root(neighbor);
         let group = Rc::make_mut(self.by_root.get_mut(&root).unwrap());
         if occupied {
@@ -77,15 +76,18 @@ impl Groups {
 }
 
 impl GoAlgoState {
-    pub fn new(graph: &Graph, setup: &[usize]) -> Self {
+    pub fn new(graph: &Graph, setup: &[u64]) -> Self {
         let mut groups = Groups {
-            roots: vec![0; setup.len()],
+            roots: vec![Id::default(); setup.len()],
             by_root: BTreeMap::new(),
             without_liberties: BTreeSet::new(),
         };
         let mut occupied = 0;
         for region in regions(setup, &graph.neighbors, |color| color != 0) {
-            let (liberties, border) = region.border.into_iter().partition(|&v| setup[v] == 0);
+            let (liberties, border) = region
+                .border
+                .into_iter()
+                .partition(|&v| setup[v.index()] == 0);
             occupied += region.members.len();
             groups.insert(Group {
                 color: region.color,
@@ -101,11 +103,11 @@ impl GoAlgoState {
         }
     }
 
-    pub fn cells(&self) -> &[usize] {
+    pub fn cells(&self) -> &[u64] {
         &self.cells
     }
 
-    pub fn shared_cells(&self) -> Rc<[usize]> {
+    pub fn shared_cells(&self) -> Rc<[u64]> {
         self.cells.clone()
     }
 
@@ -129,7 +131,7 @@ impl GoAlgoState {
     }
 
     /// Place on an empty vertex without resolving captures or rejecting suicide.
-    pub fn raw_place(&self, graph: &Graph, site: usize, color: usize) -> Self {
+    pub fn raw_place(&self, graph: &Graph, site: usize, color: u64) -> Self {
         assert!(self.cells[site] == 0 && color != 0);
         let mut next = self.clone();
         Rc::make_mut(&mut next.cells)[site] = color;
@@ -137,15 +139,15 @@ impl GoAlgoState {
         let groups = Rc::make_mut(&mut next.groups);
         let mut joined = Group {
             color,
-            members: vec![site],
+            members: vec![Id::from(site)],
             ..Group::default()
         };
         for &i in &graph.neighbors[site] {
-            if self.cells[i] == 0 {
+            if self.cells[i.index()] == 0 {
                 joined.liberties.insert(i);
-            } else if self.cells[i] == color {
+            } else if self.cells[i.index()] == color {
                 // A group can touch the new stone along several edges.
-                let root = groups.root(i);
+                let root = groups.root(i.index());
                 if let Some(old) = groups.by_root.remove(&root) {
                     joined.members.extend(&old.members);
                     joined.liberties.extend(&old.liberties);
@@ -153,24 +155,24 @@ impl GoAlgoState {
                 }
             } else {
                 joined.border.insert(i);
-                groups.update_neighbor(i, site, true);
+                groups.update_neighbor(i.index(), site.into(), true);
             }
         }
-        joined.liberties.remove(&site);
+        joined.liberties.remove(&Id::from(site));
         groups.insert(joined);
         next
     }
 
     /// Select the whole capture set before releasing any liberties. The color
     /// predicate can describe a set or its complement without allocating either.
-    pub fn capture(self, graph: &Graph, colors: impl Fn(usize) -> bool) -> (Self, Vec<Captured>) {
+    pub fn capture(self, graph: &Graph, colors: impl Fn(u64) -> bool) -> (Self, Vec<Captured>) {
         self.capture_where(graph, |group, _| colors(group.color))
     }
 
     pub fn capture_where(
         mut self,
         graph: &Graph,
-        eligible: impl Fn(&Group, &[usize]) -> bool,
+        eligible: impl Fn(&Group, &[u64]) -> bool,
     ) -> (Self, Vec<Captured>) {
         let roots: Vec<_> = self
             .without_liberties()
@@ -188,7 +190,7 @@ impl GoAlgoState {
             let group = groups.by_root.remove(&root).unwrap();
             groups.without_liberties.remove(&root);
             for &site in &group.members {
-                cells[site] = 0;
+                cells[site.index()] = 0;
                 captured.push(Captured {
                     site,
                     color: group.color,
@@ -197,7 +199,7 @@ impl GoAlgoState {
         }
         self.occupied -= captured.len();
         for stone in &captured {
-            for &i in &graph.neighbors[stone.site] {
+            for i in graph.adjacent(stone.site.index()) {
                 if cells[i] != 0 {
                     groups.update_neighbor(i, stone.site, false);
                 }

@@ -18,9 +18,9 @@ impl Quantum {
                 continue;
             }
             if self.touch_autocollapse
-                && graph.neighbors[site]
-                    .iter()
-                    .any(|&i| self.relevant_stone(p.actor, cells[i]))
+                && graph
+                    .adjacent(site)
+                    .any(|i| self.relevant_stone(p.actor, cells[i]))
             {
                 sites.fixed.push(site);
             } else {
@@ -52,7 +52,7 @@ impl Quantum {
     pub(super) fn keep_label(&self, group: &Group, site: usize) -> String {
         format!(
             "{} keeps {}",
-            self.info().seats[group.owner],
+            self.info().seats[group.owner.index()],
             self.info().board.name(site)
         )
     }
@@ -63,8 +63,8 @@ impl Quantum {
                 return Draft::default();
             }
             return match actions {
-                [] => Draft::next(group.sites.clone()),
-                &[site] if group.sites.contains(&site) => Draft::done(Choice::new(
+                [] => Draft::next(crate::Id::offsets(&group.sites)),
+                &[site] if group.sites.contains(&site.into()) => Draft::done(Choice::new(
                     actions,
                     self.keep_label(group, site),
                     [("keep", vertex(site))],

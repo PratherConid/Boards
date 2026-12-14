@@ -9,7 +9,7 @@ const markup = `
       <option value="swap2">Swap2 opening (exact length)</option>
     </select>
   </label>
-  <label>Board width<input id="gomoku-size" type="number" min="5" max="30" value="${gomokuDefaults.size}"></label>
+  <label>Board width<input id="gomoku-size" type="number" min="1" required value="${gomokuDefaults.size}"></label>
   <label>Stones in a row to win
     <input id="gomoku-win-length" type="number" required min="1" step="1" value="${gomokuDefaults.winLength}">
   </label>

@@ -1,4 +1,4 @@
-import type { BoardGraph, VertexId } from "../../core/board.js";
+import type { BoardGraph, VertexId, VertexIndex } from "../../core/board.js";
 import type { PieceView, PositionView, Rules } from "../../core/rules.js";
 import type { Vec3 } from "./geometry.js";
 import type { BoardLayout, ProjectionMatrix } from "./layout.js";
@@ -28,9 +28,9 @@ export interface BoardInstance {
 
 export interface BoardView {
   readonly position: PositionView;
-  readonly enabled: readonly VertexId[];
-  readonly selected: readonly VertexId[];
-  readonly focus?: VertexId;
+  readonly enabled: readonly VertexIndex[];
+  readonly selected: readonly VertexIndex[];
+  readonly focus?: VertexIndex;
 }
 
 export interface BoardFrame {

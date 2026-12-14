@@ -1,4 +1,4 @@
-import type { NodeId } from "../core/game-tree.js";
+import type { NodeIndex } from "../core/game-tree.js";
 import { mergeChat, patchOverview, type ActivityChange, type ActivityUpdate, type ChatMessage, type MatchMutation, type MatchOverview, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
 import { MatchSession, type Decision } from "../match/session.js";
 import type { MatchAccess } from "./match-access.js";
@@ -35,7 +35,7 @@ export class RemoteMatch implements MatchAccess {
   get id(): string { return this.state.id; }
   get session(): MatchSession { return this.model; }
   get view(): MatchOverview { return this.state; }
-  get pendingRewindTarget(): NodeId | undefined { return this.state.rewind?.target; }
+  get pendingRewindTarget(): NodeIndex | undefined { return this.state.rewind?.target; }
   get names(): readonly (string | null)[] | undefined {
     const { mode, randomizeSeats, seats } = this.state;
     return randomizeSeats && (mode === "waiting" || mode === "cancelled") ? undefined : seats.map(slot => slot.user);
@@ -54,7 +54,7 @@ export class RemoteMatch implements MatchAccess {
     return this.state.viewerSeats.filter(seat => !resigned?.includes(seat));
   }
   canPlay(seat: number): boolean { return this.resignableSeats.includes(seat); }
-  rewindTarget(viewed: NodeId): NodeId | null {
+  rewindTarget(viewed: NodeIndex): NodeIndex | null {
     if (!this.resignableSeats.length) return null;
     if (viewed === this.session.head) return this.state.previousMoveTarget;
     return this.session.game.canRewind(this.session.head, viewed) ? viewed : null;
@@ -189,7 +189,7 @@ export class RemoteMatch implements MatchAccess {
     return true;
   }
 
-  private async mutate(revision: number, action: MatchMutation): Promise<NodeId | undefined> {
+  private async mutate(revision: number, action: MatchMutation): Promise<NodeIndex | undefined> {
     type Reply = MatchUpdate<OnlineMatchView | OnlineMatchPatch>;
     const body = { revision, requestId: requestId(), action };
     const path = this.path("action", true);
@@ -206,12 +206,12 @@ export class RemoteMatch implements MatchAccess {
   async submit(revision: number, decision: Decision): Promise<void> {
     await this.mutate(revision, { kind: "play", decision });
   }
-  async vary(parent: NodeId, decision: Decision): Promise<NodeId> {
+  async vary(parent: NodeIndex, decision: Decision): Promise<NodeIndex> {
     const node = await this.mutate(this.state.revision, { kind: "variation", parent, decision });
     if (node === undefined) throw new Error("The server did not return a variation.");
     return node;
   }
-  rewind(revision: number, target: NodeId): Promise<NodeId | undefined> {
+  rewind(revision: number, target: NodeIndex): Promise<NodeIndex | undefined> {
     return this.mutate(revision, target === this.state.previousMoveTarget ? { kind: "rewind" } : { kind: "rewind", target });
   }
   async resign(revision: number, seat: number): Promise<void> {

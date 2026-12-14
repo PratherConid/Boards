@@ -2,7 +2,6 @@
 //! large lattices inexpensive and gives every traversal a stable order.
 use super::*;
 use crate::graph::{Graph, Grid, Layout};
-use limits::check_size;
 use std::collections::BTreeSet;
 
 mod fractals;
@@ -23,14 +22,17 @@ impl From<Graph> for Board {
             adj: graph
                 .neighbors
                 .into_iter()
-                .map(|row| row.into_iter().collect())
+                .map(|row| row.into_iter().map(crate::Id::index).collect())
                 .collect(),
         }
     }
 }
 impl Board {
     pub fn new(pos: Vec<Vec<f64>>) -> Result<Self> {
-        let n = check_size(pos.len())?;
+        let n = pos.len();
+        if n.saturating_mul(pos.first().map_or(0, Vec::len)) > limits::MAX_WORK {
+            return Err("Cleg exceeded its evaluation budget.".into());
+        }
         Ok(Self {
             pos,
             adj: vec![BTreeSet::new(); n],
@@ -44,7 +46,6 @@ impl Board {
     }
     pub fn push(&mut self, p: Vec<f64>) -> Result<usize> {
         let id = self.len();
-        check_size(id + 1)?;
         if (id + 1).saturating_mul(p.len()) > limits::MAX_WORK {
             return Err("Cleg exceeded its evaluation budget.".into());
         }
@@ -173,16 +174,16 @@ pub fn construct(ev: &mut Evaluator, name: &str, args: &[Value]) -> Result<Board
             })?
             .into()
         }
-        "trihexB" | "hexB" | "hexdelB" => lattices::hex(name, ns[0])?,
+        "trihexB" | "hexB" | "hexdelB" => lattices::hex(cx, name, ns[0])?,
         "twsqB" | "gtsqB" | "snubsqB" => {
             lattices::squares(cx, name, ns[0], ns[1], *ns.get(2).unwrap_or(&2))?
         }
-        "triB" => lattices::triangle(ns[0])?,
+        "triB" => lattices::triangle(cx, ns[0])?,
         "simplexB" => simplex::mesh(cx, ns[0], ns[1], ns[2], false)?,
         "tetraB" => simplex::mesh(cx, 3, 3, 2, false)?,
         "diamondCubicB" => simplex::mesh(cx, 3, 3, ns[0], true)?,
         "sierB" => simplex::sierpinski(cx, ns[0], ns[1])?,
-        "regpolyB" | "apB" | "starB" => polytopes::polygon(name, ns[0])?,
+        "regpolyB" | "apB" | "starB" => polytopes::polygon(cx, name, ns[0])?,
         "orthoB" => polytopes::orthoplex(cx, ns[0])?,
         "octaB" => polytopes::orthoplex(cx, 3)?,
         "reg24CellB" | "reg120CellB" | "reg600CellB" => polytopes::cell(name)?,

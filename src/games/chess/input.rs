@@ -8,9 +8,12 @@ impl Chess {
         if claim {
             actions.push(n + 4)
         }
-        actions.push(m.from);
-        let rook = m.castle.map(|i| &self.castles[i]).filter(|c| c.select_rook);
-        actions.push(rook.map_or(m.to, |c| c.rook));
+        actions.push(m.from.index());
+        let rook = m
+            .castle
+            .map(|i| &self.castles[i.index()])
+            .filter(|c| c.select_rook);
+        actions.push(rook.map_or(m.to, |c| c.rook).index());
         if let Some(kind) = m.promote {
             actions.push(n + PROMOTIONS.iter().position(|&k| k == kind).unwrap())
         }
@@ -25,10 +28,12 @@ impl Chess {
         }
         let mut c = Choice::new(&a, label, [("squares", vertices(&a[start..start + 2]))]);
         let fields = &mut c.r#move.fields;
-        if m.castle.is_some_and(|i| self.castles[i].select_rook) {
+        if m.castle
+            .is_some_and(|i| self.castles[i.index()].select_rook)
+        {
             fields.insert(
                 "castle".into(),
-                option(if a[start + 1] > m.from {
+                option(if a[start + 1] > m.from.index() {
                     "short"
                 } else {
                     "long"

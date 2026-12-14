@@ -39,7 +39,7 @@ fn stalemate_depends_on_adjudication() {
     let p = game.initial().unwrap();
     let result = p.result.as_ref().unwrap();
     assert_eq!(result.kind, "stalemate");
-    assert_eq!(result.winners, [1]);
+    assert_eq!(result.winners, [Id::from(1)]);
     assert_eq!(game.view(&p)["scores"], json!([0.25, 0.75]));
 
     let kings = hex("w Ka1 ka3").initial().unwrap();
@@ -56,7 +56,7 @@ fn hex_openings_fit_and_reopen_without_the_seed() {
                 let game = Chess::new(start.clone()).unwrap();
                 let result = game.initial().unwrap().result.unwrap();
                 assert_eq!(result.kind, "checkmate");
-                assert_eq!(result.winners, [1]);
+                assert_eq!(result.winners, [Id::from(1)]);
                 start["checkAttackOnKing"] = json!(false);
             }
             let game = Chess::new(start).unwrap();
@@ -93,7 +93,7 @@ fn king_safety_filters_the_compiled_candidates() {
     ] {
         let game = Chess::new(json!({"fen":fen})).unwrap();
         let b = &game.start;
-        let matches = |m: &Step| m.from == from && m.to == to;
+        let matches = |m: &Step| m.from.index() == from && m.to.index() == to;
         assert!(
             game.pseudo_legal(b, &mut b.budget())
                 .unwrap()

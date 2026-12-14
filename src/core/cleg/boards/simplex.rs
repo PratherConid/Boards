@@ -27,7 +27,6 @@ fn barycentric(cx: &mut Context, d: usize, total: usize, mesh: usize) -> Result<
     loop {
         cx.spend(d + 1)?;
         if p.iter().filter(|&&n| n != 0).count() <= mesh.saturating_add(1) {
-            check_size(out.len() + 1)?;
             out.push(p.clone())
         }
         let Some(k) = p.iter().rposition(|&v| v != 0) else {

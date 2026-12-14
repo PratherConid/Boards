@@ -17,7 +17,7 @@ fn identifier(name: &str) -> bool {
         && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '_')
 }
 
-fn clause<'a>(text: &'a str, constants: &HashMap<String, usize>) -> Result<Clause<'a>> {
+fn clause<'a>(text: &'a str, constants: &HashMap<String, u64>) -> Result<Clause<'a>> {
     let mut vars = HashMap::new();
     let mut literal = |s: &'a str| -> Result<(Literal<'a>, &'a str)> {
         let (name, tail) = s.trim().split_once('(').ok_or("Expected a predicate")?;
@@ -33,8 +33,8 @@ fn clause<'a>(text: &'a str, constants: &HashMap<String, usize>) -> Result<Claus
             let term = if identifier(arg) && arg.starts_with(|c: char| c.is_ascii_uppercase()) {
                 let next = vars.len();
                 Term::Var(*vars.entry(arg).or_insert(next))
-            } else if let Ok(value) = arg.parse::<u32>() {
-                Term::Constant(value as usize)
+            } else if let Ok(value) = arg.parse::<u64>() {
+                Term::Constant(value)
             } else if let Some(&value) = constants.get(arg) {
                 Term::Constant(value)
             } else {

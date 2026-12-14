@@ -1,3 +1,4 @@
+import { indexOfId, type Id64 } from "../core/id.js";
 import { channel } from "./transport.js";
 import type { ActionId, Move, MoveChoice } from "../core/move.js";
 import type { PieceView, Rules } from "../core/rules.js";
@@ -34,7 +35,7 @@ export function engineRules<Resolved = undefined>(config: object): EngineRules &
   const { features, ...info } = query<Initialization<Resolved>>(0, { op: "init", config });
   let length = 1;
   function append(position: number, request: Transition) {
-    const next = query<number>(position, request);
+    const next = indexOfId(query<Id64>(position, request));
     length = next + 1;
     return next;
   }

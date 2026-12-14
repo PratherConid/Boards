@@ -1,4 +1,4 @@
-import type { NodeId } from "../core/game-tree.js";
+import type { NodeIndex } from "../core/game-tree.js";
 import type { GameConfig } from "../games/catalog.js";
 import type { TimeControl } from "./clock.js";
 import type { Decision, MatchSnapshot } from "./session.js";
@@ -8,6 +8,8 @@ export interface AccountView {
 }
 
 export const sessionParameter = "session";
+export const matchIdBytes = 8;
+export const validMatchId = new RegExp(`^[a-f0-9]{${2 * matchIdBytes}}$`);
 export const maxMatchTitleLength = 80;
 
 export interface SignInView {
@@ -38,7 +40,7 @@ export interface OnlineSeat {
 
 export interface RewindView {
   readonly proposal: number;
-  readonly target: NodeId;
+  readonly target: NodeIndex;
   readonly requestedBy: string;
   readonly waitingFor: readonly string[];
 }
@@ -94,7 +96,7 @@ export interface OnlineMatchView {
   readonly serverTime: number;
   readonly viewerSeats: readonly number[];
   readonly following: boolean;
-  readonly previousMoveTarget: NodeId | null;
+  readonly previousMoveTarget: NodeIndex | null;
   readonly seats: readonly OnlineSeat[];
   readonly game: MatchSnapshot;
   readonly rewind: RewindView | null;
@@ -152,13 +154,13 @@ export function applyMatchPatch(previous: OnlineMatchView, patch: OnlineMatchPat
 export type MatchMutation =
   | { readonly kind: "play"; readonly decision: Decision }
   | { readonly kind: "resign"; readonly seat: number }
-  | { readonly kind: "rewind"; readonly target?: NodeId }
+  | { readonly kind: "rewind"; readonly target?: NodeIndex }
   | { readonly kind: "vote"; readonly accept: boolean; readonly proposal: number }
   | { readonly kind: "offer-draw" | "cancel-draw" }
   | { readonly kind: "answer-draw"; readonly accept: boolean }
-  | { readonly kind: "variation"; readonly parent: NodeId; readonly decision: Decision };
+  | { readonly kind: "variation"; readonly parent: NodeIndex; readonly decision: Decision };
 
 export interface MatchUpdate<View extends OnlineMatchView | OnlineMatchPatch = OnlineMatchView> {
   readonly match: View;
-  readonly node?: NodeId;
+  readonly node?: NodeIndex;
 }

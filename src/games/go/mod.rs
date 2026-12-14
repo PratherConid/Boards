@@ -7,7 +7,7 @@ mod regions;
 #[cfg(test)]
 mod tests;
 
-use crate::{game::*, moves::*, Result};
+use crate::{game::*, moves::*, Id, Result};
 use algo::GoAlgoState;
 use config::Config;
 use history::{History, HistoryManager};
@@ -28,20 +28,20 @@ pub struct World {
     totals: Vec<u64>,
     pub(crate) captures: Vec<usize>,
     pub(crate) passes: usize,
-    pub(crate) resigned: Vec<usize>,
+    pub(crate) resigned: Vec<Id>,
 }
 impl World {
-    pub fn cells(&self) -> &[usize] {
+    pub fn cells(&self) -> &[u64] {
         self.board.cells()
     }
     pub fn resign(&mut self, actor: usize) -> Result<()> {
-        if actor >= self.captures.len() || self.resigned.contains(&actor) {
+        if actor >= self.captures.len() || self.resigned.contains(&actor.into()) {
             return Err("That seat cannot resign.".into());
         }
-        self.resigned.push(actor);
+        self.resigned.push(actor.into());
         Ok(())
     }
-    pub fn retained_resignations(&self, target: &Self) -> Vec<usize> {
+    pub fn retained_resignations(&self, target: &Self) -> Vec<Id> {
         self.resigned
             .iter()
             .copied()
@@ -88,7 +88,7 @@ impl Go {
     pub fn outcome(&self, world: &World, ply: usize) -> Option<Outcome> {
         let cfg = &self.config;
         let remaining: Vec<_> = (0..cfg.seat_count)
-            .filter(|s| !world.resigned.contains(s))
+            .filter(|&s| !world.resigned.contains(&s.into()))
             .collect();
         let limited = cfg.max_plies.is_some_and(|n| ply as u64 >= n);
         if !world.resigned.is_empty() && remaining.len() <= 1 {
@@ -133,13 +133,13 @@ impl Go {
         match actions {
             [_] => moves.next().filter(|_| moves.next().is_none()),
             [_, color] if moves.clone().nth(1).is_some() => {
-                moves.find(|m| self.info.board.len() + m.stone() - 1 == *color)
+                moves.find(|m| self.info.board.len() + m.color_index() == *color)
             }
             _ => None,
         }
     }
     fn placement_choice(&self, m: &Placement, actions: &[usize]) -> Choice {
-        let (id, number) = &self.info.palette[m.stone() - 1];
+        let (id, number) = &self.info.palette[m.color_index()];
         Choice::new(
             actions,
             format!("Color {number} · {}", self.info.board.name(m.site())),
@@ -184,7 +184,7 @@ impl Game for Go {
         let mut actions = vec![m.site()];
         let turn = &self.config.turns[p.ply % self.config.turns.len()];
         if turn.stones.len() > 1 && self.selected(legal, &actions).is_none() {
-            actions.push(self.info.board.len() + m.stone() - 1);
+            actions.push(self.info.board.len() + m.color_index());
         }
         Ok(self.placement_choice(m, &actions))
     }
@@ -214,7 +214,7 @@ impl Game for Go {
                     .placements
                     .iter()
                     .filter(|m| m.site() == site)
-                    .map(|m| self.info.board.len() + m.stone() - 1)
+                    .map(|m| self.info.board.len() + m.color_index())
                     .collect(),
             );
         }
@@ -227,7 +227,7 @@ impl Game for Go {
             self.pass(world, p.ply, world.passes + 1 < self.config.turns.len())
         } else {
             let m = self
-                .selected(legal, &choice.selections)
+                .selected(legal, &choice.offsets())
                 .ok_or("Illegal Go placement.")?;
             self.place(world, p.ply, m)
         };
@@ -244,7 +244,7 @@ impl Game for Go {
     fn forced(&self, p: &Position<State>) -> Option<Move> {
         (p.result.is_none() && p.state.world.resigned.contains(&p.actor)).then(Move::default)
     }
-    fn retained(&self, previous: &Position<State>, target: &Position<State>) -> Vec<usize> {
+    fn retained(&self, previous: &Position<State>, target: &Position<State>) -> Vec<Id> {
         previous
             .state
             .world

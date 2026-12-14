@@ -79,7 +79,7 @@ With the default rules, standard Chess automatically recognizes common dead mate
 
 International draughts uses maximum captures and flying kings. Hex offers the swap opening rule and highlights the completed connection. [International draughts rules](https://www.fmjd.org/docs/Annex_1.pdf) · [Hex rules](https://webhomes.maths.ed.ac.uk/~csangwin/hex/index.html)
 
-Othello and Checkers let you set board width and height independently, up to 16,384 squares in total. Othello starts with four discs near the center. Checkers offers **English checkers · 8×8** and **International draughts · 10×10** as presets. You can resize either preset and play with its rules. Checkers starts both sides with the same number of pieces and crowns on the far rank.
+Othello and Checkers let you set board width and height independently. Othello starts with four discs near the center. Checkers offers **English checkers · 8×8** and **International draughts · 10×10** as presets. You can resize either preset and play with its rules. Checkers starts both sides with the same number of pieces and crowns on the far rank.
 
 In Gomoku, set **Stones in a row to win** to a positive integer. The default is 5. Freestyle counts longer lines too. Exact length and Swap2 require exactly the chosen length. If a line wins during the Swap2 opening, the player who takes the first winning color wins when colors are chosen.
 
@@ -113,7 +113,7 @@ In **Rule settings**, set **Number of seats** just after **Ply limit**. **Turn s
 
 Dots and Boxes shares the **Board Constructor** and adds a **Shape Selector**. The default 5×5 grid has 16 claimable boxes. Select both endpoints to claim an edge. Use `(all tri)` on a triangular board such as `triB(5);`, or `(rpkn 5 (all quad))` to keep five randomly chosen quadrilaterals. Cleg quads are four-edge cycles with neither diagonal present. The preview reports the number of claimable shapes. [Dots and Boxes rules](https://mathworld.wolfram.com/DotsandBoxes.html) · [Cleg selector syntax](src/core/cleg/selectors/parse.rs)
 
-Online Go supports up to 4,096 vertices, 12 seats, and 16 colors. The Cleg constructor can generate graphs of up to 16,384 vertices for local play.
+Board sizes have no fixed upper bound in local or online games. For example, you can start 30×30 Hex by entering 30 for **Board width**. Openings still need enough space for their pieces. Very large games can run out of memory, exceed the Cleg or Datalog work budget, or exceed the 2 MiB online request limit. Online Go supports up to 12 seats and 16 colors.
 
 All boards and setup previews use WebGL 2 and open with the camera directly overhead. **Reset view** returns to that angle. In Go, Quantum Go, Gomoku, and Dots and Boxes, you can select unmarked intersections directly. Go marks hoshi with small spheres and centers stones on their vertices.
 
@@ -141,7 +141,7 @@ Run `npm run test:browser -- /path/to/chromium` for a browser smoke test using a
 
 ### Exchange Chess and Go records
 
-**Import game or preset** and the terminal `record` command accept one PGN or Go SGF game per file. PGN imports Chess and Chess960 moves, including FEN starts and nested variations. Go SGF imports rectangular boards, root setup stones, komi, passes, and variations. Both import the declared main-line result. Comments and board markup are omitted. [PGN specification](https://www.saremba.de/chessgml/standards/pgn/pgn-complete.htm) · [SGF specification](https://www.red-bean.com/sgf/sgf4.html) · [Go SGF properties](https://www.red-bean.com/sgf/go.html)
+**Import game or preset** and the terminal `record` command accept one PGN or Go SGF game per file. PGN imports Chess and Chess960 moves, including FEN starts and nested variations. Go SGF imports rectangular boards, root setup stones, komi, passes, and variations. SGF coordinates support up to 52 points per side. Use Boards JSON for larger boards. Both import the declared main-line result. Comments and board markup are omitted. [PGN specification](https://www.saremba.de/chessgml/standards/pgn/pgn-complete.htm) · [SGF specification](https://www.red-bean.com/sgf/sgf4.html) · [Go SGF properties](https://www.red-bean.com/sgf/go.html)
 
 Use **More** to export PGN from standard Chess or Chess960 and SGF from compatible two-color rectangular Go. The terminal `save` command chooses the format from the filename. Interchange files follow the live line and can extend it through a stored continuation. Boards JSON preserves the exact live position, each control and chance event, and clocks.
 

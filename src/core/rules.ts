@@ -1,4 +1,4 @@
-import type { BoardGraph, VertexId } from "./board.js";
+import type { BoardGraph, VertexIndex } from "./board.js";
 import type { ChanceRules } from "./chance.js";
 import type { ActionId, MoveChoice, MoveInput, MoveOption } from "./move.js";
 
@@ -30,7 +30,7 @@ export function outcomeOf({ winners }: GameResult): "win" | "tie" | "draw" {
 
 export interface BoardDecoration {
   readonly edgeColors: readonly (number | null)[];
-  readonly faces: readonly { readonly vertices: readonly VertexId[]; readonly color: number }[];
+  readonly faces: readonly { readonly vertices: readonly VertexIndex[]; readonly color: number }[];
 }
 
 export interface PositionView {
@@ -45,12 +45,12 @@ export interface PositionView {
   readonly seatColors?: readonly number[];
   readonly notice?: string;
   readonly details?: readonly string[];
-  readonly highlighted?: readonly VertexId[];
+  readonly highlighted?: readonly VertexIndex[];
   readonly decoration?: BoardDecoration;
 }
 
 export interface VertexMarker {
-  readonly vertices: readonly VertexId[];
+  readonly vertices: readonly VertexIndex[];
   readonly label: string;
   readonly color: number;
 }

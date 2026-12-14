@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compileClegBoard, selectClegFaces } from "../src/core/cleg/index.js";
+import { id64 } from "../src/core/id.js";
+import { readPick, writePick } from "../src/web/board/picking.js";
 import { GameTree } from "../src/core/game-tree.js";
 import { gridBoard } from "../src/engine/graph.js";
 import { openGame, type GameConfig } from "../src/games/catalog.js";
@@ -11,6 +13,20 @@ import { BoardCamera, project } from "../src/web/board/camera.js";
 import { cross, faceTriangles, sub, type Vec3 } from "../src/web/board/geometry.js";
 import { boardMeshes } from "../src/web/board/meshes.js";
 import { boardPresenter } from "../src/web/board-presenters.js";
+
+test("picking preserves 64-bit vertex IDs including zero across buffer reuse", () => {
+  const pixel = new Uint32Array(4);
+  for (const value of [0n, 1n << 24n, 1n << 32n, (1n << 53n) + 1n, (1n << 64n) - 1n]) {
+    const id = id64(value);
+    writePick(pixel, 0, id);
+    assert.equal(readPick(pixel), id);
+    assert.equal(BigInt(JSON.parse(JSON.stringify(id))), value);
+  }
+  writePick(pixel, 0);
+  assert.equal(readPick(pixel), undefined);
+  assert.throws(() => writePick(pixel, 0, 2 ** 53));
+  assert.throws(() => id64(1n << 64n));
+});
 
 test("the camera starts and resets directly overhead with the board axes aligned to the screen", () => {
   const camera = new BoardCamera();
@@ -81,7 +97,7 @@ test("Chess uses image-derived prisms and matching top artwork on square and hex
     assert.equal(bodies.length, position.pieces.filter(Boolean).length);
     assert.equal(tops.length, bodies.length);
     for (const [index, { mesh, vertex, at, axes }] of bodies.entries()) {
-      assert.ok(mesh instanceof Float32Array && vertex !== undefined);
+      assert.ok(mesh instanceof Float32Array && typeof vertex === "number");
       const piece = position.pieces[vertex]!;
       const key = `${piece.kind}/${piece.color}`;
       assert.ok(!meshes.has(key) || meshes.get(key) === mesh);
@@ -282,13 +298,15 @@ test("Go uses the same stone geometry and picking targets across embeddings", ()
     const targets = state.instances.filter(instance => instance.onlyPick);
     assert.deepEqual(targets.map(target => target.vertex), layout.points.map((_, id) => id).filter(id => id !== marked));
     for (const marker of visible) {
-      const id = marker.vertex!;
+      const id = marker.vertex;
+      assert.ok(typeof id === "number");
       assert.equal(marker.mesh, "sphere");
       assert.deepEqual(marker.at, layout.points[id]);
       assert.equal(marker.axes[0][0], (id === marked ? .41 : .09) * layout.spacing);
     }
     for (const target of targets) {
-      const id = target.vertex!;
+      const id = target.vertex;
+      assert.ok(typeof id === "number");
       assert.equal(target.mesh, "pickSphere");
       assert.deepEqual(target.at, layout.points[id]);
     }

@@ -113,7 +113,7 @@ pub(super) fn parse(fen: &str, grid: Grid, method: Castling) -> Result<(Board, V
             cells,
             side,
             rights,
-            ep,
+            ep: ep.map(Id::from),
             half: counter(half, 0)?,
             full: counter(full, 1)?,
         },

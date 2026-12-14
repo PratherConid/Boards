@@ -1,16 +1,16 @@
-use crate::{game::Info, graph::Graph, Result};
+use crate::{game::Info, graph::Graph, Id, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
 #[derive(Serialize, Deserialize)]
 pub struct Turn {
-    pub player: usize,
-    pub stones: Vec<usize>,
+    pub player: Id,
+    pub stones: Vec<u64>,
     #[serde(default)]
-    pub protected: Vec<usize>,
+    pub protected: Vec<u64>,
     #[serde(default)]
-    pub friendly: Vec<usize>,
+    pub friendly: Vec<u64>,
 }
 #[derive(Serialize, Deserialize, PartialEq, Default, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
@@ -36,11 +36,11 @@ pub struct Config {
     pub seat_count: usize,
     pub stones: Vec<String>,
     pub turns: Vec<Turn>,
-    pub stone_owners: Vec<Vec<usize>>,
+    pub stone_owners: Vec<Vec<u64>>,
     pub player_limits: Vec<Vec<Option<u64>>>,
     pub global_limits: Vec<Option<u64>>,
     pub komi: Vec<f64>,
-    pub setup: Vec<usize>,
+    pub setup: Vec<u64>,
     #[serde(default)]
     pub ko_rule: Ko,
     #[serde(default)]
@@ -52,7 +52,7 @@ pub struct Config {
     pub max_plies: Option<u64>,
 }
 
-fn check_ids(ids: &mut Vec<usize>, low: usize, high: usize, label: &str) -> Result<()> {
+fn check_ids(ids: &mut Vec<u64>, low: u64, high: u64, label: &str) -> Result<()> {
     if ids.iter().any(|&id| id < low || id >= high) {
         return Err(format!("Invalid {label}."));
     }
@@ -103,15 +103,15 @@ impl Config {
             return Err("Set up at least one turn.".into());
         }
         for t in &mut c.turns {
-            if t.player >= n {
+            if t.player >= Id::from(n) {
                 return Err("Invalid turn seat.".into());
             }
-            check_ids(&mut t.stones, 1, m + 1, "offered stones")?;
-            check_ids(&mut t.protected, 1, m + 1, "protected stones")?;
-            check_ids(&mut t.friendly, 1, m + 1, "friendly stones")?;
+            check_ids(&mut t.stones, 1, m as u64 + 1, "offered stones")?;
+            check_ids(&mut t.protected, 1, m as u64 + 1, "protected stones")?;
+            check_ids(&mut t.friendly, 1, m as u64 + 1, "friendly stones")?;
         }
         for row in &mut c.stone_owners {
-            check_ids(row, 0, n, "stone owner")?
+            check_ids(row, 0, n as u64, "stone owner")?
         }
         if c.stone_owners.len() != m
             || c.global_limits.len() != m
@@ -135,7 +135,7 @@ impl Config {
         if c.komi.len() != n || c.komi.iter().any(|&k| k < 0.) {
             return Err("Each seat needs a nonnegative komi.".into());
         }
-        if c.setup.len() != board.len() || c.setup.iter().any(|&s| s > m) {
+        if c.setup.len() != board.len() || c.setup.iter().any(|&s| s > m as u64) {
             return Err("Initial stones must match the board and configured colors.".into());
         }
         let mut info = Info::new("go", "Go", board);

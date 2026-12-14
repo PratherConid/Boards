@@ -3,6 +3,7 @@ import { LocalMatch } from "./match-access.js";
 
 export class LocalLibrary {
   private readonly games = new Map<string, LocalMatch>();
+  private nextId = 1n;
   private activeId: string | null = null;
 
   get active(): string | null { return this.activeId; }
@@ -23,7 +24,7 @@ export class LocalLibrary {
   }
 
   add(session: MatchSession): string {
-    const id = `local-${this.games.size + 1}`;
+    const id = `local-${this.nextId++}`;
     this.games.set(id, new LocalMatch(id, session));
     return id;
   }

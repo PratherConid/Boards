@@ -1,12 +1,13 @@
 import type { AtlasRect } from "./artwork.js";
 import { boardMeshes, type BoardMesh } from "./meshes.js";
+import { writePick } from "./picking.js";
 import type { BoardGraphic, BoardInstance } from "./scene.js";
 
 type GL = WebGL2RenderingContext;
 type DrawMode = "pick" | "visible" | "both";
 type Artwork = ReadonlyMap<BoardGraphic, AtlasRect>;
-const attributes = [3, 3, 3, 3, 3, 1, 4, 1] as const;
-const stride = 21;
+const attributes = [3, 3, 3, 3, 3, 3, 4, 1] as const;
+const stride = 23;
 const noGraphic = [0, 0, 0, 0];
 
 export function rgb(value: string): readonly number[] {
@@ -41,7 +42,8 @@ export class InstanceBatch {
     for (const [index, size] of attributes.entries()) {
       const attribute = index + 3;
       gl.enableVertexAttribArray(attribute);
-      gl.vertexAttribPointer(attribute, size, gl.FLOAT, false, stride * 4, offset * 4);
+      if (attribute === 8) gl.vertexAttribIPointer(attribute, size, gl.UNSIGNED_INT, stride * 4, offset * 4);
+      else gl.vertexAttribPointer(attribute, size, gl.FLOAT, false, stride * 4, offset * 4);
       gl.vertexAttribDivisor(attribute, 1);
       offset += size;
     }
@@ -58,6 +60,7 @@ export class InstanceBatch {
       gl.bufferData(gl.ARRAY_BUFFER, this.data.byteLength, usage);
     }
     const data = this.data;
+    const words = new Uint32Array(data.buffer);
     for (let i = 0; i < this.count; i++) {
       const instance = pending[i], from = i * stride;
       data.set(instance.at, from);
@@ -65,11 +68,11 @@ export class InstanceBatch {
       data.set(instance.axes[1], from + 6);
       data.set(instance.axes[2], from + 9);
       data.set(rgb(instance.color), from + 12);
-      data[from + 15] = (instance.vertex ?? -1) + 1;
+      writePick(words, from + 15, instance.vertex);
       // Every slot is reused. Clear optional attributes left by the previous occupant.
       const graphic = instance.graphic === undefined ? undefined : artwork.get(instance.graphic);
-      data.set(graphic ?? noGraphic, from + 16);
-      data[from + 20] = instance.billboardDepth ?? -1;
+      data.set(graphic ?? noGraphic, from + 18);
+      data[from + 22] = instance.billboardDepth ?? -1;
     }
     pending.length = 0;
     gl.bufferSubData(gl.ARRAY_BUFFER, 0, data, 0, length);

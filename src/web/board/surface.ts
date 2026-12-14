@@ -189,7 +189,7 @@ export class BoardSurface {
     const x = Math.floor((clientX - rect.left) * this.canvas.width / rect.width);
     const y = Math.floor((clientY - rect.top) * this.canvas.height / rect.height);
     const id = this.renderer.pick(this.matrix, x, y);
-    if (id === undefined || !this.nodes[id]) return;
+    if (typeof id !== "number" || !this.nodes[id]) return;
     this.setRoving(id);
     // Keep arrow navigation anchored here. A programmatic focus can match :focus-visible even on a tap.
     this.nodes[id].focus({ preventScroll: true });

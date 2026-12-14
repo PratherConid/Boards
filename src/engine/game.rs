@@ -1,5 +1,5 @@
 pub use crate::sampling::Sampler;
-use crate::{graph::Graph, moves::*, Result};
+use crate::{graph::Graph, moves::*, Id, Result};
 use serde::Serialize;
 use serde_json::{json, Value};
 
@@ -75,7 +75,7 @@ impl Info {
 #[derive(Clone, Serialize, Debug)]
 pub struct Outcome {
     pub kind: &'static str,
-    pub winners: Vec<usize>,
+    pub winners: Vec<Id>,
     pub reason: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub margin: Option<f64>,
@@ -84,7 +84,7 @@ impl Outcome {
     pub fn new(kind: &'static str, winners: Vec<usize>, reason: impl Into<String>) -> Self {
         Self {
             kind,
-            winners,
+            winners: winners.into_iter().map(Id::from).collect(),
             reason: reason.into(),
             margin: None,
         }
@@ -93,7 +93,7 @@ impl Outcome {
 #[derive(Clone)]
 pub struct Position<T> {
     pub state: T,
-    pub actor: usize,
+    pub actor: Id,
     pub ply: usize,
     pub result: Option<Outcome>,
 }
@@ -101,7 +101,7 @@ impl<T> Position<T> {
     pub fn new(state: T, actor: usize, ply: usize) -> Self {
         Self {
             state,
-            actor,
+            actor: actor.into(),
             ply,
             result: None,
         }
@@ -110,7 +110,7 @@ impl<T> Position<T> {
         json!({"actor":self.result.is_none().then_some(self.actor),"pieces":pieces,"ply":self.ply,"result":self.result})
     }
 }
-pub fn pieces(cells: &[usize], kind: &str) -> Vec<Value> {
+pub fn pieces(cells: &[u64], kind: &str) -> Vec<Value> {
     cells
         .iter()
         .map(|&n| {
@@ -130,14 +130,14 @@ pub struct Chance {
     pub weight: usize,
 }
 
-pub fn stones(cells: &[usize], labels: &[&str]) -> Vec<Value> {
+pub fn stones(cells: &[u64], labels: &[&str]) -> Vec<Value> {
     cells
         .iter()
         .map(|&n| {
             if n == 0 {
                 Value::Null
             } else {
-                json!({"kind":"stone","color":n-1,"label":labels[n-1]})
+                json!({"kind":"stone","color":n-1,"label":labels[Id::new(n-1).index()]})
             }
         })
         .collect()
@@ -151,7 +151,7 @@ pub trait Game {
     /// Release game-local indexes for positions discarded by a failed replay.
     fn after_rollback(&self, _retained: &[Position<Self::State>]) {}
     fn view(&self, p: &Position<Self::State>) -> Value;
-    fn actor(&self, p: &Position<Self::State>) -> Option<usize> {
+    fn actor(&self, p: &Position<Self::State>) -> Option<Id> {
         p.result.is_none().then_some(p.actor)
     }
     fn draft(&self, p: &Position<Self::State>, prefix: &[usize]) -> Draft;
@@ -199,11 +199,7 @@ pub trait Game {
     fn transition(&self, _p: &Position<Self::State>, _m: &Move) -> Option<String> {
         None
     }
-    fn retained(
-        &self,
-        _before: &Position<Self::State>,
-        _after: &Position<Self::State>,
-    ) -> Vec<usize> {
+    fn retained(&self, _before: &Position<Self::State>, _after: &Position<Self::State>) -> Vec<Id> {
         vec![]
     }
     fn forced(&self, _p: &Position<Self::State>) -> Option<Move> {
