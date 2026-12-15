@@ -1,6 +1,6 @@
 # Boards implementation roadmap
 
-Build Chess and generalized Go as playable local games first, then bring the same games online. The phases below cover human play. [Architecture and UI design](Architecture.md)
+Build Chess and generalized Go as playable local games first, then bring the same games online. The first three phases cover human play. The [AI phase](#4-ai-engines-and-training) builds on the same rules and move APIs. [Architecture and UI design](Architecture.md)
 
 The initial implementation includes the headless rules runtime, the responsive browser workspace, and a self-hosted server. The same move and replay APIs support local and online games. Run `npm test` for rules, record, and server checks, and `npm run test:browser` with a Chromium path for the browser smoke test. [Run Boards](Readme.md#run-boards)
 
@@ -45,9 +45,23 @@ Finish the core human-play workflows below before adding more game generalizatio
 
 Provide preset entries labeled for exact Goes compatibility. The current **Standard Go** picker uses 7.5 white komi and **Three-player Go** uses 0, 3, and 6. The corresponding Goes presets use zero komi for every seat, which the importer preserves. Keep the current Boards defaults available. [Goes standard preset](../Goes/public/game_presets/go.json) · [Goes three-player preset](../Goes/public/game_presets/3_player_go.json) · [Boards presets](src/games/go/presets.ts)
 
-Keep Boards' branching rewinds, server restart recovery, and separate board, rules, and match interfaces. Preserve the host's ability to replace a declined invitation. Treat themes, thumbnails, legacy command aliases, and Goes' optional automatic play of forced moves as follow-up conveniences. Engine seats, analysis overlays, and self-play stay in the AI phase.
+Keep Boards' branching rewinds, server restart recovery, and separate board, rules, and match interfaces. Preserve the host's ability to replace a declined invitation. Treat themes, thumbnails, legacy command aliases, and Goes' optional automatic play of forced moves as follow-up conveniences. Engine seats, analysis overlays and training through self-play belong to the AI phase. The existing `s` command runs local random self-play.
 
 **Complete when** a player can select and edit a shipped spatial board in the browser, save the setup, and reuse it. A Go replay should show territory and placement counts for the selected branch. An account should be able to switch between active and finished matches and resume after reconnecting. Cover these workflows with a few end-to-end cases, including a match with one account taking multiple seats.
+
+## 4. AI engines and training
+
+Follow the [AI APIs](Architecture.md#ai-apis). Start with Othello and use the same engine for generalized Go, Chess and Quantum Go.
+
+**Laptop test limit.** Keep AI engine tests and benchmarks on this laptop below 16-way parallelism. Allow at most 15 concurrent workers in total across all runs, including nested worker pools.
+
+1. **Build a Rust search baseline.** Use a single-threaded tree, a heuristic evaluator, lazy child allocation and automatic traversal of forced actions. Verify that searched moves replay through the live rules. Exercise multi-step drafts, consecutive turns and weighted chance outcomes.
+2. **Connect agents to play and review.** Add local and online AI seats, per-seat budgets and analysis of a selected node. Reuse the matching subtree after play. Test cancellation and stale replies across rewinds and branch changes.
+3. **Add neural evaluation.** Batch independent games through a shared evaluator with a bounded prediction cache. Verify that batched, cached and single evaluations agree across board sizes and legal masks. Measure throughput, latency and memory use.
+4. **Train and evaluate Othello.** Generate self-play data in Rust, train and export a model with PyTorch, then load it back into the evaluator. Compare against the baseline at equal search time. Measure the effects of randomized decision budgets and policy target pruning before expanding to other games.
+5. **Tune from measurements.** For interactive play, test parallel search with virtual loss to discourage workers from choosing the same path. Try variance-scaled exploration, adaptive time allocation and pruning moves unlikely to catch up. For training, test higher weights for positions where search disagrees with the model and add game-specific auxiliary predictions. Evaluate uncertainty weighting and subtree value bias correction separately once the baseline is stable. [KataGo methods](../KataGo/docs/KataGoMethods.md)
+
+**Graph search is deferred beyond these stages.** Keep search statistics local to each path. Revisit node sharing only if measurements show substantial repeated work after prediction caching and subtree reuse.
 
 ## Code quality
 
