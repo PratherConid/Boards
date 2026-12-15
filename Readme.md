@@ -120,7 +120,7 @@ White pawns move toward larger second coordinates (ranks) and Black pawns toward
 
 A pawn promotes when it lands somewhere with no further forward step in the board geometry. On arbitrary graphs this means no edge leads to a higher rank for White or a lower rank for Black. An occupied vertex ahead still counts. On a one-dimensional board all vertices share a rank, so pawns have no moves by default. Rotating the view leaves these rules unchanged.
 
-**Check Attack on King or General** is on by default. Each side needs exactly one King or General. Turn this setting off to allow moves that expose it to attack or castle through an attacked square. Capturing the opposing King or General then wins immediately.
+**Check Attack on King or General** is on by default. Each side needs exactly one King or General. A red glow behind the King or General shows check and remains visible at checkmate. Turning this setting off hides the glow and allows moves that expose the King or General to attack or castle through an attacked square. Capturing the opposing King or General then wins immediately.
 
 In **Draw limits**, choose how many moves each player must make without a capture or pawn move. **Allow Draw Claim After** defaults to 50 and **Automatic draw after** defaults to 75. Enter a positive whole number for each. A player can also claim by declaring a move that would reach the claim limit. Any capture or pawn move resets the count. Checkmate takes precedence over an automatic draw. Repetition rules are independent of both settings.
 
@@ -196,7 +196,7 @@ All boards and setup previews use WebGL 2 and open with the camera directly over
 
 Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. **Lock board view** disables camera gestures for the current game. Each game starts unlocked and remembers its own lock setting in this tab until you reload. **Zoom in** and **Zoom out** work while the view is locked. Arrow keys move focus across the board, and Enter selects the focused point.
 
-Choose **Focused** next to **Panels** to hide the sidebars and secondary controls while keeping the board in the current browser window. Cancel, Rewind, Resign, and any choices needed to complete a move are centered below the board. Use **Exit focused mode** or Escape to return to the workspace.
+Choose **Focused** next to **Panels** to hide the sidebars and secondary controls while keeping the board in the current browser window. The history arrows and ply count are centered in the left half of the toolbar, with move controls centered in the right half. On narrow screens, each group gets its own centered row. In a local game, step back to an earlier position on the live line and choose **Rewind** to resume play there. Use **Exit focused mode** (shortened to **Exit** on phones) or Escape to return to the workspace.
 
 For graph boards, open **Game details → Game → Projection matrix** to change how board dimensions map to X, Y, and Z. Press Enter or leave a field to apply it. Up and Down nudge a coefficient by 0.05. **Reset matrix** restores the Goes defaults. The projection stays with the match in the current tab.
 

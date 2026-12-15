@@ -20,7 +20,8 @@ export interface BoardInstance {
   readonly color: string;
   readonly vertex?: VertexId;
   readonly onlyPick?: boolean;
-  readonly overlay?: boolean;
+  /** Visual only. Translucent overlays blend after solid geometry without writing depth. */
+  readonly overlay?: boolean | "translucent";
   readonly graphic?: BoardGraphic;
   /** Face the camera at the projected anchor. Depth is the front offset in board units. */
   readonly billboardDepth?: number;

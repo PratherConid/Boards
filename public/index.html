@@ -65,7 +65,7 @@
             <div class="turn-actions">
               <div class="move-options" id="move-options" aria-label="Move options"></div>
               <div class="primary-controls">
-                <button type="button" id="cancel-move" class="quiet" hidden>Cancel</button>
+                <button type="button" id="cancel-move" disabled>Cancel</button>
                 <button type="button" id="stop-ai-run" hidden>Stop AI moves</button>
                 <button type="button" id="pause-ai" hidden>Pause AI</button>
                 <button type="button" id="stop-self-play" class="primary" hidden>Stop self-play</button>
@@ -73,7 +73,7 @@
                 <div class="focused-actions">
                   <button type="button" id="focused-rewind" data-match-action="rewind" aria-label="Rewind to viewed position">Rewind</button>
                   <button type="button" id="focused-resign" data-match-action="resign">Resign</button>
-                  <button type="button" id="exit-focused">Exit focused mode</button>
+                  <button type="button" id="exit-focused" aria-label="Exit focused mode">Exit<span class="focused-label"> focused mode</span></button>
                 </div>
               </div>
             </div>

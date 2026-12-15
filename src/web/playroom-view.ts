@@ -149,7 +149,7 @@ export class PlayroomView {
     const finish = element<HTMLButtonElement>("finish-move");
     finish.hidden = !actions.canFinish;
     finish.textContent = actions.finishLabel;
-    element("cancel-move").hidden = !draft.length;
+    element<HTMLButtonElement>("cancel-move").disabled = busy || !draft.length;
     element("stop-self-play").hidden = !playing;
     const rewindTarget = match.rewindTarget(viewed);
     const rewindLabel = live && online ? "Rewind before your last move" : "Rewind to viewed position";

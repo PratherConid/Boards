@@ -3,6 +3,7 @@ import test from "node:test";
 import { compileClegBoard } from "../src/core/cleg/index.js";
 import { gameRecordHeader, prepareGame, restoreGame } from "../src/games/catalog.js";
 import { chessBoard } from "../src/games/chess/board.js";
+import { xiangqiBoard } from "../src/games/chess/position.js";
 import { chessRules } from "../src/games/chess/rules.js";
 import { chessPiece } from "../src/games/chess/web/piece-meshes.js";
 import { boardPresenter } from "../src/web/board-presenters.js";
@@ -89,6 +90,32 @@ test("graph pawns capture on slanted edges or across one edge from a straight st
   // V8 is straight ahead. V9 and V17 are one edge away on that same rank.
   assert.deepEqual(targets("cublatB(3, 3, 3);", "w KV1 PV5 pV9 pV17 kV27", 4), [7, 8, 16]);
   assert.deepEqual(targets("lineB(9);", "w KV1 RV2 PV5 kV9", 4), []);
+});
+
+test("check glows stay behind the King or General through selection, focus and checkmate", () => {
+  const fen = "4r2k/8/8/8/8/8/8/4K3 w - - 0 1";
+  assert.equal(chessRules({ fen, checkAttackOnKing: false }).view(0).highlighted, undefined);
+  for (const config of [
+    { game: "chess", fen },
+    { ...xiangqiBoard, fen: "3gt4/9/9/9/9/9/9/9/9/4G4 w - - 0 1" },
+    { game: "chess", variant: "hexagonal", size: 3 },
+    { game: "chess", variant: "graph", board: compileClegBoard("cublatB(3,3,3);"), position: "w KV1 rV2 kV27" },
+  ] as const) {
+    const { game } = prepareGame(config);
+    const position = game.view(0);
+    const royal = position.pieces.findIndex(p => p?.color === 0 && (p.kind === "king" || p.kind === "general"));
+    assert.deepEqual(position.highlighted, [royal]);
+    if (game.info.board.tiling?.shape === "hexagon") assert.equal(position.result?.kind, "checkmate");
+    const scene = boardPresenter("chess").prepare(game.info);
+    const selected = position.result ? [] : [royal];
+    const { instances } = scene.frame({ position, selected, enabled: [], focus: royal }, 0);
+    const glow = instances.find(i => i.overlay === "translucent")!;
+    const piece = instances.find(i => i.vertex === royal && !i.overlay)!;
+    assert.ok(glow.graphic && scene.graphics?.includes(glow.graphic));
+    assert.deepEqual(glow.at.slice(0, 2), piece.at.slice(0, 2));
+    if (piece.billboardDepth !== undefined) assert.ok(glow.billboardDepth! < piece.billboardDepth);
+    else assert.ok(glow.at[2] < piece.at[2] - piece.axes[2][2]);
+  }
 });
 
 test("graph chess uses the shared rules, custom pieces and camera-facing pieces and marks", () => {

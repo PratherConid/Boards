@@ -4,7 +4,7 @@ import { writePick } from "./picking.js";
 import type { BoardGraphic, BoardInstance } from "./scene.js";
 
 type GL = WebGL2RenderingContext;
-type DrawMode = "pick" | "visible" | "both";
+type DrawMode = "pick" | "visible" | "both" | "translucent";
 type Artwork = ReadonlyMap<BoardGraphic, AtlasRect>;
 const attributes = [3, 3, 3, 3, 3, 3, 4, 1] as const;
 const stride = 23;
@@ -89,6 +89,10 @@ export class InstanceLayer {
   readonly active: InstanceBatch[] = [];
   private readonly batches = new Map<BoardMesh, Map<DrawMode, InstanceBatch>>();
 
+  get hasTranslucent(): boolean {
+    return this.active.some(batch => batch.mode === "translucent");
+  }
+
   constructor(
     private readonly gl: GL,
     private readonly meshes: WeakMap<Float32Array, WebGLBuffer>,
@@ -99,7 +103,8 @@ export class InstanceLayer {
     this.active.length = 0;
     for (const instance of instances) {
       const { mesh } = instance;
-      const mode = instance.onlyPick ? "pick" : instance.overlay ? "visible" : "both";
+      const mode = instance.onlyPick ? "pick" : instance.overlay === "translucent" ? "translucent"
+        : instance.overlay ? "visible" : "both";
       let modes = this.batches.get(mesh);
       if (!modes) {
         modes = new Map();

@@ -191,7 +191,8 @@ impl Game for Chess {
                 .collect(),
         );
         if p.state.in_check {
-            v["notice"] = json!("Check")
+            v["notice"] = json!("Check");
+            v["highlighted"] = json!([b.royal(b.side)]);
         }
         if let Some(scores) = self.adjudication.scores(p.result.as_ref(), b.side) {
             v["scores"] = json!(scores);

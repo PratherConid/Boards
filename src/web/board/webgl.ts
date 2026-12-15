@@ -11,6 +11,7 @@ class BoardContext {
   private readonly program: WebGLProgram;
   private readonly camera: WebGLUniformLocation | null;
   private readonly pickMode: WebGLUniformLocation | null;
+  private readonly translucent: WebGLUniformLocation | null;
   private readonly innerRadius: WebGLUniformLocation | null;
   private readonly artworkTexture: WebGLTexture;
   private readonly pickTarget: WebGLFramebuffer;
@@ -37,6 +38,7 @@ class BoardContext {
     this.program = program;
     this.camera = gl.getUniformLocation(program, "uCamera");
     this.pickMode = gl.getUniformLocation(program, "uPick");
+    this.translucent = gl.getUniformLocation(program, "uTranslucent");
     this.innerRadius = gl.getUniformLocation(program, "uInnerRadius");
     this.artworkTexture = gl.createTexture()!;
     this.pickTarget = gl.createFramebuffer()!;
@@ -91,6 +93,14 @@ class BoardContext {
     gl.uniformMatrix4fv(this.camera, false, matrix);
     gl.uniform1i(this.pickMode, Number(picking));
     this.drawBatches(batch => batch.mode === "both" || (!picking && batch.mode === "visible"));
+    if (!picking && (this.state.hasTranslucent || this.base.hasTranslucent)) {
+      // Keep the depth test so foreground pieces and graph edges occlude soft highlights.
+      gl.depthMask(false);
+      gl.uniform1i(this.translucent, 1);
+      this.drawBatches(batch => batch.mode === "translucent");
+      gl.uniform1i(this.translucent, 0);
+      gl.depthMask(true);
+    }
   }
 
   private drawBatches(include: (batch: InstanceBatch) => boolean): void {

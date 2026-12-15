@@ -1,8 +1,9 @@
 import type { PieceView } from "../../../core/rules.js";
 import { flatRing, selectionMarks, tileMoveMarks } from "../../../web/board/highlights.js";
+import type { BoardLayout } from "../../../web/board/layout.js";
 import { billboardDisc, disc, prismPiece, type PrismPiece } from "../../../web/board/pieces.js";
 import { shape } from "../../../web/board/primitives.js";
-import type { BoardGraphic, BoardPresenter, BoardView, PrepareBoard, PreparedBoard } from "../../../web/board/scene.js";
+import type { BoardGraphic, BoardInstance, BoardPresenter, BoardView, PrepareBoard, PreparedBoard } from "../../../web/board/scene.js";
 import { graphEdges, hexTiles, squareSelection, squareTiles } from "../../../web/board/surfaces.js";
 import { intersectionScene, vertexScene } from "../../../web/board/vertex-scene.js";
 
@@ -10,6 +11,7 @@ interface PieceStyle {
   readonly graphics: readonly BoardGraphic[];
   model(piece: PieceView): PrismPiece | { glyph: string; ink: string };
   selection(view: BoardView): readonly number[];
+  positionHighlight?(layout: BoardLayout, surface: "square" | "hexagon" | { billboardDepth: number }): (id: number) => BoardInstance;
   describePiece?: PreparedBoard["describePiece"];
 }
 
@@ -24,6 +26,7 @@ export function pieceBoard(style: PieceStyle): BoardPresenter {
     const s = board.layout.spacing;
     const radius = .44 * s;
     const highlight = flatRing(board.layout, { billboardDepth: radius });
+    const positionHighlight = style.positionHighlight?.(board.layout, { billboardDepth: radius });
     return {
       ...board,
       graphics: style.graphics,
@@ -31,7 +34,7 @@ export function pieceBoard(style: PieceStyle): BoardPresenter {
       frame(view) {
         const legal = new Set(view.selected.length ? view.enabled : []);
         const marks = selectionMarks({ ...view, selected: style.selection(view) }, highlight);
-        return intersectionScene(board.layout, view, marks, (at, id, piece) => {
+        return intersectionScene(board.layout, view, { ...marks, positionHighlight }, (at, id, piece) => {
           if (piece) {
             const model = style.model(piece);
             if ("glyph" in model) {
@@ -61,6 +64,7 @@ export function pieceBoard(style: PieceStyle): BoardPresenter {
       ? hexTiles(info.board, "flat", tiling.shades.map(shade => hexPalette[shade]))
       : squareTiles(info.board);
     const marks = tileMoveMarks(board.layout, hexagonal ? .49 : .48);
+    const positionHighlight = style.positionHighlight?.(board.layout, tiling.shape);
     const selectedTile = hexagonal
       ? (id: number) => board.highlight(id, hexSelection[tiling.shades[id]])
       : squareSelection(info.board, board);
@@ -77,6 +81,7 @@ export function pieceBoard(style: PieceStyle): BoardPresenter {
           : prismPiece(at, id, spacing, info.colors[piece.color], model, size);
       }, {
         ...marks,
+        positionHighlight,
         selection: style.selection(view).map(selectedTile),
         showLegal: view.selected.length > 0,
         occupiedMarker: hexagonal ? "highlight" : "squareCorners",

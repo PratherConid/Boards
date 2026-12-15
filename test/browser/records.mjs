@@ -36,7 +36,7 @@ export async function records(page) {
   const card = `#online-games [data-match="${id}"]`;
   await waitFor(`document.querySelector('${card}')?.textContent.includes("Invitation")`);
   assert.equal(await evaluate(current), null);
-  assert.equal(await evaluate('document.getElementById("cancel-move").hidden'), false);
+  assert.equal(await evaluate('document.getElementById("cancel-move").disabled'), false);
   await click(card);
   await click("#game-tab-button");
   await action("Accept invitation");

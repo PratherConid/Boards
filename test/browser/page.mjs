@@ -39,18 +39,20 @@ function controls({ send, evaluate, waitFor }) {
     const { x, y, width, height } = document.getElementById("board").getBoundingClientRect();
     resolve([x, y, width, height]);
   })))`);
-  const focusedControlsCentered = () => evaluate(`(() => {
-    const controls = document.querySelector(".primary-controls");
-    const { left, right } = controls.parentElement.getBoundingClientRect();
-    const rows = new Map();
-    for (const button of controls.querySelectorAll("button")) {
-      const rect = button.getBoundingClientRect();
-      if (!rect.height) continue;
-      const row = rows.get(rect.top) ?? [rect.left, rect.right];
-      rows.set(rect.top, [Math.min(row[0], rect.left), Math.max(row[1], rect.right)]);
-    }
-    return rows.size > 0 && [...rows.values()].every(([start, end]) =>
-      start >= left && end <= right && Math.abs(start + end - left - right) < 2);
+  const focusedControlsAligned = layout => evaluate(`(() => {
+    const bar = document.querySelector(".game-controls").getBoundingClientRect();
+    const ply = document.getElementById("ply-number").getBoundingClientRect();
+    const buttons = Array.from(document.querySelectorAll(".turn-actions button"), b => b.getBoundingClientRect())
+      .filter(rect => rect.width);
+    const first = buttons[0], last = buttons.at(-1);
+    if (!ply.width || !first || first.left < bar.left || last.right > bar.right) return false;
+    const historyCenter = ply.left + ply.width / 2;
+    const actionCenter = (first.left + last.right) / 2;
+    const middle = bar.left + bar.width / 2;
+    const stacked = ${layout === "rows"};
+    const offset = stacked ? 0 : bar.width / 4;
+    return (stacked ? ply.bottom <= first.top : ply.left < first.left && ply.top < first.bottom)
+      && Math.abs(historyCenter - (middle - offset)) < 1 && Math.abs(actionCenter - (middle + offset)) < 1;
   })()`);
   const viewport = (width, height, mobile = false) =>
     send("Emulation.setDeviceMetricsOverride", { width, height, deviceScaleFactor: 1, mobile });
@@ -79,7 +81,7 @@ function controls({ send, evaluate, waitFor }) {
   };
   return {
     click, square, historyNode, viewedNode, historyState, center, boardCenter, clearColor,
-    mouseClickControl, mouseClick, tap, boardBounds, focusedControlsCentered,
+    mouseClickControl, mouseClick, tap, boardBounds, focusedControlsAligned,
     viewport, phone, setupFields, submitSetup, startGame,
   };
 }

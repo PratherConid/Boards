@@ -4,7 +4,7 @@ import { openLocal } from "./page.mjs";
 export async function desktop(page) {
   const {
     send, on, evaluate, waitFor, click, square, historyNode, viewedNode, historyState, boardCenter,
-    mouseClickControl, mouseClick, boardBounds, focusedControlsCentered,
+    mouseClickControl, mouseClick, boardBounds, focusedControlsAligned,
   } = page;
   await openLocal(page);
   let resignationPrompt;
@@ -49,7 +49,7 @@ export async function desktop(page) {
   await click("#reset-view");
   const desktopBoard = await boardBounds();
   await mouseClick("e2");
-  await waitFor('!document.getElementById("cancel-move").hidden');
+  await waitFor('!document.getElementById("cancel-move").disabled');
   assert.deepEqual(await boardBounds(), desktopBoard, "selecting a Chess piece keeps the desktop board still");
   const { x, y } = await boardCenter("e2");
   const selectedTile = async () => (await send("Page.captureScreenshot", {
@@ -70,9 +70,9 @@ export async function desktop(page) {
   await waitFor('document.activeElement?.id === "exit-focused"');
   assert.ok((await boardBounds())[2] > desktopBoard[2], "Focused mode widens the canvas");
   assert.equal(await evaluate("document.fullscreenElement"), null);
-  assert.ok(await evaluate(`[".app-header", "#games-panel", "#game-panel", ".game-header", ".game-controls-bottom", ".command-area"]
+  assert.ok(await evaluate(`[".app-header", "#games-panel", "#game-panel", ".game-header", ".board-controls", "#branch-choice", "#live-node", ".command-area"]
     .every(selector => getComputedStyle(document.querySelector(selector)).display === "none")`));
-  assert.ok(await focusedControlsCentered(), "Focused mode buttons are horizontally centered on desktop");
+  assert.ok(await focusedControlsAligned("columns"), "Focused history and actions are centered in equal halves");
   assert.ok(await evaluate('document.getElementById("focused-rewind").disabled'));
   assert.ok(await evaluate('document.getElementById("focused-resign").getClientRects().length === 1'));
   assert.ok(await evaluate('Boolean(document.querySelector("#more-menu #resign-game"))'));
@@ -81,7 +81,7 @@ export async function desktop(page) {
   assert.ok(await evaluate('document.body.classList.contains("focused-mode")'));
   await click("#exit-focused");
   await waitFor('document.activeElement?.id === "focused-toggle"');
-  assert.equal(await evaluate('document.getElementById("cancel-move").hidden'), false);
+  assert.equal(await evaluate('document.getElementById("cancel-move").disabled'), false);
   assert.deepEqual(await boardBounds(), desktopBoard, "leaving Focused mode restores the canvas dimensions");
   await mouseClick("e4");
   await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
@@ -181,7 +181,7 @@ export async function desktop(page) {
 
 export async function mobile(page) {
   const {
-    send, evaluate, waitFor, click, square, viewedNode, tap, boardBounds, focusedControlsCentered,
+    send, evaluate, waitFor, square, viewedNode, tap, boardBounds, focusedControlsAligned,
     phone,
   } = page;
   await openLocal(page);
@@ -203,25 +203,35 @@ export async function mobile(page) {
   await tap("#forward-ten");
   await waitFor(`${viewedNode} === "2"`);
   const mobileBoard = await boardBounds();
+  const cancelDisabled = 'document.querySelector("#cancel-move:disabled")?.getClientRects().length === 1';
+  assert.ok(await evaluate(cancelDisabled), "Cancel stays visible before a move starts");
   await tap('#board [data-label="e2"]');
-  await waitFor('!document.getElementById("cancel-move").hidden');
+  await waitFor('!document.getElementById("cancel-move").disabled');
   assert.deepEqual(await boardBounds(), mobileBoard, "selecting a Chess piece keeps the phone board still");
   await evaluate('Element.prototype.requestFullscreen = async () => { window.fullscreenRequested = true; }');
   await tap("#focused-toggle");
   await waitFor('document.body.classList.contains("focused-mode")');
   const focusedBoard = await boardBounds();
   assert.ok(focusedBoard[3] > mobileBoard[3], "Focused mode expands the phone canvas");
-  assert.ok(await focusedControlsCentered(), "Focused mode buttons are horizontally centered on mobile");
-  await click("#cancel-move");
-  assert.equal(await evaluate('document.getElementById("cancel-move").hidden'), true);
-  assert.deepEqual(await boardBounds(), focusedBoard, "hiding Cancel keeps the focused board still");
+  assert.ok(await focusedControlsAligned("rows"), "Focused history and actions each have a centered phone row");
+  await tap("#cancel-move");
+  await waitFor(cancelDisabled);
+  assert.deepEqual(await boardBounds(), focusedBoard, "disabling Cancel keeps the focused board still");
+  assert.ok(await focusedControlsAligned("rows"), "both rows stay centered after canceling");
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await waitFor('!document.body.classList.contains("focused-mode")');
+  assert.ok(await evaluate(cancelDisabled), "Cancel stays disabled on return to normal mode");
   assert.deepEqual(await boardBounds(), mobileBoard, "canceling the selection keeps the phone board still");
-  await click("#previous-node");
-  await waitFor(`${viewedNode} === "1" && !document.getElementById("rewind-node").disabled`);
   await tap("#focused-toggle");
-  await waitFor('document.body.classList.contains("focused-mode") && !document.getElementById("focused-rewind").disabled');
+  await waitFor('document.body.classList.contains("focused-mode") && document.getElementById("focused-rewind").disabled');
+  const ply = 'document.getElementById("ply-number").innerText';
+  await tap("#previous-node");
+  await waitFor(`${ply} === "Ply 1" && !document.getElementById("focused-rewind").disabled`);
+  await tap("#next-node");
+  await waitFor(`${ply} === "Ply 2" && document.getElementById("focused-rewind").disabled`);
+  assert.deepEqual(await boardBounds(), focusedBoard, "stepping through history keeps the focused board still");
+  await tap("#previous-node");
+  await waitFor(`${viewedNode} === "1" && !document.getElementById("focused-rewind").disabled`);
   await tap("#focused-rewind");
   await waitFor(`${viewedNode} === "1" && document.getElementById("game-mode").textContent.endsWith("Live")
     && document.getElementById("focused-rewind").disabled`);

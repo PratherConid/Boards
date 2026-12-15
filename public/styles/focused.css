@@ -8,7 +8,8 @@
 .focused-actions { display: none; }
 .focused-mode .focused-actions { display: flex; flex: none; gap: 4px; justify-content: safe center; }
 body.focused-mode { overflow: hidden; }
-.focused-mode :is(.app-header, .games-panel, .game-panel, .panel-backdrop, .game-header, .game-controls-bottom, .command-area) {
+.focused-mode :is(.app-header, .games-panel, .game-panel, .panel-backdrop, .game-header, .command-area),
+.focused-mode .game-controls-bottom > :not(.history-controls) {
   display: none;
 }
 .focused-mode #main-area {
@@ -23,15 +24,29 @@ body.focused-mode { overflow: hidden; }
 }
 .focused-mode .board-area { grid-area: 1 / 1; padding: 0; }
 .focused-mode .visual-board { max-width: none; max-height: none; }
-.focused-mode .game-controls { grid-area: 2 / 1; height: 100%; border: 0; border-radius: 0; }
-.focused-mode .game-controls-top { position: relative; display: flex; }
+.focused-mode .game-controls {
+  grid-area: 2 / 1;
+  grid-template: minmax(0, 1fr) / repeat(2, minmax(0, 1fr));
+  padding-block: var(--control-padding);
+  height: 100%;
+  border: 0;
+  border-radius: 0;
+}
+.focused-mode .game-controls-bottom { grid-area: 1 / 1; display: flex; justify-content: center; padding-block: 0; border: 0; }
+.focused-mode .game-controls-top { grid-area: 1 / 2; min-width: 0; padding-block: 0; }
 .focused-mode .turn-actions { width: 100%; max-width: none; justify-content: safe center; overflow: auto; }
+.focused-mode .move-options { min-width: min(5rem, 50%); }
 .focused-mode .primary-controls { display: contents; }
-@container play (width < 44rem) {
-  .focused-mode .play-layout { --action-height: calc(2 * var(--button-min-height) + 2 * var(--control-padding) + var(--control-gap)); }
-  .focused-mode .game-controls-top { padding-bottom: calc(var(--button-min-height) + var(--control-padding) + var(--control-gap)); }
-  .focused-mode .focused-actions { position: absolute; bottom: var(--control-padding); inset-inline: 0; overflow: auto; }
+@container play (width < 64rem) {
   .focused-mode .turn-actions button { padding-inline: 5px; }
+}
+@container play (width < 53rem) {
+  .focused-mode .play-layout { --action-height: calc(2 * var(--button-min-height) + 2 * var(--control-padding) + var(--control-gap)); }
+  .focused-mode .game-controls {
+    grid-template: repeat(2, minmax(0, 1fr)) / minmax(0, 1fr);
+    row-gap: var(--control-gap);
+  }
+  .focused-mode .game-controls-top { grid-area: 2 / 1; }
 }
 .focused-mode .turn-status {
   position: absolute;

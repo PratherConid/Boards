@@ -48,6 +48,7 @@ export const boardFragmentShader = `#version 300 es
 precision highp float;
 precision highp int;
 uniform bool uPick;
+uniform bool uTranslucent;
 uniform float uInnerRadius;
 uniform sampler2D uArtwork;
 flat in vec3 vColor;
@@ -77,7 +78,7 @@ void main() {
   if (vGraphic.z > 0.) {
     // Favor the finer level slightly to keep small character strokes distinct.
     vec4 artwork = texture(uArtwork, vGraphic.xy + vUV * vGraphic.zw, -.4);
-    if (artwork.a < .35) discard;
+    if (!uTranslucent && artwork.a < .35) discard;
     fragment = vec4(color * artwork.rgb, artwork.a);
     return;
   }

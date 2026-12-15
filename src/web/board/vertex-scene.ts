@@ -10,6 +10,8 @@ type DrawVertex = (at: Vec3, id: number, piece: PieceView | null) => readonly Bo
 
 interface VertexMarks {
   readonly highlight: VertexHighlight;
+  /** A game-specific mark that can coexist with keyboard focus. */
+  readonly positionHighlight?: (id: number) => BoardInstance;
   readonly selection: readonly BoardInstance[];
   readonly showLegal?: boolean;
   readonly dotRadius?: number;
@@ -35,14 +37,17 @@ export function vertexScene(
   const { selection, showLegal = true, dotRadius = .074, legalColor = "#4a7962", occupiedMarker } = marks;
   const instances = [...selection], anchors: Vec3[] = [];
   const legal = new Set(showLegal ? enabled : []);
-  const highlighted = new Set(position.highlighted);
+  const highlighted = marks.positionHighlight ? undefined : new Set(position.highlighted);
+  if (marks.positionHighlight) {
+    for (const id of position.highlighted ?? []) instances.push(marks.positionHighlight(id));
+  }
   for (const [id, at] of points.entries()) {
     const piece = position.pieces[id];
     const geometry = drawVertex(at, id, piece);
     instances.push(...geometry);
     anchors.push(geometry[0]?.at ?? at);
     const marker = showLegal && piece && (piece.captureTarget || legal.has(id)) ? occupiedMarker : undefined;
-    const color = focus === id ? "#226aa2" : highlighted.has(id) ? "#d16b38"
+    const color = focus === id ? "#226aa2" : highlighted?.has(id) ? "#d16b38"
       : marker === "highlight" ? legalColor : undefined;
     if (color) {
       instances.push(marks.highlight(id, color));
