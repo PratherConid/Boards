@@ -2,7 +2,7 @@
 
 Boards is a platform for graph-based board games. Play locally or online, explore variations, and [play against an AI or analyze a position](#play-and-analyze-with-ai) in any game. The browser, server, terminal and search engine share the same Rust rules.
 
-**Pre-production.** Backward compatibility with earlier Boards versions is optional during development. Edits may change APIs, network protocols, database schemas, and saved-game formats. Keep the code readable and maintainable, with clear interfaces between modules. [Code quality guidelines](Roadmap.md#code-quality)
+**Pre-production.** Backward compatibility with earlier Boards versions is optional during development. Edits may change APIs, network protocols, database schemas, and saved-game formats. Keep the code readable and maintainable, with clear interfaces between modules. [Code quality guidelines](Architecture.md#repository-layout-and-interfaces) · [Open issues](Issues.md)
 
 ## Run Boards
 

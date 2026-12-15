@@ -114,7 +114,10 @@ Arrows point from a caller to the contract it uses. The application selects and 
 - **Keep all filesystem changes inside the Boards repository.** Boards code must never create, modify, or delete files or directories outside the repository root. This rule applies to the application, build scripts, tests, and training tools, including temporary files and cleanup. Paths supplied through arguments or environment variables must also stay within the repository for these operations.
 - **Give each game one directory.** Under `src/games/<game>/`, keep portable rules, configuration, and record formats alongside the adapters that game supplies. Go's directory includes browser setup and presentation in `web/`, online limits in `server/`, and command-line setup and import in `terminal/`. [Go](src/games/go/) · [Record format contract](src/games/record-format.ts)
 - **Keep dependencies directed toward shared contracts.** Rules depend on the portable core. Adapters depend on game rules and the contracts of their own host. Each host's registry selects its adapters. Shared rendering, HTTP, and terminal utilities live with the hosts that own them. [Browser setup registry](src/web/setup-registry.ts) · [Online validation registry](src/server/online-games.ts) · [Terminal registry](src/terminal/games.ts)
-- **Give state one owner.** Use typed values and explicit operations across module boundaries. Validate external inputs at their entry points. When changing an interface across layers, identify its owner and callers and verify the handoff. [Pre-production policy](Roadmap.md#code-quality)
+- **Give state one owner.** Use typed values and explicit operations across module boundaries. Validate external inputs at their entry points. When changing an interface across layers, update its owner and callers together and test the handoff. [Pre-production policy](Readme.md#boards)
+- **Keep files focused.** Group related types and functions around their public entry points. Split files when they accumulate unrelated responsibilities or become hard to navigate.
+- **Share common behavior.** Reuse code when callers need the same behavior. A little duplication is fine when sharing would obscure the logic or couple unrelated modules.
+- **Keep tests selective.** Favor a few strong assertions covering rule edge cases and [interactions between modules](#contract-checks).
 
 ## Build and hosting
 
@@ -392,13 +395,13 @@ A [neural registration](src/games/othello/ai/mod.rs) supplies an encoder ID, a f
 
 [Othello](src/games/othello/ai/neural.rs) encodes 16 features per vertex. A [CPU network](src/ai/model.rs) maps each row to a policy logit and a contribution to the acting seat’s value. Pooling uses the board's actual size. A bounded cache compares exact inputs for one immutable checkpoint, including repeated feature rows. It stores raw predictions before legality, search priors or exploration noise. All other games currently use heuristic evaluation.
 
-The native [runner](src/ai/runner/mod.rs) uses a separate game and search tree per thread. It can evaluate inline or send encoded feature buffers to a [shared queue](src/ai/batch.rs) for mixed-size batches. No rules objects cross that queue. Training records include all move and chance events, the selected draft path, legal action IDs, raw and adjusted visits, final acting-seat values and any encoded features. The trainer splits by game and can compare exported predictions against Rust. See the [training guide](training/Readme.md) and [roadmap](Roadmap.md#4-ai-engines-and-training).
+The native [runner](src/ai/runner/mod.rs) uses a separate game and search tree per thread. It can evaluate inline or send encoded feature buffers to a [shared queue](src/ai/batch.rs) for mixed-size batches. No rules objects cross that queue. Training records include all move and chance events, the selected draft path, legal action IDs, raw and adjusted visits, final acting-seat values and any encoded features. The trainer splits by game and can compare exported predictions against Rust. See the [training guide](training/Readme.md) and [open AI experiments](Issues.md#ai-search-and-training).
 
 ## Contract checks
 
-When testing AI engines on this laptop, [limit total parallelism to 15 workers](Roadmap.md#4-ai-engines-and-training). Count concurrent test jobs, self-play, search and inference workers together, including threads started by numerical libraries.
+When testing or benchmarking AI engines on this laptop, **limit total parallelism to 15 workers**. Count concurrent test jobs, self-play, search and inference workers together, including threads started by numerical libraries.
 
-The human-play roadmap starts with Chess and configurable Go in the headless runtime. The same rules support local and online play. The tests exercise multi-color Go turns, automatic passes, chess promotion, and both owner and random resolution in Quantum Go. [Implementation roadmap](Roadmap.md)
+The headless runtime, local workspace and online server share the same rules. Run `npm test` to check both the native and WebAssembly builds through the [shared host adapter](src/engine/adapter.ts). Run `npm run test:browser -- /path/to/chromium` to exercise the browser workflows.
 
 | Boundary | Check |
 | --- | --- |
