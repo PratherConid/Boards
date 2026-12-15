@@ -39,7 +39,7 @@ impl Node {
         game: &G,
         position: &Position<G::State>,
         draft: &[usize],
-        evaluator: &mut Evaluator,
+        evaluator: &mut dyn Evaluator<G>,
     ) -> Result<Self> {
         let seats = game.info().seats.len();
         let mut node = Self {
@@ -89,8 +89,7 @@ impl Node {
         }
         node.branch = Branch::Decision {
             sparse: false,
-            deviations: (actions.len() > 1 && !matches!(evaluator, Evaluator::Heuristic))
-                .then_some(0.),
+            deviations: (actions.len() > 1 && evaluator.adaptive_exploration()).then_some(0.),
             actor,
             complete: choices.complete,
         };
@@ -133,7 +132,7 @@ impl Node {
         game: &G,
         position: &Position<G::State>,
         draft: &[usize],
-        evaluator: &mut Evaluator,
+        evaluator: &mut dyn Evaluator<G>,
     ) -> Result<()> {
         if let Branch::Decision { sparse, .. } = &mut self.branch {
             if !*sparse {

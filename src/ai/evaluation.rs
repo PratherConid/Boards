@@ -1,4 +1,4 @@
-use super::model::{Inference, Input, Model, ModelSpec, Prediction};
+use super::registry::Registration;
 use crate::game::{Game, Outcome, Position};
 use crate::Result;
 
@@ -63,22 +63,10 @@ impl Evaluation {
 }
 
 /// This interface depends on the rules. The rules never invoke search.
-pub trait Evaluate: Game {
-    const MODEL: Option<ModelSpec> = None;
-
-    fn encode(&self, _position: &Position<Self::State>, _prefix: &[usize]) -> Result<Input> {
-        Err("This game has no neural feature encoder.".into())
-    }
-
-    /// Decode raw outputs into the legal action order and stable seat order.
-    fn decode_prediction(
-        &self,
-        _position: &Position<Self::State>,
-        _actions: &[usize],
-        _prediction: &Prediction,
-    ) -> Result<Evaluation> {
-        Err("This game has no neural feature decoder.".into())
-    }
+pub trait Evaluate: Game + Sized + 'static {
+    /// The first registration is the fallback and must work without a file.
+    /// Games can condition the list on their actual board and rules.
+    fn evaluators(&self) -> Vec<Registration<Self>>;
 
     /// An automatic player can need a fallback when a legal decision
     /// repeatedly fails to advance play. Analysis retains the full mask.
@@ -90,50 +78,51 @@ pub trait Evaluate: Game {
     fn ownership(&self, _position: &Position<Self::State>) -> Option<Vec<u64>> {
         None
     }
+}
 
-    fn heuristic(
-        &self,
-        position: &Position<Self::State>,
+/// All evaluator implementations work on a typed game, including intermediate
+/// selections. The search normalizes their output exactly once.
+pub trait Evaluator<G: Game> {
+    fn evaluate(
+        &mut self,
+        game: &G,
+        position: &Position<G::State>,
         prefix: &[usize],
         actions: &[usize],
-    ) -> Evaluation;
-}
+    ) -> Result<Evaluation>;
 
-#[derive(Default)]
-pub enum Evaluator {
-    #[default]
-    Heuristic,
-    Local(Box<Inference>),
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    Shared(super::batch::Client),
-}
-
-impl Evaluator {
-    pub fn local(model: Model) -> Self {
-        Self::Local(Box::new(Inference::new(model, 131072)))
+    fn adaptive_exploration(&self) -> bool {
+        false
     }
+}
 
-    pub fn predict<G: Evaluate>(
+/// A pure scoring function can be registered directly. A stateful evaluator
+/// can instead implement the trait and initialize its data in the factory.
+impl<G: Game, F> Evaluator<G> for F
+where
+    F: FnMut(&G, &Position<G::State>, &[usize], &[usize]) -> Evaluation,
+{
+    fn evaluate(
         &mut self,
         game: &G,
         position: &Position<G::State>,
         prefix: &[usize],
         actions: &[usize],
     ) -> Result<Evaluation> {
-        let mut evaluation = match self {
-            Self::Heuristic => game.heuristic(position, prefix, actions),
-            neural => {
-                let input = game.encode(position, prefix)?;
-                let prediction = match neural {
-                    Self::Local(inference) => inference.batch(vec![input]).pop().unwrap(),
-                    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-                    Self::Shared(client) => client.predict(input)?,
-                    _ => unreachable!(),
-                };
-                game.decode_prediction(position, actions, &prediction)?
-            }
-        };
-        evaluation.normalize(game.info().seats.len(), actions.len())?;
-        Ok(evaluation)
+        Ok(self(game, position, prefix, actions))
+    }
+}
+
+impl<G: Game> dyn Evaluator<G> + '_ {
+    pub fn predict(
+        &mut self,
+        game: &G,
+        position: &Position<G::State>,
+        prefix: &[usize],
+        actions: &[usize],
+    ) -> Result<Evaluation> {
+        let mut output = self.evaluate(game, position, prefix, actions)?;
+        output.normalize(game.info().seats.len(), actions.len())?;
+        Ok(output)
     }
 }

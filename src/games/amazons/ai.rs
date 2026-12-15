@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::{Evaluate, Evaluation};
+use crate::ai::{Evaluate, Evaluation, Registration};
 
 use std::collections::VecDeque;
 
@@ -26,7 +26,17 @@ impl Amazons {
 }
 
 impl Evaluate for Amazons {
-    fn heuristic(&self, p: &Board, prefix: &[usize], actions: &[usize]) -> Evaluation {
+    fn evaluators(&self) -> Vec<Registration<Self>> {
+        vec![Registration::builtin(
+            "territory-distance",
+            "Territory by distance",
+            |_| Box::new(Self::territory_by_distance),
+        )]
+    }
+}
+
+impl Amazons {
+    fn territory_by_distance(&self, p: &Board, prefix: &[usize], actions: &[usize]) -> Evaluation {
         // Distances in free space approximate territory without a second
         // Datalog query. A fully separated region is more decisive.
         let cells = &p.state.cells;

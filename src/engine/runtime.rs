@@ -1,5 +1,5 @@
 use crate::{
-    ai::{Budget, Evaluate, Evaluator, Search},
+    ai::{Backend, Budget, Evaluate, Registry, Search, Strategy},
     game::*,
     moves::*,
     Id, Result,
@@ -30,8 +30,9 @@ pub enum Request {
     RandomMove {
         seed: u32,
     },
-    Model {
-        checkpoint: Value,
+    Evaluator {
+        id: String,
+        checkpoint: Option<Value>,
     },
     Analyze {
         visits: u32,
@@ -85,22 +86,27 @@ pub trait Runtime {
     fn info(&self) -> Value;
     fn request(&mut self, position: Id, request: Request) -> Result<Value>;
 }
-struct Store<G: Game> {
+struct Store<G: Evaluate> {
     game: G,
     validated: Option<(Id, Choice)>,
     positions: Vec<Position<G::State>>,
     search: Search,
-    evaluator: Evaluator,
+    registry: Registry<G>,
+    evaluator: &'static str,
+    backend: Backend,
 }
 struct Open;
 impl crate::GameOperation for Open {
     type Output = Box<dyn Runtime>;
     fn apply<G: Evaluate + 'static>(self, game: G) -> Result<Self::Output> {
+        let registry = Registry::new(&game)?;
         Ok(Box::new(Store {
             positions: vec![game.initial()?],
             validated: None,
             search: Search::default(),
-            evaluator: Evaluator::default(),
+            evaluator: registry.default_id(),
+            registry,
+            backend: Backend::None,
             game,
         }))
     }
@@ -108,9 +114,7 @@ impl crate::GameOperation for Open {
 impl<G: Evaluate> Runtime for Store<G> {
     fn info(&self) -> Value {
         let mut info = self.game.info().view();
-        if let Some(model) = G::MODEL {
-            info["modelEncoder"] = json!(model.encoder);
-        }
+        info["evaluators"] = json!(self.registry.descriptors());
         info
     }
     fn request(&mut self, id: Id, request: Request) -> Result<Value> {
@@ -158,13 +162,17 @@ impl<G: Evaluate> Runtime for Store<G> {
             Request::Inspect { actions: ids } => {
                 return Ok(game.inspect(p, &actions(&ids)?).view(game.info()))
             }
-            Request::Model { checkpoint } => {
-                self.evaluator = if checkpoint.is_null() {
-                    Evaluator::Heuristic
-                } else {
-                    let spec = G::MODEL.ok_or("No neural evaluator for this game.")?;
-                    Evaluator::local(spec.load(checkpoint)?)
+            Request::Evaluator { id, checkpoint } => {
+                let entry = self.registry.get(&id)?;
+                let backend = match checkpoint {
+                    None => Backend::None,
+                    Some(weights) => Backend::local(entry.info.model()?.load(weights)?),
                 };
+                if matches!(backend, Backend::None) && entry.info.encoder.is_some() {
+                    return Err("Load a neural model before searching.".into());
+                }
+                self.evaluator = entry.info.id;
+                self.backend = backend;
                 self.search.clear();
                 return Ok(Value::Null);
             }
@@ -179,18 +187,36 @@ impl<G: Evaluate> Runtime for Store<G> {
                 if reset {
                     self.search.clear();
                 }
-                let budget = Budget::new(visits, time_ms);
                 let prefix = actions(&prefix)?;
+                let mut rng = Sampler(seed.into());
+                let mut evaluator = match self
+                    .registry
+                    .get(self.evaluator)?
+                    .bind(game, &mut self.backend)?
+                {
+                    Strategy::Search(eval) => eval,
+                    Strategy::Direct(pick) => {
+                        if game.actor(p).is_none()
+                            || game.forced(p).is_some()
+                            || !game.outcomes(p).is_empty()
+                        {
+                            return Err("Choose a playable position for the engine.".into());
+                        }
+                        let sample = pick(game, p, &prefix, &mut rng)?;
+                        return Ok(json!({"sample": sample}));
+                    }
+                };
+                let budget = Budget::new(visits, time_ms);
                 self.search
-                    .start(game, id, p, &prefix, &mut self.evaluator)?;
+                    .start(game, id, p, &prefix, evaluator.as_mut())?;
                 self.search.observe_ownership(ownership);
                 let reused = self.search.visits();
                 let result = self.search.run(
                     game,
                     p,
                     budget,
-                    &mut Sampler(seed.into()),
-                    &mut self.evaluator,
+                    &mut rng,
+                    evaluator.as_mut(),
                     &self.positions,
                 );
                 if let Err(error) = result {

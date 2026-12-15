@@ -1,5 +1,5 @@
 import { AgentClient } from "../ai/client.js";
-import type { Analysis, EngineChoice, SearchRequest } from "../ai/protocol.js";
+import type { EngineReport, EngineChoice, SearchRequest } from "../ai/protocol.js";
 import { remoteSearch, type ServerInfo } from "../ai/remote.js";
 import { OnlineClient } from "./online-client.js";
 
@@ -30,7 +30,7 @@ export class Inference {
     if (host === "browser") return this.browser.search(request);
     const controller = this.remote = new AbortController();
     try {
-      const result = await OnlineClient.restore().request<{ report: Analysis; info: ServerInfo }>(
+      const result = await OnlineClient.restore().request<{ report: EngineReport; info: ServerInfo }>(
         "/ai", remoteSearch(request), controller.signal);
       if (controller.signal.aborted) return;
       info = result.info;

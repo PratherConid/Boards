@@ -77,9 +77,15 @@ test("native and WebAssembly agents honor a live clock and load runtime weights"
   const native = new NativeEngine(), web = new WebEngine();
   const query = bindings(t, native, web);
   const config = { game: "othello", dimensions: { width: 6, height: 8 } };
-  assert.equal(query({ op: "init", config }).Ok.modelEncoder, "othello-v1");
-  assert.ok(query({ op: "model", checkpoint: { ...testCheckpoint(), encoder: "other" } }).Err);
-  assert.equal(query({ op: "model", checkpoint: testCheckpoint() }).Ok, null);
+  const { evaluators } = query({ op: "init", config }).Ok;
+  assert.deepEqual(evaluators.map((e: { id: string }) => e.id), ["position-mobility", "mobility", "corners", "neural"]);
+  assert.equal(evaluators[3].encoder, "othello-v1");
+  const select = (id: string, checkpoint?: object) => query({ op: "evaluator", id, checkpoint });
+  assert.ok(select("material").Err);
+  assert.ok(select("mobility", testCheckpoint()).Err);
+  assert.ok(select("neural").Err);
+  assert.ok(select("neural", { ...testCheckpoint(), encoder: "other" }).Err);
+  assert.equal(select("neural", testCheckpoint()).Ok, null);
   const run = (engine: InstanceType<typeof NativeEngine>, timeMs?: number) => {
     const request = { op: "analyze", seed: 23, visits: 48, reset: true, timeMs };
     return JSON.parse(engine.request(JSON.stringify(request))).Ok;

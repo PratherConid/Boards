@@ -23,7 +23,7 @@ export class AiPanel {
   private readonly players = new AiPlayers(() => {
     this.stop();
     this.error = undefined;
-    this.fields?.setAvailable(Boolean(this.context?.match.localAI.checkpoint));
+    this.fields?.setFiles(this.context?.match.localAI.checkpoints);
     this.render();
   });
   private readonly pauseButton = element<HTMLButtonElement>("pause-ai");
@@ -35,9 +35,11 @@ export class AiPanel {
   private readonly result = element("ai-result");
   private readonly showControl = element<HTMLInputElement>("ai-control");
   private context?: Context;
+  private reviewNode?: number;
   private fields?: ReturnType<typeof engineFields>;
   private job?: SearchRoot;
   private shown?: Analysis;
+  private sample?: string;
   private submitting?: SearchRoot;
   private error?: string;
   private sequence?: { remaining: number; variation: boolean };
@@ -50,7 +52,8 @@ export class AiPanel {
   ) {
     this.pauseButton.onclick = () => {
       const match = this.context!.match;
-      if (!this.paused.delete(match)) this.pause();
+      if (this.paused.delete(match)) this.reviewNode = undefined;
+      else this.pause();
       this.render();
     };
     this.stopButton.onclick = element("stop-ai-run").onclick = () => { this.stop(); this.render(); };
@@ -64,13 +67,25 @@ export class AiPanel {
   get running() { return Boolean(this.job || this.sequence); }
 
   private automatic(match: MatchAccess, node: number) {
-    if (!match.localAI.players || this.paused.has(match) || node !== match.session.head) return;
-    const actor = match.session.game.actor(node);
-    return actor === null ? undefined : match.localAI.players[actor];
+    const { players } = match.localAI;
+    if (!players || this.paused.has(match)) return;
+    const { game, head } = match.session;
+    const actor = game.actor(node);
+    if (actor === null || !players[actor]) return;
+    if (node !== head && (node === this.reviewNode || game.isAncestor(node, head))) return;
+    return players[actor];
   }
 
   controls(match: MatchAccess, node: number) {
     return Boolean(this.automatic(match, node));
+  }
+
+  navigate(node: number) {
+    if (this.running) this.stop();
+    // Browsing a recorded reply must not immediately play it again. Playing
+    // into the same variation, or visiting its unfinished tip, invites a reply.
+    const game = this.context!.match.session.game;
+    this.reviewNode = game.describe(node).children.length ? node : undefined;
   }
 
   stop() {
@@ -92,12 +107,12 @@ export class AiPanel {
     this.playButton.textContent = "Play AI move";
     let form = this.forms.get(match);
     if (!form) {
-      form = engineFields("ai", match.session.game.info.id, Boolean(match.localAI.checkpoint));
+      form = engineFields("ai", match.session.game.info, match.localAI.checkpoints);
       this.forms.set(match, form);
       form.fields.onchange = form.fields.oninput = () => {
         if (match !== this.context?.match) return;
         if (this.running && !this.autoJob) this.stop();
-        this.error = undefined;
+        this.error = this.sample = undefined;
         this.render();
       };
     }
@@ -121,22 +136,23 @@ export class AiPanel {
         : "No empty sites have a majority estimate yet.";
     }
     this.result.append(showAnalysis(game, node, draft, report));
-    this.status.textContent = `${report.visits} visits` + (report.reusedVisits ? ` · ${report.reusedVisits} reused` : "")
+    this.status.textContent = `${report.visits} ${report.visits === 1 ? "visit" : "visits"}` + (report.reusedVisits ? ` · ${report.reusedVisits} reused` : "")
       + (cached ? " · cached" : "");
   }
 
   sync(context: Context) {
     const { match, node, blocked, draft, canPlay } = context;
-    const { game, head } = match.session;
+    const { game } = match.session;
     const changed = match !== this.context?.match;
+    if (changed || node !== this.reviewNode) this.reviewNode = undefined;
     if (changed || (this.job && !isCurrent(this.job, context))) this.stop();
-    if (changed || node !== this.context?.node || draft !== this.context?.draft) this.error = undefined;
+    if (changed || node !== this.context?.node || draft !== this.context?.draft) this.error = this.sample = undefined;
     this.context = context;
     if (changed) this.open(match);
     if (changed) this.players.open(match);
     else if (match.online) this.players.describe(match);
     const ready = !blocked && game.isDecision(node);
-    this.pauseButton.hidden = match.online || !match.engines?.some(Boolean) || !game.isDecision(head);
+    this.pauseButton.hidden = match.online || !match.engines?.some(Boolean) || !game.isDecision(node);
     this.pauseButton.disabled = blocked || Boolean(draft.length || this.sequence);
     this.pauseButton.textContent = this.paused.has(match) ? "Resume AI" : "Pause AI";
     const automatic = this.automatic(match, node);
@@ -154,9 +170,11 @@ export class AiPanel {
       catch { /* The budget or temperature may be mid-edit. */ }
     }
     this.present(saved, true);
-    this.analyzeButton.textContent = this.shown ? "Analyze again" : "Analyze";
+    const direct = this.fields!.direct();
+    this.analyzeButton.textContent = direct ? "Sample move" : this.shown ? "Analyze again" : "Analyze";
     if (!this.shown) this.status.textContent = this.error ?? (this.sequence ? `AI moves remaining · ${this.sequence.remaining}`
       : this.running ? "Searching…" : !ready ? "Choose a playable position to analyze."
+      : direct ? this.sample ?? "Each play draws a fresh move without search."
       : draft.length ? "Analyze the remaining selections in this move." : "Analyze the position shown on the board.");
   }
 
@@ -192,7 +210,7 @@ export class AiPanel {
   private launch(settings: EngineChoice, play: boolean, automatic: boolean, refresh: boolean) {
     const context = this.context!;
     const { match } = context;
-    const live = play && !this.sequence?.variation;
+    const live = play && context.node === match.session.head && !this.sequence?.variation;
     const { root, result, cached } = this.search.start(context, settings, live, refresh);
     this.job = root;
     this.autoJob = automatic;
@@ -207,6 +225,11 @@ export class AiPanel {
         return;
       }
       if (!play) {
+        if ("sample" in report) {
+          this.sample = "Sampled move · " + report.sample.label;
+          this.feedback(this.sample);
+          return;
+        }
         this.present(report, cached);
         const first = report.candidates[0];
         this.feedback(`${first.label} · ${first.visits} of ${report.visits} visits`);

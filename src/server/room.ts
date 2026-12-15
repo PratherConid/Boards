@@ -1,3 +1,4 @@
+import { supports, type AvailableEvaluator } from "../ai/evaluators.js";
 import type { EngineSettings } from "../ai/protocol.js";
 import type { MatchCursor, MatchListing, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
 import type { RandomIndex } from "../core/chance.js";
@@ -41,7 +42,7 @@ export class Room {
   cancelled: boolean;
 
   constructor(readonly id: string, readonly session: MatchSession, data: RoomData,
-    readonly records: RoomRecords, private readonly neuralAvailable: boolean, private readonly now: () => number) {
+    readonly records: RoomRecords, private readonly evaluators: readonly AvailableEvaluator[], private readonly now: () => number) {
     this.slots = data.slots.map(slot => ({ ...slot }));
     this.owner = data.owner;
     this.listed = data.listed;
@@ -103,7 +104,8 @@ export class Room {
   // An operator can remove a checkpoint between server starts. Keep the
   // saved preference and report the same effective settings that will play.
   private effectiveEngine(engine?: EngineSettings): EngineSettings | undefined {
-    return engine?.model === "neural" && !this.neuralAvailable ? { ...engine, model: "heuristic" } : engine;
+    if (!engine || supports(this.evaluators, engine)) return engine;
+    return { evaluator: this.evaluators[0].id, visits: engine.visits, temperature: engine.temperature };
   }
 
   get activeEngine() {

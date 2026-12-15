@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { mkdtemp, readFile, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { readFile } from "node:fs/promises";
+import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { createBoardsServer } from "../../dist/src/server/create.js";
+import { workDirectory } from "../../dist/test/work-directory.js";
 
 function connect(socket) {
   let sequence = 0;
@@ -57,8 +57,8 @@ function connect(socket) {
 }
 
 export async function withBrowser(chrome, scenario) {
-  const temp = await realpath(tmpdir());
-  const profile = await mkdtemp(join(temp, "boards-browser-"));
+  const work = await workDirectory("browser");
+  const profile = work.path;
   const service = createBoardsServer({ data: ":memory:" });
   let processHandle;
   let socket;
@@ -102,9 +102,6 @@ export async function withBrowser(chrome, scenario) {
     processHandle?.kill();
     await service.close();
     await delay(200);
-    const directory = await realpath(profile);
-    if (directory.startsWith(temp + sep + "boards-browser-")) {
-      await rm(directory, { recursive: true, force: true, maxRetries: 3 }).catch(() => {});
-    }
+    await work.remove();
   }
 }

@@ -111,10 +111,10 @@ for await (const input of reader) {
     switch (command.kind) {
       case "quit": reader.close(); break;
       case "help":
-        console.log("play e2 e4 | play Nf3 | play D4 [stone] | pass | finish | cancel | analyze [visits] | ai [visits] [moves] | em [moves] | temp value | model file.json | model heuristic | model default | s (toggle random self-play) | moves | board | back | next | goto id | live | rewind | resign | draw | save file | load file | quit");
+        console.log("play e2 e4 | play Nf3 | play D4 [stone] | pass | finish | cancel | analyze [visits] | ai [visits] [moves] | em [moves] | temp value | model list | model ID[=CHECKPOINT] | model file.json | model default | s (toggle random self-play) | moves | board | back | next | goto id | live | rewind | resign | draw | save file | load file | quit");
         break;
       case "model":
-        console.log("Evaluator set to " + await ai.select(command.path, session));
+        console.log(command.path === "list" ? ai.list(session) : "Evaluator set to " + await ai.select(command.path, session));
         break;
       case "temp":
         ai.temperature = command.temperature;

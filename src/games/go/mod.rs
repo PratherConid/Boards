@@ -139,6 +139,14 @@ impl Go {
             _ => None,
         }
     }
+    fn complete_placement(&self, p: &Position<State>, m: &Placement) -> Choice {
+        let mut actions = vec![m.site()];
+        let turn = &self.config.turns[p.ply % self.config.turns.len()];
+        if turn.stones.len() > 1 && self.selected(&p.state.legal, &actions).is_none() {
+            actions.push(self.info.board.len() + m.color_index());
+        }
+        self.placement_choice(m, &actions)
+    }
     fn placement_choice(&self, m: &Placement, actions: &[usize]) -> Choice {
         let (id, number) = &self.info.palette[m.color_index()];
         Choice::new(
@@ -182,12 +190,7 @@ impl Game for Go {
             return Ok(Choice::pass());
         }
         let m = &legal.placements[rng.index(legal.placements.len())];
-        let mut actions = vec![m.site()];
-        let turn = &self.config.turns[p.ply % self.config.turns.len()];
-        if turn.stones.len() > 1 && self.selected(legal, &actions).is_none() {
-            actions.push(self.info.board.len() + m.color_index());
-        }
-        Ok(self.placement_choice(m, &actions))
+        Ok(self.complete_placement(p, m))
     }
     fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
         let legal = &p.state.legal;

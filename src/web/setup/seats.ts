@@ -1,3 +1,4 @@
+import type { Checkpoint } from "../../ai/evaluators.js";
 import type { EngineChoice } from "../../ai/protocol.js";
 import type { GameConfig, OpenGame } from "../../games/catalog.js";
 import type { SeatPlan } from "../../match/protocol.js";
@@ -6,7 +7,7 @@ import type { LocalAI } from "../match-access.js";
 import { engineFields } from "../engine-fields.js";
 import { element, label } from "../dom.js";
 
-function seatRow(id: string, index: number, game: string, hasModel: boolean, online: boolean, initial?: EngineChoice | null) {
+function seatRow(id: string, index: number, game: OpenGame["info"], files: readonly Checkpoint[], online: boolean, initial?: EngineChoice | null) {
   const row = label("div", "", "seat-row");
   const caption = label("label", "");
   const choice = document.createElement("select");
@@ -15,7 +16,7 @@ function seatRow(id: string, index: number, game: string, hasModel: boolean, onl
   else choice.append(new Option("Human", "host"));
   choice.append(new Option("AI", "ai"));
   choice.value = initial ? "ai" : online && index ? "open" : "host";
-  const engine = engineFields(choice.id, game, hasModel, online, initial ?? undefined);
+  const engine = engineFields(choice.id, game, files, online, initial ?? undefined);
   const name = document.createElement("input");
   name.id = id + "-invite-" + index;
   name.autocomplete = "off";
@@ -33,7 +34,7 @@ function seatRow(id: string, index: number, game: string, hasModel: boolean, onl
   update();
   row.append(caption, choice, name, engine.fields);
   return {
-    row, setAvailable: engine.setAvailable,
+    row, setFiles: engine.setFiles,
     describe(title: string) {
       caption.textContent = title;
       name.setAttribute("aria-label", "Invite to " + title);
@@ -57,25 +58,29 @@ export class Seats {
   private rows: ReturnType<typeof seatRow>[] = [];
   private online = false;
   private picker?: ReturnType<typeof checkpointPicker>;
-  private hasModel = false;
+  private files: readonly Checkpoint[] = [];
+  private registry?: string;
 
   reset(): void {
     this.rows = [];
     this.picker = undefined;
-    this.hasModel = false;
+    this.files = [];
+    this.registry = undefined;
     this.container.replaceChildren();
   }
 
-  render(info: OpenGame["info"], server?: { random: boolean }, initial?: LocalAI): void {
-    if (this.online !== Boolean(server)) this.reset();
+  render(info: OpenGame["info"], config: GameConfig, server?: { random: boolean }, initial?: LocalAI): void {
+    const registry = JSON.stringify([info.id, info.evaluators]);
+    if (this.online !== Boolean(server) || registry !== this.registry) this.reset();
+    this.registry = registry;
     this.online = Boolean(server);
-    if (!server && info.modelEncoder && !this.picker) this.showModel(initial?.checkpoint);
+    if (!server && info.evaluators.some(e => e.encoder) && !this.picker) this.showModels(config, initial?.checkpoints);
     const { seats } = info;
     for (const removed of this.rows.splice(seats.length)) removed.row.remove();
     seats.forEach((title, index) => {
       let item = this.rows[index];
       if (!item) {
-        item = seatRow(this.id, index, info.id, this.hasModel, this.online, initial?.players[index]);
+        item = seatRow(this.id, index, info, this.files, this.online, initial?.players[index]);
         this.rows.push(item);
         this.container.append(item.row);
       }
@@ -83,19 +88,19 @@ export class Seats {
     });
   }
 
-  showModel(current?: LocalAI["checkpoint"]) {
-    this.picker = checkpointPicker(this.id, current, available => {
-      this.hasModel = available;
-      for (const row of this.rows) row.setAvailable(available);
+  showModels(config: GameConfig, current?: readonly Checkpoint[]) {
+    this.picker = checkpointPicker(this.id, config, current, files => {
+      this.files = files;
+      for (const row of this.rows) row.setFiles(files);
     });
     this.container.append(this.picker.fields);
   }
 
   read(): SeatPlan[] { return this.rows.map(item => item.read()); }
 
-  async local(config: GameConfig): Promise<LocalAI> {
+  async local(): Promise<LocalAI> {
+    const checkpoints = await this.picker?.read();
     const players = this.rows.map(item => item.local());
-    const checkpoint = await this.picker?.read(config);
-    return { players, checkpoint };
+    return { players, checkpoints };
   }
 }

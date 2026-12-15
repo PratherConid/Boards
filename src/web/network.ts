@@ -10,7 +10,7 @@ function requestId(): string {
 
 export class RemoteMatch implements MatchAccess {
   readonly online = true;
-  readonly localAI: Pick<LocalAI, "checkpoint"> = {};
+  readonly localAI: Pick<LocalAI, "checkpoints"> = {};
   private updates?: EventSource;
   private retry?: ReturnType<typeof setTimeout>;
   private state: MatchOverview;

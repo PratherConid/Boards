@@ -6,7 +6,7 @@
 }
 
 .focused-actions { display: none; }
-.focused-mode .focused-actions { display: contents; }
+.focused-mode .focused-actions { display: flex; flex: none; gap: 4px; justify-content: safe center; }
 body.focused-mode { overflow: hidden; }
 .focused-mode :is(.app-header, .games-panel, .game-panel, .panel-backdrop, .game-header, .game-controls-bottom, .command-area) {
   display: none;
@@ -14,18 +14,25 @@ body.focused-mode { overflow: hidden; }
 .focused-mode #main-area {
   position: fixed;
   inset: 0;
-  grid-template: minmax(0, 1fr) auto / minmax(0, 1fr);
-  min-height: 0;
-  max-height: none;
+  height: 100dvh;
   padding: var(--safe-top) var(--safe-right) var(--safe-bottom) var(--safe-left);
   background: var(--paper);
 }
-.focused-mode .board-area { grid-area: 1 / 1; min-height: 0; padding: 0; }
+.focused-mode .play-layout {
+  grid-template: minmax(0, 1fr) var(--action-height) / minmax(0, 1fr);
+}
+.focused-mode .board-area { grid-area: 1 / 1; padding: 0; }
 .focused-mode .visual-board { max-width: none; max-height: none; }
-.focused-mode .game-controls { grid-area: 2 / 1; align-self: stretch; border: 0; border-radius: 0; }
-.focused-mode :is(.game-controls-top, .primary-controls, .move-options) { justify-content: center; }
-.focused-mode .move-options { flex-basis: 100%; margin-left: 0; max-height: 35dvh; overflow: auto; }
-.focused-mode .move-options:empty { display: none; }
+.focused-mode .game-controls { grid-area: 2 / 1; height: 100%; border: 0; border-radius: 0; }
+.focused-mode .game-controls-top { position: relative; display: flex; }
+.focused-mode .turn-actions { width: 100%; max-width: none; justify-content: safe center; overflow: auto; }
+.focused-mode .primary-controls { display: contents; }
+@container play (width < 44rem) {
+  .focused-mode .play-layout { --action-height: calc(2 * var(--button-min-height) + 2 * var(--control-padding) + var(--control-gap)); }
+  .focused-mode .game-controls-top { padding-bottom: calc(var(--button-min-height) + var(--control-padding) + var(--control-gap)); }
+  .focused-mode .focused-actions { position: absolute; bottom: var(--control-padding); inset-inline: 0; overflow: auto; }
+  .focused-mode .turn-actions button { padding-inline: 5px; }
+}
 .focused-mode .turn-status {
   position: absolute;
   width: 1px;

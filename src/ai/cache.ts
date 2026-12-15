@@ -1,5 +1,5 @@
 import type { OpenGame } from "../games/catalog.js";
-import type { Analysis, EngineSettings } from "./protocol.js";
+import type { Analysis, EngineReport, EngineSettings } from "./protocol.js";
 
 /** A node belongs to one immutable game tree. Revisions change on live
  * play and rewinds, but a node's path, chance events and superko do not. */
@@ -14,7 +14,7 @@ export interface AnalysisKey {
 }
 
 function keyOf({ node, prefix, settings, host }: AnalysisKey) {
-  return JSON.stringify([node, prefix, host, settings.model, settings.visits, settings.temperature]);
+  return JSON.stringify([node, prefix, host, settings.evaluator, settings.checkpointId, settings.visits, settings.temperature]);
 }
 
 interface Entry {
@@ -36,7 +36,9 @@ export class AnalysisCache {
     return item.report;
   }
 
-  put(key: AnalysisKey, report: Analysis) {
+  put(key: AnalysisKey, report: EngineReport) {
+    // Revisiting a position must draw a fresh move from a direct policy.
+    if ("sample" in report) return;
     // Deadline-limited moves must not satisfy a later full-budget review.
     if (report.visits - report.reusedVisits < key.settings.visits) return;
     const size = report.policy.length + (report.ownership?.points.length ?? 0)

@@ -1,7 +1,15 @@
 use super::*;
-use crate::ai::{Evaluate, Evaluation};
+use crate::ai::{Evaluate, Evaluation, Registration};
 
 impl Evaluate for Quantum {
+    fn evaluators(&self) -> Vec<Registration<Self>> {
+        vec![Registration::builtin(
+            "area-space",
+            "Area and open space",
+            |_| Box::new(Self::area_and_space),
+        )]
+    }
+
     fn recovery_move(&self, p: &Position<State>) -> Option<Choice> {
         // A failed collapse can restore the exact same position. Even when
         // passing loses, an engine must not prefer an endless retry loop.
@@ -15,8 +23,15 @@ impl Evaluate for Quantum {
             .is_none()
             .then(|| self.go.control(p.state.world.cells()))
     }
+}
 
-    fn heuristic(&self, p: &Position<State>, prefix: &[usize], actions: &[usize]) -> Evaluation {
+impl Quantum {
+    fn area_and_space(
+        &self,
+        p: &Position<State>,
+        prefix: &[usize],
+        actions: &[usize],
+    ) -> Evaluation {
         let cells = p
             .state
             .pending

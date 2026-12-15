@@ -46,10 +46,12 @@ export function parseCommand(text: string): Command {
       if (args.length !== 1 || !/^\d+$/.test(args[0])) throw new Error("Use goto followed by a history node ID.");
       return { kind: "go", node: Number(args[0]) };
     case "model":
+      if (args.length !== 1) throw new Error("Use model list, model ID[=CHECKPOINT], model file.json or model default.");
+      return { kind: "model", path: args[0] };
     case "save":
     case "load":
       if (args.length !== 1) throw new Error(`Use ${verb} followed by a file path.`);
-      return { kind: verb.toLowerCase() as "save" | "load" | "model", path: args[0] };
+      return { kind: verb.toLowerCase() as "save" | "load", path: args[0] };
     default: {
       const kind = verb.toLowerCase();
       if (["s", "pass", "finish", "cancel", "resign", "draw", "back", "next", "live", "rewind", "help", "moves", "board", "quit"].includes(kind)) {

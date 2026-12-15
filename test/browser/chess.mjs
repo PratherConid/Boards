@@ -89,6 +89,17 @@ export async function desktop(page) {
   await mouseClick("d2");
   await mouseClick("d4");
   await waitFor(`${viewedNode} === "2"`);
+  // A fork must leave the history row stable in wide and wrapped layouts.
+  const barHeight = () => evaluate('document.querySelector(".game-controls-bottom").offsetHeight');
+  for (const [width, height] of [[568, 320], [800, 720], [1366, 768]]) {
+    await page.viewport(width, height);
+    const before = await barHeight();
+    await click("#previous-node");
+    assert.ok(await evaluate('document.getElementById("branch-select").offsetWidth > 0'));
+    assert.equal(await barHeight(), before, `Continuations resized the control bar at ${width}×${height}`);
+    await page.setupFields({ "branch-select": "2" });
+    await waitFor(`${viewedNode} === "2"`);
+  }
   await square("d7");
   await square("d5");
   await waitFor(`${viewedNode} === "3"`);
@@ -198,10 +209,12 @@ export async function mobile(page) {
   await evaluate('Element.prototype.requestFullscreen = async () => { window.fullscreenRequested = true; }');
   await tap("#focused-toggle");
   await waitFor('document.body.classList.contains("focused-mode")');
-  assert.ok((await boardBounds())[3] > mobileBoard[3], "Focused mode expands the phone canvas");
+  const focusedBoard = await boardBounds();
+  assert.ok(focusedBoard[3] > mobileBoard[3], "Focused mode expands the phone canvas");
   assert.ok(await focusedControlsCentered(), "Focused mode buttons are horizontally centered on mobile");
   await click("#cancel-move");
   assert.equal(await evaluate('document.getElementById("cancel-move").hidden'), true);
+  assert.deepEqual(await boardBounds(), focusedBoard, "hiding Cancel keeps the focused board still");
   await send("Input.dispatchKeyEvent", { type: "keyDown", key: "Escape", code: "Escape", windowsVirtualKeyCode: 27 });
   await waitFor('!document.body.classList.contains("focused-mode")');
   assert.deepEqual(await boardBounds(), mobileBoard, "canceling the selection keeps the phone board still");

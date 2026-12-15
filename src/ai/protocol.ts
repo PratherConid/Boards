@@ -3,6 +3,7 @@ import type { RecordEvent } from "../core/game-tree.js";
 import type { MoveChoice } from "../core/move.js";
 import type { GameConfig } from "../games/catalog.js";
 import { millisecondsLeft } from "../match/clock.js";
+import { supports, type Selection, type AvailableEvaluator } from "./evaluators.js";
 import type { MatchSession } from "../match/session.js";
 
 export const onlineVisitLimit = 512;
@@ -10,32 +11,30 @@ export const localVisitLimit = 100_000;
 
 export type SeatEngines = readonly (EngineSettings | null)[];
 
-export interface EngineSettings {
+export interface EngineSettings extends Selection {
   readonly visits: number;
   readonly temperature: number;
-  readonly model: "heuristic" | "neural";
 }
 
 export interface EngineChoice extends EngineSettings {
   readonly host: "browser" | "server";
 }
 
-export function defaultEngine(hasModel = false): EngineSettings {
-  return { visits: 96, temperature: 0, model: hasModel ? "neural" : "heuristic" };
-}
+export const defaultVisits = 96;
 
-export function readEngine(input: unknown, hasModel: boolean, maxVisits = localVisitLimit): EngineSettings {
-  const { visits, model, temperature = 0 } = (input ?? {}) as Partial<EngineSettings>;
+export function readEngine(input: unknown, available?: readonly AvailableEvaluator[], maxVisits = localVisitLimit): EngineSettings {
+  const { visits, evaluator, checkpointId, temperature = 0 } = (input ?? {}) as Partial<EngineSettings>;
   if (typeof visits !== "number" || !Number.isSafeInteger(visits) || visits < 1 || visits > maxVisits) {
     throw new Error(`Choose a search budget of 1 to ${maxVisits} visits.`);
   }
-  if (model !== "heuristic" && !(model === "neural" && hasModel)) {
+  if (typeof evaluator !== "string" || !evaluator || (checkpointId !== undefined && (typeof checkpointId !== "string" || !checkpointId))
+      || (available && !supports(available, { evaluator, checkpointId }))) {
     throw new Error("The selected evaluator is unavailable for this game.");
   }
   if (typeof temperature !== "number" || !Number.isFinite(temperature) || temperature < 0) {
     throw new Error("Temperature must be a finite nonnegative number.");
   }
-  return { visits, model, temperature };
+  return { visits, evaluator, ...(checkpointId && { checkpointId }), temperature };
 }
 
 export interface SearchRoot {
@@ -82,9 +81,13 @@ export interface Analysis {
   readonly policy: readonly { readonly action: number; readonly visits: number; readonly prior: number }[];
 }
 
+/** Direct policies sample a complete choice without simulated visits or values. */
+export type EngineReport = Analysis | { readonly sample: MoveChoice };
+
 /** Automated moves can have an explicit fallback after repeated retries.
  * Review still reports every legal action, ranked by search alone. */
-export function engineMove(report: Analysis, temperature = 0, random: RandomIndex = uniformIndex) {
+export function engineMove(report: EngineReport, temperature = 0, random: RandomIndex = uniformIndex) {
+  if ("sample" in report) return report.sample.move;
   if (report.recovery) return report.recovery.move;
   const best = report.candidates[0];
   if (!temperature || best.winsNow || report.candidates.length === 1) return best.move;
@@ -99,7 +102,7 @@ export function engineMove(report: Analysis, temperature = 0, random: RandomInde
   return best.move;
 }
 
-export type Response = { root: SearchRoot; analysis: Analysis } | { root: SearchRoot; error: string };
+export type Response = { root: SearchRoot; analysis: EngineReport } | { root: SearchRoot; error: string };
 
 /** Spend a share of the remaining clock plus most of the increment. Leave
  * time for later turns and the round trip, even on very short clocks. */
@@ -124,7 +127,7 @@ export function requestSearch(match: string, session: MatchSession, node: number
   return {
     stopAt: moveDeadline(session, node, playAt),
     root: searchRoot(match, session, node, prefix),
-    config, line: game.lineTo(node), settings: readEngine(settings, Boolean(game.info.modelEncoder)), seed: uniformIndex(2 ** 32),
+    config, line: game.lineTo(node), settings: readEngine(settings), seed: uniformIndex(2 ** 32),
   };
 }
 

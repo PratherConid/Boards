@@ -1,8 +1,23 @@
 use super::*;
-use crate::ai::{Evaluate, Evaluation};
+use crate::ai::{Evaluate, Evaluation, Registration};
 
 impl Evaluate for Checkers {
-    fn heuristic(&self, p: &Position<State>, _: &[usize], actions: &[usize]) -> Evaluation {
+    fn evaluators(&self) -> Vec<Registration<Self>> {
+        vec![Registration::builtin(
+            "material-advancement",
+            "Material and advancement",
+            |_| Box::new(Self::material_and_advancement),
+        )]
+    }
+}
+
+impl Checkers {
+    fn material_and_advancement(
+        &self,
+        p: &Position<State>,
+        _: &[usize],
+        actions: &[usize],
+    ) -> Evaluation {
         let lead: f32 = p
             .state
             .cells

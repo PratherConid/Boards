@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::{Evaluate, Evaluation};
+use crate::ai::{Evaluate, Evaluation, Registration};
 use std::collections::VecDeque;
 
 impl Hex {
@@ -56,7 +56,22 @@ impl Hex {
 }
 
 impl Evaluate for Hex {
-    fn heuristic(&self, p: &Position<State>, _: &[usize], actions: &[usize]) -> Evaluation {
+    fn evaluators(&self) -> Vec<Registration<Self>> {
+        vec![Registration::builtin(
+            "connection-distance",
+            "Connection distance",
+            |_| Box::new(Self::connection_distance),
+        )]
+    }
+}
+
+impl Hex {
+    fn connection_distance(
+        &self,
+        p: &Position<State>,
+        _: &[usize],
+        actions: &[usize],
+    ) -> Evaluation {
         let cells = &p.state.cells;
         let mut priorities = vec![0.; cells.len()];
         let [a, b] = p

@@ -32,8 +32,13 @@ export async function touch(page) {
   await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=E5]")?.style.left && document.querySelectorAll("#board .board-vertex").length === 81');
   assert.equal(await evaluate(clearColor("board")), "255,220,140,255");
   assert.ok(await evaluate('document.querySelector("#export-sgf")?.dataset.exportFormat === "sgf"'));
+  const initialBoard = await boardBounds();
+  await evaluate('document.getElementById("command-input").value = "moves"; document.getElementById("command-form").requestSubmit()');
+  assert.ok(await evaluate('document.getElementById("command-output").scrollHeight > document.getElementById("command-output").clientHeight'));
+  assert.deepEqual(await boardBounds(), initialBoard, "long command output scrolls within its own space");
   await tap('#board [data-label="E4"]', 3);
   await waitFor('document.querySelector("#board [data-label=E4]").getAttribute("aria-label").includes("Color 1 stone")');
+  assert.deepEqual(await boardBounds(), initialBoard, "updating scores and the active player keeps the board still");
   const beforePinch = await boardCenter("A1");
   const middle = await center("#board canvas");
   await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [
@@ -122,7 +127,7 @@ export async function projection(page) {
   const vertexStyles = 'Array.from(document.querySelectorAll("#board .board-vertex"), node => node.style.cssText)';
   const beforeStyles = await evaluate(vertexStyles);
   const start = await evaluate(`(() => {
-    const r = document.querySelector("#board .board-frame").getBoundingClientRect();
+    const r = document.querySelector("#board canvas").getBoundingClientRect();
     return { x: r.x + r.width / 2, y: Math.floor(r.bottom) - 1 };
   })()`);
   await send("Input.dispatchMouseEvent", { type: "mouseMoved", ...start });
@@ -185,8 +190,11 @@ export async function cleg(page) {
   await waitFor('document.getElementById("setup-preview").textContent.startsWith("169 vertices")');
   assert.ok(await previewFollows("label:has(#go-cleg-source)"));
   assert.equal(await evaluate('document.getElementById("go-cleg-source").value.trim()'), "rectB(13, 13);");
+  const previewHeight = () => evaluate('document.getElementById("setup-preview-holder").offsetHeight');
+  const height = await previewHeight();
   await setupFields({ "go-cleg-source": "1 + 2;" });
   await waitFor('document.getElementById("setup-error").textContent.includes("must produce an egr")');
+  assert.equal(await previewHeight(), height, "invalid Cleg keeps the board preview slot");
   assert.equal(await evaluate('document.getElementById("setup-submit").disabled'), true);
   await setupFields({ "go-cleg-source": 'string message = "GO"; strB(message, "OpenSans-Bold", 12, 12);' });
   await waitFor('!document.getElementById("setup-submit").disabled && document.getElementById("go-board-preset").value === ""');

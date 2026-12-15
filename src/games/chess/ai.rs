@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::{Evaluate, Evaluation};
+use crate::ai::{Evaluate, Evaluation, Registration};
 
 fn material(piece: i8) -> f32 {
     match piece.abs() {
@@ -16,6 +16,17 @@ fn material(piece: i8) -> f32 {
 }
 
 impl Chess {
+    fn material_only(&self, p: &Position<State>, _: &[usize], actions: &[usize]) -> Evaluation {
+        let lead: f32 = p
+            .state
+            .board
+            .cells
+            .iter()
+            .map(|&piece| piece.signum() as f32 * material(piece))
+            .sum();
+        Evaluation::duel(lead / 5., vec![0.; actions.len()])
+    }
+
     // Activity matters more than a small material difference in the opening.
     // File and rank terms apply only to a grid with actual ranks.
     fn activity(&self, i: usize, piece: i8) -> f32 {
@@ -43,7 +54,56 @@ impl Chess {
 }
 
 impl Evaluate for Chess {
-    fn heuristic(&self, p: &Position<State>, prefix: &[usize], actions: &[usize]) -> Evaluation {
+    fn evaluators(&self) -> Vec<Registration<Self>> {
+        vec![
+            Registration::builtin("positional", "Positional", |_| Box::new(Self::positional)),
+            Registration::builtin("material", "Material only", |_| {
+                Box::new(Self::material_only)
+            }),
+            Registration::direct("random", "Random", Self::random_continuation),
+        ]
+    }
+}
+
+impl Chess {
+    /// Draw from complete steps, so a piece with two destinations does
+    /// not have the same probability as a piece with ten. Draw claims
+    /// are commands, and are considered only after selecting that command.
+    fn random_continuation(
+        &self,
+        p: &Position<State>,
+        prefix: &[usize],
+        rng: &mut Sampler,
+    ) -> Result<Choice> {
+        if prefix.is_empty() {
+            return self.random_move(p, rng);
+        }
+        let claim = prefix[0] == self.info.finish() - 1;
+        let steps = if claim {
+            &p.state.claims
+        } else {
+            &p.state.moves
+        };
+        let matching: Vec<_> = steps
+            .iter()
+            .copied()
+            .filter(|&step| self.selections(step, claim).starts_with(prefix))
+            .collect();
+        let immediate = claim && prefix.len() == 1 && self.can_claim_now(&p.state);
+        let count = matching.len() + usize::from(immediate);
+        if count == 0 {
+            return Err("No legal chess move continues these selections.".into());
+        }
+        match matching.get(rng.index(count)) {
+            Some(&step) => Ok(self.choice(step, claim)),
+            None => self
+                .choices(&p.state, prefix)
+                .complete
+                .ok_or_else(|| "Invalid draw claim.".into()),
+        }
+    }
+
+    fn positional(&self, p: &Position<State>, prefix: &[usize], actions: &[usize]) -> Evaluation {
         let s = &p.state;
         let board = &s.board;
         let mut lead = board

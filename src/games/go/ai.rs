@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::{Evaluate, Evaluation};
+use crate::ai::{Evaluate, Evaluation, Registration};
 
 impl Go {
     pub(crate) fn control(&self, cells: &[u64]) -> Vec<u64> {
@@ -39,11 +39,94 @@ impl Go {
 }
 
 impl Evaluate for Go {
+    fn evaluators(&self) -> Vec<Registration<Self>> {
+        vec![
+            Registration::builtin("score-atari", "Score and atari", |_| {
+                Box::new(Self::score_and_atari)
+            }),
+            Registration::direct(
+                "random-no-eye-fill",
+                "Random no-eye-fill",
+                Self::random_no_eye_fill,
+            ),
+        ]
+    }
+
     fn ownership(&self, p: &Position<State>) -> Option<Vec<u64>> {
         Some(self.control(p.state.world.cells()))
     }
+}
 
-    fn heuristic(&self, p: &Position<State>, prefix: &[usize], actions: &[usize]) -> Evaluation {
+impl Go {
+    /// A single empty point surrounded by one connected group of ours.
+    /// Group roots include connections of any length, even outside the neighborhood.
+    fn own_eye(&self, p: &Position<State>, site: usize) -> bool {
+        let board = &p.state.world.board;
+        let mut neighbors = self.info.board.adjacent(site);
+        let Some(group) = neighbors.next().and_then(|i| board.group_at(i)) else {
+            return false;
+        };
+        board.cells()[site] == 0
+            && self.config.stone_owners[Id::new(group.color - 1).index()].contains(&p.actor.value())
+            && neighbors.all(|i| board.group_root(i) == Some(group.root()))
+    }
+
+    fn random_no_eye_fill(
+        &self,
+        p: &Position<State>,
+        prefix: &[usize],
+        rng: &mut Sampler,
+    ) -> Result<Choice> {
+        let legal = &p.state.legal;
+        if let Some(&site) = prefix.first() {
+            let choices: Vec<_> = legal
+                .placements
+                .iter()
+                .filter(|m| m.site() == site)
+                .map(|m| self.complete_placement(p, m))
+                .filter(|c| c.offsets().starts_with(prefix))
+                .collect();
+            if choices.is_empty() {
+                return Err("No legal placement continues these selections.".into());
+            }
+            if self.own_eye(p, site)
+                && (legal.pass_allowed
+                    || legal.placements.iter().any(|m| !self.own_eye(p, m.site())))
+            {
+                return Err("The selected intersection is one of your eyes.".into());
+            }
+            return Ok(choices[rng.index(choices.len())].clone());
+        }
+        // Usually the first draw succeeds. On rejection, draw uniformly from
+        // the remaining eligible placements without an unbounded retry loop.
+        if !legal.placements.is_empty() {
+            let candidate = &legal.placements[rng.index(legal.placements.len())];
+            if !self.own_eye(p, candidate.site()) {
+                return Ok(self.complete_placement(p, candidate));
+            }
+        }
+        let choices: Vec<_> = legal
+            .placements
+            .iter()
+            .filter(|m| !self.own_eye(p, m.site()))
+            .collect();
+        if !choices.is_empty() {
+            return Ok(self.complete_placement(p, choices[rng.index(choices.len())]));
+        }
+        // Forced-pass-only rules can require filling an eye to continue.
+        if legal.pass_allowed {
+            Ok(Choice::pass())
+        } else {
+            self.random_move(p, rng)
+        }
+    }
+
+    fn score_and_atari(
+        &self,
+        p: &Position<State>,
+        prefix: &[usize],
+        actions: &[usize],
+    ) -> Evaluation {
         let world = &p.state.world;
         let logits = actions
             .iter()
@@ -71,6 +154,60 @@ impl Evaluate for Go {
         Evaluation {
             values: self.estimate(world),
             logits,
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::graph::Grid;
+
+    fn setup(side: usize, friendly: &[usize], forced: bool) -> Go {
+        let mut cells = vec![0; side * side];
+        for &i in friendly {
+            cells[i] = 2;
+        }
+        Go::new(json!({
+            "board": Grid::square(side).graph().unwrap(),
+            "seatCount": 2, "turns":[{"player":0,"stones":[2]}, {"player":1,"stones":[1]}],
+            "stones":["#000000","#ffffff"], "stoneOwners":[[1],[0]],
+            "setup": cells, "forcedPassOnly": forced,
+        }))
+        .unwrap()
+    }
+
+    #[test]
+    fn eyes_require_one_connected_group_owned_by_the_actor() {
+        let eye = |site, stones: &[usize]| {
+            let game = setup(5, stones, false);
+            let mut position = game.initial().unwrap();
+            let own = game.own_eye(&position, site);
+            position.actor = Id::from(1);
+            assert!(!game.own_eye(&position, site));
+            own
+        };
+        assert!(eye(0, &[1, 5, 6]));
+        assert!(!eye(0, &[1, 5]));
+        assert!(eye(2, &[1, 3, 7, 6, 8]));
+        assert!(!eye(2, &[1, 3, 7, 6]));
+        assert!(eye(12, &[7, 11, 13, 17, 6, 8, 16]));
+        // Two missing diagonals. The bottom arm connects only by the detour through 20.
+        assert!(!eye(12, &[7, 11, 13, 17, 6, 8, 10, 15, 21, 22]));
+        assert!(eye(12, &[7, 11, 13, 17, 6, 8, 10, 15, 20, 21, 22]));
+    }
+
+    #[test]
+    fn two_eyes_pass_unless_placement_is_required() {
+        for forced in [false, true] {
+            let game = setup(3, &[1, 2, 3, 4, 5, 6, 7], forced);
+            let position = game.initial().unwrap();
+            assert_eq!(position.state.legal.placements.len(), 2);
+            let choice = game
+                .random_no_eye_fill(&position, &[], &mut Sampler(1))
+                .unwrap();
+            assert_eq!(choice.selections.is_empty(), !forced);
+            game.play(&position, &choice).unwrap();
         }
     }
 }

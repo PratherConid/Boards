@@ -1,4 +1,4 @@
-import { sameRoot, type Analysis, type Response, type SearchRequest, type SearchRoot } from "./protocol.js";
+import { sameRoot, type EngineReport, type Response, type SearchRequest, type SearchRoot } from "./protocol.js";
 
 interface Port {
   send(request: SearchRequest): void;
@@ -11,11 +11,11 @@ type Spawn = (receive: (reply: Response) => void, failed: (message: string) => v
  * synchronous Rust searches. Late callbacks belong to the old port. */
 export class AgentClient {
   private port?: Port;
-  private pending?: { root: SearchRoot; resolve: (analysis?: Analysis) => void; reject: (error: Error) => void };
+  private pending?: { root: SearchRoot; resolve: (analysis?: EngineReport) => void; reject: (error: Error) => void };
 
   constructor(private readonly spawn: Spawn) {}
 
-  search(request: SearchRequest): Promise<Analysis | undefined> {
+  search(request: SearchRequest): Promise<EngineReport | undefined> {
     if (this.pending) this.stop();
     return new Promise((resolve, reject) => {
       if (!this.port) {

@@ -1,8 +1,11 @@
-import { defaultEngine, localVisitLimit, onlineVisitLimit, readEngine, type EngineChoice } from "../ai/protocol.js";
+import { availableEvaluators, preferred, type CheckpointInfo, type Selection } from "../ai/evaluators.js";
+import type { OpenGame } from "../games/catalog.js";
+import { defaultVisits, localVisitLimit, onlineVisitLimit, readEngine, type EngineChoice } from "../ai/protocol.js";
 import { label } from "./dom.js";
 import { discoverServer, serverInfo } from "./inference.js";
 
-export function engineFields(prefix: string, game: string, browserModel: boolean, serverOnly = false, initial?: EngineChoice) {
+export function engineFields(prefix: string, game: OpenGame["info"], browserFiles: readonly CheckpointInfo[] = [],
+  serverOnly = false, initial?: EngineChoice) {
   const fields = label("div", "", "engine-fields");
   function field<T extends HTMLInputElement | HTMLSelectElement>(title: string, name: string, control: T) {
     const row = label("label", title);
@@ -16,13 +19,12 @@ export function engineFields(prefix: string, game: string, browserModel: boolean
   host.append(new Option("Server", "server"));
   host.value = serverOnly ? "server" : initial?.host ?? "browser";
   host.disabled = serverOnly;
-  const model = field("Evaluator", "model", document.createElement("select"));
-  model.append(new Option("Heuristic", "heuristic"));
-  const neural = new Option("Neural", "neural");
+  const evaluator = field("Evaluator", "evaluator", document.createElement("select"));
+  const checkpoint = field("Checkpoint", "checkpoint", document.createElement("select"));
   const visits = field("Visits per move", "visits", document.createElement("input"));
   visits.type = "number";
   visits.min = "1";
-  visits.value = String((initial ?? defaultEngine()).visits);
+  visits.value = String(initial?.visits ?? defaultVisits);
   visits.required = true;
   const temperature = field("Temperature", "temperature", document.createElement("input"));
   temperature.type = "number";
@@ -35,46 +37,67 @@ export function engineFields(prefix: string, game: string, browserModel: boolean
   fields.append(note);
 
   const remote = () => host.value === "server";
-  const available = () => remote() ? Boolean(serverInfo()?.neuralGames.includes(game)) : browserModel;
+  const entries = () => availableEvaluators(game.evaluators, remote() ? serverInfo()?.checkpoints[game.id] : browserFiles);
   const limit = () => remote() ? onlineVisitLimit : localVisitLimit;
+  const selections = new Map<string, Selection>();
+  if (initial) selections.set(initial.host, initial);
+  const selection = (): Selection => ({ evaluator: evaluator.value, checkpointId: checkpoint.value || undefined });
+
+  const direct = () => Boolean(game.evaluators.find(e => e.id === evaluator.value)?.direct);
+  function updateFields(id?: string) {
+    const sample = direct();
+    visits.parentElement!.hidden = temperature.parentElement!.hidden = sample;
+    visits.disabled = temperature.disabled = fields.hidden || sample;
+    const files = entries().find(e => e.id === evaluator.value)?.checkpoints ?? [];
+    checkpoint.replaceChildren(...files.map(file => new Option(file.id, file.id)));
+    if (id && files.some(file => file.id === id)) checkpoint.value = id;
+    checkpoint.parentElement!.hidden = !files.length;
+    checkpoint.disabled = fields.hidden || !files.length;
+  }
+
   function update() {
     note.hidden = serverOnly || !remote();
     visits.max = String(limit());
-    if (available()) {
-      if (!neural.parentNode) {
-        model.append(neural);
-        model.value = "neural";
-      }
-    } else {
-      neural.remove();
-      model.value = "heuristic";
-    }
+    const options = entries();
+    const saved = selections.get(host.value);
+    const selected = saved && options.some(e => e.id === saved.evaluator) ? saved : preferred(options);
+    evaluator.replaceChildren(...options.map(e => new Option(e.label, e.id)));
+    evaluator.value = selected.evaluator;
+    updateFields(selected.checkpointId);
   }
+
   function refresh() {
     update();
     const version = serverInfo()?.version;
     if (remote()) void discoverServer().then(() => {
       if (!remote()) return;
-      const previous = model.value;
+      const before = selection();
       update();
-      if (previous !== model.value || (model.value === "neural" && version !== serverInfo()?.version)) {
-        model.dispatchEvent(new Event("change", { bubbles: true }));
+      if (before.evaluator !== evaluator.value || before.checkpointId !== selection().checkpointId
+        || (checkpoint.value && version !== serverInfo()?.version)) {
+        fields.dispatchEvent(new Event("change", { bubbles: true }));
       }
     });
   }
+  evaluator.onchange = () => { updateFields(); selections.set(host.value, selection()); };
+  checkpoint.onchange = () => selections.set(host.value, selection());
   host.onchange = refresh;
   refresh();
-  if (initial && available()) model.value = initial.model;
   return {
-    fields, temperature, visits,
-    setAvailable(next: boolean) { browserModel = next; update(); },
+    fields, temperature, visits, direct,
+    setFiles(files: readonly CheckpointInfo[] = []) { browserFiles = files; update(); },
     show(enabled: boolean) {
-      fields.hidden = model.disabled = visits.disabled = temperature.disabled = !enabled;
+      fields.hidden = evaluator.disabled = !enabled;
+      visits.disabled = temperature.disabled = !enabled || direct();
+      checkpoint.disabled = !enabled || !checkpoint.value;
       host.disabled = !enabled || serverOnly;
     },
     read(): EngineChoice {
-      const settings = readEngine({ model: model.value, visits: visits.valueAsNumber,
-        temperature: temperature.valueAsNumber }, available(), limit());
+      // Direct players ignore search settings. Reopening the seat editor uses
+      // these values if the player switches back to a search evaluator.
+      const search = direct() ? { visits: defaultVisits, temperature: 0 }
+        : { visits: visits.valueAsNumber, temperature: temperature.valueAsNumber };
+      const settings = readEngine({ ...selection(), ...search }, entries(), limit());
       return { ...settings, host: remote() ? "server" : "browser" };
     },
   };

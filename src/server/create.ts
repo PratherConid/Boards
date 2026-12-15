@@ -1,3 +1,4 @@
+import type { ModelLibrary } from "../ai/node-models.js";
 import { createServer } from "node:http";
 import type { RandomIndex } from "../core/chance.js";
 import { Accounts } from "./accounts.js";
@@ -11,7 +12,7 @@ import { json } from "./http.js";
 import { Matches } from "./matches.js";
 import { serveStatic } from "./static.js";
 
-export function createBoardsServer(options: { data: string; models?: ReadonlyMap<string, object>; secureCookies?: boolean; now?: () => number; random?: RandomIndex }) {
+export function createBoardsServer(options: { data: string; models?: ModelLibrary; secureCookies?: boolean; now?: () => number; random?: RandomIndex }) {
   const db = openDatabase(options.data);
   const accounts = new Accounts(db);
   const matches = new Matches(db, options.now, options.random, options.models);

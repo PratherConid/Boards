@@ -1,31 +1,42 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { homedir } from "node:os";
 import { join } from "node:path";
 import { prepareGame } from "../games/catalog.js";
-import { readCheckpoint } from "./checkpoint.js";
+import { projectRoot } from "../project-paths.js";
+import { checkpointReader } from "./checkpoint.js";
+import type { Checkpoint } from "./evaluators.js";
 
-/** Private runtime files for Node hosts. Never accept a path from a match
- * or a network request. Only advertise games with verified checkpoints. */
-export function loadModels(directory = process.env.BOARDS_MODEL_DIR ?? join(homedir(), ".boards", "models")) {
-  const models = new Map<string, object>();
-  if (!directory) return models;
-  let files;
+export type ModelLibrary = ReadonlyMap<string, readonly Checkpoint[]>;
+
+function entries(directory: string) {
   try {
-    files = readdirSync(directory, { withFileTypes: true });
+    return readdirSync(directory, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name, "en"));
   } catch (error) {
     if ((error as NodeJS.ErrnoException).code !== "ENOENT") console.warn("Cannot read AI model directory.", error);
-    return models;
+    return [];
   }
-  for (const file of files) {
-    if (!file.isFile() || !/^[a-z][a-z0-9-]*\.json$/.test(file.name)) continue;
-    try {
-      const { config, game } = prepareGame({ game: file.name.slice(0, -5) });
-      if (!game.info.modelEncoder) throw new Error("No neural evaluator for this game.");
-      const source = readFileSync(join(directory, file.name), "utf8");
-      models.set(config.game, readCheckpoint(source, config));
-    } catch (error) {
-      console.warn(`Skipping AI model ${file.name}. ${(error as Error).message}`);
+}
+
+/** Install private files under models/<game>/<name>.json. A client can
+ * select a known name, but that name is never interpreted as a path. */
+export function loadModels(directory = process.env.BOARDS_MODEL_DIR ?? join(projectRoot, "models")): ModelLibrary {
+  const models = new Map<string, Checkpoint[]>();
+  if (!directory) return models;
+  for (const folder of entries(directory)) {
+    if (!folder.isDirectory() || !/^[a-z][a-z0-9-]*$/.test(folder.name)) continue;
+    const path = join(directory, folder.name);
+    const files: Checkpoint[] = [];
+    let read: ReturnType<typeof checkpointReader> | undefined;
+    for (const file of entries(path)) {
+      if (!file.isFile() || !file.name.endsWith(".json")) continue;
+      try {
+        read ??= checkpointReader(prepareGame({ game: folder.name }).config);
+        const contents = readFileSync(join(path, file.name), "utf8");
+        files.push(read(contents, file.name));
+      } catch (error) {
+        console.warn(`Skipping AI model ${folder.name}/${file.name}: ${(error as Error).message}`);
+      }
     }
+    if (files.length) models.set(folder.name, files);
   }
   return models;
 }

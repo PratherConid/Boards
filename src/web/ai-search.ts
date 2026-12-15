@@ -1,3 +1,4 @@
+import { checkpointFor } from "../ai/evaluators.js";
 import { AnalysisCache, type AnalysisKey } from "../ai/cache.js";
 import { requestSearch, searchRoot, type EngineChoice } from "../ai/protocol.js";
 import { Inference, serverInfo } from "./inference.js";
@@ -10,8 +11,8 @@ export interface Position {
 }
 
 function key({ match, node, draft }: Position, choice: EngineChoice): AnalysisKey {
-  const model = choice.model === "heuristic" ? undefined
-    : choice.host === "server" ? serverInfo()?.version : match.localAI.checkpoint?.weights;
+  const model = !choice.checkpointId ? undefined
+    : choice.host === "server" ? serverInfo()?.version : checkpointFor(match.localAI.checkpoints, choice);
   return { game: match.session.game, node, prefix: [...draft], settings: choice, host: choice.host, model };
 }
 
@@ -35,11 +36,11 @@ export class AiSearch {
       return { root, result: Promise.resolve(cached), cached: true };
     }
     const task = requestSearch(match.id, match.session, node, settings, draft, play ? match.clockTime() : undefined);
-    const checkpoint = host === "browser" && settings.model === "neural" ? match.localAI.checkpoint?.weights : undefined;
+    const checkpoint = typeof target.model === "object" ? target.model : undefined;
     const result = this.inference.search(host, { ...task, checkpoint, includeOwnership: true }).then(report => {
       if (match.session.game !== target.game) return;
       if (report) {
-        if (host === "server" && settings.model === "neural") target.model = serverInfo()?.version;
+        if (host === "server" && settings.checkpointId) target.model = serverInfo()?.version;
         this.cache.put(target, report);
       }
       return report;

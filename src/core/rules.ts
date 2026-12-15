@@ -57,11 +57,19 @@ export interface VertexMarker {
   readonly color: number;
 }
 
+/** Game-scoped evaluator IDs. The first entry is the checkpoint-free fallback. */
+export interface EvaluatorInfo {
+  readonly id: string;
+  readonly label: string;
+  readonly direct: boolean;
+  readonly encoder?: string;
+}
+
 export interface Rules<Position, Choice extends MoveChoice = MoveChoice> {
   readonly id: string;
   readonly version: number;
   readonly title: string;
-  readonly modelEncoder?: string;
+  readonly evaluators: readonly EvaluatorInfo[];
   readonly board: BoardGraph;
   readonly seats: readonly string[];
   readonly colors: readonly string[];

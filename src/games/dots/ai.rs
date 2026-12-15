@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::{Evaluate, Evaluation};
+use crate::ai::{Evaluate, Evaluation, Registration};
 
 impl Dots {
     fn incentive(&self, state: &Claims, i: usize, j: usize) -> f32 {
@@ -34,7 +34,22 @@ impl Dots {
 }
 
 impl Evaluate for Dots {
-    fn heuristic(&self, p: &Position<Claims>, prefix: &[usize], actions: &[usize]) -> Evaluation {
+    fn evaluators(&self) -> Vec<Registration<Self>> {
+        vec![Registration::builtin(
+            "shape-completion",
+            "Shape completion",
+            |_| Box::new(Self::shape_completion),
+        )]
+    }
+}
+
+impl Dots {
+    fn shape_completion(
+        &self,
+        p: &Position<Claims>,
+        prefix: &[usize],
+        actions: &[usize],
+    ) -> Evaluation {
         let s = &p.state;
         let logits = actions
             .iter()

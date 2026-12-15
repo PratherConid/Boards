@@ -1,5 +1,6 @@
 @import "./styles/base.css";
 @import "./styles/workspace.css";
+@import "./styles/play-layout.css";
 @import "./styles/board.css";
 @import "./styles/controls.css";
 @import "./styles/ai.css";

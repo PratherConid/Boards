@@ -1,3 +1,4 @@
+import { describeEngine } from "../ai/evaluators.js";
 import { element, label } from "./dom.js";
 import type { MatchAccess } from "./match-access.js";
 import { Seats } from "./setup/seats.js";
@@ -24,22 +25,23 @@ export class AiPlayers {
   open(match: MatchAccess) {
     this.match = match;
     this.panel.open = false;
-    this.panel.hidden = match.online && !match.session.game.info.modelEncoder;
+    const { info } = match.session.game;
+    const supportsFiles = info.evaluators.some(e => e.encoder);
+    this.panel.hidden = match.online && !supportsFiles;
     this.panel.querySelector("summary")!.textContent = match.online ? "Browser model for analysis" : "Local AI settings";
     this.form.reset();
     this.editor.reset();
     this.error.textContent = "";
-    const { info } = match.session.game;
-    const { checkpoint, players } = match.localAI;
-    if (players) this.editor.render(info, undefined, { checkpoint, players });
-    else if (info.modelEncoder) this.editor.showModel(checkpoint);
+    const { checkpoints, players } = match.localAI;
+    if (players) this.editor.render(info, match.session.config, undefined, { checkpoints, players });
+    else if (supportsFiles) this.editor.showModels(match.session.config, checkpoints);
     this.describe(match);
   }
 
   describe(match: MatchAccess) {
     const { info } = match.session.game;
     const lines = match.engines?.flatMap((e, index) => !e ? [] : [
-      label("p", `${info.seats[index]} AI · ${match.localAI.players?.[index]?.host ?? "server"} · ${e.model} · ${e.visits} visits · T ${e.temperature}`, "panel-note"),
+      label("p", `${info.seats[index]} AI · ${match.localAI.players?.[index]?.host ?? "server"} · ${describeEngine(info.evaluators, e)}`, "panel-note"),
     ]) ?? [];
     element("ai-players").replaceChildren(...lines);
   }
@@ -52,12 +54,12 @@ export class AiPlayers {
   private async save() {
     const match = this.match;
     if (!match || this.blocked || this.loading) return;
-    const { localAI, session } = match;
+    const { localAI } = match;
     this.loading = this.apply.disabled = true;
     try {
-      const settings = await this.editor.local(session.config);
+      const settings = await this.editor.local();
       if (this.match !== match || this.blocked) return;
-      localAI.checkpoint = settings.checkpoint;
+      localAI.checkpoints = settings.checkpoints;
       if (!match.online) localAI.players = settings.players;
       this.open(match);
       this.changed();

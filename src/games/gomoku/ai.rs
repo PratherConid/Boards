@@ -1,8 +1,18 @@
 use super::*;
-use crate::ai::{Evaluate, Evaluation};
+use crate::ai::{Evaluate, Evaluation, Registration};
 
 impl Evaluate for Gomoku {
-    fn heuristic(&self, p: &Position<State>, _: &[usize], actions: &[usize]) -> Evaluation {
+    fn evaluators(&self) -> Vec<Registration<Self>> {
+        vec![Registration::builtin(
+            "line-threats",
+            "Line threats",
+            |_| Box::new(Self::line_threats),
+        )]
+    }
+}
+
+impl Gomoku {
+    fn line_threats(&self, p: &Position<State>, _: &[usize], actions: &[usize]) -> Evaluation {
         let Some(black) = p.state.black else {
             return Evaluation::uniform(vec![0., 0.], actions);
         };

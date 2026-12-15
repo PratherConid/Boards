@@ -1,3 +1,5 @@
+import { checkpointFor } from "../ai/evaluators.js";
+import type { ModelLibrary } from "../ai/node-models.js";
 import { randomUUID } from "node:crypto";
 import { onlineVisitLimit, readEngine, type SearchRequest } from "../ai/protocol.js";
 import type { ServerInfo } from "../ai/remote.js";
@@ -6,7 +8,7 @@ import type { GameConfig } from "../games/catalog.js";
 import { spawnAgent } from "./agents.js";
 import { asObject, HttpError, nonnegativeInteger } from "./errors.js";
 
-function readRequest(body: Record<string, unknown>, models: ReadonlyMap<string, object>): SearchRequest {
+function readRequest(body: Record<string, unknown>, models: ModelLibrary): SearchRequest {
   const config = asObject(body.config);
   const { line, prefix } = body;
   if (typeof config.game !== "string" || !Array.isArray(line) || !Array.isArray(prefix)
@@ -15,11 +17,11 @@ function readRequest(body: Record<string, unknown>, models: ReadonlyMap<string, 
   }
   const actor = nonnegativeInteger(body.actor, "acting seat");
   const ms = body.timeMs === undefined ? undefined : nonnegativeInteger(body.timeMs, "time allowance");
-  const settings = readEngine(body.settings, models.has(config.game), onlineVisitLimit);
+  const settings = readEngine(body.settings, undefined, onlineVisitLimit);
   return {
     root: { match: randomUUID(), revision: 0, actor, node: line.length, prefix },
     config: config as unknown as GameConfig, settings, line, seed: uniformIndex(2 ** 32), includeOwnership: true,
-    checkpoint: settings.model === "neural" ? models.get(config.game) : undefined,
+    checkpoint: checkpointFor(models.get(config.game), settings),
     stopAt: ms === undefined ? undefined : Date.now() + ms,
   };
 }
@@ -33,8 +35,10 @@ export class ServerAnalysis {
   private closed = false;
   readonly info: ServerInfo;
 
-  constructor(private readonly models: ReadonlyMap<string, object> = new Map()) {
-    this.info = { version: randomUUID(), neuralGames: [...models.keys()] };
+  constructor(private readonly models: ModelLibrary = new Map()) {
+    const checkpoints = Object.fromEntries(Array.from(models, ([game, files]) =>
+      [game, files.map(({ id, encoder }) => ({ id, encoder }))]));
+    this.info = { version: randomUUID(), checkpoints };
   }
 
   async search(body: Record<string, unknown>, cancelled: () => boolean) {

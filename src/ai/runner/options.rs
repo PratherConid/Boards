@@ -2,12 +2,12 @@ use crate::{graph::Grid, Result};
 use serde_json::{json, Value};
 
 pub const HELP: &str =
-    "boards-ai selfplay --output PATH [--model heuristic|PATH] [--cheap-probability P] [--cheap-visits N]
-boards-ai match --against heuristic|random|PATH [--model heuristic|PATH] [--opening N] [--ms N]
+    "boards-ai selfplay --output PATH [--model ID|PATH] [--cheap-probability P] [--cheap-visits N]
+boards-ai match --against ID|random|PATH [--model ID|PATH] [--opening N] [--ms N]
 boards-ai predict --model PATH < features.json
 Common options: --games 16 --workers 2 --visits 64 --seed 1 --max-events 10000
 Use --config FILE for a Boards game configuration or record, or --sizes 6,8,6x8 for Othello.
-The default engine is heuristic. Matches alternate colors in pairs with identical random openings.
+Choose a registered evaluator ID, a checkpoint.json path, or ID=PATH. The game supplies the default. Matches alternate colors in pairs with identical random openings.
 Use --inference inline|batch (default inline).
 Use --ms for an equal wall-time budget per move instead of --visits.";
 
@@ -60,7 +60,7 @@ impl Options {
             cheap_visits: 0,
             cheap_probability: 0.,
             seed: 1,
-            model: "heuristic".into(),
+            model: "default".into(),
             against: None,
             output: None,
             opening: 4,
@@ -148,9 +148,6 @@ impl Options {
         }
         if !training && o.against.is_none() {
             return Err("Specify --against for a match.".into());
-        }
-        if o.model == "random" {
-            return Err("Use random as --against only.".into());
         }
         o.workers = o.workers.min(o.games);
         Ok(o)

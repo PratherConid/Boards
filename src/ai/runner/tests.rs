@@ -16,9 +16,9 @@ fn selfplay_keeps_each_policy_aligned_with_the_recorded_branch() {
         "touchAutocollapse":false, "failedPlacement":"restore", "groupSizes":[1,2,3],
     });
     options.configurations = vec![config.clone()];
-    let mut players = [Service::Heuristic, Service::Heuristic]
-        .each_ref()
-        .map(Service::player);
+    let entries = crate::with_game(config.clone(), Catalog).unwrap();
+    let service = Service::new(&options.model, &options, &entries).unwrap();
+    let mut players = [service.player(), service.player()];
     let record = json!(play::play(&options, 0, &mut players).unwrap());
     let game = Quantum::new(config).unwrap();
     let mut p = game.initial().unwrap();

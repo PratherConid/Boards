@@ -94,7 +94,11 @@ export class Playroom {
     try { await action(); } catch (error) { this.feedback((error as Error).message); }
   }
 
-  feedback(text: string): void { element("command-output").textContent = text; }
+  feedback(text: string): void {
+    const output = element("command-output");
+    output.textContent = text;
+    output.scrollTop = 0;
+  }
 
   private applyViewLock(matchId: string): void {
     const locked = this.lockedViews.has(matchId);
@@ -141,7 +145,7 @@ export class Playroom {
   }
 
   private show(node: number): void {
-    if (this.ai.running) this.ai.stop();
+    this.ai.navigate(node);
     if (this.playing) {
       this.stopSelfPlay();
       this.changed();
@@ -227,9 +231,9 @@ export class Playroom {
   private canDecide(): boolean {
     if (!this.current || this.busy || this.playing) return false;
     const { game, head } = this.current.session;
-    if (!game.isDecision(this.viewed)) return false;
+    if (!game.isDecision(this.viewed) || this.ai.controls(this.current, this.viewed)) return false;
     if (this.viewed !== head) return this.current.canVary();
-    return !this.ai.controls(this.current, this.viewed) && this.current.canPlay(game.view(this.viewed).actor!);
+    return this.current.canPlay(game.view(this.viewed).actor!);
   }
 
   actions(): ActionView {
@@ -250,7 +254,7 @@ export class Playroom {
     await this.run(async () => {
       const current = this.actions();
       if (!current.vertices.includes(id) && !current.options.some(option => option.action === id)) return;
-      this.draft.push(id);
+      this.draft = [...this.draft, id];
       const next = this.actions();
       if (next.canFinish && !next.vertices.length && !next.options.length) await this.finish();
       else this.render();

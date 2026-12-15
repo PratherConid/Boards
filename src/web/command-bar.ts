@@ -39,7 +39,7 @@ export function installCommandBar(playroom: Playroom) {
     void playroom.run(async () => {
       const command = parseCommand(line);
       switch (command.kind) {
-        case "model": throw new Error("Open Local AI settings in the AI tab to select a neural model file.");
+        case "model": throw new Error("Use the AI tab to choose an evaluator and load compatible checkpoints.");
         case "temp": playroom.temperature(command.temperature); break;
         case "ai": playroom.search(true, command.visits, command.count); break;
         case "analyze": playroom.search(false, command.visits); break;

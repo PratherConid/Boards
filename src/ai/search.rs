@@ -45,7 +45,7 @@ impl Search {
         id: Id,
         root: &Position<G::State>,
         prefix: &[usize],
-        evaluator: &mut Evaluator,
+        evaluator: &mut dyn Evaluator<G>,
     ) -> Result<()> {
         if self.position != id || self.prefix != prefix {
             self.clear();
@@ -73,7 +73,7 @@ impl Search {
         root: &Position<G::State>,
         budget: Budget,
         rng: &mut Sampler,
-        evaluator: &mut Evaluator,
+        evaluator: &mut dyn Evaluator<G>,
         retained: &[Position<G::State>],
     ) -> Result<()> {
         let window = (262_144 / game.info().board.len().max(1)).max(1) as u32;
@@ -109,7 +109,7 @@ impl Search {
         game: &G,
         root: &Position<G::State>,
         rng: &mut Sampler,
-        evaluator: &mut Evaluator,
+        evaluator: &mut dyn Evaluator<G>,
         mut finished: impl FnMut(u32) -> bool,
     ) -> Result<()> {
         let mut positions = vec![None; self.nodes.len()];

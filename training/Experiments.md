@@ -26,19 +26,19 @@ These development comparisons used separate experimental builds with identical m
 
 ## Default play budget
 
-At 96 visits per move, generation D won 2,538 games, lost 391 and drew 71 against the heuristic. Its score was **85.78%** with a paired standard error of 0.60 percentage points. It scored 72.05% on 6×6, 91.35% on 8×8 and 93.95% on 8×10. With the original exploration setting it scored 83.62% over the same opening pairs.
+At 96 visits per move, generation D won 2,538 games, lost 391 and drew 71 against **Position and mobility**. Its score was **85.78%** with a paired standard error of 0.60 percentage points. It scored 72.05% on 6×6, 91.35% on 8×8 and 93.95% on 8×10. With the original exploration setting it scored 83.62% over the same opening pairs.
 
 To repeat the comparison, build the [runner](Readme.md#run-a-small-experiment), supply a local checkpoint and use a fresh output file. The measurements use the generation D file with SHA-256 `40b216c9e581bf0a015a733d57a830a191752f2b21867d054f301edf0b9aa864`.
 
 ```powershell
-& $runner match --model "$HOME\.boards\models\othello.json" --against heuristic --visits 96 --games 3000 --workers 2 --seed 8457205 --opening 6 --sizes 6,8,8x10 --output fixed.jsonl
+& $runner match --model ".\models\othello\generation-d.json" --against position-mobility --visits 96 --games 3000 --workers 2 --seed 8457205 --opening 6 --sizes 6,8,8x10 --output fixed.jsonl
 ```
 
-The median neural search took 1.09 ms versus 0.38 ms for the heuristic. That difference motivates the equal-time comparisons below.
+The median neural search took 1.09 ms versus 0.38 ms for **Position and mobility**. That difference motivates the equal-time comparisons below.
 
 ## Equal search time
 
-The challenger uses generation D. The opponent uses the Othello heuristic with the same Rust search. Each time control uses the same 450 opening pairs across three board sizes. A seed fixes openings, while scheduling still affects the number of completed visits. Compare the opponents within a row. The rows reuse openings.
+The challenger uses generation D. The opponent uses **Position and mobility** with the same Rust search. Each time control uses the same 450 opening pairs across three board sizes. A seed fixes openings, while scheduling still affects the number of completed visits. Compare the opponents within a row. The rows reuse openings.
 
 | Time per move | Wins | Losses | Draws | Score | Paired SE | 6×6 | 8×8 | 8×10 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -54,13 +54,13 @@ The [replay tool](replay.mjs) verified all 6,600 games from the default and equa
 The original exploration setting scored 83.83% at 10 ms, 84.67% at 40 ms and 83.78% at 80 ms. Other tests ran on the same laptop during some matches. Use the following commands for the 10 ms comparison.
 
 ```powershell
-& $runner match --model "$HOME\.boards\models\othello.json" --against heuristic --ms 10 --games 900 --workers 2 --seed 2450917 --opening 6 --sizes 6,8,8x10 --output arena.jsonl
+& $runner match --model ".\models\othello\generation-d.json" --against position-mobility --ms 10 --games 900 --workers 2 --seed 2450917 --opening 6 --sizes 6,8,8x10 --output arena.jsonl
 & $python training/evaluate.py arena.jsonl
 ```
 
 ## Training history
 
-Each generation used its predecessor for self-play and as the trainer's starting weights. A started with heuristic search and randomly initialized weights. All used a hidden width of 32, minibatches of 128 and two PyTorch threads. The budget column gives full visits, cheap visits and the probability of using a cheap decision. Only full decisions with more than one legal action generated examples.
+Each generation used its predecessor for self-play and as the trainer's starting weights. A started with **Position and mobility** for self-play and randomly initialized weights. All used a hidden width of 32, minibatches of 128 and two PyTorch threads. The budget column gives full visits, cheap visits and the probability of using a cheap decision. Only full decisions with more than one legal action generated examples.
 
 | Generation | Games | Budget | Examples | Self-play seed | Epochs | Training seed |
 | --- | ---: | --- | ---: | ---: | ---: | ---: |
@@ -80,7 +80,7 @@ For D, 204,725 positions were used for training and 23,073 for validation. The e
 
 | Challenger vs opponent | Visits per move | Opening seed | Wins | Losses | Draws | Score |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| A vs heuristic | 96 | 220019 | 130 | 61 | 9 | 67.25% |
+| A vs Position and mobility | 96 | 220019 | 130 | 61 | 9 | 67.25% |
 | B vs A | 96 | 221108 | 258 | 127 | 15 | 66.38% |
 | C vs B | 160 | 6851239 | 909 | 617 | 74 | 59.13% |
 | D vs C | 160 | 441739 | 975 | 752 | 73 | 56.19% |
@@ -104,7 +104,7 @@ Each comparison below used 160 visits per move, sizes `6,8,8x10` and six opening
 
 ## CPU inference
 
-For each run, C played the heuristic in 192 games at 192 visits per move, sizes `6,8,8x10`, seed 2090927 and six opening plies. All four runs completed 11,019 plies and scored 154 wins, 29 losses and 9 draws. The table combines total search throughput across both players with neural move latency and the process's observed peak working set.
+For each run, C played **Position and mobility** in 192 games at 192 visits per move, sizes `6,8,8x10`, seed 2090927 and six opening plies. All four runs completed 11,019 plies and scored 154 wins, 29 losses and 9 draws. The table combines total search throughput across both players with neural move latency and the process's observed peak working set.
 
 | Mode | Game workers | Visits/s | Median | 95th percentile | Peak working set |
 | --- | ---: | ---: | ---: | ---: | ---: |

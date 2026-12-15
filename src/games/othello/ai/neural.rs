@@ -1,43 +1,8 @@
 use super::*;
-use crate::ai::{Evaluate, Evaluation, ModelSpec, Prediction};
+use crate::ai::{Input, Prediction};
 
 impl Othello {
-    fn distances(&self, i: usize) -> (usize, usize, usize) {
-        let Grid { width, height } = self.grid;
-        let x = i % width;
-        let y = i / width;
-        let corner = if x < width / 2 { 0 } else { width - 1 }
-            + if y < height / 2 {
-                0
-            } else {
-                (height - 1) * width
-            };
-        (x.min(width - 1 - x), y.min(height - 1 - y), corner)
-    }
-
-    /// A corner is stable. Adjacent squares are liabilities only while it is empty.
-    fn square_weight(&self, cells: &[u64], i: usize) -> f32 {
-        let (dx, dy, corner) = self.distances(i);
-        if dx == 0 && dy == 0 {
-            return 3.0;
-        }
-        if dx <= 1 && dy <= 1 && cells[corner] == 0 {
-            return if dx == dy { -1.8 } else { -0.9 };
-        }
-        if dx == 0 || dy == 0 {
-            0.45
-        } else {
-            0.0
-        }
-    }
-}
-
-impl Evaluate for Othello {
-    const MODEL: Option<ModelSpec> = Some(ModelSpec {
-        encoder: "othello-v1",
-    });
-
-    fn encode(&self, p: &Position<Discs>, prefix: &[usize]) -> Result<crate::ai::Input> {
+    pub(crate) fn encode(&self, p: &Position<Discs>, prefix: &[usize]) -> Result<Input> {
         if !prefix.is_empty() {
             return Err("Othello requires an empty decision prefix.".into());
         }
@@ -81,7 +46,7 @@ impl Evaluate for Othello {
         Ok(features)
     }
 
-    fn decode_prediction(
+    pub(super) fn decode_prediction(
         &self,
         p: &Position<Discs>,
         actions: &[usize],
@@ -108,35 +73,5 @@ impl Evaluate for Othello {
             values: vec![first, -first],
             logits,
         })
-    }
-
-    fn heuristic(&self, p: &Position<Discs>, _: &[usize], actions: &[usize]) -> Evaluation {
-        let s = &p.state;
-        let phase = (s.scores[0] + s.scores[1]) as f32 / s.cells.len() as f32;
-        let mut advantage = 0.;
-        let mut mobility = [0i32; 2];
-        let seat = p.actor.index();
-        mobility[seat] = s.legal.len() as i32;
-        for (i, &disc) in s.cells.iter().enumerate() {
-            if disc == 0 {
-                if self.captures(&s.cells, i, 2 - seat as u64).next().is_some() {
-                    mobility[1 - seat] += 1;
-                }
-                continue;
-            }
-            let weight = self.square_weight(&s.cells, i);
-            advantage += if disc == 1 { weight } else { -weight };
-        }
-        let material = s.scores[0] as f32 - s.scores[1] as f32;
-        let lead = advantage * 0.18
-            + (mobility[0] - mobility[1]) as f32 * 0.07
-            + material * (phase.powi(5) * 0.11 - 0.01);
-        Evaluation::duel(
-            lead,
-            actions
-                .iter()
-                .map(|&i| self.square_weight(&s.cells, i))
-                .collect(),
-        )
     }
 }

@@ -44,6 +44,13 @@ function updateSeat(chip: HTMLElement, index: number, position: PositionView, co
   }
 }
 
+function showTurn(message: string) {
+  const turn = element("turn-status");
+  if (message === turn.textContent) return;
+  turn.textContent = turn.title = message;
+  turn.scrollTop = 0;
+}
+
 export class PlayroomView {
   private readonly history: HistoryPanel;
   private exportedGame?: OpenGame;
@@ -75,7 +82,7 @@ export class PlayroomView {
     this.renderedBoard = { game, node: viewed };
     updateMode(match, viewed);
     element("ply-number").textContent = `Ply ${position.ply}`;
-    element("turn-status").textContent = `Self-play · ${seats[position.actor!]} to move`;
+    showTurn(`Self-play · ${seats[position.actor!]} to move`);
     element("seats").querySelectorAll<HTMLElement>(".seat-chip")
       .forEach((chip, index) => updateSeat(chip, index, position, colors));
   }
@@ -116,8 +123,9 @@ export class PlayroomView {
     titleElement.textContent = title;
     titleElement.title = title;
     element("turn-status").setAttribute("aria-live", playing ? "off" : "polite");
-    element("turn-status").textContent = playing ? `Self-play · ${status}` : busy ? "Submitting…" : live && match.notice ? match.notice
+    const message = playing ? `Self-play · ${status}` : busy ? "Submitting…" : live && match.notice ? match.notice
       : [status, actions.hint].filter(Boolean).join(" · ");
+    showTurn(message);
     element("ply-number").textContent = `Ply ${position.ply}`;
     const players = info.seats.map((_, index) => {
       const chip = label("div", "", "seat-chip");
@@ -182,7 +190,8 @@ export class PlayroomView {
       label("p", `Rules · ${info.title}`, "panel-stat"),
       label("p", `Board · ${info.board.vertices.length} ${this.board.pointName}`, "panel-stat"),
       label("p", `Viewing position ${viewed} · Live position ${head}`, "panel-stat"),
-      ...(manySeats ? [label("p", title, "panel-stat"), this.seatRoster(players)] : []),
+      label("p", title, "panel-stat"),
+      this.seatRoster(players),
       ...(info.settings ?? []).map(setting => label("p", `${setting.label} · ${setting.value}`, "panel-stat")),
       ...(position.captures ? [label("p", `Captures · ${position.captures.join(" / ")}`, "panel-stat")] : []),
       ...(position.details ?? []).map(detail => label("p", detail, "panel-stat")),

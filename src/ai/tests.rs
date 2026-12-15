@@ -1,7 +1,7 @@
 use super::{
     model::Inference,
     tree::{Branch, Edge, Node},
-    Budget, Evaluate, Evaluator,
+    Backend, Budget, Registry, Strategy,
 };
 use crate::{
     game::{Chance, Game, Sampler},
@@ -12,7 +12,9 @@ use serde_json::json;
 
 #[test]
 fn mixed_batches_reuse_raw_predictions_before_masking() {
-    let spec = Othello::MODEL.unwrap();
+    let spec = super::model::ModelSpec {
+        encoder: "othello-v1",
+    };
     let model = spec
         .load(json!({
             "format": "boards-pointwise-v1", "encoder": spec.encoder,
@@ -38,7 +40,16 @@ fn mixed_batches_reuse_raw_predictions_before_masking() {
     }
     assert_eq!(shared.metrics.hits, 1);
     assert_eq!(shared.metrics.evaluated, 2);
-    let mut evaluator = Evaluator::Local(Box::new(shared));
+    let registry = Registry::new(&small).unwrap();
+    let mut backend = Backend::Local(Box::new(shared));
+    let Strategy::Search(mut evaluator) = registry
+        .get("neural")
+        .unwrap()
+        .bind(&small, &mut backend)
+        .unwrap()
+    else {
+        unreachable!()
+    };
     let actions = small.inspect(&position, &[]).next;
     let first = evaluator.predict(&small, &position, &[], &actions).unwrap();
     let second = evaluator
@@ -47,7 +58,8 @@ fn mixed_batches_reuse_raw_predictions_before_masking() {
     assert_eq!(first.values, second.values);
     assert_eq!(first.logits.len(), 4);
     assert_eq!(second.logits, vec![0.5, 0.5]);
-    let Evaluator::Local(cache) = evaluator else {
+    drop(evaluator);
+    let Backend::Local(cache) = backend else {
         unreachable!()
     };
     assert_eq!(cache.metrics.hits, 3);
@@ -98,9 +110,18 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
     let position = game.initial().unwrap();
     let search = |compact| {
         let mut tree = Search::default();
-        let mut evaluator = Evaluator::Heuristic;
+        let registry = Registry::new(&game).unwrap();
+        let mut backend = Backend::None;
+        let Strategy::Search(mut evaluator) = registry
+            .get(registry.default_id())
+            .unwrap()
+            .bind(&game, &mut backend)
+            .unwrap()
+        else {
+            unreachable!()
+        };
         let mut rng = Sampler(1350);
-        tree.start(&game, 0usize.into(), &position, &[], &mut evaluator)
+        tree.start(&game, 0usize.into(), &position, &[], evaluator.as_mut())
             .unwrap();
         if compact {
             tree.run(
@@ -108,7 +129,7 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
                 &position,
                 Budget::new(120, None),
                 &mut rng,
-                &mut evaluator,
+                evaluator.as_mut(),
                 std::slice::from_ref(&position),
             )
             .unwrap();
@@ -116,7 +137,7 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
                 node.compact();
             }
             assert!(tree.nodes[0].edges.len() < 121);
-            tree.start(&game, 0usize.into(), &position, &[], &mut evaluator)
+            tree.start(&game, 0usize.into(), &position, &[], evaluator.as_mut())
                 .unwrap();
         }
         tree.run(
@@ -124,7 +145,7 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
             &position,
             Budget::new(if compact { 120 } else { 240 }, None),
             &mut rng,
-            &mut evaluator,
+            evaluator.as_mut(),
             std::slice::from_ref(&position),
         )
         .unwrap();

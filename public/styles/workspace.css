@@ -13,6 +13,7 @@
   height: calc(100dvh - var(--header));
   overflow: auto;
   overscroll-behavior: contain;
+  scrollbar-gutter: stable;
 }
 .games-panel { border-right: 1px solid var(--divider); display: flex; flex-direction: column; gap: 13px; }
 .game-panel { border-left: 1px solid var(--divider); }
@@ -40,19 +41,33 @@
 .library-footer button { text-align: left; }
 #online-section { display: grid; gap: 8px; }
 
-#main-area {
-  min-width: 0;
-  min-height: calc(100dvh - var(--header));
+.game-header {
+  container-type: inline-size;
   display: grid;
-  grid-template-rows: auto minmax(200px, 1fr) auto auto;
-  padding: clamp(10px, 1.7vw, 24px) clamp(8px, 2vw, 26px) max(12px, var(--safe-bottom));
-  max-height: calc(100dvh - var(--header));
+  grid-template-columns: minmax(0, 1fr) min(64%, 32rem);
+  grid-template-rows: minmax(0, 1fr);
+  gap: 8px;
+  align-items: center;
+  min-height: 0;
 }
-.game-header { display: flex; align-items: end; justify-content: space-between; gap: 12px; min-width: 0; padding-bottom: 9px; }
 .game-header > div:first-child { min-width: 0; }
-#game-title { overflow-wrap: anywhere; }
+#game-title, .game-mode, .seat-status .seat-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .game-mode { color: var(--muted); font-size: .78rem; margin-bottom: 3px; }
-.seat-status { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 5px; min-width: 0; max-width: 65%; max-height: 7em; overflow: auto; }
+.seat-status {
+  display: grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 5px;
+  align-items: center;
+  justify-self: end;
+  width: min(100%, 22rem);
+  max-height: 100%;
+  overflow: auto;
+}
+.seat-status:has(> :nth-child(3)) { width: 100%; }
+.seat-status .seat-chip { min-width: 0; white-space: nowrap; overflow: auto; }
+.seat-status .seat-name { flex: 1; min-width: 3ch; }
+.seat-score, .seat-clock { font-variant-numeric: tabular-nums; }
 .seat-chip {
   display: flex;
   gap: 5px;
@@ -66,12 +81,22 @@
 }
 .seat-chip.active { background: var(--accent-soft); border-color: #8da597; font-weight: 650; }
 .seat-chip.winner { border-color: #789582; font-weight: 650; }
-.seat-status.many-seats { align-items: center; flex-wrap: nowrap; flex-shrink: 0; }
+.seat-status.many-seats { grid-template-columns: minmax(0, 1fr) max-content; }
 .seat-status.many-seats .seat-chip:not(.featured) { display: none; }
-.seat-status.many-seats .seat-chip { min-width: 0; }
-.seat-status.many-seats .seat-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+@container (width < 45rem) {
+  .seat-status:not(.many-seats):has(> :nth-child(3)) {
+    grid-template-rows: repeat(2, minmax(0, 1fr));
+    grid-auto-flow: column;
+    row-gap: 2px;
+  }
+  .seat-status .seat-chip { font-size: .74rem; padding: 2px 5px; gap: 3px; }
+}
+@container (width < 28rem) {
+  .seat-status:not(.many-seats) { grid-template-rows: repeat(2, minmax(0, 1fr)); row-gap: 2px; }
+  #game-title { font-size: 1.35rem; }
+}
 .seat-count { white-space: nowrap; }
 .seat-roster { display: grid; gap: 4px; padding: 8px 0; }
 .seat-dot { width: 9px; height: 9px; border: 1px solid #757a6e; background: var(--seat-color); border-radius: 50%; flex: none; }
-.seat-clock { font-variant-numeric: tabular-nums; font-weight: 650; }
+.seat-clock { font-weight: 650; }
 .seat-clock.low { color: #a0222b; }

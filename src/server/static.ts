@@ -2,14 +2,13 @@ import { createHash } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { boardPresetNames, boardPresetUrl } from "../assets/cleg-presets.js";
 import { clegFontNames } from "../core/cleg/font-names.js";
 import { programFile, programNames as chessProgramNames } from "../games/chess/program-names.js";
+import { projectRoot } from "../project-paths.js";
 
-const root = fileURLToPath(new URL("../../../", import.meta.url));
 const types: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
@@ -72,8 +71,8 @@ export async function serveStatic(req: IncomingMessage, res: ServerResponse, pat
   if (req.method !== "GET" && req.method !== "HEAD") return false;
   const target = files.get(pathname);
   if (!target) return false;
-  const file = resolve(root, target);
-  if (!file.startsWith(resolve(root) + sep)) return false;
+  const file = resolve(projectRoot, target);
+  if (!file.startsWith(projectRoot + sep)) return false;
   try {
     const asset = await assetAt(file);
     if (!asset) return false;

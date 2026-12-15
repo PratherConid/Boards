@@ -1,0 +1,64 @@
+/* The play area allocates every row before its contents are laid out.
+   The board gets the remaining space, even during a draft or a clock tick. */
+#main-area {
+  container: play / inline-size;
+  min-width: 0;
+  height: calc(100dvh - var(--header));
+  padding: clamp(10px, 1.7vw, 24px) clamp(8px, 2vw, 26px) max(12px, var(--safe-bottom));
+}
+.play-layout {
+  --heading-height: 4.25rem;
+  --control-gap: 5px;
+  --control-padding: 5px;
+  --control-border: 1px;
+  --action-height: calc(var(--button-min-height) + 2 * var(--control-padding));
+  --nav-button-height: 30px;
+  --nav-extra-row: 0px;
+  --nav-height: calc(var(--nav-button-height) + var(--nav-extra-row) + 2 * var(--control-padding) + var(--control-border));
+  --controls-height: calc(var(--action-height) + var(--nav-height) + 2 * var(--control-border));
+  --command-padding: 8px;
+  --feedback-height: 2.2rem;
+  --command-height: calc(var(--button-min-height) + var(--command-padding) + var(--feedback-height));
+  height: 100%;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-rows: var(--heading-height) minmax(170px, 1fr) var(--controls-height) var(--command-height);
+}
+@media (pointer: coarse) {
+  .play-layout { --nav-button-height: var(--button-min-height); }
+}
+@container play (width < calc(34rem + 2px)) {
+  .play-layout {
+    --heading-height: 3.6rem;
+    --nav-extra-row: calc(var(--nav-button-height) + var(--control-gap));
+  }
+}
+@media (max-height: 520px) {
+  .play-layout { --feedback-height: 1.35rem; }
+}
+@media (max-width: 720px), (max-height: 510px) {
+  #main-area { padding-top: 8px; }
+}
+/* Short landscape windows put the board beside a narrow control column. */
+@media (max-height: 510px) and (min-width: 480px) {
+  .play-layout {
+    --heading-height: 3.6rem;
+    --nav-extra-row: calc(var(--nav-button-height) + var(--control-gap));
+    grid-template-columns: minmax(0, 1fr) minmax(0, min(49%, 360px));
+    grid-template-rows: var(--heading-height) minmax(var(--controls-height), 1fr) var(--command-height);
+    column-gap: 10px;
+  }
+  .game-header { grid-column: 2; grid-row: 1; }
+  .board-area { grid-column: 1; grid-row: 1 / -1; }
+  .game-controls { grid-column: 2; grid-row: 2; height: var(--controls-height); align-self: end; }
+  .command-area { grid-column: 2; grid-row: 3; }
+}
+@media (max-height: 510px) and (min-width: 480px) and (max-width: 540px) {
+  .play-layout { grid-template-columns: minmax(0, 1fr) minmax(0, 55%); }
+}
+@media (max-height: 360px) and (min-width: 480px) {
+  #main-area { padding-block: 2px max(2px, var(--safe-bottom)); }
+  .play-layout { --heading-height: 2.8rem; }
+  #main-area .game-header .seat-chip { padding-block: 1px; }
+  #main-area .game-mode { margin: 0; }
+}

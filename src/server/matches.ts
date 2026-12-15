@@ -1,3 +1,5 @@
+import { availableEvaluators, checkpointFor } from "../ai/evaluators.js";
+import type { ModelLibrary } from "../ai/node-models.js";
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { currentRoot, requestSearch, type SearchRoot } from "../ai/protocol.js";
@@ -40,13 +42,17 @@ export class Matches {
   }
 
   constructor(private readonly db: DatabaseSync, private readonly now = Date.now,
-    private readonly random: RandomIndex = uniformIndex, private readonly models: ReadonlyMap<string, object> = new Map()) {
+    private readonly random: RandomIndex = uniformIndex, private readonly models: ModelLibrary = new Map()) {
     this.store = new MatchStore(db, now);
     this.directory = new Directory(db);
   }
 
+  private evaluators(session: MatchSession) {
+    return availableEvaluators(session.game.info.evaluators, this.models.get(session.config.game));
+  }
+
   private room(id: string, session: MatchSession, data: RoomData) {
-    return new Room(id, session, data, new RoomRecords(this.db, id), this.models.has(session.config.game), this.now);
+    return new Room(id, session, data, new RoomRecords(this.db, id), this.evaluators(session), this.now);
   }
 
   private load(id: string) {
@@ -61,7 +67,7 @@ export class Matches {
     const settings = room.activeEngine;
     if (!settings) return;
     const request = requestSearch(id, room.session, room.session.head, settings, [], this.now());
-    return settings.model === "neural" ? { ...request, checkpoint: this.models.get(request.config.game) } : request;
+    return { ...request, checkpoint: checkpointFor(this.models.get(request.config.game), settings) };
   }
 
   // Deliberately separate from account mutations. No network endpoint can
@@ -124,7 +130,7 @@ export class Matches {
     if (body.randomizeSeats !== undefined && typeof body.randomizeSeats !== "boolean") throw new HttpError(400, "Set how seats are assigned.");
     const session = newSession(title, body.config, body.clock);
     if (session.game.view(session.head).result) throw new HttpError(400, "Start online games from a playable position.");
-    const slots = planSeats(body.seats, session.game.info.seats.length, this.models.has(session.config.game), user, name => findAccount(this.db, name));
+    const slots = planSeats(body.seats, session.game.info.seats.length, this.evaluators(session), user, name => findAccount(this.db, name));
     const id = randomBytes(matchIdBytes).toString("hex");
     const room = this.room(id, session, {
       sequence: 0, owner: user, listed: body.listed, randomizeSeats: body.randomizeSeats, slots,

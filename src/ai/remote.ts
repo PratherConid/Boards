@@ -1,3 +1,4 @@
+import type { CheckpointInfo } from "./evaluators.js";
 import type { RecordEvent } from "../core/game-tree.js";
 import type { GameConfig } from "../games/catalog.js";
 import type { EngineSettings, SearchRequest } from "./protocol.js";
@@ -5,7 +6,7 @@ import type { EngineSettings, SearchRequest } from "./protocol.js";
 /** Describes a remote evaluator, never the server's private weights. */
 export interface ServerInfo {
   version: string;
-  neuralGames: readonly string[];
+  checkpoints: Readonly<Record<string, readonly CheckpointInfo[]>>;
 }
 
 /** An explicit projection prevents local weights, credentials, match IDs

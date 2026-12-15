@@ -115,8 +115,13 @@ impl GoAlgoState {
         self.occupied
     }
 
+    pub fn group_root(&self, site: usize) -> Option<Id> {
+        (self.cells[site] != 0).then(|| self.groups.root(site))
+    }
+
     pub fn group_at(&self, site: usize) -> Option<&Group> {
-        (self.cells[site] != 0).then(|| self.groups.by_root[&self.groups.root(site)].as_ref())
+        self.group_root(site)
+            .map(|root| self.groups.by_root[&root].as_ref())
     }
 
     pub fn groups(&self) -> impl Iterator<Item = &Group> {

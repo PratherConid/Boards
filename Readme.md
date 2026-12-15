@@ -42,11 +42,14 @@ Playing the same move again reuses its branch. If the move involves chance, such
 
 ### Play and analyze with AI
 
-In **New game → Players**, choose **AI** for any seat. The default budget is 96 visits per move. Increasing it gives the engine more simulations and takes longer. In a timed game, the AI can stop early to conserve its clock. All games have a heuristic evaluator. Othello also supports optional neural checkpoints. You can play without Python or a model download.
+In **New game → Players**, choose **AI** for any seat. The default budget is 96 visits per move. Increasing it gives the engine more simulations and takes longer. In a timed game, the AI can stop early to conserve its clock. Every game includes an evaluator that runs without Python or a model download.
 
+- **Evaluator.** Choose separately for each AI seat and for manual play and analysis. See [Built-in evaluators](#built-in-evaluators) for the names and command IDs. Othello also offers **Neural network** when compatible weights are available. Select the weights under **Checkpoint**.
+- **Random players.** In Chess, **Random** draws uniformly from complete legal board moves, including each promotion choice. It only considers a draw claim if you select that command first. In Go, **Random no-eye-fill** draws uniformly from legal placements that leave the acting seat’s single-point eyes empty. An eye is an empty point whose neighbors all belong to one connected group of a color that scores for that seat. The connecting stones can be anywhere on the board. If only eyes remain, the AI passes unless the rules require a placement.
+- **Sample move** previews a random choice. **Play AI move** draws again. Neither random player uses search visits, temperature, or cached results.
 - **Run AI on.** Choose **Browser** (the default) or **Server** for each local AI seat and separately for analysis and manual AI moves. Browser search works offline. Server search sends the game configuration, events on the selected branch and current selections to the Boards server. It supports up to 512 visits per move. Sign in when connecting from another device. Online AI seats always run on the server.
-- **Local games.** Set both sides to AI to watch them play. **Pause AI** lets you make their moves, and **Resume AI** returns control to them. Local engines play only while you are viewing the live position in the active game. Rewinding pauses them. In Quantum Go’s retry mode an automated player passes after three failed placements on the same turn. Human players can keep retrying. Use **AI → Local AI settings** to change seats or budgets during play, including in an imported game. These settings stay in the tab and are left out of game exports.
-- **Online games.** The server plays its own seats even if the creator disconnects. Leave at least one seat for a person. The server offers **Neural** only for games with an installed model. Human players decide rewind votes. The usual clocks and online game availability apply. Quantum Go remains local only.
+- **Local games.** Set both sides to AI to watch them play. **Pause AI** lets you make their moves, and **Resume AI** returns control to them. In the active game, AI players reply on the live line and on side branches. Play an alternative move or visit an unfinished branch tip to continue there. Browsing earlier moves lets you inspect recorded replies. Side branches leave the live position unchanged. Rewinding pauses the AI. In Quantum Go’s retry mode an automated player passes after three failed placements on the same turn. Human players can keep retrying. Use **AI → Local AI settings** to change seats or budgets during play, including in an imported game. These settings stay in the tab and are left out of game exports.
+- **Online games.** The server plays its own seats even if the creator disconnects. Leave at least one seat for a person. Online seats can use the checkpoints installed on the server. Human players decide rewind votes. The usual clocks and online game availability apply. Quantum Go remains local only.
 - **Review.** Select a position in **History** and choose **AI → Analyze**. You can also select part of a move first. The table ranks complete moves by visits, putting a verified immediate win first. **Next actions** shows the search visits and starting weights for the next selection. **Suggested line** appears when the search found a continuation. It shows up to eight decisions and stops before any random outcome. Values run from −1 to +1, with zero for an even estimate. A value of +0.6 does not indicate a 60% win probability.
 - **Cached results.** Return to the same node and selections with the same settings to see the previous analysis immediately. **Analyze again** performs another search. Results stay in memory and older entries can be evicted. Switching games, hosts or models keeps their results separate.
 - **Temperature.** Zero plays the top move. At one, the chance of choosing each move is proportional to its visits. Higher values spread the chances more evenly. An immediate win and the Quantum Go retry fallback take priority.
@@ -62,13 +65,35 @@ The browser command bar and terminal share these commands. A reused search tree 
 | `em [moves]` | `em 5` plays up to five decisions using the current browser budget or the terminal default. |
 | `temp value` | `temp 0.5` changes the temperature for manual AI moves. Each automated seat has its own setting. |
 
+### Built-in evaluators
+
+The first evaluator for each game is its default without a checkpoint. In the terminal, use `model list` to see the choices and `model score-atari` to select **Score and atari** in Go. The [native runner](training/Readme.md) accepts the same IDs.
+
+| Game | Evaluator | ID | What it considers |
+| --- | --- | --- | --- |
+| Amazons | Territory by distance | `territory-distance` | Which side is closer to each empty point and which areas only one side can reach. |
+| Checkers | Material and advancement | `material-advancement` | Piece values and progress toward promotion. |
+| Chess | Positional | `positional` | Material, piece activity, check and tactical opportunities. |
+| Chess | Material only | `material` | The difference in total piece value. |
+| Dots and Boxes | Shape completion | `shape-completion` | Claimed shapes, edges that complete a shape and edges that leave one side missing. |
+| Go | Score and atari | `score-atari` | The configured score, open neighbors and groups with one liberty. |
+| Gomoku | Line threats | `line-threats` | Potential line lengths, immediate wins and blocks. |
+| Hex | Connection distance | `connection-distance` | How many empty cells each side needs to connect its borders. |
+| Othello | Position and mobility | `position-mobility` | Square weights, legal move counts and disc counts weighted by game phase. |
+| Othello | Mobility | `mobility` | The difference in legal move counts. |
+| Othello | Corner control | `corners` | Occupied corners and chances to claim one. |
+| Quantum Go | Area and open space | `area-space` | Area score, open neighbors and failed placement retries. |
+
+The [random players](#play-and-analyze-with-ai) use `random` in Chess and `random-no-eye-fill` in Go.
+
 ### Using an Othello model
 
-- **Browser.** For local play, choose a JSON checkpoint under **New game → Players** before the first move, or use **AI → Local AI settings** during play. For online review use **AI → Browser model for analysis**. Choose **Neural** or **Heuristic** separately for each local AI seat and for analysis. Removing the file switches browser evaluation back to the heuristic. The browser keeps the file in the tab and leaves it out of saved games and network requests.
-- **Server and terminal.** Place a validated checkpoint at `~/.boards/models/othello.json` (in PowerShell, `$HOME\.boards\models\othello.json`). Set `BOARDS_MODEL_DIR` to use a different directory. Restart the process to pick up changes. Both hosts use the heuristic if the file is absent or invalid. In the terminal use `model path.json`, `model heuristic`, or `model default` to override or restore the startup choice.
-- **Online.** Server AI seats use the server's private file. A client cannot upload a replacement. If the server restarts without a model, existing neural seats continue with the heuristic until the model is available again.
+- **Browser.** Select one or more JSON files together under **New game → Players** or **AI → Local AI settings**. For online review use **AI → Browser model for analysis**. Choose **Neural network** and then a checkpoint by name. Picking another set replaces the current files. The files stay in the tab and out of saved games and network requests.
+- **Server and terminal.** Install each JSON file under `models/othello/` in the repository root. Git ignores this directory. For example, `models/othello/generation-d.json` appears as **generation-d**. Restart after changing files. Choose **Server → Neural network → generation-d** to play against that checkpoint. To change the parent `models/` directory, set `BOARDS_MODEL_DIR`.
+- **Terminal commands.** Run `model list` for the current game's choices. Try `model mobility`, `model neural=generation-d`, or `model path.json`. Use `model default` to restore automatic selection. The UI and terminal initially prefer the first compatible network and checkpoint. With no compatible files they use the game's first built-in evaluator.
+- **Online.** Online seats store the evaluator ID and checkpoint name. If the server restarts without the selected file, the seat uses the game's built-in fallback until the file is available again. Clients cannot upload replacement weights.
 
-Keep trained models outside the source tree. See the [training guide](training/Readme.md) for self-play, training and paired matches.
+See the [training guide](training/Readme.md) for self-play, training and paired matches.
 
 ### Random self-play
 
@@ -179,7 +204,7 @@ Choose a clock in **New game** for timed play. Online clocks start when all seat
 
 At the live position in an online game, **Rewind before your last move** proposes returning to just before the most recent move you played with any of your seats. To pick a different target, navigate to an earlier position on the live line and choose **Rewind to viewed position**. Each other account with an active seat votes once. Approval preserves the previous continuation in the game tree.
 
-Set `BOARDS_DATA` to change the default database path of `data/boards.sqlite`. The default listener is `127.0.0.1:4173`. Set `BOARDS_HOST` and `BOARDS_PORT` for a different listener.
+The default database is `data/boards.sqlite` under the repository root. Set `BOARDS_DATA` to override its path. The default listener is `127.0.0.1:4173`. Set `BOARDS_HOST` and `BOARDS_PORT` for a different listener.
 
 To play across a local network, set `BOARDS_HOST=0.0.0.0` on the server and open its LAN address from both devices.
 

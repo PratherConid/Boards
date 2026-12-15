@@ -29,7 +29,8 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
   const fieldsHost = element("setup-game-fields");
   const holder = element("setup-preview-holder");
   const caption = element("setup-preview");
-  const preview = new BoardSurface(element("setup-preview-board"));
+  const previewBoard = element("setup-preview-board");
+  const preview = new BoardSurface(previewBoard);
   const setups = new Map<string, GameSetup>();
   let onlineAvailable = false;
   let started = false;
@@ -46,16 +47,17 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     return cached.definition;
   }
 
-  function showPreview(start: OpenGame, detail?: string): void {
+  function showPreview(start: OpenGame, config: GameConfig, detail?: string): void {
     const info = start.info;
     preview.setGame(info, boardPresenter(info.id));
     const seats = info.seats.length === 1 ? "1 seat" : `${info.seats.length} seats`;
     const summary = `${info.board.vertices.length} ${preview.pointName} · ${seats}${detail ? ` · ${detail}` : ""}`;
-    holder.hidden = false;
-    holder.setAttribute("aria-label", `${info.title} board preview with ${summary}`);
+    previewBoard.hidden = false;
+    if (error.parentElement === holder) submit.before(error);
+    previewBoard.setAttribute("aria-label", `${info.title} board preview with ${summary}`);
     preview.update(start.view(0), [], []);
     caption.textContent = summary;
-    assignments.render(info, !onlineFields.disabled ? { random: randomized.checked } : undefined);
+    assignments.render(info, config, !onlineFields.disabled ? { random: randomized.checked } : undefined);
   }
 
   function invalidate(): number {
@@ -79,13 +81,15 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
       const { config, title, previewDetail } = await setup.read();
       if (request !== generation) return;
       const start = open(config);
-      showPreview(start.game, previewDetail);
+      showPreview(start.game, start.config, previewDetail);
       error.textContent = "";
       prepared = { config: start.config, title: title || start.game.info.title };
       submit.disabled = submitting;
     } catch (failure) {
       if (request !== generation) return;
-      holder.hidden = true;
+      // Keep the preview's space while editing an incomplete board or rule.
+      previewBoard.hidden = true;
+      holder.append(error);
       caption.textContent = "";
       error.textContent = (failure as Error).message;
     }
@@ -137,7 +141,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
         config: selection.config, title: name || defaultTitle,
         ...(clock && { clock: { initialMs: minutes * 60_000, incrementMs: seconds * 1000 } }),
       };
-      const ai = playMode === "local" ? await assignments.local(selection.config) : undefined;
+      const ai = playMode === "local" ? await assignments.local() : undefined;
       if (!dialog.open || prepared !== selection) return;
       await create(ai ? { ...setup, mode: "local", ai } : {
         ...setup, mode: "online", seats: assignments.read(), randomizeSeats: randomized.checked,

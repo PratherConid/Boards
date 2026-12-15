@@ -1,6 +1,6 @@
 # Boards self-play and training
 
-You can play and analyze games with the [heuristic engines](../Readme.md#play-and-analyze-with-ai) without installing Python. The native runner plays any current game using its Rust rules. Othello has the first feature encoder and PyTorch trainer. See [experiments](Experiments.md) for measurements of the trained checkpoints. Keep weights outside the repository.
+You can play and analyze games with the [heuristic engines](../Readme.md#play-and-analyze-with-ai) without installing Python. The native runner plays any current game using its Rust rules. Othello has the first feature encoder and PyTorch trainer. See [experiments](Experiments.md) for measurements of the trained checkpoints. Keep installed weights in `models/` and training runs in `checkpoints/`. Git ignores both directories.
 
 ## Run a small experiment
 
@@ -9,7 +9,7 @@ Run these commands from the repository root. The examples use PowerShell and the
 ```powershell
 cargo build --locked --release --features training --bin boards-ai
 $runner = ".\target\release\boards-ai.exe"
-$run = Join-Path $HOME ".boards/training/trial"
+$run = ".\checkpoints\trial"
 New-Item -ItemType Directory -Force -Path $run | Out-Null
 $model = Join-Path $run "trial.json"
 & $runner selfplay --games 120 --sizes 4,6,8,6x8 --visits 96 --workers 2 --seed 431 --output "$run\games.jsonl"
@@ -22,7 +22,7 @@ python -m venv .venv
 $python = ".\.venv\Scripts\python.exe"
 & $python -m pip install -r training/requirements.txt
 & $python training/train.py "$run\games.jsonl" --epochs 12 --threads 2 --seed 29 --out $model --verify $runner
-& $runner match --model $model --against heuristic --games 60 --sizes 6,8,6x8 --opening 6 --ms 10 --workers 2 --seed 923 --output "$run\matches.jsonl"
+& $runner match --model $model --against position-mobility --games 60 --sizes 6,8,6x8 --opening 6 --ms 10 --workers 2 --seed 923 --output "$run\matches.jsonl"
 & $python training/evaluate.py "$run\matches.jsonl"
 ```
 
@@ -42,7 +42,7 @@ Export a game from Boards as JSON, then substitute `--config` for `--sizes`.
 ```
 
 - **Setup.** The runner takes the resolved configuration from an exported record or a complete configuration object. It starts at the initial position and ignores the saved moves, clock and seat assignments. A saved Cleg board uses its resolved graph. Without a configuration, the default is 8×8 Othello. A comma-separated size list cycles by game in self-play and by pair in a match.
-- **Players.** Self-play uses the same evaluator for all seats and supports multiplayer configurations. Matches require two seats. Choose `heuristic` or an explicit checkpoint path for `--model` and `--against`. Only `--against` also accepts `random`. The default model is heuristic. Neural models require the matching game encoder.
+- **Players.** Self-play uses one evaluator for all seats and supports multiplayer configurations. Matches require two seats. Use a [registered game-specific ID](../Readme.md#built-in-evaluators) with `--model` and `--against`, such as `--model mobility --against corners` for Othello. The runner defaults to the game's first built-in evaluator. For neural inference supply a JSON path or explicitly select the evaluator with `--model neural=models/othello/generation-d.json`. Chess registers `random` and Go registers `random-no-eye-fill` for either side. All games also support `--against random` for an unfiltered random opponent. Use `--opening 0` to apply the selected players from the first move. Direct players record moves without searches or training targets.
 - **Budget.** `--visits` specifies additional simulations for a whole decision. Each simulation continues through Finish. A match can use `--ms` instead. The deadline is checked between simulations, so a slow simulation or reporting can exceed the allowance. `--max-events` defaults to 10,000 moves and chance events per game. Reaching it without a result aborts generation, preventing a stalled game from receiving a fabricated label.
 - **Inference.** `--inference inline` is the default. Each worker has its own model cache. `--inference batch` sends feature tables through a bounded queue shared by independent games. The service coalesces available requests without waiting to fill a batch.
 - **Reproducibility.** Each game has an index and deterministic streams derived from `--seed`. Workers can complete in any order. Compare fixed-visit results by index. Wall-time matches vary with machine load.
@@ -78,4 +78,4 @@ The [self-play policy](../src/ai/runner/targets.rs) mixes 20% Dirichlet noise in
 - **Visit budgets.** Full searches are the default. Set `--cheap-probability 0.65 --cheap-visits 32` to sample a smaller budget for some decisions. Cheap decisions advance play and supply no training examples. The remaining decisions still use the full budget.
 - **Targets.** Training uses adjusted visits by default. `--raw-visits` uses the same games and masks with the original visit counts. `--surprise` requires `--resume` and weights both losses by one plus the KL divergence from the search target to the frozen model's legal policy, normalized within each minibatch. Validation stays unweighted.
 - **Validation.** The trainer sorts by game index, holds out about 10% of games and buckets positions by vertex count. It keeps the checkpoint with the lowest sum of held-out policy cross-entropy and value mean squared error. `--verify` sends representative feature tables to `boards-ai predict` and checks Rust logits and values against PyTorch.
-- **Model.** The [Othello encoder](../src/games/othello/ai.rs) produces 16 integer features per vertex covering occupation, mobility, corners, neighboring discs, game phase and flips. [PyTorch](othello.py) applies a shared ReLU layer of width 32 by default. One output supplies the vertex policy. The other contributes to the acting seat's value, pooled by summing and dividing by the square root of the vertex count before bias and tanh. The Rust evaluator checks the `boards-pointwise-v1` format and `othello-v1` encoder and applies the legal mask after inference.
+- **Model.** The [Othello encoder](../src/games/othello/ai/neural.rs) produces 16 integer features per vertex covering occupation, mobility, corners, neighboring discs, game phase and flips. [PyTorch](othello.py) applies a shared ReLU layer of width 32 by default. One output supplies the vertex policy. The other contributes to the acting seat's value, pooled by summing and dividing by the square root of the vertex count before bias and tanh. The Rust evaluator checks the `boards-pointwise-v1` format and `othello-v1` encoder and applies the legal mask after inference.

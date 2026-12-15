@@ -1,32 +1,28 @@
+import type { ModelLibrary } from "../src/ai/node-models.js";
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { mkdtemp, realpath, rm } from "node:fs/promises";
 import type { AddressInfo } from "node:net";
-import { tmpdir } from "node:os";
-import { join, sep } from "node:path";
+import { join } from "node:path";
 import type { TestContext } from "node:test";
 import {
   applyMatchPatch, sessionParameter, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView, type SignInView,
 } from "../src/match/protocol.js";
 import { createBoardsServer } from "../src/server/create.js";
+import { workDirectory } from "./work-directory.js";
 
 export interface BrowserSession {
   readonly cookie?: string;
   readonly sessionId?: string;
 }
 
-export async function serverFixture(context: TestContext, models?: ReadonlyMap<string, object>) {
-  const temp = await realpath(tmpdir());
-  const work = await mkdtemp(join(temp, "boards-online-test-"));
-  const database = join(work, "test.sqlite");
+export async function serverFixture(context: TestContext, models?: ModelLibrary) {
+  const work = await workDirectory("online");
+  const database = join(work.path, "test.sqlite");
   let now = 100_000;
   let service = createService();
   context.after(async () => {
     try { await service.close(); }
-    finally {
-      const resolved = await realpath(work);
-      if (resolved.startsWith(temp + sep + "boards-online-test-")) await rm(resolved, { recursive: true, force: true });
-    }
+    finally { await work.remove(); }
   });
 
   function createService() {

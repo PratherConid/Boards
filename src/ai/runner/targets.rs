@@ -47,7 +47,8 @@ impl Search {
         position: &Position<G::State>,
         node: Id,
         choice: &Choice,
-        evaluator: &mut Evaluator,
+        evaluator: &mut dyn Evaluator<G>,
+        encoder: Option<crate::ai::registry::Encode<G>>,
     ) -> Result<Vec<Example>> {
         let mut rows = Vec::new();
         let mut draft = Vec::new();
@@ -80,8 +81,8 @@ impl Search {
                     actor: position.actor,
                     draft: draft.iter().copied().map(Id::from).collect(),
                     selected: selected.into(),
-                    features: G::MODEL
-                        .map(|_| game.encode(position, &draft))
+                    features: encoder
+                        .map(|encode| encode(game, position, &draft))
                         .transpose()?,
                     policy,
                     value: 0.,

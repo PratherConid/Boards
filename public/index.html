@@ -46,84 +46,88 @@
     </aside>
 
     <main id="main-area">
-      <div class="game-header">
-        <div>
-          <p class="game-mode" id="game-mode">Local game</p>
-          <h1 id="game-title">Chess</h1>
+      <div class="play-layout">
+        <div class="game-header">
+          <div>
+            <p class="game-mode" id="game-mode">Local game</p>
+            <h1 id="game-title">Chess</h1>
+          </div>
+          <div class="seat-status" id="seats" aria-label="Players"></div>
         </div>
-        <div class="seat-status" id="seats" aria-label="Players"></div>
-      </div>
-      <section class="board-area" aria-label="Game board">
-        <div class="board-holder" id="board-holder">
-          <div id="board" class="visual-board"></div>
-        </div>
-      </section>
-      <section class="game-controls" aria-label="Game controls">
-        <div class="game-controls-top">
-          <div id="turn-status" class="turn-status" aria-live="polite"></div>
-          <div class="move-options" id="move-options" aria-label="Move options"></div>
-          <div class="primary-controls">
-            <button type="button" id="cancel-move" class="quiet" hidden>Cancel</button>
-            <button type="button" id="stop-ai-run" hidden>Stop AI moves</button>
-            <button type="button" id="pause-ai" hidden>Pause AI</button>
-            <button type="button" id="stop-self-play" class="primary" hidden>Stop self-play</button>
-            <button type="button" id="finish-move" class="primary" hidden>Finish</button>
-            <div class="focused-actions">
-              <button type="button" id="focused-rewind" data-match-action="rewind" aria-label="Rewind to viewed position">Rewind</button>
-              <button type="button" id="focused-resign" data-match-action="resign">Resign</button>
-              <button type="button" id="exit-focused">Exit focused mode</button>
+        <section class="board-area" aria-label="Game board">
+          <div class="board-holder" id="board-holder">
+            <div id="board" class="visual-board"></div>
+          </div>
+        </section>
+        <section class="game-controls" aria-label="Game controls">
+          <div class="game-controls-top">
+            <div id="turn-status" class="turn-status" aria-live="polite"></div>
+            <div class="turn-actions">
+              <div class="move-options" id="move-options" aria-label="Move options"></div>
+              <div class="primary-controls">
+                <button type="button" id="cancel-move" class="quiet" hidden>Cancel</button>
+                <button type="button" id="stop-ai-run" hidden>Stop AI moves</button>
+                <button type="button" id="pause-ai" hidden>Pause AI</button>
+                <button type="button" id="stop-self-play" class="primary" hidden>Stop self-play</button>
+                <button type="button" id="finish-move" class="primary" hidden>Finish</button>
+                <div class="focused-actions">
+                  <button type="button" id="focused-rewind" data-match-action="rewind" aria-label="Rewind to viewed position">Rewind</button>
+                  <button type="button" id="focused-resign" data-match-action="resign">Resign</button>
+                  <button type="button" id="exit-focused">Exit focused mode</button>
+                </div>
+              </div>
             </div>
           </div>
-        </div>
-        <div class="game-controls-bottom">
-          <nav class="history-controls" aria-label="Position history">
-            <!-- VS15 keeps the triangles and bars monochrome on mobile browsers. -->
-            <button type="button" id="first-node" aria-label="Start of game" title="Start of game">❚&#xFE0E;◀&#xFE0E;</button>
-            <button type="button" id="back-ten" aria-label="Back 10 plies" title="Back 10 plies">◀&#xFE0E;◀&#xFE0E;</button>
-            <button type="button" id="previous-node" aria-label="Previous position" title="Previous position">◀&#xFE0E;</button>
-            <span id="ply-number" class="ply-number"></span>
-            <button type="button" id="next-node" aria-label="Next position" title="Next position">▶&#xFE0E;</button>
-            <button type="button" id="forward-ten" aria-label="Forward 10 plies" title="Forward 10 plies">▶&#xFE0E;▶&#xFE0E;</button>
-            <button type="button" id="last-node" aria-label="End of this line" title="End of this line">▶&#xFE0E;❚&#xFE0E;</button>
-          </nav>
-          <button type="button" id="live-node" class="live-button">Live</button>
-          <label id="branch-choice" class="branch-choice" hidden>
-            <span class="visually-hidden">Choose continuation</span>
-            <select id="branch-select"></select>
-          </label>
-          <div class="board-controls">
-            <details class="tool-menu" id="view-menu">
-              <summary>View</summary>
-              <div class="tool-popover">
-                <button id="zoom-in" type="button">Zoom in</button>
-                <button id="zoom-out" type="button">Zoom out</button>
-                <button id="reset-view" type="button">Reset view</button>
-                <button id="lock-view" type="button" aria-pressed="false">Lock board view</button>
-                <p class="view-gestures">Drag to orbit. Shift+drag or two fingers to pan. Scroll or pinch to zoom.</p>
-              </div>
-            </details>
-            <details class="tool-menu" id="more-menu">
-              <summary>More</summary>
-              <div class="tool-popover">
-                <button id="rewind-node" type="button" data-match-action="rewind">Rewind to viewed position</button>
-                <button id="resign-game" type="button" data-match-action="resign">Resign</button>
-                <button id="draw-game" type="button" hidden>Agree to a draw</button>
-                <button id="copy-position" type="button" hidden>Play from this position locally</button>
-                <button id="export-game" type="button" data-export-format="json">Export game</button>
-                <div id="game-exports"></div>
-              </div>
-            </details>
+          <div class="game-controls-bottom">
+            <nav class="history-controls" aria-label="Position history">
+              <!-- VS15 keeps the triangles and bars monochrome on mobile browsers. -->
+              <button type="button" id="first-node" aria-label="Start of game" title="Start of game">❚&#xFE0E;◀&#xFE0E;</button>
+              <button type="button" id="back-ten" aria-label="Back 10 plies" title="Back 10 plies">◀&#xFE0E;◀&#xFE0E;</button>
+              <button type="button" id="previous-node" aria-label="Previous position" title="Previous position">◀&#xFE0E;</button>
+              <span id="ply-number" class="ply-number"></span>
+              <button type="button" id="next-node" aria-label="Next position" title="Next position">▶&#xFE0E;</button>
+              <button type="button" id="forward-ten" aria-label="Forward 10 plies" title="Forward 10 plies">▶&#xFE0E;▶&#xFE0E;</button>
+              <button type="button" id="last-node" aria-label="End of this line" title="End of this line">▶&#xFE0E;❚&#xFE0E;</button>
+            </nav>
+            <button type="button" id="live-node" class="live-button">Live</button>
+            <label id="branch-choice" class="branch-choice" hidden>
+              <span class="visually-hidden">Choose continuation</span>
+              <select id="branch-select"></select>
+            </label>
+            <div class="board-controls">
+              <details class="tool-menu" id="view-menu">
+                <summary>View</summary>
+                <div class="tool-popover">
+                  <button id="zoom-in" type="button">Zoom in</button>
+                  <button id="zoom-out" type="button">Zoom out</button>
+                  <button id="reset-view" type="button">Reset view</button>
+                  <button id="lock-view" type="button" aria-pressed="false">Lock board view</button>
+                  <p class="view-gestures">Drag to orbit. Shift+drag or two fingers to pan. Scroll or pinch to zoom.</p>
+                </div>
+              </details>
+              <details class="tool-menu" id="more-menu">
+                <summary>More</summary>
+                <div class="tool-popover">
+                  <button id="rewind-node" type="button" data-match-action="rewind">Rewind to viewed position</button>
+                  <button id="resign-game" type="button" data-match-action="resign">Resign</button>
+                  <button id="draw-game" type="button" hidden>Agree to a draw</button>
+                  <button id="copy-position" type="button" hidden>Play from this position locally</button>
+                  <button id="export-game" type="button" data-export-format="json">Export game</button>
+                  <div id="game-exports"></div>
+                </div>
+              </details>
+            </div>
           </div>
-        </div>
-      </section>
-      <section class="command-area" aria-label="Command entry">
-        <form id="command-form" class="command-form">
-          <label for="command-input">Command</label>
-          <input id="command-input" class="code-input" name="command" type="text" placeholder="Type a command, e.g. help" spellcheck="false" autocomplete="off">
-          <button type="submit">Run</button>
-        </form>
-        <output id="command-output" class="command-output" aria-live="polite"></output>
-      </section>
+        </section>
+        <section class="command-area" aria-label="Command entry">
+          <form id="command-form" class="command-form">
+            <label for="command-input">Command</label>
+            <input id="command-input" class="code-input" name="command" type="text" placeholder="Type a command, e.g. help" spellcheck="false" autocomplete="off">
+            <button type="submit">Run</button>
+          </form>
+          <output id="command-output" class="command-output" aria-live="polite"></output>
+        </section>
+      </div>
     </main>
 
     <aside id="game-panel" class="game-panel" aria-label="Game panels">
@@ -233,8 +237,8 @@
         </select>
       </label>
       <div id="setup-game-fields"></div>
-      <div id="setup-preview-holder" class="setup-preview" role="img" aria-label="Board preview">
-        <div id="setup-preview-board" class="visual-board"></div>
+      <div id="setup-preview-holder" class="setup-preview">
+        <div id="setup-preview-board" class="visual-board" role="img" aria-label="Board preview"></div>
       </div>
       <p id="setup-preview" class="panel-note"></p>
       <fieldset class="seat-setup">

@@ -2,83 +2,30 @@
 //! sampler and trees. The queue carries encoded vertices only.
 mod options;
 mod play;
+mod service;
 mod targets;
 #[cfg(test)]
 mod tests;
 
 use super::{
-    batch,
-    model::{Inference, Input, Metrics, Model},
-    Evaluate, Evaluator, ModelSpec,
+    model::{Inference, Input},
+    Backend,
 };
-use crate::{with_game, GameOperation, Result};
+use crate::{with_game, Result};
 use options::{Options, HELP};
 use serde_json::json;
+use service::{Catalog, Player, Service};
 use std::{
     fs::File,
     io::{self, BufWriter, Write},
     sync::mpsc::sync_channel,
-    thread::{self, JoinHandle},
+    thread,
     time::Instant,
 };
 
-struct Player {
-    random: bool,
-    evaluator: Evaluator,
-}
-
-struct ModelForGame;
-
-impl GameOperation for ModelForGame {
-    type Output = Option<ModelSpec>;
-
-    fn apply<G: Evaluate + 'static>(self, _game: G) -> Result<Self::Output> {
-        Ok(G::MODEL)
-    }
-}
-
-fn load(name: &str, spec: Option<ModelSpec>) -> Result<Model> {
-    let spec = spec.ok_or("No neural evaluator for this game.")?;
-    let data = std::fs::read(name).map_err(|e| format!("Cannot read {name}: {e}"))?;
-    spec.load(serde_json::from_slice(&data).map_err(|e| e.to_string())?)
-}
-
-enum Service {
-    Heuristic,
-    Random,
-    Shared(batch::Client, JoinHandle<Metrics>),
-    Local(Model),
-}
-
-impl Service {
-    fn new(name: &str, o: &Options, spec: Option<ModelSpec>) -> Result<Self> {
-        Ok(match name {
-            "random" => Self::Random,
-            "heuristic" => Self::Heuristic,
-            _ if o.batch => {
-                let (client, thread) =
-                    batch::serve(Inference::new(load(name, spec)?, 524288), o.workers);
-                Self::Shared(client, thread)
-            }
-            _ => Self::Local(load(name, spec)?),
-        })
-    }
-
-    fn player(&self) -> Player {
-        Player {
-            random: matches!(self, Self::Random),
-            evaluator: match self {
-                Self::Shared(client, _) => Evaluator::Shared(client.clone()),
-                Self::Local(model) => Evaluator::local(model.clone()),
-                _ => Evaluator::Heuristic,
-            },
-        }
-    }
-}
-
 fn predict(path: &str) -> Result<()> {
-    let spec = with_game(options::default_config(), ModelForGame)?;
-    let mut inference = Inference::new(load(path, spec)?, 0);
+    let entries = with_game(options::default_config(), Catalog)?;
+    let mut inference = Inference::new(service::load(path, &entries, None)?.1, 0);
     let inputs: Vec<Input> = serde_json::from_reader(io::stdin()).map_err(|e| e.to_string())?;
     if inputs.iter().any(Vec::is_empty) {
         return Err("Empty feature table.".into());
@@ -123,10 +70,24 @@ fn generate(o: &Options) -> Result<()> {
     let started = Instant::now();
     // Each invocation uses one game, possibly across several board sizes.
     // Resolve its model contract once, before creating the output file.
-    let spec = with_game(o.configurations[0].clone(), ModelForGame)?;
+    let mut entries = with_game(o.configurations[0].clone(), Catalog)?;
+    for config in &o.configurations[1..] {
+        let other = with_game(config.clone(), Catalog)?;
+        entries.retain(|e| {
+            other
+                .iter()
+                .any(|d| e.id == d.id && e.encoder == d.encoder && e.direct == d.direct)
+        });
+    }
+    if entries.first().is_none_or(|e| e.encoder.is_some()) {
+        return Err("Choose configurations with a common default evaluator.".into());
+    }
     let services = [
-        Service::new(&o.model, o, spec)?,
-        Service::new(o.against.as_deref().unwrap_or("heuristic"), o, spec)?,
+        Service::new(&o.model, o, &entries)?,
+        match o.against.as_deref() {
+            Some("random") if !entries.iter().any(|entry| entry.id == "random") => Service::Random,
+            other => Service::new(other.unwrap_or("default"), o, &entries)?,
+        },
     ];
     let mut file = o
         .output
@@ -153,8 +114,8 @@ fn generate(o: &Options) -> Result<()> {
                 }
                 players
                     .into_iter()
-                    .filter_map(|p| match p.evaluator {
-                        Evaluator::Local(inference) => Some(inference.metrics),
+                    .filter_map(|p| match p.backend {
+                        Backend::Local(inference) => Some(inference.metrics),
                         _ => None,
                     })
                     .collect::<Vec<_>>()
@@ -178,7 +139,7 @@ fn generate(o: &Options) -> Result<()> {
         writer.flush().map_err(|e| e.to_string())?;
     }
     for service in services {
-        let Service::Shared(client, thread) = service else {
+        let Service::Shared(_, client, thread) = service else {
             continue;
         };
         drop(client);

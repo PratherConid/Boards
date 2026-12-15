@@ -47,8 +47,8 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
   }
 
   get info() {
-    const { id, version, title, board, seats, colors, markers, settings, modelEncoder, agreeDraw } = this.rules;
-    return { id, version, title, board, seats, colors, markers, settings, modelEncoder, allowAgreedDraw: Boolean(agreeDraw) };
+    const { id, version, title, board, seats, colors, markers, settings, evaluators, agreeDraw } = this.rules;
+    return { id, version, title, board, seats, colors, markers, settings, evaluators, allowAgreedDraw: Boolean(agreeDraw) };
   }
 
   private at(id: NodeIndex): Node<Position> {
