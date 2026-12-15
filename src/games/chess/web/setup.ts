@@ -3,27 +3,22 @@ import { mountSetupFields, type InstallGameSetup } from "../../../web/setup/fiel
 import { installBoardConstructor } from "../../../web/setup/cleg-constructor.js";
 import { chessBoard, type ChessBoard } from "../board.js";
 import { chessDefaults, chessRules, type ChessGameConfig } from "../rules.js";
-import { programNames } from "../program-names.js";
-import { installPrograms } from "../../../web/setup/move-programs.js";
+import { installRuleEditor } from "./rule-editor.js";
 import { installStartingPosition } from "../../../web/setup/starting-position.js";
 import { fields as markup } from "./setup-fields.js";
 
 function generated(board: ChessBoard, seed?: number): ChessGameConfig {
   if (seed === undefined) return { game: "chess", ...board };
-  if (board.variant === "standard") return { game: "chess", variant: "chess960", number: seed };
   return { game: "chess", ...board, seed };
 }
 
 export const installChessSetup: InstallGameSetup = (host, changed) => {
   const fields = mountSetupFields(host, markup);
   const defaults = chessDefaults();
-  const programs = installPrograms("chess", programNames, defaults.programs,
-    "Define attacks(A,T) for defended cells and pseudoLegalMove(A,T) for moves. Use source(A) for this piece’s starting cells.", changed);
+  const extensions = installRuleEditor(defaults.programs, changed);
   const editor = installBoardConstructor(fields, { game: "chess", preset: "rect_8_8", source: "rectB(8, 8);" }, changed);
-  const number = element<HTMLInputElement>("chess-960-number");
   const opening = installStartingPosition({
-    game: "chess", classify: chessBoard, ordinary: () => true,
-    numbered: board => board.variant === "standard" ? { input: number, count: 960 } : undefined,
+    game: "chess", classify: chessBoard, randomize: element<HTMLInputElement>("chess-randomized"),
   }, changed);
   const position = element<HTMLTextAreaElement>("setup-fen");
   const rookCastling = element<HTMLInputElement>("chess-960-castling");
@@ -50,10 +45,9 @@ export const installChessSetup: InstallGameSetup = (host, changed) => {
         rookCastling.checked = false;
         try {
           const initial = chessRules({
-            ...generated(board, priorSeed), checkAttackOnKing: checkKing.checked, programs: programs(),
+            ...generated(board, priorSeed), checkAttackOnKing: checkKing.checked,
           }).resolved;
           position.value = initial.variant === "hexagonal" || initial.variant === "graph" ? initial.position! : initial.fen!;
-          rookCastling.checked = initial.variant === "chess960";
         } catch {
           // Keep the field editable when this board cannot fit the army.
         }
@@ -97,23 +91,18 @@ export const installChessSetup: InstallGameSetup = (host, changed) => {
     begin() { editor.begin(); opening.begin(); },
     async read() {
       const { board: graph } = await editor.read();
-      const { board, key, randomized, custom: editingPosition, seed } = opening.read(graph);
-      const numbered = randomized && board.variant === "standard";
+      const { board, key, custom: editingPosition, seed } = opening.read(graph);
       element("chess-wrap-help").hidden = board.variant !== "cylinder";
       element("chess-hex-help").hidden = board.variant !== "hexagonal";
       element("chess-graph-help").hidden = board.variant !== "graph";
-      number.disabled = element("chess-960-label").hidden = !numbered;
       position.disabled = !editingPosition;
       if (!editingPosition) editing = undefined;
       const config = editingPosition ? custom(board, key, seed) : generated(board, seed);
       element("chess-960-help").hidden = config.variant !== "chess960";
       if (!claim.validity.valid || !automatic.validity.valid) throw new Error("Draw limits must be positive whole numbers.");
       const drawLimits = { claim: claim.valueAsNumber, automatic: automatic.valueAsNumber };
-      const edits = programs();
-      const customMoves = Object.keys(edits).length > 0;
       return {
-        config: { ...config, checkAttackOnKing: checkKing.checked, drawLimits, programs: edits },
-        title: numbered && !customMoves ? `Chess960 · #${number.value}` : undefined,
+        config: { ...config, checkAttackOnKing: checkKing.checked, drawLimits, ...extensions() },
       };
     },
   };

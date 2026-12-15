@@ -2,7 +2,7 @@ use super::*;
 use crate::graph::Grid;
 use castling::Castling;
 
-pub(super) fn opening(grid: Grid, cells: &[i8], rights: &str) -> String {
+pub(super) fn opening(grid: Grid, cells: &[i8], rights: &str, pieces: &Pieces) -> String {
     let mut text = String::new();
     for rank in cells.chunks_exact(grid.width).rev() {
         if !text.is_empty() {
@@ -18,7 +18,7 @@ pub(super) fn opening(grid: Grid, cells: &[i8], rights: &str) -> String {
                 text.push_str(&empty.to_string());
                 empty = 0;
             }
-            text.push(opening::symbol(piece));
+            text.push(pieces.symbol(piece));
         }
         if empty != 0 {
             text.push_str(&empty.to_string());
@@ -27,7 +27,12 @@ pub(super) fn opening(grid: Grid, cells: &[i8], rights: &str) -> String {
     format!("{text} w {rights} - 0 1")
 }
 
-pub(super) fn parse(fen: &str, grid: Grid, method: Castling) -> Result<(Board, Vec<Castle>)> {
+pub(super) fn parse(
+    fen: &str,
+    grid: Grid,
+    method: Castling,
+    pieces: &Pieces,
+) -> Result<(Board, Vec<Castle>)> {
     let Grid { width, height } = grid;
     let fields = fen.split_whitespace().collect::<Vec<_>>();
     let [layout, active, rights, target, half, full] = fields[..] else {
@@ -54,10 +59,7 @@ pub(super) fn parse(fen: &str, grid: Grid, method: Castling) -> Result<(Board, V
                 }
                 cells.resize(cells.len() + n, 0);
             } else {
-                let kind = opening::PIECES
-                    .find(c.to_ascii_uppercase())
-                    .ok_or("FEN contains an unknown piece.")? as i8;
-                cells.push(if c.is_ascii_uppercase() { kind } else { -kind });
+                cells.push(pieces.kind(c)?);
             }
         }
         if cells.len() - start != width {

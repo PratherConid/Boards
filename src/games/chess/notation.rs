@@ -1,8 +1,5 @@
 use super::*;
 
-fn letter(piece: i8) -> char {
-    b" PNBRQK"[piece as usize] as char
-}
 fn normalize(s: &str) -> String {
     let token = s.trim().trim_end_matches(['+', '#', '?', '!']);
     if token == "0-0" || token == "0-0-0" {
@@ -32,7 +29,7 @@ impl Chess {
         );
         if let Some(piece) = m.promote {
             label.push('=');
-            label.push(letter(piece))
+            label.push(self.pieces.symbol(piece))
         }
         label
     }
@@ -50,7 +47,7 @@ impl Chess {
                 text.push_str(&origin[..1])
             }
         } else {
-            text.push(letter(piece));
+            text.push(self.pieces.symbol(piece));
             let alternatives: Vec<_> = s
                 .moves
                 .iter()
@@ -85,7 +82,7 @@ impl Chess {
         text.push_str(self.info.board.name(m.to.index()));
         if let Some(kind) = m.promote {
             text.push('=');
-            text.push(letter(kind))
+            text.push(self.pieces.symbol(kind))
         }
         text
     }

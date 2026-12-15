@@ -166,6 +166,16 @@ dialog::backdrop { background: #2638317a; }
 .move-programs pre { white-space: pre-wrap; overflow-wrap: anywhere; }
 .move-programs textarea { resize: vertical; line-height: 1.45; }
 .move-programs summary { cursor: pointer; }
+fieldset.move-programs > * + * { margin-top: 0; }
+fieldset.move-programs pre {
+  max-height: 16rem; overflow: auto; padding: 8px; border: 1px solid var(--divider);
+  border-radius: 5px; font: .81rem/1.45 ui-monospace, Consolas, monospace; user-select: text;
+}
+.custom-piece { padding: 8px; border: 1px solid var(--divider); border-radius: 6px; }
+.custom-piece summary { overflow-wrap: anywhere; font-weight: 650; }
+.custom-piece button { margin-top: 6px; }
+.custom-piece .rule-fields { grid-template-columns: minmax(0, 1fr) 5rem; }
+#chess-custom-pieces:empty { display: none; }
 .rule-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 5px 12px; }
 .rule-fields fieldset { min-width: 0; margin: 0; padding: 5px 8px; border: 1px solid var(--divider); border-radius: 6px; }
 .rule-fields legend { color: var(--muted); font-size: .84rem; padding: 0 4px; }

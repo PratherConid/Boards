@@ -7,8 +7,9 @@ import { chessDefaults, chessRules, customChessPrograms, type ChessGameConfig } 
 type PgnConfig = Extract<ChessGameConfig, { variant?: "standard" | "chess960" }>;
 
 export function canExportPgn(config: SavedGame["config"]): config is PgnConfig {
-  return config.game === "chess" && config.checkAttackOnKing !== false && !customChessPrograms(config.programs)
-    && (config.variant === undefined || config.variant === "standard" || config.variant === "chess960");
+  return config.game === "chess" && config.checkAttackOnKing !== false && !customChessPrograms(config)
+    && (config.variant === undefined || config.variant === "standard" || config.variant === "chess960")
+    && (!config.fen || /^[pnbrqk1-8/]+$/i.test(config.fen.trim().split(/\s+/, 1)[0]));
 }
 
 function wrap(tokens: readonly string[]): string {
@@ -33,10 +34,10 @@ export function exportPgn(
   game: OpenGame, record: Pick<SavedGame, "config" | "title" | "head">, players?: readonly (string | null)[],
 ): string {
   const { config, title, head } = record;
-  if (!canExportPgn(config)) throw new Error("PGN export requires standard Chess or Chess960 with default movement rules and Check Attack on King enabled.");
-  const randomized = config.variant === "chess960";
+  if (!canExportPgn(config)) throw new Error("PGN export requires standard Chess or Chess960 with standard pieces, default movement rules and Check Attack on King enabled.");
+  const chess960 = config.variant === "chess960";
   const startFen = standardStart ??= chessRules().resolved.fen!;
-  const fen = config.fen ?? (randomized ? chessRules(config).resolved.fen! : startFen);
+  const fen = config.fen ?? (chess960 || config.seed !== undefined ? chessRules(config).resolved.fen! : startFen);
   // The engine validates the FEN when it opens the game. PGN only needs the initial turn number.
   const [, side, , , , fullmove] = fen.split(/\s+/);
   const firstActor = side === "w" ? 0 : 1;
@@ -47,8 +48,8 @@ export function exportPgn(
     ["Event", title || "?"], ["Site", "?"], ["Date", "????.??.??"], ["Round", "?"],
     ["White", players?.[0] ?? "?"], ["Black", players?.[1] ?? "?"], ["Result", result],
   ];
-  if (fen && (randomized || fen.trim() !== startFen)) tags.push(["SetUp", "1"], ["FEN", fen.trim()]);
-  if (randomized) tags.push(["Variant", "Chess960"]);
+  if (fen && (chess960 || fen.trim() !== startFen)) tags.push(["SetUp", "1"], ["FEN", fen.trim()]);
+  if (chess960) tags.push(["Variant", "Chess960"]);
   const defaults = chessDefaults().drawLimits;
   const { claim = defaults.claim, automatic = defaults.automatic } = config.drawLimits ?? {};
   if (claim !== defaults.claim || automatic !== defaults.automatic) {

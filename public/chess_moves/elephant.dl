@@ -1,0 +1,5 @@
+% Move two diagonal steps. The eye must be empty and the path must stay
+% on the elephant's own side of the river.
+attacks(A,T) :- source(A), side(S), homeHalf(A,S),
+                diagStraight(A,B,T), empty(B), homeHalf(B,S), homeHalf(T,S).
+pseudoLegalMove(A,T) :- attacks(A,T), available(T).

@@ -1,0 +1,4 @@
+% The first step along the long axis of the L is the horse's leg.
+% A piece of either color on that square blocks the move.
+attacks(A,T) :- source(A), straight(A,B,C), empty(B), turn(B,C,T).
+pseudoLegalMove(A,T) :- attacks(A,T), available(T).

@@ -1,7 +1,7 @@
 import type { EmbeddedGraph } from "../../core/board.js";
 import type { GridDimensions } from "../../core/grid.js";
 import { engineRules } from "../../engine/adapter.js";
-import { programNames, type ProgramName } from "./program-names.js";
+import type { ProgramName } from "./program-names.js";
 
 type GridStart =
   | { readonly fen?: string; readonly seed?: never }
@@ -12,7 +12,7 @@ type LabeledStart =
   | { readonly seed: number; readonly position?: never };
 
 type ChessStart =
-  | { readonly variant?: "standard"; readonly fen?: string }
+  | ({ readonly variant?: "standard" } & GridStart)
   | { readonly variant: "chess960"; readonly number?: number; readonly fen?: never }
   | { readonly variant: "chess960"; readonly fen: string; readonly number?: never }
   | ({ readonly variant: "rectangular" | "cylinder"; readonly dimensions: GridDimensions } & GridStart)
@@ -21,14 +21,23 @@ type ChessStart =
 
 export type ChessPrograms = Readonly<Record<ProgramName, string>>;
 
+export interface CustomPiece {
+  readonly name: string;
+  readonly symbol: string;
+  readonly program: string;
+}
+
+export interface ChessExtensions {
+  readonly baseDefinitions?: string;
+  readonly customPieces?: readonly CustomPiece[];
+}
+
 interface ChessSettings {
-  readonly programs: ChessPrograms;
   readonly checkAttackOnKing: boolean;
   readonly drawLimits: { readonly claim: number; readonly automatic: number };
 }
 
-type ChessOptions = ChessStart & {
-  readonly programs?: Partial<ChessPrograms>;
+type ChessOptions = ChessStart & ChessExtensions & {
   readonly checkAttackOnKing?: boolean;
   readonly drawLimits?: Partial<ChessSettings["drawLimits"]>;
 };
@@ -36,20 +45,21 @@ type ChessOptions = ChessStart & {
 export type ChessGameConfig = { readonly game: "chess" } & ChessOptions;
 
 export function chessRules(options: ChessOptions = {}) {
-  return engineRules<ChessGameConfig & ChessSettings>({ ...options, game: "chess" });
+  return engineRules<ChessGameConfig & ChessSettings, { readonly defaultPrograms: ChessPrograms }>({ ...options, game: "chess" });
 }
 
-let defaults: ChessSettings | undefined;
+type ChessDefaults = ChessSettings & { readonly programs: ChessPrograms };
+let defaults: ChessDefaults | undefined;
 
 /** The setup editor and record tools share the engine's defaults. */
-export function chessDefaults(): ChessSettings {
+export function chessDefaults(): ChessDefaults {
   if (!defaults) {
-    const { programs, checkAttackOnKing, drawLimits } = chessRules().resolved;
+    const { defaultPrograms: programs, resolved: { checkAttackOnKing, drawLimits } } = chessRules();
     defaults = Object.freeze({ programs: Object.freeze(programs), checkAttackOnKing, drawLimits: Object.freeze(drawLimits) });
   }
   return defaults;
 }
 
-export function customChessPrograms(programs?: Partial<ChessPrograms>): boolean {
-  return !!programs && programNames.some(key => programs[key] !== undefined && programs[key] !== chessDefaults().programs[key]);
+export function customChessPrograms(config: ChessExtensions): boolean {
+  return !!(config.customPieces?.length || config.baseDefinitions?.trim());
 }

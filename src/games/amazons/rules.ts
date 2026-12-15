@@ -1,7 +1,7 @@
 import { engineRules } from "../../engine/adapter.js";
 import type { ChessLayout } from "../chess/board.js";
 
-export const amazonPrograms = ["move_independent", "queen"] as const;
+export const amazonPrograms = ["base_definitions", "queen"] as const;
 type Programs = Readonly<Record<typeof amazonPrograms[number], string>>;
 
 type Start =

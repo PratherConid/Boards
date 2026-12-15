@@ -1,6 +1,6 @@
 import type { PieceView } from "../../../core/rules.js";
 import { flatRing, selectionMarks, tileMoveMarks } from "../../../web/board/highlights.js";
-import { prismPiece, type PrismPiece } from "../../../web/board/pieces.js";
+import { billboardDisc, disc, prismPiece, type PrismPiece } from "../../../web/board/pieces.js";
 import { shape } from "../../../web/board/primitives.js";
 import type { BoardGraphic, BoardPresenter, BoardView, PrepareBoard, PreparedBoard } from "../../../web/board/scene.js";
 import { graphEdges, hexTiles, squareSelection, squareTiles } from "../../../web/board/surfaces.js";
@@ -8,7 +8,7 @@ import { intersectionScene, vertexScene } from "../../../web/board/vertex-scene.
 
 interface PieceStyle {
   readonly graphics: readonly BoardGraphic[];
-  model(piece: PieceView): PrismPiece;
+  model(piece: PieceView): PrismPiece | { glyph: string; ink: string };
   selection(view: BoardView): readonly number[];
   describePiece?: PreparedBoard["describePiece"];
 }
@@ -33,7 +33,13 @@ export function pieceBoard(style: PieceStyle): BoardPresenter {
         const marks = selectionMarks({ ...view, selected: style.selection(view) }, highlight);
         return intersectionScene(board.layout, view, marks, (at, id, piece) => {
           if (piece) {
-            const { body, top } = style.model(piece);
+            const model = style.model(piece);
+            if ("glyph" in model) {
+              const token = billboardDisc(at, id, radius, info.colors[piece.color], { glyphs: model.glyph, ink: model.ink });
+              if (legal.has(id) && view.focus !== id) token.push(highlight(id, "#4a7962"));
+              return token;
+            }
+            const { body, top } = model;
             const face = top
               ? { ...shape("quad", at, radius, radius, radius, "#fff", id), graphic: top, billboardDepth: radius }
               : { ...shape(body, at, radius, radius, .01 * s, info.colors[piece.color], id), billboardDepth: radius };
@@ -66,7 +72,9 @@ export function pieceBoard(style: PieceStyle): BoardPresenter {
       describePiece: style.describePiece,
       frame: view => vertexScene(board.layout, view, (at, id, piece) => {
         if (!piece) return [];
-        return prismPiece(at, id, spacing, info.colors[piece.color], style.model(piece), size);
+        const model = style.model(piece);
+        return "glyph" in model ? disc(at, id, spacing, info.colors[piece.color], model)
+          : prismPiece(at, id, spacing, info.colors[piece.color], model, size);
       }, {
         ...marks,
         selection: style.selection(view).map(selectedTile),

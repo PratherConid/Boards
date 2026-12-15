@@ -28,7 +28,7 @@ const prepare: PrepareBoard = (info, projection) => {
         if (piece.kind !== "quantum") return [graphStone(at, id, s, color)];
         const white = piece.color === 1;
         return billboardDisc(at, id, radius, color, {
-          digits: piece.label, ink: white ? "#242424" : "#ffffff", rim: white ? "#897f6d" : "#171818",
+          glyphs: piece.label, ink: white ? "#242424" : "#ffffff", rim: white ? "#897f6d" : "#171818",
         });
       });
     },

@@ -1,0 +1,10 @@
+% Follow a straight line to the first occupied square.
+ray(A,A,T) :- source(A), adjacent(A,T).
+ray(A,B,T) :- ray(A,X,B), empty(B), straight(X,B,T), different(A,T).
+
+% Jump over exactly one piece, then stop at the next occupied square.
+beyond(A,B,T) :- ray(A,X,B), occupied(B), straight(X,B,T), different(A,T).
+beyond(A,B,T) :- beyond(A,X,B), empty(B), straight(X,B,T), different(A,T).
+attacks(A,T) :- beyond(A,B,T).
+pseudoLegalMove(A,T) :- ray(A,B,T), empty(T).
+pseudoLegalMove(A,T) :- attacks(A,T), enemy(T).

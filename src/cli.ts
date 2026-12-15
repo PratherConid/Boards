@@ -46,8 +46,11 @@ function display() {
   const { board, seats, id } = game.info;
   const view = game.view(viewed);
   for (const line of terminalBoard(board, seats, view, terminalPresentation(id))) console.log(line);
+  const winners = view.result?.winners.map(seat => seats[seat]) ?? [];
+  const outcome = winners.length === 1 ? `${winners[0]} wins`
+    : winners.length ? winners.join(", ") : seats.length === 1 ? "No winner" : "Draw";
   const result = view.result
-    ? `${view.result.reason}. ${view.result.winners.map(seat => seats[seat]).join(", ") || (seats.length === 1 ? "No winner" : "Draw")}`
+    ? `${view.result.reason}. ${outcome}`
     : view.actor === null ? view.notice ?? "Resolving position"
       : [`${seats[view.actor]} to move`, view.notice].filter(Boolean).join(" · ");
   console.log(`Node ${viewed} · ply ${view.ply} · ${result}`);

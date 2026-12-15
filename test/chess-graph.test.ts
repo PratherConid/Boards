@@ -33,20 +33,36 @@ test("ordinary graph chess centers each tied rank by file and depth and leaves s
   assert.throws(() => chessRules({ variant: "graph", board: compileClegBoard("lineB(19);") }), /overlap/);
 });
 
-test("graph chess scatters two full armies once and saves the actual opening", () => {
-  const board = compileClegBoard("cublatB(4, 4, 4);");
-  const { game, config } = prepareGame({ game: "chess", variant: "graph", board, seed: 42 });
-  assert.ok(config.game === "chess" && config.variant === "graph" && config.position && !("seed" in config));
-  const pieces = game.view(0).pieces;
-  const standard = chessRules().view(0).pieces;
-  for (const color of [0, 1]) {
-    const army = (cells: typeof pieces) => cells.flatMap(p => p?.color === color ? [p.kind] : []).sort();
-    assert.deepEqual(army(pieces), army(standard));
+test("Chess shuffles the same eight pieces on both sides and saves the resulting position", () => {
+  const seed = 42;
+  const standard = chessRules({ seed });
+  const order = standard.view(0).pieces.slice(0, 8).map(p => p!.kind);
+  const usual = chessRules().view(0).pieces.slice(0, 8).map(p => p!.kind);
+  assert.notDeepEqual(order, usual);
+  assert.deepEqual([...order].sort(), usual.sort());
+  assert.match(standard.resolved.fen!, / w - - 0 1$/);
+
+  for (const source of ["rectB(8,8);", "rectB(5,8);", "prod(lineB(9),regpolyB(6));", "trihexB(5);", "cublatB(4,3,3);"]) {
+    const board = chessBoard(compileClegBoard(source));
+    const base = { game: "chess" as const, ...board, checkAttackOnKing: false };
+    const fixed = chessRules(base);
+    const { game, config } = prepareGame({ ...base, seed });
+    assert.ok(config.game === "chess" && !("seed" in config));
+    const before = fixed.view(0).pieces;
+    const after = game.view(0).pieces;
+    const sites = fixed.board.vertices.map(({ position: [x, y, z = 0] }, i) => ({ x, y, z, i }));
+    sites.sort((a, b) => a.y - b.y || a.x - b.x || a.z - b.z);
+    for (const color of [0, 1]) {
+      const rank = sites.filter(({ i }) => before[i]?.color === color && before[i]?.kind !== "pawn");
+      assert.deepEqual(rank.map(({ i }) => after[i]), order.map(kind => ({ kind, color })), source);
+    }
+    before.forEach((piece, i) => {
+      if (!piece || piece.kind === "pawn") assert.deepEqual(after[i], piece, source);
+    });
+    const saved = { ...gameRecordHeader(game, config, "Shuffle", 0), tree: game.record() };
+    assert.deepEqual(restoreGame(JSON.parse(JSON.stringify(saved))).view(0), game.view(0));
   }
-  const saved = { ...gameRecordHeader(game, config, "Cube", 0), tree: game.record() };
-  const replay = restoreGame(JSON.parse(JSON.stringify(saved)));
-  assert.deepEqual(replay.view(0), game.view(0));
-  assert.throws(() => chessRules({ variant: "graph", board: compileClegBoard("lineB(31);"), seed: 42 }), /32 vertices/);
+  assert.throws(() => chessRules({ variant: "graph", board: compileClegBoard("lineB(9);"), seed }), /16 vertices/);
 });
 
 test("graph pawns advance on every edge ahead and promote only where none continue", () => {
@@ -74,15 +90,17 @@ test("graph pawns capture on slanted edges or across one edge from a straight st
   assert.deepEqual(targets("lineB(9);", "w KV1 RV2 PV5 kV9", 4), []);
 });
 
-test("graph chess uses the shared rules, editable pawns and camera-facing pieces and marks", () => {
+test("graph chess uses the shared rules, custom pieces and camera-facing pieces and marks", () => {
   const board = compileClegBoard("cublatB(3, 3, 3);");
   const start = { game: "chess", variant: "graph", board, position: "w KV1 RV2 PV5 kV27" } as const;
   const { game } = prepareGame(start);
   assert.deepEqual(game.info.board.vertices, board.vertices);
   assert.deepEqual(game.actions(0, [4]).vertices, [7]);
   assert.equal(game.actions(0, [4, 7]).options.length, 4, "promote where no forward edge remains");
-  const pawn = "attacks(A,T) :- source(A), adjacent(A,T).\npseudoLegalMove(A,T) :- attacks(A,T), available(T).";
-  assert.ok(prepareGame({ ...start, programs: { pawn } }).game.actions(0, [4]).vertices.includes(3));
+  const program = "attacks(A,T) :- source(A), adjacent(A,T).\npseudoLegalMove(A,T) :- attacks(A,T), available(T).";
+  const custom = prepareGame({ ...start, position: "w KV1 RV2 SV5 kV27", customPieces: [{ name: "scout", symbol: "S", program }] });
+  assert.ok(custom.game.actions(0, [4]).vertices.includes(3));
+  assert.deepEqual(prepareGame(custom.config).game.view(0).pieces[4], { color: 0, kind: "scout", symbol: "S" });
   const enabled = game.actions(0, [1]).vertices;
   assert.ok(enabled.includes(2));
   const scene = boardPresenter("chess").prepare(game.info);
@@ -92,4 +110,6 @@ test("graph chess uses the shared rules, editable pawns and camera-facing pieces
   assert.equal(facing.filter(i => i.mesh === "quad" && i.graphic).length, 4);
   assert.equal(facing.filter(i => i.mesh === "circle").length, enabled.length);
   assert.equal(facing.filter(i => i.mesh === "ring").length, 1);
+  const token = scene.frame({ position: custom.game.view(0), enabled: [], selected: [] }, 0);
+  assert.ok(token.instances.some(i => i.graphic === "S" && i.billboardDepth !== undefined));
 });

@@ -8,7 +8,7 @@ export interface TerminalPresentation {
 
 export function sidedSymbols(symbols: Readonly<Record<string, string>>): (piece: PieceView) => string {
   return piece => {
-    const symbol = symbols[piece.kind] ?? String(piece.color + 1);
+    const symbol = piece.symbol ?? symbols[piece.kind] ?? String(piece.color + 1);
     return piece.color === 1 ? symbol.toLowerCase() : symbol;
   };
 }

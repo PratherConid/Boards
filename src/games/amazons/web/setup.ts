@@ -2,7 +2,7 @@ import { element } from "../../../web/dom.js";
 import { installBoardConstructor } from "../../../web/setup/cleg-constructor.js";
 import { mountSetupFields, type InstallGameSetup } from "../../../web/setup/fields.js";
 import { installPrograms, moveProgramFields } from "../../../web/setup/move-programs.js";
-import { installStartingPosition, startingPositionField } from "../../../web/setup/starting-position.js";
+import { installStartingPosition } from "../../../web/setup/starting-position.js";
 import { chessLayout, type ChessLayout } from "../../chess/board.js";
 import { amazonPrograms, amazonsRules } from "../rules.js";
 
@@ -18,7 +18,13 @@ const reference = `
 
 const markup = `
   <p id="amazons-wrap-help" class="panel-note" hidden>The first and last files are adjacent.</p>
-  ${startingPositionField("amazons")}
+  <label>Starting Position
+    <select id="amazons-start">
+      <option value="ordinary">Ordinary</option>
+      <option value="randomized">Randomized</option>
+      <option value="custom">Custom</option>
+    </select>
+  </label>
   <div id="amazons-random-options" hidden>
     <p class="panel-note">Scatter four queens per side on eight different cells.</p>
     <button id="amazons-randomize" type="button">Randomize again</button>

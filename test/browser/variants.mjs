@@ -21,7 +21,7 @@ export async function dots(page) {
     await mouseClick(second);
     await waitFor(`document.getElementById("ply-number").textContent === "Ply ${index + 1}"`);
   }
-  assert.match(await evaluate('document.getElementById("turn-status").textContent'), /All edges claimed · Blue/);
+  assert.match(await evaluate('document.getElementById("turn-status").textContent'), /All edges claimed · Blue wins/);
 }
 
 export async function variants(page) {
@@ -93,30 +93,47 @@ export async function variants(page) {
   await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=A1]")?.style.left');
   assert.equal(await evaluate(clearColor("board")), "255,220,140,255");
   await mouseClick("A1");
-  await waitFor('document.getElementById("turn-status").textContent.includes("1 in a row · Black")');
+  await waitFor('document.getElementById("turn-status").textContent.includes("1 in a row · Black wins")');
 
   await click("#new-game");
-  await setupFields({ "setup-game": "chess", "chess-start": "randomized" });
-  await waitFor('!document.getElementById("chess-960-number").disabled');
+  await setupFields({ "setup-game": "chess" });
+  assert.deepEqual(await evaluate('Array.from(document.getElementById("chess-start").options, o => o.text)'), ["Chess", "Custom"]);
+  assert.equal(await evaluate('document.getElementById("chess-randomized").checked'), false);
+  await click("#chess-randomized");
+  await waitFor('!document.getElementById("chess-random-options").hidden');
+  await click("#chess-randomize");
   assert.equal(await evaluate('document.getElementById("chess-check-attack-on-king").checked'), true);
   assert.equal(await evaluate('document.getElementById("chess-claim-moves").labels[0].textContent'), "Allow Draw Claim After");
   assert.equal(await evaluate('document.getElementById("chess-claim-moves").valueAsNumber'), 50);
   assert.equal(await evaluate('document.getElementById("chess-automatic-moves").valueAsNumber'), 75);
-  await setupFields({ "chess-960-number": 518 });
-  await click("#chess-programs > summary");
-  assert.equal(await evaluate("document.querySelectorAll('#chess-editors textarea').length"), 7);
-  await setupFields({ "chess-program-name": "knight", "chess-program-knight": "bad(X)." });
-  await waitFor('document.getElementById("setup-submit").disabled && document.getElementById("setup-error").textContent.includes("knight")');
-  await setupFields({ "chess-program-name": "move_independent" });
-  assert.equal(await evaluate('document.getElementById("chess-program-name").selectedOptions[0].text'), "Move Independent");
-  assert.ok(await evaluate('document.getElementById("chess-program-move_independent").value.includes("turn(A,B,C)")'));
-  await setupFields({ "chess-program-name": "knight" });
-  assert.equal(await evaluate('document.getElementById("chess-program-knight").value'), "bad(X).");
-  await click("#chess-reset-program");
+  assert.equal(await evaluate('document.querySelector("#chess-programs legend").textContent'), "Move Rules");
+  assert.equal(await evaluate('document.querySelector("#chess-base legend").textContent'), "Base Definitions");
+  assert.equal(await evaluate('document.querySelectorAll("#chess-builtins details pre").length'), 9);
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#chess-builtins summary")].slice(-3).map(s => s.textContent)'),
+    ["Cannon", "Elephant", "Horse"]);
+  assert.equal(await evaluate('document.querySelectorAll("#chess-builtins textarea").length'), 0);
+  await click("#chess-base summary");
+  assert.ok(await evaluate('document.getElementById("chess-base-default").textContent.includes("turn(A,B,C)")'));
+  await setupFields({ "chess-base-definitions": "bad(X)." });
+  await waitFor('document.getElementById("setup-error").textContent.includes("Base Definitions")');
+  await setupFields({ "chess-base-definitions": "leap(A,T) :- straight(A,B,T)." });
+  await click("#chess-add-piece");
+  await evaluate(`(() => {
+    const box = document.querySelector(".custom-piece");
+    box.querySelector(".piece-name").value = "Pawn";
+    box.querySelector(".piece-symbol").value = "Z";
+    box.querySelector("textarea").dispatchEvent(new Event("change", { bubbles: true }));
+  })()`);
+  await waitFor('document.getElementById("setup-error").textContent.includes("piece name")');
+  await click(".custom-piece button");
   await waitFor('!document.getElementById("setup-submit").disabled');
   await setupFields({ "chess-start": "custom" });
-  assert.match(await evaluate('document.getElementById("setup-fen").value'), / w HAha /);
-  await setupFields({ "chess-cleg-source": "prod(lineB(9),regpolyB(6));", "chess-start": "randomized" });
+  await waitFor('!document.getElementById("setup-fen").disabled');
+  assert.equal(await evaluate('document.getElementById("chess-randomized-label").hidden'), true);
+  const fen = await evaluate('document.getElementById("setup-fen").value');
+  assert.match(fen, /^[rnbqk]{8}\/pppppppp\/8\/8\/8\/8\/PPPPPPPP\/[RNBQK]{8} w - - 0 1$/);
+  assert.equal(fen.slice(0, 8).toUpperCase(), fen.split("/").at(-1).slice(0, 8));
+  await setupFields({ "chess-cleg-source": "prod(lineB(9),regpolyB(6));", "chess-start": "chess", "chess-randomized": true });
   await waitFor('document.getElementById("setup-preview").textContent.startsWith("54 squares")');
   await setupFields({ "chess-cleg-source": "trihexB(4);" });
   await waitFor('document.getElementById("setup-preview").textContent.startsWith("61 cells")');
@@ -132,34 +149,47 @@ export async function variants(page) {
   })()`);
   await submitSetup();
   await waitFor('!document.getElementById("setup-dialog").open && document.getElementById("turn-status").textContent.includes("Stalemate")');
-  await startGame("chess", { "chess-board-preset": "trihex_5", "chess-start": "ordinary" });
+  await startGame("chess", { "chess-cleg-source": "trihexB(2);", "chess-start": "chess", "chess-randomized": false });
+  await waitFor('document.getElementById("turn-status").textContent.includes("Checkmate")');
+  assert.equal(await evaluate('document.getElementById("ply-number").textContent'), "Ply 0");
+  await startGame("chess", { "chess-board-preset": "trihex_5" });
   assert.equal(await evaluate(clearColor("board")), "240,236,227,255");
   assert.equal(await evaluate('document.getElementById("chess-hex-help").hidden'), false);
   assert.equal(await evaluate('document.querySelectorAll("#board .board-vertex").length'), 91);
 
-  await startGame("chess", {
-    "chess-board-preset": "rect_8_8",
-    "chess-claim-moves": 1, "chess-automatic-moves": 1,
-    "chess-program-name": "knight",
-    "chess-program-knight": "attacks(A,T) :- source(A), straight(A,B,T). pseudoLegalMove(A,T) :- attacks(A,T), available(T).",
-  });
+  await click("#new-game");
+  await setupFields({ "chess-board-preset": "rect_8_8", "chess-start": "custom" });
+  await waitFor('!document.getElementById("setup-fen").disabled');
+  await setupFields({ "setup-fen": "7k/8/n7/8/P7/8/C7/4EH1K w - - 0 1", "chess-base-definitions": "" });
+  await submitSetup();
+  await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=a2]")?.style.left');
+  for (const [cell, kind] of [["a2", "cannon"], ["e1", "elephant"], ["f1", "horse"]]) {
+    assert.ok(await evaluate(`document.querySelector("#board [data-label=${cell}]").getAttribute("aria-label").includes("${kind}")`));
+  }
+  await mouseClick("a2");
+  await mouseClick("a6");
+  await waitFor('document.querySelector("#board [data-label=a6]").getAttribute("aria-label").includes("cannon")');
+  await click("#new-game");
+  await setupFields({ "chess-start": "chess", "chess-claim-moves": 1, "chess-automatic-moves": 1 });
+  await submitSetup();
+  await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=b1]")?.style.left');
   await mouseClick("b1");
-  await mouseClick("b3");
+  await mouseClick("c3");
   await waitFor('document.getElementById("ply-number").textContent === "Ply 1"');
-  assert.match(await evaluate('document.querySelector("#board [data-label=b3]").getAttribute("aria-label")'), /knight/i);
+  assert.match(await evaluate('document.querySelector("#board [data-label=c3]").getAttribute("aria-label")'), /knight/i);
   await mouseClick("b8");
-  await mouseClick("b6");
+  await mouseClick("c6");
   await waitFor('document.getElementById("turn-status").textContent.includes("1 move per player")');
   await click("#new-game");
-  await setupFields({ "chess-cleg-source": "rectB(3,3);", "chess-start": "ordinary" });
+  await setupFields({ "chess-cleg-source": "rectB(3,3);", "chess-start": "chess" });
   await waitFor('document.getElementById("setup-submit").disabled && document.getElementById("setup-error").textContent.includes("16 vertices")');
   await setupFields({ "chess-cleg-source": "cublatB(4,4,4);" });
   await waitFor('!document.getElementById("setup-submit").disabled && document.getElementById("setup-preview").textContent.startsWith("64 ")');
-  assert.equal(await evaluate('document.getElementById("chess-start").value'), "ordinary");
+  assert.equal(await evaluate('document.getElementById("chess-start").value'), "chess");
   await setupFields({ "chess-start": "custom" });
   await waitFor('document.getElementById("setup-fen").value.includes("QV")');
-  await setupFields({ "chess-cleg-source": "lineB(9);", "chess-start": "randomized" });
-  await waitFor('document.getElementById("setup-submit").disabled && document.getElementById("setup-error").textContent.includes("32 vertices")');
+  await setupFields({ "chess-cleg-source": "lineB(9);", "chess-start": "chess", "chess-randomized": true });
+  await waitFor('document.getElementById("setup-submit").disabled && document.getElementById("setup-error").textContent.includes("16 vertices")');
   await setupFields({ "chess-start": "custom" });
   await waitFor('document.getElementById("setup-fen").value.includes("V9")');
   await setupFields({ "setup-fen": "w KV1 RV2 PV5 kV9" });
@@ -189,7 +219,7 @@ export async function variants(page) {
   await setupFields({ "amazons-start": "custom" });
   await waitFor('document.getElementById("amazons-position").value.includes("V7")');
   await click("#amazons-programs > summary");
-  assert.deepEqual(await evaluate('[...document.querySelectorAll("#amazons-program-name option")].map(o => o.text)'), ["Move Independent", "Queen"]);
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#amazons-program-name option")].map(o => o.text)'), ["Base Definitions", "Queen"]);
   await setupFields({ "amazons-program-name": "queen", "amazons-program-queen": "bad(X)." });
   await waitFor('document.getElementById("setup-submit").disabled && document.getElementById("setup-error").textContent.includes("Queen")');
   await click("#amazons-reset-program");

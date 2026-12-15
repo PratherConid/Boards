@@ -26,13 +26,14 @@ type Query =
   | Transition;
 
 /** Each instance owns a position store. Handles are private to this game and never enter records. */
-export function engineRules<Resolved = undefined>(config: object): EngineRules & { resolved: Resolved } {
+export function engineRules<Resolved = undefined, Extra extends object = object>(config: object):
+  EngineRules & { resolved: Resolved } & Omit<Extra, "features"> {
   const send = channel();
   function query<T>(position: number, request: Query): T {
     return send<T>({ position, ...request });
   }
 
-  const { features, ...info } = query<Initialization<Resolved>>(0, { op: "init", config });
+  const { features, ...info } = query<Initialization<Resolved> & Extra>(0, { op: "init", config });
   let length = 1;
   function append(position: number, request: Transition) {
     const next = indexOfId(query<Id64>(position, request));

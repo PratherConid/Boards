@@ -30,38 +30,38 @@ export function intersectionTarget(at: Vec3, id: number, s: number): BoardInstan
   return { ...shape("pickSphere", at, .38 * s, .38 * s, .27 * s, "#594932", id), onlyPick: true };
 }
 
-// Offset digits in the billboard plane so they share one projected anchor.
-// Reuse a mesh per offset and just ten glyphs even on the largest boards.
-const digitMeshes = new Map<number, Float32Array>();
+// Offset characters in the billboard plane so they share one projected anchor.
+// Reuse meshes by offset and a single atlas entry per glyph.
+const glyphMeshes = new Map<number, Float32Array>();
 
-function digitMesh(offset: number) {
-  let mesh = digitMeshes.get(offset);
+function glyphMesh(offset: number) {
+  let mesh = glyphMeshes.get(offset);
   if (!mesh) {
     mesh = quad(offset);
-    digitMeshes.set(offset, mesh);
+    glyphMeshes.set(offset, mesh);
   }
   return mesh;
 }
 
 interface BillboardLabel {
-  readonly digits?: string;
+  readonly glyphs?: string;
   readonly ink?: string;
   readonly rim?: string;
 }
 
 /** Keep the face, rim and label at the same depth. The entire disc is selectable. */
 export function billboardDisc(
-  at: Vec3, id: number, radius: number, color: string, { digits, ink, rim }: BillboardLabel = {},
+  at: Vec3, id: number, radius: number, color: string, { glyphs, ink, rim }: BillboardLabel = {},
 ): BoardInstance[] {
   const face = (r: number, fill: string) => ({
     ...shape("circle", at, r, r, r, fill, id), billboardDepth: radius,
   });
   const layers: BoardInstance[] = rim ? [face(radius, rim), face(.95 * radius, color)] : [face(radius, color)];
-  if (digits) {
-    const size = .89 * radius * Math.min(1, 2 / digits.length);
-    for (let i = 0; i < digits.length; i++) {
-      const mesh = digitMesh(i - (digits.length - 1) / 2);
-      layers.push({ ...text(at, size, digits[i], ink ?? "#fff8e4"), mesh, billboardDepth: radius });
+  if (glyphs) {
+    const size = .89 * radius * Math.min(1, 2 / glyphs.length);
+    for (let i = 0; i < glyphs.length; i++) {
+      const mesh = glyphMesh(i - (glyphs.length - 1) / 2);
+      layers.push({ ...text(at, size, glyphs[i], ink ?? "#fff8e4"), mesh, billboardDepth: radius });
     }
   }
   return layers;

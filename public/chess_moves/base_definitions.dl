@@ -1,4 +1,4 @@
-% Board geometry, evaluated once. Adjacent directions in cyclic order
+% Base definitions, evaluated once. Adjacent directions in cyclic order
 % give a 90 degree turn on squares and a 120 degree turn on hexagons.
 edge(A,D,B) :- step(A,D,B), axis(D).
 adjacent(A,B) :- edge(A,D,B).

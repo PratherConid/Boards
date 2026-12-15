@@ -6,6 +6,8 @@ export interface PieceView {
   readonly kind: string;
   readonly color: number;
   readonly label?: string;
+  /** Short glyph for a game-defined piece without built-in artwork. */
+  readonly symbol?: string;
   /** A legal next selection can capture this piece, even if it lands elsewhere. */
   readonly captureTarget?: boolean;
 }

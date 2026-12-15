@@ -50,24 +50,22 @@ fn stalemate_depends_on_adjudication() {
 fn hex_openings_fit_and_reopen_without_the_seed() {
     for size in 3..=13 {
         for seed in [None, Some(7), Some(42)] {
-            let mut start = json!({"variant":"hexagonal","size":size,"seed":seed});
-            // In rank order the 19-cell ordinary opening leaves White checkmated.
-            if size == 3 && seed.is_none() {
-                let game = Chess::new(start.clone()).unwrap();
-                let result = game.initial().unwrap().result.unwrap();
+            let start = json!({"variant":"hexagonal","size":size,"seed":seed});
+            let game = Chess::new(start).unwrap();
+            assert_eq!(
+                game.start.cells.iter().filter(|p| p.abs() > PAWN).count(),
+                16
+            );
+            assert_eq!(game.start.cells.len(), 3 * size * (size - 1) + 1);
+            let initial = game.initial().unwrap();
+            // A checkmate at ply zero is a valid opening, including after a shuffle.
+            if size == 3 && matches!(seed, None | Some(42)) {
+                let result = initial.result.unwrap();
                 assert_eq!(result.kind, "checkmate");
                 assert_eq!(result.winners, [Id::from(1)]);
-                start["checkAttackOnKing"] = json!(false);
+            } else {
+                assert!(initial.result.is_none(), "size {size}, seed {seed:?}");
             }
-            let game = Chess::new(start).unwrap();
-            if seed.is_none() {
-                assert_eq!(
-                    game.start.cells.iter().filter(|p| p.abs() > PAWN).count(),
-                    16
-                );
-            }
-            assert_eq!(game.start.cells.len(), 3 * size * (size - 1) + 1);
-            assert!(game.initial().unwrap().result.is_none());
             let config = &game.info.extra["resolved"];
             assert!(config.get("seed").is_none());
             assert_eq!(

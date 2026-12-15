@@ -1,4 +1,4 @@
-//! The Move Independent program runs during setup. Each piece then gets a private
+//! The Base Definitions program runs during setup. Each piece then gets a private
 //! namespace and reads the same immutable geometry and current position.
 mod board;
 mod inputs;
@@ -10,7 +10,7 @@ use super::*;
 use crate::datalog::{Budget, Facts, Program, Schema};
 use inputs::Inputs;
 
-const MOVE_INDEPENDENT: &str = "move_independent";
+const BASE_DEFINITIONS: &str = "base_definitions";
 
 struct Piece {
     kind: i8,
@@ -71,9 +71,7 @@ impl Piece {
         } else {
             &self.for_moves
         };
-        self.code
-            .run(geometry, local, Some(mask), work)
-            .map_err(|e| format!("{} program — {e}", NAMES[self.kind as usize]))
+        self.code.run(geometry, local, Some(mask), work)
     }
 
     fn collect(&self, facts: &Facts, b: &Board, game: &Chess, moves: &mut Vec<Step>) -> Result<()> {
@@ -117,7 +115,7 @@ impl Piece {
                     .checked(game.castles.len())
                     .ok_or("Invalid castle route.")?;
                 let c = &game.castles[i];
-                // An edited rule cannot invent a missing rook or overwrite a piece.
+                // A castling route still requires the original king and rook.
                 if c.side == b.side
                     && b.cells[c.from.index()] == KING * b.side
                     && b.cells[c.rook.index()] == ROOK * b.side
@@ -169,19 +167,30 @@ impl Movement {
         geo: &Geometry,
         board: &crate::graph::Graph,
         patterns: &Patterns,
-        castles: &[Castle],
+        opening: &opening::Opening,
         sources: &Sources,
+        types: &Pieces,
     ) -> Result<Self> {
-        let (mut schema, geometry) = inputs::geometry(geo, board, patterns, castles, sources)
-            .map_err(|e| format!("Move Independent program — {e}"))?;
+        let (mut schema, geometry) =
+            inputs::geometry(geo, board, patterns, &opening.castles, sources, types)
+                .map_err(|e| format!("Base Definitions program — {e}"))?;
         let inputs =
-            Inputs::declare(&mut schema).map_err(|e| format!("Move Independent program — {e}"))?;
+            Inputs::declare(&mut schema).map_err(|e| format!("Base Definitions program — {e}"))?;
         let mut pieces = vec![];
         let mut attack_inputs = vec![false; schema.len()];
         let mut move_inputs = attack_inputs.clone();
-        for (k, &name) in NAMES.iter().enumerate().skip(1) {
-            let piece = Piece::compile(schema.clone(), k as i8, sources.get(name))
+        for (kind, name) in types.names() {
+            let source = match types.custom_piece(kind) {
+                Some(piece) => piece.program.as_str(),
+                None => sources.get(name),
+            };
+            let piece = Piece::compile(schema.clone(), kind, source)
                 .map_err(|e| format!("{name} program — {e}"))?;
+            // Extra pieces can only enter through the starting position. Validate
+            // their programs, but skip unused kinds in every move and attack query.
+            if !pieces::orthodox(kind) && !opening.board.cells.iter().any(|p| p.abs() == kind) {
+                continue;
+            }
             for i in 0..schema.len() {
                 attack_inputs[i] |= piece.for_attacks[i];
                 move_inputs[i] |= piece.for_moves[i];
@@ -226,7 +235,9 @@ impl Chess {
             if local.rows(m.inputs.pieces.source).next().is_none() {
                 continue;
             }
-            piece.run(&m.geometry, &mut local, attacks, work)?;
+            piece
+                .run(&m.geometry, &mut local, attacks, work)
+                .map_err(|e| format!("{} program — {e}", self.pieces.name(piece.kind)))?;
             if visit(piece, &local)? {
                 return Ok(true);
             }
@@ -256,7 +267,7 @@ impl Chess {
         self.query(b, b.side, false, work, |piece, facts| {
             piece
                 .collect(facts, b, self, &mut moves)
-                .map_err(|e| format!("{} program — {e}", NAMES[piece.kind as usize]))?;
+                .map_err(|e| format!("{} program — {e}", self.pieces.name(piece.kind)))?;
             Ok(false)
         })?;
         Ok(moves)

@@ -1,5 +1,5 @@
 //! Shared chessboard relations. Each game supplies its own extra setup facts
-//! before the Move Independent program is evaluated once.
+//! before the Base Definitions program is evaluated once.
 use super::*;
 use crate::graph::Graph;
 
@@ -62,18 +62,20 @@ impl Sources {
             }
         }
         populate(&mut facts);
-        let program = schema.compile(self.get(MOVE_INDEPENDENT))?;
-        for output in ["attacks", "pseudoLegalMove", "promote", "castleMove"] {
-            if schema.contains(output) {
-                return Err(format!("{output} is a piece output."));
+        // Compile the extension separately so all default relations are read-only.
+        let mut work = evaluation_budget(board.len(), 3_000_000);
+        for source in [self.get(BASE_DEFINITIONS), self.extension.as_str()] {
+            if source.is_empty() {
+                continue;
             }
+            let program = schema.compile(source)?;
+            for output in ["attacks", "pseudoLegalMove", "promote", "castleMove"] {
+                if schema.contains(output) {
+                    return Err(format!("{output} is a piece output."));
+                }
+            }
+            program.run(&base, &mut facts, None, &mut work)?;
         }
-        program.run(
-            &base,
-            &mut facts,
-            None,
-            &mut evaluation_budget(board.len(), 3_000_000),
-        )?;
         Ok((schema, facts))
     }
 }

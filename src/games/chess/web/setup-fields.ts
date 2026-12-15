@@ -1,16 +1,21 @@
-import { moveProgramFields } from "../../../web/setup/move-programs.js";
-import { startingPositionField } from "../../../web/setup/starting-position.js";
+import { ruleFields } from "./rule-editor.js";
 
 export const fields = `
   <p id="chess-hex-help" class="panel-note" hidden>trihexB(5) gives the 91-cell Gliński board.</p>
   <p id="chess-wrap-help" class="panel-note" hidden>The first and last files are adjacent. There is no castling.</p>
-  <p id="chess-graph-help" class="panel-note" hidden>Ordinary places eight pieces per side at opposite ends of the board
-    and adds pawns on neighboring vertices. Randomized scatters both armies over 32 vertices.
+  <p id="chess-graph-help" class="panel-note" hidden>Chess places eight pieces per side at opposite ends of the board
+    and adds pawns on neighboring vertices.
     Pawns can follow any edge to an empty vertex at a higher rank for White or a lower rank for Black.
-    They promote when no edge continues ahead. Edit Move Independent to change these directions.</p>
-  ${startingPositionField("chess")}
-  <div id="chess-random-options" class="inline-actions" hidden>
-    <label id="chess-960-label">Chess960 number<input id="chess-960-number" type="number" min="0" max="959" required></label>
+    They promote when no edge continues ahead.</p>
+  <label>Starting Position
+    <select id="chess-start">
+      <option value="chess">Chess</option>
+      <option value="custom">Custom</option>
+    </select>
+  </label>
+  <label id="chess-randomized-label" class="choice"><input id="chess-randomized" type="checkbox">Randomized</label>
+  <div id="chess-random-options" hidden>
+    <p class="panel-note">Both sides use the same shuffled order for their eight non-pawns. Pawns stay in place. Castling is off.</p>
     <button id="chess-randomize" type="button">Randomize again</button>
   </div>
   <p id="chess-960-help" class="panel-note" hidden>To castle in Chess960, select the king and then its rook.</p>
@@ -32,11 +37,5 @@ export const fields = `
       <label>Automatic draw after<input id="chess-automatic-moves" type="number" min="1" step="1" required aria-describedby="chess-draw-help"></label>
     </div>
   </fieldset>
-  ${moveProgramFields("chess", `
-      <p>Move Independent defines <code>ahead(A,S,T)</code>, <code>forward(A,S,T)</code> and <code>pawnDiagonal(A,S,T)</code>. Other inputs include <code>home(A,S)</code>, <code>promotion(P)</code> and <code>castle(C,S,A,T,R)</code>.</p>
-      <p>Piece programs can use <code>source(A)</code>, <code>side(S)</code>, <code>piece(A,K,S)</code>, <code>empty(T)</code>, <code>occupied(T)</code>, <code>friendly(T)</code>, <code>enemy(T)</code> and <code>available(T)</code>. Use lowercase piece names, <code>white</code> and <code>black</code>.</p>
-      <p>For a king that moves like a knight, replace its program with</p>
-      <pre>attacks(A,T) :- source(A), jump(A,T).
-pseudoLegalMove(A,T) :- attacks(A,T), available(T).</pre>
-      <p>When Check Attack on King is off, <code>enemy(T)</code> and <code>available(T)</code> include the opposing king. Save custom games with Boards JSON.</p>`)}
+  ${ruleFields}
 `;

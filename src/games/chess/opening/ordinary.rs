@@ -1,13 +1,20 @@
 //! The same opening is used on tiled boards and arbitrary embedded graphs.
-use super::{seat, Graph, Opening, Result, BACK_RANK, PAWN};
+use super::{seat, Graph, Result, Sampler, BACK_RANK, PAWN};
 
-impl Opening {
-    pub fn ordinary(graph: &Graph) -> Result<Vec<i8>> {
+pub(super) struct Formation {
+    pub cells: Vec<i8>,
+    pub ranks: BackRanks,
+}
+
+pub(in crate::chess) struct BackRanks([[usize; BACK_RANK.len()]; 2]);
+
+impl Formation {
+    pub fn new(graph: &Graph) -> Result<Self> {
         let count = BACK_RANK.len();
         let n = graph.len();
         if n < 2 * count {
             return Err(format!(
-                "Ordinary Chess needs at least {} vertices for the two armies. This board has {n}. Choose Custom or a larger board.",
+                "Chess needs at least {} vertices for the two armies. This board has {n}. Choose Custom or a larger board.",
                 2 * count
             ));
         }
@@ -24,6 +31,7 @@ impl Opening {
         let black = &ranked[ranked.partition_point(|&i| rank(i) < high)..];
 
         let mut cells = vec![0; n];
+        let mut ranks = BackRanks([[0; BACK_RANK.len()]; 2]);
         let mut touches = vec![[false; 2]; n];
         for (side, band) in [(1, white), (-1, black)] {
             // For Black, reading both the vertices and the pieces backwards
@@ -34,10 +42,12 @@ impl Opening {
             } else {
                 spare.div_ceil(2)
             };
-            for (&id, piece) in band[start..start + count].iter().zip(BACK_RANK) {
+            let slots = &mut ranks.0[seat(side)];
+            slots.copy_from_slice(&band[start..start + count]);
+            for (&id, piece) in slots.iter().zip(BACK_RANK) {
                 if cells[id] != 0 {
                     return Err(
-                        "The two ordinary armies overlap. Choose Custom or a different board."
+                        "The two starting armies overlap. Choose Custom or a different board."
                             .into(),
                     );
                 }
@@ -57,6 +67,19 @@ impl Opening {
                 };
             }
         }
-        Ok(cells)
+        Ok(Self { cells, ranks })
+    }
+}
+
+impl BackRanks {
+    // Each array is in ascending board order. Use one permutation for both.
+    pub fn shuffle(&self, cells: &mut [i8], rng: &mut Sampler) {
+        let mut order = BACK_RANK;
+        rng.shuffle(&mut order);
+        for side in [1, -1] {
+            for (&site, piece) in self.0[seat(side)].iter().zip(order) {
+                cells[site] = side * piece;
+            }
+        }
     }
 }

@@ -101,13 +101,6 @@ impl Chess {
                 moves.push(m);
             }
         }
-        // A custom king may also be able to step to a castling destination.
-        // A single selection sequence must identify a unique move.
-        for (id, c) in self.castles.iter().enumerate() {
-            if !c.select_rook && moves.iter().any(|m| m.castle == Some(id.into())) {
-                moves.retain(|m| m.castle.is_some() || m.from != c.from || m.to != c.to);
-            }
-        }
         Ok(moves)
     }
 }

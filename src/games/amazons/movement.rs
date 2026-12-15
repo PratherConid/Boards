@@ -30,12 +30,12 @@ impl Movement {
         schema.constant("queen", 1);
         let (mut schema, geometry) = sources
             .board_rules(geo, graph, schema, |_| {})
-            .map_err(|e| format!("Move Independent program — {e}"))?;
+            .map_err(|e| format!("Base Definitions program — {e}"))?;
         let blocked = schema
             .input("blocked", 1)
-            .map_err(|e| format!("Move Independent program — {e}"))?;
+            .map_err(|e| format!("Base Definitions program — {e}"))?;
         let inputs = PieceInputs::declare(&mut schema)
-            .map_err(|e| format!("Move Independent program — {e}"))?;
+            .map_err(|e| format!("Base Definitions program — {e}"))?;
         let queen = schema
             .compile(sources.get("queen"))
             .map_err(|e| format!("Queen program — {e}"))?;

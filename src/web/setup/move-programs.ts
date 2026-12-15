@@ -1,6 +1,18 @@
 import { element } from "../dom.js";
 import type { SetupChanged } from "./fields.js";
 
+export function predicateReference(reference: string) {
+  return `
+    <details class="panel-note">
+      <summary>Predicate reference</summary>
+      <p>Uppercase names are variables. End each clause with a period. Use <code>%</code> for comments and <code>not</code> for negation. Bind variables in a positive relation first.</p>
+      <p>Board inputs include <code>cell(A)</code>, <code>step(A,D,B)</code>, <code>axis(D)</code>, <code>diagonalDir(D)</code> and <code>bend(D,E)</code>. Cell numbers start at 0.</p>
+      <p>On arbitrary graphs, <code>link(A,B)</code> supplies each edge in both directions. There are no grid directions. The Base Definitions program derives turns and straight paths from links.</p>
+      <p>For adjacent vertices, <code>higher(A,B)</code> means B has a larger second coordinate. <code>sameFile(A,B)</code> compares the first coordinates for equality and <code>sameRank(A,B)</code> compares the second.</p>
+      ${reference}
+    </details>`;
+}
+
 export function moveProgramFields(game: string, reference: string) {
   return `
   <details id="${game}-programs" class="move-programs">
@@ -11,14 +23,7 @@ export function moveProgramFields(game: string, reference: string) {
     </div>
     <p id="${game}-program-help" class="panel-note"></p>
     <div id="${game}-editors"></div>
-    <details class="panel-note">
-      <summary>Predicate reference</summary>
-      <p>Uppercase names are variables. End each clause with a period. Use <code>%</code> for comments and <code>not</code> for negation. Bind variables in a positive relation first.</p>
-      <p>Board inputs include <code>cell(A)</code>, <code>step(A,D,B)</code>, <code>axis(D)</code>, <code>diagonalDir(D)</code> and <code>bend(D,E)</code>. Cell numbers start at 0.</p>
-      <p>On arbitrary graphs, <code>link(A,B)</code> supplies each edge in both directions. There are no grid directions. The Move Independent program derives turns and straight paths from links.</p>
-      <p>For adjacent vertices, <code>higher(A,B)</code> means B has a larger second coordinate. <code>sameFile(A,B)</code> compares the first coordinates for equality and <code>sameRank(A,B)</code> compares the second.</p>
-      ${reference}
-    </details>
+    ${predicateReference(reference)}
   </details>
 `;
 }
@@ -56,7 +61,7 @@ export function installPrograms<Name extends string>(
       area.hidden = name !== select.value;
       if (!area.hidden) reset.disabled = !edited;
     }
-    help.textContent = select.value === "move_independent"
+    help.textContent = select.value === "base_definitions"
       ? "Runs once per game. Define board relations here for all pieces. Position facts are available only in piece programs."
       : pieceHelp;
   }

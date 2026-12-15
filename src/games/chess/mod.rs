@@ -2,7 +2,6 @@ mod adjudication;
 mod castling;
 mod fen;
 pub(crate) mod geometry;
-mod hex_opening;
 mod input;
 mod labeled;
 mod material;
@@ -10,6 +9,7 @@ mod movement;
 mod notation;
 mod opening;
 mod patterns;
+mod pieces;
 pub(crate) mod program;
 mod setup;
 #[cfg(test)]
@@ -21,6 +21,7 @@ use castling::Castle;
 use geometry::Geometry;
 use movement::{Key, Step};
 use patterns::Patterns;
+use pieces::Pieces;
 use program::Movement;
 use serde_json::{json, Value};
 use std::rc::Rc;
@@ -31,7 +32,9 @@ const BISHOP: i8 = 3;
 const ROOK: i8 = 4;
 const QUEEN: i8 = 5;
 const KING: i8 = 6;
-const NAMES: [&str; 7] = ["", "pawn", "knight", "bishop", "rook", "queen", "king"];
+const NAMES: [&str; 10] = [
+    "", "pawn", "knight", "bishop", "rook", "queen", "king", "cannon", "elephant", "horse",
+];
 const PROMOTIONS: [i8; 4] = [QUEEN, ROOK, BISHOP, KNIGHT];
 
 // Even the built-in rules need more joins as the board grows.
@@ -82,6 +85,7 @@ pub struct Chess {
     castles: Vec<Castle>,
     patterns: Patterns,
     movement: Movement,
+    pieces: Pieces,
     check_attack_on_king: bool,
     adjudication: Adjudication,
     draw_limits: DrawLimits,
@@ -160,7 +164,11 @@ impl Game for Chess {
                     if piece == 0 {
                         Value::Null
                     } else {
-                        json!({"kind":NAMES[piece.unsigned_abs() as usize],"color":seat(piece)})
+                        let mut view = json!({"kind":self.pieces.name(piece),"color":seat(piece)});
+                        if !pieces::orthodox(piece) {
+                            view["symbol"] = json!(self.pieces.symbol(piece.abs()));
+                        }
+                        view
                     }
                 })
                 .collect(),

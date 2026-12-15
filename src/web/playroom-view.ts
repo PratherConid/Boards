@@ -93,7 +93,7 @@ export class PlayroomView {
       if (!name) return info.seats[seat];
       return names.indexOf(name) === names.lastIndexOf(name) ? name : `${name} · ${info.seats[seat]}`;
     };
-    const outcome = winners.length === 1 ? seatName(winners[0])
+    const outcome = winners.length === 1 ? `${seatName(winners[0])} wins`
       : winners.length ? `${winners.length} tied for first` : info.seats.length === 1 ? "No winner" : "Draw";
     const status = position.result
       ? `${position.result.reason} · ${outcome}`

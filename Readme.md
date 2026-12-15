@@ -48,11 +48,11 @@ The game picker includes Chess, generalized Go, Quantum Go, English checkers, in
 
 In **Chess**, choose a preset in **Board Constructor** or edit the Cleg program. Start with `rectB(8, 8);` for standard chess or `prod(lineB(8), regpolyB(8));` for a cylinder with adjacent outer files. Use `trihexB(5);` for Gliński’s 91-cell hexagon. The 5 is the radius, so each side has six cells. [Cylinder Chess reference](https://www.chessvariants.com/dictionary/cv-guide.pdf#page=9) · [Hexagonal Chess rules](https://www.chessvariants.com/books.dir/cecv/203212.pdf#page=2)
 
-Choose a **Starting Position** and check the preview. If the opening does not fit or leaves the side that just moved in check, the game cannot start. Edit the position, change the board or try another shuffle.
+Choose a **Starting Position** and check the preview. If the opening does not fit or leaves the side that just moved in check, edit the position, change the board or try another shuffle. The side to move may already be checkmated. In that case the game opens with the result at ply zero.
 
-- **Ordinary** is available on every board. White starts at the lowest ranks and Black at the highest. Include all vertices tied for eighth place at each end. Take the middle eight in ascending `(x1, x0, x2, …)` order for White and descending order for Black. Reverse Black’s piece order so both queens start on the d-file in standard chess. On a nine-file board White uses files a–h and Black uses b–i. Each empty vertex adjacent to just one side’s pieces gets a pawn of that color. Vertices touching both sides stay empty. On a 10×10 rectangle each player has ten pawns, including one beside each rook. The formation needs at least 16 vertices and the two sets of eight must not overlap.
-- **Randomized** uses [Chess960](https://handbook.fide.com/chapter/E012023) on an 8×8 rectangle. You can enter a number from 0 to 959 or draw again. To castle, select the king and then its rook. Other tiled boards shuffle the back pieces symmetrically. On arbitrary graphs, both standard armies scatter over 32 distinct vertices. Only an 8×8 rectangle supports castling.
-- **Custom** accepts six-field FEN on rectangles and cylinders. For hexagons and other graphs, enter `w` or `b` for the side to move, then a space-separated list of pieces with their vertex labels. White uses `K Q R B N P` and Black uses lowercase. Try `w KV1 RV2 PV5 kV9` on `lineB(9);` or `w Ka1 ka3 qd2` on `trihexB(5);`. Hexagonal files skip j.
+- **Chess** is available on every board. White starts at the lowest ranks and Black at the highest. Include all vertices tied for eighth place at each end. Take the middle eight in ascending `(x1, x0, x2, …)` order for White and descending order for Black. Reverse Black’s piece order so both queens start on the d-file in standard chess. On a nine-file board White uses files a–h and Black uses b–i. Each empty vertex adjacent to just one side’s pieces gets a pawn of that color. Vertices touching both sides stay empty. On a 10×10 rectangle each player has ten pawns, including one beside each rook. The formation needs at least 16 vertices and the two sets of eight must not overlap.
+  - Check **Randomized** to shuffle the eight non-pawns in the same order for both sides. Pawns and empty squares stay put. The shuffle is unrestricted on every board, including 8×8, and disables castling. Choose **Randomize again** for a new order.
+- **Custom** accepts six-field FEN on rectangles and cylinders. On an 8×8 rectangle, select **Use Chess960 castling** for a Chess960 position. To castle, select the king and then its rook. For hexagons and other graphs, enter `w` or `b` for the side to move, then a space-separated list of pieces with their vertex labels. White uses `K Q R B N P` and Black uses lowercase. Try `w KV1 RV2 PV5 kV9` on `lineB(9);` or `w Ka1 ka3 qd2` on `trihexB(5);`. Hexagonal files skip j.
 
 On other graphs, such as `cublatB(4, 4, 4);`, pieces sit at vertices. Pieces, legal move dots and selection rings face the camera as you rotate the board. Arbitrary graphs have no castling, initial double pawn advance or en passant.
 
@@ -64,16 +64,21 @@ A pawn promotes when it lands somewhere with no further forward step in the boar
 
 In **Draw limits**, choose how many moves each player must make without a capture or pawn move. **Allow Draw Claim After** defaults to 50 and **Automatic draw after** defaults to 75. Enter a positive whole number for each. A player can also claim by declaring a move that would reach the claim limit. Any capture or pawn move resets the count. Checkmate takes precedence over an automatic draw. Repetition rules are independent of both settings.
 
-Open **Move Rules (Datalog)** to edit **Move Independent** or any of the six piece programs. **Move Independent** runs once when a game opens. Each piece can use the resulting board geometry and the current position. Switching programs keeps your edits. **Reset program** restores just the selected program. The [default programs](public/chess_moves/) are embedded in the engine. Run `npm run build` after editing those files. See the [predicate reference](Architecture.md#chess-movement-rules) for the available inputs and outputs.
+In **Base Definitions**, expand **Default** to inspect the [board relations](public/chess_moves/base_definitions.dl). Add your own Datalog relations in **Additional definitions**. They run once per game and can use the board geometry and the default relations. The default definitions and the nine built-in piece programs under **Move Rules** are read-only.
 
-For example, replace the Knight program with these two clauses to let knights jump exactly two cells along any board axis. The first clause defines the attacked cells. The second allows landing on empty cells or capturing an opposing piece.
+To create a piece, choose **Add piece**. Give it a unique name starting with a letter and containing only letters A–Z, digits and underscores. Names are case-insensitive. Pick one unused letter as its symbol. Use uppercase for White and lowercase for Black in a **Custom** starting position, in either FEN or labeled positions. A custom piece appears as a disk bearing that letter. Its Datalog program must define `attacks(A,T)` and `pseudoLegalMove(A,T)`. See the [predicate reference](Architecture.md#chess-movement-rules).
 
-```prolog
-attacks(A,T) :- source(A), straight(A,B,T).
-pseudoLegalMove(A,T) :- attacks(A,T), available(T).
-```
+Three [Chinese chess pieces](https://www.xiangqi.com/help/pieces-and-moves) are built in. Choose **Custom** and use the letters below in FEN or labeled positions. The Chess opening and pawn promotion choices stay the same.
 
-Use **Export game** to save custom rules and variations in Boards JSON. PGN export requires the default movement programs and **Check Attack on King** enabled. Custom games skip the usual material and forced-line draw tests because pieces may have different capabilities.
+| Piece | White / Black | Movement |
+| --- | --- | --- |
+| [Cannon](public/chess_moves/cannon.dl) | `C` / `c` | Moves like a rook to an empty square. A capture must jump over exactly one piece of either color. |
+| [Elephant](public/chess_moves/elephant.dl) | `E` / `e` | Moves two diagonal steps on its own half of the board. The intermediate square must be empty. |
+| [Horse](public/chess_moves/horse.dl) | `H` / `h` | Reaches the same squares as a knight when the first square along the long axis of the move is empty. |
+
+The river for elephants is halfway between the lowest and highest ranks. On a 9×10 board, White uses ranks 1–5 and Black uses 6–10. If any cells lie exactly on the midline, both sides can use them.
+
+Use **Export game** to save games with Chinese chess pieces, custom rules or variations in Boards JSON. PGN export requires standard pieces, default movement programs and **Check Attack on King** enabled. Games with extra pieces or custom rules skip the usual material and forced-line draw tests.
 
 With the default rules, standard Chess automatically recognizes common dead material, forced lines that eliminate mating possibilities, and sealed pawn walls. Players can use an agreed draw for other dead positions. [FIDE Laws of Chess](https://handbook.fide.com/chapter/E012023)
 
@@ -91,7 +96,7 @@ Use **Board Constructor** to choose a Cleg preset or enter a program. The defaul
 - **Randomized** scatters four queens per side on eight distinct cells. **Randomize again** draws a new placement.
 - **Custom** accepts labeled positions on any board. Start with `w` or `b` for the side to move. Prefix each cell with `Q` for White, `q` for Black or `X` for a blocked cell. Include at least one queen per side. For example, use `w QV1 qV7 XV5` on `lineB(7);`.
 
-Under **Move Rules (Datalog)**, edit **Move Independent** to change board relations or **Queen** to change both movement and shooting. Only empty cells can be targets. A landing appears only if the queen has a legal shot from there. Boards JSON saves both programs and the previewed position.
+Under **Move Rules (Datalog)**, edit **Base Definitions** to change board relations or **Queen** to change both movement and shooting. Only empty cells can be targets. A landing appears only if the queen has a legal shot from there. Boards JSON saves both programs and the previewed position.
 
 Go includes multi-seat and multi-color presets and a **Board Constructor** with a board preview. Pick a Cleg preset or edit its program directly. Choose rules independently and configure seats, stone colors, scoring, limits, and turn order. Advanced rules are editable as JSON.
 

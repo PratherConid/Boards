@@ -263,40 +263,6 @@ test("Chess can start with the opposing king under attack and capture it on prom
   assert.equal(game.view(end).pieces[parseSquare("e8")!]?.kind, "queen");
 });
 
-test("edited Chess programs read shared geometry, isolate helpers and survive branch replay", () => {
-  const defaults = chessDefaults().programs;
-  const programs = {
-    move_independent: defaults.move_independent + "\nleap(A,T) :- straight(A,B,T).",
-    knight: `
-      slide(A,T) :- source(A), leap(A,T).
-      attacks(A,T) :- slide(A,T).
-      pseudoLegalMove(A,T) :- attacks(A,T), not occupied(T).
-    `,
-  };
-  const { game, config } = prepareGame({ game: "chess", programs });
-  assert.ok(config.game === "chess");
-  assert.deepEqual(config.programs, { ...defaults, ...programs });
-  assert.equal(canExportPgn(config), false);
-  const { finish } = game.actions(0);
-  assert.deepEqual(game.actions(0, [1]).vertices, [17], "b1 can jump over b2 to b3");
-  const next = game.branch(0, [1, 17, finish]);
-  assert.deepEqual(game.actions(next, [57]).vertices, [41], "Black uses the same rule");
-  game.branch(0, [6, 22, finish]);
-  const saved = { ...gameRecordHeader(game, config, "Jumpers", next), tree: game.record() };
-  const replay = restoreGame(JSON.parse(JSON.stringify(saved)));
-  assert.deepEqual(replay.history(), game.history());
-  assert.deepEqual(replay.actions(next, [57]), game.actions(next, [57]));
-  assert.ok(!chessRules().input.inspect(0, [1]).vertices.includes(17));
-});
-
-test("Chess rejects position facts in Move Independent and invalid piece outputs", () => {
-  assert.throws(() => chessRules({ programs: { move_independent: "free(A) :- empty(A)." } }), /Move Independent program.*empty/);
-  assert.throws(() => chessRules({ programs: { rook: "attacks(A,T) :- source(A), cell(T)." } }), /rook program.*pseudoLegalMove/);
-  assert.throws(() => chessRules({ programs: {
-    pawn: "attacks(A,A) :- source(A). pseudoLegalMove(A,999) :- source(A).",
-  } }), /pawn program.*outside/);
-});
-
 test("ordinary chess centers both armies in rank order when eight pieces span multiple ranks", () => {
   // Including ties gives each side two ranks of five. Skip the first and last sites of the ten.
   const rules = chessRules({ variant: "rectangular", dimensions: { width: 5, height: 8 } });

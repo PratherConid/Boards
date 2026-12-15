@@ -69,7 +69,7 @@ test("randomized hexagons and spatial boards store the actual queens and use the
 test("edited Amazons programs filter dead ends, shoot after relocation and replay with blocked cells", () => {
   const layout = chessLayout(compileClegBoard("lineB(7);"));
   const programs = {
-    move_independent: "stepTo(A,T) :- link(A,T), different(A,0).",
+    base_definitions: "stepTo(A,T) :- link(A,T), different(A,0).",
     queen: "pseudoLegalMove(A,T) :- source(A), stepTo(A,T).",
   };
   const { game, config } = prepareGame({ game: "amazons", ...layout, position: "b qV2 QV7 XV4", programs });
@@ -82,5 +82,5 @@ test("edited Amazons programs filter dead ends, shoot after relocation and repla
   assert.deepEqual(restored.view(head), game.view(head));
   assert.deepEqual(restored.actions(0, [1]).vertices, [2]);
   assert.throws(() => amazonsRules({ ...layout, position: "w QV1 qV1" }), /More than one/);
-  assert.throws(() => amazonsRules({ programs: { move_independent: "free(A) :- empty(A)." } }), /Move Independent/);
+  assert.throws(() => amazonsRules({ programs: { base_definitions: "free(A) :- empty(A)." } }), /Base Definitions/);
 });
