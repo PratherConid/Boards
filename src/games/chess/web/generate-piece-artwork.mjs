@@ -3,7 +3,13 @@ import { Resvg } from "@resvg/resvg-js";
 import { contours } from "d3-contour";
 
 const size = 96;
-const kinds = { king: "k", queen: "q", rook: "r", bishop: "b", knight: "n", pawn: "p" };
+const chess = code => side => `Chess_${code}${side}t45.svg`;
+const xiangqi = code => side => `Xiangqi_${code}${side}1.svg`;
+const kinds = {
+  king: chess("k"), queen: chess("q"), rook: chess("r"),
+  bishop: chess("b"), knight: chess("n"), pawn: chess("p"),
+  cannon: xiangqi("c"), elephant: xiangqi("e"), horse: xiangqi("h"),
+};
 const trace = contours().size([size, size]).thresholds([128]);
 
 function simplify(ring) {
@@ -45,11 +51,19 @@ function encodePixels(pixels) {
   return Buffer.from(runs).toString("base64");
 }
 
-function rasterize(code, side) {
-  const file = new URL(`./artwork/Chess_${code}${side}t45.svg`, import.meta.url);
+function rasterize(filename) {
+  const file = new URL(`./artwork/${filename}`, import.meta.url);
   const svg = readFileSync(file);
-  const { pixels, width, height } = new Resvg(svg, { fitTo: { mode: "width", value: size } }).render();
-  if (width !== size || height !== size) throw new Error(`Expected square artwork in ${file.pathname}`);
+  // Xiangqi disks reach the source edges. Match the margins of the Western pieces.
+  const inset = filename.startsWith("Xiangqi_") ? 8 : 0;
+  const side = size - 2 * inset;
+  const image = new Resvg(svg, { fitTo: { mode: "width", value: side } }).render();
+  if (image.width !== side || image.height !== side) throw new Error(`Expected square artwork in ${file.pathname}`);
+  const source = image.pixels;
+  const pixels = Buffer.alloc(4 * size * size);
+  for (let y = 0; y < side; y++) {
+    pixels.set(source.subarray(4 * y * side, 4 * (y + 1) * side), 4 * ((y + inset) * size + inset));
+  }
   const alpha = pixels.filter((_, i) => i % 4 === 3);
   const [mask] = trace(alpha);
   if (!mask.coordinates.length) throw new Error(`Empty Chess artwork in ${file.pathname}`);
@@ -65,10 +79,10 @@ const lines = [
   `export const chessArtworkSize = ${size};`,
   "export const chessArtwork = {",
 ];
-for (const [kind, code] of Object.entries(kinds)) {
+for (const [kind, filename] of Object.entries(kinds)) {
   lines.push(`  ${kind}: [`);
   for (const side of ["l", "d"]) {
-    const { outlines, runs } = rasterize(code, side);
+    const { outlines, runs } = rasterize(filename(side));
     lines.push("    { outlines: [");
     for (const points of outlines) {
       lines.push("      [");
@@ -84,7 +98,7 @@ for (const [kind, code] of Object.entries(kinds)) {
   }
   lines.push("  ],");
 }
-lines.push('} satisfies Record<Exclude<typeof pieceNames[number], "">, readonly [',
+lines.push('} satisfies Record<typeof pieceNames[number], readonly [',
   "{ outlines: readonly (readonly Point[])[]; runs: string }, { outlines: readonly (readonly Point[])[]; runs: string },",
   "]>;", "");
 writeFileSync(new URL("./piece-artwork.generated.ts", import.meta.url), lines.join("\n"));

@@ -68,7 +68,7 @@ In **Base Definitions**, expand **Default** to inspect the [board relations](pub
 
 To create a piece, choose **Add piece**. Give it a unique name starting with a letter and containing only letters A–Z, digits and underscores. Names are case-insensitive. Pick one unused letter as its symbol. Use uppercase for White and lowercase for Black in a **Custom** starting position, in either FEN or labeled positions. A custom piece appears as a disk bearing that letter. Its Datalog program must define `attacks(A,T)` and `pseudoLegalMove(A,T)`. See the [predicate reference](Architecture.md#chess-movement-rules).
 
-Three [Chinese chess pieces](https://www.xiangqi.com/help/pieces-and-moves) are built in. Choose **Custom** and use the letters below in FEN or labeled positions. The Chess opening and pawn promotion choices stay the same.
+Three [Chinese chess pieces](https://www.xiangqi.com/help/pieces-and-moves) are built in. Choose **Custom** and use the letters below in FEN or labeled positions. White uses the red Xiangqi pieces and Black uses the black ones. The Chess opening and pawn promotion choices stay the same.
 
 | Piece | White / Black | Movement |
 | --- | --- | --- |

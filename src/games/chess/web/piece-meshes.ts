@@ -1,3 +1,4 @@
+import type { PieceView } from "../../../core/rules.js";
 import type { BoardBitmap } from "../../../web/board/scene.js";
 import { outlinePrism } from "../../../web/board/meshes.js";
 import { chessArtwork, chessArtworkSize } from "./piece-artwork.generated.js";
@@ -35,6 +36,12 @@ function piece({ outlines, runs }: typeof chessArtwork[keyof typeof chessArtwork
 
 const pieces = new Map(Object.entries(chessArtwork).map(([kind, colors]) => [kind, colors.map(piece)]));
 export const chessPieceGraphics = [...pieces.values()].flatMap(colors => colors.map(({ top }) => top));
+
+/** FEN symbols also identify built-in Xiangqi pieces. Use a lettered disk only for custom types. */
+export function chessModel({ kind, color, symbol }: PieceView) {
+  if (symbol && !pieces.has(kind)) return { glyph: symbol, ink: color ? "#fff" : "#1e2022" };
+  return chessPiece(kind, color);
+}
 
 export function chessPiece(kind: string, color: number): ReturnType<typeof piece> {
   const model = pieces.get(kind)?.[color];

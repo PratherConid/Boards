@@ -1,7 +1,7 @@
 import { element } from "../../../web/dom.js";
 import type { SetupChanged } from "../../../web/setup/fields.js";
 import { predicateReference } from "../../../web/setup/move-programs.js";
-import { programNames } from "../program-names.js";
+import { pieceNames } from "../pieces.js";
 import type { ChessExtensions, ChessPrograms, CustomPiece } from "../rules.js";
 
 export const ruleFields = `
@@ -17,7 +17,7 @@ export const ruleFields = `
   <fieldset class="move-programs" id="chess-programs">
     <legend>Move Rules</legend>
     <div id="chess-builtins"></div>
-    <p class="panel-note">In a Custom starting position, use C for Cannon, E for Elephant and H for Horse. Uppercase is White and lowercase is Black. New pieces need a unique name and an unused letter.</p>
+    <p class="panel-note">In a Custom starting position, use C for Cannon, E for Elephant and H for Horse. Uppercase is White and lowercase is Black. White uses red Chinese characters. New pieces need a unique name and an unused letter.</p>
     <div id="chess-custom-pieces"></div>
     <button id="chess-add-piece" type="button">Add piece</button>
     ${predicateReference(`
@@ -34,8 +34,7 @@ export function installRuleEditor(defaults: ChessPrograms, changed: SetupChanged
     section.addEventListener("input", event => { if (event.target instanceof HTMLTextAreaElement) changed(250); });
     section.addEventListener("change", event => { if (event.target instanceof HTMLTextAreaElement) changed(); });
   }
-  for (const name of programNames) {
-    if (name === "base_definitions") continue;
+  for (const name of pieceNames) {
     const box = document.createElement("details");
     const heading = document.createElement("summary");
     const rules = document.createElement("pre");

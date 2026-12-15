@@ -7,6 +7,7 @@ import { GameTree } from "../src/core/game-tree.js";
 import { gridBoard } from "../src/engine/graph.js";
 import { openGame, type GameConfig } from "../src/games/catalog.js";
 import { checkersRules } from "../src/games/checkers/rules.js";
+import { pieceNames } from "../src/games/chess/pieces.js";
 import { chessPiece } from "../src/games/chess/web/piece-meshes.js";
 import { standardGo } from "../src/games/go/config.js";
 import { BoardCamera, project } from "../src/web/board/camera.js";
@@ -87,8 +88,14 @@ test("all game boards provide selectable WebGL geometry at the fitted camera pos
 
 test("Chess uses image-derived prisms and matching top artwork on square and hexagonal boards", () => {
   const meshes = new Map<string, Float32Array>();
-  for (const variant of ["standard", "hexagonal"] as const) {
-    const game = openGame(variant === "hexagonal" ? { game: "chess", variant, size: 6 } : { game: "chess", variant });
+  const faces = new Set<string>();
+  const games: GameConfig[] = [
+    { game: "chess" },
+    { game: "chess", variant: "hexagonal", size: 6 },
+    { game: "chess", fen: "1ceh3k/8/8/8/8/8/8/1CEH3K w - - 0 1" },
+  ];
+  for (const config of games) {
+    const game = openGame(config);
     const prepared = boardPresenter(game.info.id).prepare(game.info);
     const position = game.view(0);
     const frame = prepared.frame({ position, enabled: [], selected: [] }, 0);
@@ -108,10 +115,12 @@ test("Chess uses image-derived prisms and matching top artwork on square and hex
       assert.ok(top.at[2] > at[2] + axes[2][2]);
       assert.equal(top.vertex, undefined);
       assert.ok(top.graphic && typeof top.graphic !== "string" && prepared.graphics?.includes(top.graphic));
+      faces.add(Buffer.from(top.graphic.pixels).toString("base64"));
       meshes.set(key, mesh);
     }
   }
-  assert.equal(new Set(meshes.values()).size, 12);
+  assert.equal(meshes.size, pieceNames.length * 2);
+  assert.equal(faces.size, meshes.size, "each piece and side has distinct artwork");
   for (const mesh of meshes.values()) {
     const normals = { top: 0, bottom: 0, wall: 0 };
     for (let i = 0; i < mesh.length; i += 8) {

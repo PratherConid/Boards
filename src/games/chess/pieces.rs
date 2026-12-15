@@ -5,7 +5,7 @@ use serde::{Deserialize, Serialize};
 const LETTERS: &str = " PNBRQKCEH";
 const _: () = assert!(LETTERS.len() == NAMES.len());
 
-/// Only the original six types use standard chess artwork and material rules.
+/// Only the original six types follow orthodox chess material rules.
 pub(super) fn orthodox(piece: i8) -> bool {
     piece.abs() <= KING
 }

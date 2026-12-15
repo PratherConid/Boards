@@ -1,2 +1,4 @@
-export const programNames = ["base_definitions", "pawn", "knight", "bishop", "rook", "queen", "king", "cannon", "elephant", "horse"] as const;
+import { pieceNames } from "./pieces.js";
+
+export const programNames = ["base_definitions", ...pieceNames] as const;
 export type ProgramName = typeof programNames[number];

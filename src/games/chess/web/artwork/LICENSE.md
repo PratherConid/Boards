@@ -1,8 +1,24 @@
 # Chess artwork
 
-The twelve `Chess_*t45.svg` images are the [standard transparent pieces by Colin M. L. Burnett and contributors](https://commons.wikimedia.org/wiki/Template:SVG_chess_pieces). Boards uses the BSD 3-Clause option listed on the Wikimedia Commons file pages. The generated asset rasterizes the images and traces their transparency for the prism meshes.
+Run `node src/games/chess/web/generate-piece-artwork.mjs` from the repository root after changing the artwork. The generator rasterizes the images and traces their transparency for the prism meshes.
 
-Run `node src/games/chess/web/generate-piece-artwork.mjs` from the repository root after changing the artwork.
+## Xiangqi
+
+The fourteen `Xiangqi_*1.svg` files are the individual pieces shown in [Wikipedia’s Xiangqi article](https://en.wikipedia.org/wiki/Xiangqi). [Wj654cj86](https://commons.wikimedia.org/wiki/User:Wj654cj86) released the SVGs into the public domain. The original files credit the [CNS11643 Kai typeface](https://www.cns11643.gov.tw/) from Taiwan’s National Development Council.
+
+| Piece | Red (White in Boards) | Black |
+| --- | --- | --- |
+| Advisor | [Xiangqi_al1.svg](https://commons.wikimedia.org/wiki/File:Xiangqi_al1.svg) | [Xiangqi_ad1.svg](https://commons.wikimedia.org/wiki/File:Xiangqi_ad1.svg) |
+| Cannon | [Xiangqi_cl1.svg](https://commons.wikimedia.org/wiki/File:Xiangqi_cl1.svg) | [Xiangqi_cd1.svg](https://commons.wikimedia.org/wiki/File:Xiangqi_cd1.svg) |
+| Elephant | [Xiangqi_el1.svg](https://commons.wikimedia.org/wiki/File:Xiangqi_el1.svg) | [Xiangqi_ed1.svg](https://commons.wikimedia.org/wiki/File:Xiangqi_ed1.svg) |
+| General | [Xiangqi_gl1.svg](https://commons.wikimedia.org/wiki/File:Xiangqi_gl1.svg) | [Xiangqi_gd1.svg](https://commons.wikimedia.org/wiki/File:Xiangqi_gd1.svg) |
+| Horse | [Xiangqi_hl1.svg](https://commons.wikimedia.org/wiki/File:Xiangqi_hl1.svg) | [Xiangqi_hd1.svg](https://commons.wikimedia.org/wiki/File:Xiangqi_hd1.svg) |
+| Chariot | [Xiangqi_rl1.svg](https://commons.wikimedia.org/wiki/File:Xiangqi_rl1.svg) | [Xiangqi_rd1.svg](https://commons.wikimedia.org/wiki/File:Xiangqi_rd1.svg) |
+| Soldier | [Xiangqi_sl1.svg](https://commons.wikimedia.org/wiki/File:Xiangqi_sl1.svg) | [Xiangqi_sd1.svg](https://commons.wikimedia.org/wiki/File:Xiangqi_sd1.svg) |
+
+## Western chess
+
+The twelve `Chess_*t45.svg` images are the [standard transparent pieces by Colin M. L. Burnett and contributors](https://commons.wikimedia.org/wiki/Template:SVG_chess_pieces). Boards uses the BSD 3-Clause option listed on the Wikimedia Commons file pages.
 
 Copyright © Colin M. L. Burnett and contributors.
 

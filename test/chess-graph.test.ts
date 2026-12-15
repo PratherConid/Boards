@@ -4,6 +4,7 @@ import { compileClegBoard } from "../src/core/cleg/index.js";
 import { gameRecordHeader, prepareGame, restoreGame } from "../src/games/catalog.js";
 import { chessBoard } from "../src/games/chess/board.js";
 import { chessRules } from "../src/games/chess/rules.js";
+import { chessPiece } from "../src/games/chess/web/piece-meshes.js";
 import { boardPresenter } from "../src/web/board-presenters.js";
 
 test("Cleg recognizes chess tilings from their edges and keeps other embeddings", () => {
@@ -98,7 +99,7 @@ test("graph chess uses the shared rules, custom pieces and camera-facing pieces 
   assert.deepEqual(game.actions(0, [4]).vertices, [7]);
   assert.equal(game.actions(0, [4, 7]).options.length, 4, "promote where no forward edge remains");
   const program = "attacks(A,T) :- source(A), adjacent(A,T).\npseudoLegalMove(A,T) :- attacks(A,T), available(T).";
-  const custom = prepareGame({ ...start, position: "w KV1 RV2 SV5 kV27", customPieces: [{ name: "scout", symbol: "S", program }] });
+  const custom = prepareGame({ ...start, position: "w KV1 CV2 SV5 kV27", customPieces: [{ name: "scout", symbol: "S", program }] });
   assert.ok(custom.game.actions(0, [4]).vertices.includes(3));
   assert.deepEqual(prepareGame(custom.config).game.view(0).pieces[4], { color: 0, kind: "scout", symbol: "S" });
   const enabled = game.actions(0, [1]).vertices;
@@ -111,5 +112,6 @@ test("graph chess uses the shared rules, custom pieces and camera-facing pieces 
   assert.equal(facing.filter(i => i.mesh === "circle").length, enabled.length);
   assert.equal(facing.filter(i => i.mesh === "ring").length, 1);
   const token = scene.frame({ position: custom.game.view(0), enabled: [], selected: [] }, 0);
+  assert.ok(token.instances.some(i => i.graphic === chessPiece("cannon", 0).top && i.billboardDepth !== undefined));
   assert.ok(token.instances.some(i => i.graphic === "S" && i.billboardDepth !== undefined));
 });
