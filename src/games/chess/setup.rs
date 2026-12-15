@@ -305,6 +305,7 @@ impl Chess {
         };
         info.extra = json!({
             "defaultPrograms": programs.record(),
+            "pieceSymbols": pieces.symbols(),
             "settings": [
                 {"label": "Check Attack on King or General", "value": if check_attack_on_king { "On" } else { "Off" }},
                 draw_limits.setting()

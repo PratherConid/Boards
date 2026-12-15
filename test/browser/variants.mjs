@@ -132,8 +132,10 @@ export async function variants(page) {
   assert.equal(await evaluate('document.querySelector("#chess-programs legend").textContent'), "Move Rules");
   assert.equal(await evaluate('document.querySelector("#chess-base legend").textContent'), "Base Definitions");
   assert.equal(await evaluate('document.querySelectorAll("#chess-builtins details pre").length'), 13);
-  assert.deepEqual(await evaluate('[...document.querySelectorAll("#chess-builtins summary")].slice(-7).map(s => s.textContent)'),
-    ["Cannon", "Elephant", "Horse", "General", "Advisor", "Chariot", "Soldier"]);
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#chess-builtins summary")].map(s => s.textContent)'), [
+    "Pawn (P)", "Knight (N)", "Bishop (B)", "Rook (R)", "Queen (Q)", "King (K)",
+    "Cannon (C)", "Elephant (E)", "Horse (H)", "General (G)", "Advisor (A)", "Chariot (T)", "Soldier (S)",
+  ]);
   assert.equal(await evaluate('document.querySelectorAll("#chess-builtins textarea").length'), 0);
   await click("#chess-base summary");
   assert.ok(await evaluate('document.getElementById("chess-base-default").textContent.includes("turn(A,B,C)")'));

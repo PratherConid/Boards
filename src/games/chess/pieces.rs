@@ -115,6 +115,12 @@ impl Pieces {
         })
     }
 
+    pub fn symbols(&self) -> std::collections::BTreeMap<&str, char> {
+        self.names()
+            .map(|(kind, name)| (name, self.symbol(kind)))
+            .collect()
+    }
+
     pub fn symbol(&self, kind: i8) -> char {
         let letter = match self.custom_piece(kind) {
             Some(piece) => piece.symbol,

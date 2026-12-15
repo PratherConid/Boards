@@ -2,7 +2,7 @@ import { element } from "../../../web/dom.js";
 import type { SetupChanged } from "../../../web/setup/fields.js";
 import { predicateReference } from "../../../web/setup/move-programs.js";
 import { pieceNames } from "../pieces.js";
-import type { ChessExtensions, ChessPrograms, CustomPiece } from "../rules.js";
+import type { ChessExtensions, ChessRuleDefaults, CustomPiece } from "../rules.js";
 
 export const ruleFields = `
   <fieldset class="move-programs" id="chess-base">
@@ -17,7 +17,6 @@ export const ruleFields = `
   <fieldset class="move-programs" id="chess-programs">
     <legend>Move Rules</legend>
     <div id="chess-builtins"></div>
-    <p class="panel-note">Use G for General, A for Advisor, E for Elephant, H for Horse, T for Chariot, C for Cannon and S for Soldier. Uppercase is White (red characters) and lowercase is Black. Each side needs exactly one King or General. New pieces need a unique name and an unused letter.</p>
     <div id="chess-custom-pieces"></div>
     <button id="chess-add-piece" type="button">Add piece</button>
     ${predicateReference(`
@@ -28,8 +27,8 @@ export const ruleFields = `
       <p>When attack checking is off, <code>enemy(T)</code> and <code>available(T)</code> include the opposing King or General. Save custom games with Boards JSON.</p>`)}
   </fieldset>`;
 
-export function installRuleEditor(defaults: ChessPrograms, changed: SetupChanged): () => ChessExtensions {
-  element("chess-base-default").textContent = defaults.base_definitions;
+export function installRuleEditor(defaults: ChessRuleDefaults, changed: SetupChanged): () => ChessExtensions {
+  element("chess-base-default").textContent = defaults.programs.base_definitions;
   const extra = element<HTMLTextAreaElement>("chess-base-definitions");
   for (const section of [element("chess-base"), element("chess-programs")]) {
     section.addEventListener("input", event => { if (event.target instanceof HTMLTextAreaElement) changed(250); });
@@ -39,8 +38,8 @@ export function installRuleEditor(defaults: ChessPrograms, changed: SetupChanged
     const box = document.createElement("details");
     const heading = document.createElement("summary");
     const rules = document.createElement("pre");
-    heading.textContent = name[0].toUpperCase() + name.slice(1);
-    rules.textContent = defaults[name];
+    heading.textContent = `${name[0].toUpperCase()}${name.slice(1)} (${defaults.pieceSymbols[name]})`;
+    rules.textContent = defaults.programs[name];
     box.append(heading, rules);
     element("chess-builtins").append(box);
   }
@@ -53,6 +52,7 @@ export function installRuleEditor(defaults: ChessPrograms, changed: SetupChanged
     box.className = "custom-piece";
     box.innerHTML = `
       <summary></summary>
+      <p class="panel-note">Choose a unique name and an unused letter.</p>
       <div class="rule-fields">
         <label>Piece name<input type="text" class="piece-name" placeholder="jumper" autocapitalize="off" spellcheck="false"></label>
         <label>Symbol<input type="text" class="piece-symbol" maxlength="1" placeholder="J" autocapitalize="characters"></label>

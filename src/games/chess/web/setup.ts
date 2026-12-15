@@ -16,7 +16,7 @@ function generated(board: ChessBoard, xiangqi: boolean, seed?: number): ChessGam
 export const installChessSetup: InstallGameSetup = (host, changed) => {
   const fields = mountSetupFields(host, markup);
   const defaults = chessDefaults();
-  const extensions = installRuleEditor(defaults.programs, changed);
+  const extensions = installRuleEditor(defaults, changed);
   const editor = installBoardConstructor(fields, { game: "chess", preset: "rect_8_8", source: "rectB(8, 8);" }, changed);
   let fromXiangqi = false;
   const opening = installStartingPosition({
@@ -68,9 +68,11 @@ export const installChessSetup: InstallGameSetup = (host, changed) => {
       }
       position.rows = labeled ? 5 : 3;
       element("chess-position-label").textContent = labeled ? "Position" : "FEN";
-      element("chess-position-help").textContent = labeled
-        ? "Start with w or b. Enter one piece and vertex label per token. Uppercase pieces are White, lowercase are Black."
+      const format = labeled
+        ? "Start with w or b. Enter one piece and vertex label per token."
         : "Enter all six FEN fields, including the side to move and castling rights.";
+      element("chess-position-help").textContent = format
+        + " Uppercase is White or Red and lowercase is Black. Each side needs exactly one King or General.";
       element("chess-castling").hidden = board.variant !== "standard";
       editing = key;
     }

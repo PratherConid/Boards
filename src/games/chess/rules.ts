@@ -1,6 +1,7 @@
 import type { EmbeddedGraph } from "../../core/board.js";
 import type { GridDimensions } from "../../core/grid.js";
 import { engineRules } from "../../engine/adapter.js";
+import type { pieceNames } from "./pieces.js";
 import type { ProgramName } from "./program-names.js";
 
 type Generated =
@@ -49,18 +50,28 @@ type ChessOptions = ChessStart & ChessExtensions & {
 
 export type ChessGameConfig = { readonly game: "chess" } & ChessOptions;
 
-export function chessRules(options: ChessOptions = {}) {
-  return engineRules<ChessGameConfig & ChessSettings, { readonly defaultPrograms: ChessPrograms }>({ ...options, game: "chess" });
+type PieceSymbols = Readonly<Record<typeof pieceNames[number], string>>;
+
+export interface ChessRuleDefaults {
+  readonly programs: ChessPrograms;
+  readonly pieceSymbols: PieceSymbols;
 }
 
-type ChessDefaults = ChessSettings & { readonly programs: ChessPrograms };
+export function chessRules(options: ChessOptions = {}) {
+  return engineRules<ChessGameConfig & ChessSettings, { readonly defaultPrograms: ChessPrograms; readonly pieceSymbols: PieceSymbols }>({ ...options, game: "chess" });
+}
+
+type ChessDefaults = ChessSettings & ChessRuleDefaults;
 let defaults: ChessDefaults | undefined;
 
 /** The setup editor and record tools share the engine's defaults. */
 export function chessDefaults(): ChessDefaults {
   if (!defaults) {
-    const { defaultPrograms: programs, resolved: { checkAttackOnKing, drawLimits } } = chessRules();
-    defaults = Object.freeze({ programs: Object.freeze(programs), checkAttackOnKing, drawLimits: Object.freeze(drawLimits) });
+    const { defaultPrograms: programs, pieceSymbols, resolved: { checkAttackOnKing, drawLimits } } = chessRules();
+    defaults = Object.freeze({
+      programs: Object.freeze(programs), pieceSymbols: Object.freeze(pieceSymbols),
+      checkAttackOnKing, drawLimits: Object.freeze(drawLimits),
+    });
   }
   return defaults;
 }
