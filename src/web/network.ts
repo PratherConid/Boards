@@ -1,14 +1,14 @@
 import type { NodeIndex } from "../core/game-tree.js";
 import { mergeChat, patchOverview, type ActivityChange, type ActivityUpdate, type ChatMessage, type MatchMutation, type MatchOverview, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
 import { MatchSession, type Decision } from "../match/session.js";
-import type { LocalAI, MatchAccess } from "./match-access.js";
+import type { LocalAI, OnlineMatchAccess } from "./match-access.js";
 import { OnlineRequestError, type OnlineClient } from "./online-client.js";
 
 function requestId(): string {
   return Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("");
 }
 
-export class RemoteMatch implements MatchAccess {
+export class RemoteMatch implements OnlineMatchAccess {
   readonly online = true;
   readonly localAI: Pick<LocalAI, "checkpoints"> = {};
   private updates?: EventSource;
@@ -183,6 +183,7 @@ export class RemoteMatch implements MatchAccess {
     this.receiveActivity(await this.client.request<ActivityChange>(this.path("follow"), { following }));
   }
 
+  accept(): Promise<void> { return this.updateRoom("accept", {}); }
   async decline(): Promise<void> { await this.client.request(this.path("decline"), {}); }
 
   async leaveSeats(): Promise<boolean> {

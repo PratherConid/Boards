@@ -20,7 +20,7 @@
       <button id="focused-toggle" type="button" aria-controls="main-area" aria-pressed="false" aria-label="Focused" title="Focused mode">
         <span class="focused-icon" aria-hidden="true">◉</span><span class="focused-label">Focused</span>
       </button>
-      <button id="connect" type="button" class="connect">Connect</button>
+      <button id="connect" type="button" class="connect" aria-haspopup="dialog" aria-controls="connect-dialog"><span id="account-label">Connect</span><span id="online-notice" aria-live="polite"></span></button>
     </nav>
   </header>
 
@@ -33,10 +33,19 @@
       <button type="button" class="primary new-game" id="new-game"><span aria-hidden="true">＋</span> New game</button>
       <h3>Local games</h3>
       <div id="local-games" class="game-list"></div>
-      <section id="online-section" hidden aria-label="Online games">
-        <h3>Online games</h3>
+      <section id="online-section" hidden aria-labelledby="online-heading">
+        <h3 id="online-heading">Online</h3>
+        <div class="online-views">
+          <button type="button" id="browse-games" aria-pressed="true">Games</button>
+          <button type="button" id="my-archive" aria-pressed="false">Archive</button>
+        </div>
         <div id="online-games" class="game-list" aria-live="polite"></div>
-        <button type="button" id="online-refresh" class="quiet">Browse games</button>
+        <div id="archive" hidden>
+          <p class="panel-note">Finished games you played, hosted or followed</p>
+          <div id="archive-games" class="game-list"></div>
+          <button type="button" id="archive-more" hidden>Load more games</button>
+        </div>
+        <p id="directory-error" class="error" role="alert"></p>
       </section>
       <div class="library-footer">
         <button type="button" id="import-game" class="quiet">Import game or preset</button>
@@ -71,7 +80,7 @@
                 <button type="button" id="stop-self-play" class="primary" hidden>Stop self-play</button>
                 <button type="button" id="finish-move" class="primary" hidden>Finish</button>
                 <div class="focused-actions">
-                  <button type="button" id="focused-rewind" data-match-action="rewind" aria-label="Rewind to viewed position">Rewind</button>
+                  <button type="button" id="focused-rewind" data-match-action="rewind" hidden>Rewind</button>
                   <button type="button" id="focused-resign" data-match-action="resign">Resign</button>
                   <button type="button" id="exit-focused" aria-label="Exit focused mode">Exit<span class="focused-label"> focused mode</span></button>
                 </div>
@@ -108,7 +117,7 @@
               <details class="tool-menu" id="more-menu">
                 <summary>More</summary>
                 <div class="tool-popover">
-                  <button id="rewind-node" type="button" data-match-action="rewind">Rewind to viewed position</button>
+                  <button id="rewind-node" type="button" data-match-action="rewind" hidden>Rewind to viewed position</button>
                   <button id="resign-game" type="button" data-match-action="resign">Resign</button>
                   <button id="draw-game" type="button" hidden>Agree to a draw</button>
                   <button id="copy-position" type="button" hidden>Play from this position locally</button>
@@ -159,6 +168,15 @@
         <p class="panel-note">Highlighted positions form the line. Select any position to review it.</p>
       </section>
       <section id="game-tab" class="panel-content" role="tabpanel" aria-labelledby="game-tab-button" hidden>
+        <section id="match-invitation" aria-labelledby="invitation-heading" hidden>
+          <h3 id="invitation-heading"></h3>
+          <p class="panel-note" id="invitation-offer"></p>
+          <div class="inline-actions">
+            <button class="primary" id="accept-invitation" type="button">Accept</button>
+            <button id="decline-invitation" type="button">Decline</button>
+          </div>
+          <p id="invitation-error" class="error" role="alert"></p>
+        </section>
         <div id="game-summary"></div>
         <details id="board-projection" class="projection-editor" hidden>
           <summary>Projection matrix</summary>
@@ -270,16 +288,6 @@
       <div id="account-active" class="dialog-grid" hidden>
         <p id="signed-in"></p>
         <div class="inline-actions">
-          <button type="button" id="browse-games" aria-pressed="true">Browse games</button>
-          <button type="button" id="my-archive" aria-pressed="false">My archive</button>
-        </div>
-        <div id="lobby-games" class="game-list"></div>
-        <div id="archive" hidden>
-          <p class="panel-note">Finished games you played, hosted or followed</p>
-          <div id="archive-games" class="game-list"></div>
-          <button type="button" id="archive-more" hidden>Load more games</button>
-        </div>
-        <div class="inline-actions">
           <button id="account-switch" type="button">Switch account</button>
           <button id="account-logout" type="button">Log out</button>
         </div>
@@ -306,7 +314,8 @@
         <dt>s</dt><dd>Start random self-play from the viewed position in a local game. In review it plays a variation. Enter s again or press Escape to stop.</dd>
         <dt>pass, finish, cancel</dt><dd>Pass where allowed, finish the draft, or clear it.</dd>
         <dt>back, next, goto 5, live</dt><dd>Navigate the tree or return to the live position.</dd>
-        <dt>rewind, resign, draw</dt><dd>Request a rewind, resign, or confirm a draw in a local game that allows it.</dd>
+        <dt>resign, draw</dt><dd>Resign or confirm a draw in a local game that allows it.</dd>
+        <dt>rewind (online only)</dt><dd>Request a return to the viewed position or to before your last move.</dd>
       </dl>
       <p class="panel-note">Use Tab to complete a command or selection. Up and Down recall recent commands.</p>
     </div>

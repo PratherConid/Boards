@@ -33,14 +33,23 @@ export async function records(page) {
     title: "Private chess", seats: ["host", { invite: "reviewer" }], listed: false, config: { game: "chess" },
   });
   const path = "/matches/" + id;
-  const card = `#online-games [data-match="${id}"]`;
-  await waitFor(`document.querySelector('${card}')?.textContent.includes("Invitation")`);
+  const game = id => `#online-games [data-match="${id}"]`;
+  const card = game(id);
+  const account = 'document.getElementById("connect").textContent';
+  await waitFor(`${account} === "reviewer (1)" && document.querySelector('${card}')?.textContent.includes("Invitation")`);
   assert.equal(await evaluate(current), null);
   assert.equal(await evaluate('document.getElementById("cancel-move").disabled'), false);
+  await page.mouseClickControl("#connect #online-notice");
+  await waitFor('document.getElementById("connect-dialog").open');
+  assert.equal(await evaluate('document.querySelector("#connect-dialog .game-list")'), null);
+  await click("#connect-dialog .dialog-close");
+  await click("#panel-close");
   await click(card);
-  await click("#game-tab-button");
-  await action("Accept invitation");
+  await waitFor(`${current} === "${id}" && document.getElementById("accept-invitation").checkVisibility({visibilityProperty:true})`);
+  assert.match(await evaluate('document.getElementById("match-invitation").textContent'), /remote-player\s*Play as Black/);
+  await page.mouseClickControl("#accept-invitation");
   await waitFor('document.getElementById("turn-status").textContent.includes("remote-player")');
+  await waitFor(`document.getElementById("match-invitation").hidden && ${account} === "reviewer"`);
   const match = await (await api(path, undefined, host)).json();
   const { match: first } = await post(path + "/action", {
     requestId: "e4", revision: match.revision, action: { kind: "play", decision: [12, 28, 69] },
@@ -49,6 +58,7 @@ export async function records(page) {
   await square("e7");
   await square("e5");
   await waitFor('!document.getElementById("rewind-node").disabled');
+  assert.ok(await evaluate('["rewind-node", "focused-rewind"].every(id => !document.getElementById(id).hidden)'));
   await click("#rewind-node");
   await action("Withdraw rewind request");
   await waitFor('!document.getElementById("rewind-node").disabled');
@@ -74,29 +84,54 @@ export async function records(page) {
   await setupFields({ "resign-seat": "1" });
   await click('#resign-dialog [value="resign"]');
   await waitFor('document.getElementById("resign-game").disabled');
+  await waitFor(`!document.querySelector('${game(practice)}')`);
+  assert.equal(await evaluate(current), practice);
   await click(card);
   await action("Accept rewind");
   await waitFor(`${current} === "${id}" && document.getElementById("ply-number").textContent === "Ply 0"`);
-  await click("#connect");
   await click("#my-archive");
   const archived = `#archive-games [data-match="${practice}"]`;
   await waitFor(`document.querySelector('${archived}')`);
   await click(archived);
   await waitFor(`${current} === "${practice}"`);
+  assert.equal(await evaluate(`document.querySelector('${game(practice)}')`), null);
+  const latest = await (await api(path, undefined, host)).json();
+  await post(path + "/action", { requestId: "resign", revision: latest.revision, action: { kind: "resign", seat: 0 } });
+  await waitFor(`document.querySelector('#archive-games [data-match="${id}"]') && !document.querySelector('${card}')`);
+  assert.equal(await evaluate(account), "reviewer");
   await click("#chat-tab-button");
   assert.equal(await evaluate('document.getElementById("chat-log").textContent'), "");
   await click("#local-games button");
+  assert.ok(await evaluate('["rewind-node", "focused-rewind"].every(id => document.getElementById(id).hidden)'));
   assert.match(await evaluate('document.getElementById("chat-log").textContent'), /Local notes/);
 
+  const extra = await post("/matches", {
+    title: "Shuffled game", seats: ["host", { invite: "reviewer" }], listed: false, randomizeSeats: true, config: { game: "chess" },
+  });
   const waiting = await post("/matches", {
     title: "Temporary invite", seats: ["host", { invite: "reviewer" }], listed: false, config: { game: "chess" },
   });
-  const invite = `#online-games [data-match="${waiting.id}"]`;
-  await waitFor(`document.querySelector('${invite}')`);
+  const invite = game(waiting.id);
+  await waitFor(`${account} === "reviewer (2)"`);
+  await click("#browse-games");
   await click(invite);
   await waitFor(`${current} === "${waiting.id}"`);
+  assert.equal(await evaluate('document.getElementById("match-invitation").hidden'), false);
   await evaluate('window.dispatchEvent(new Event("offline"))');
   await post("/matches/" + waiting.id + "/uninvite", { seat: 1 });
   await evaluate('window.dispatchEvent(new Event("online"))');
   await waitFor(`${current} === null && !document.querySelector('${invite}')`);
+
+  await page.phone();
+  await waitFor(`${account} === "reviewer (1)"`);
+  await page.tap("#games-toggle");
+  await waitFor('document.getElementById("workspace").classList.contains("games-overlay")');
+  await page.tap(game(extra.id));
+  await waitFor(`${current} === "${extra.id}" && !document.getElementById("match-invitation").hidden`);
+  assert.match(await evaluate('document.getElementById("invitation-offer").textContent'), /1 seat · Assigned randomly/);
+  await page.tap("#decline-invitation");
+  await waitFor(`!document.querySelector('${game(extra.id)}') && ${account} === "reviewer"`);
+  assert.equal(await evaluate(current), null);
+  assert.equal(await evaluate('document.getElementById("workspace").classList.contains("panels-overlay")'), false);
+  assert.equal((await (await api("/matches/" + extra.id, undefined, host)).json()).seats[1].reserved, false);
 }

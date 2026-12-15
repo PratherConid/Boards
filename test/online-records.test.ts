@@ -21,8 +21,9 @@ test("reservations, moves and resignations belong to seats, rewind votes belong 
   assert.deepEqual(publicView.seats.filter(slot => slot.reserved).map(slot => slot.invited), [null, null]);
   await request(path + "/join", { seat: 1 }, other, 409);
   await request(path + "/decline", {}, guest);
+  await request(path + "/accept", {}, guest, 409);
   for (const seat of [1, 3]) await request(path + "/invite", { name: "Morgan", seat }, host);
-  const { data: ready } = await request<OnlineMatchView>(path + "/join", { seat: 3 }, guest);
+  const { data: ready } = await request<OnlineMatchView>(path + "/accept", {}, guest);
   assert.deepEqual(ready.viewerSeats, [0, 2]);
   assert.deepEqual(ready.seats.map(slot => slot.user), ["Morgan", "Robin", "Morgan", "Robin"]);
 
@@ -76,12 +77,12 @@ test("the account archive and paged chat survive restart, with access checked on
   await request(privateRoom + "/follow", { following: true }, guest, 404);
   await request(privateRoom + "/chat?through=1", undefined, guest, 404);
   await request(privateRoom, undefined, guest, 404);
+  const playing = await create(true);
   for (let i = 0; i < 100; i++) await finish(await create(true));
   await restart();
 
   const { data: recent } = await request<MatchDirectory>("/matches", undefined, guest);
-  assert.equal(recent.matches.length, 100);
-  assert.ok(!recent.matches.some(card => path.endsWith(card.id)));
+  assert.deepEqual(recent.matches.map(card => "/matches/" + card.id), [playing]);
   const { data: last } = await request<ArchivePage>("/archive?offset=100", undefined, host);
   assert.equal(last.matches.length, 2);
   assert.equal(last.more, false);

@@ -44,7 +44,8 @@
   .workspace.panels-overlay .game-panel { inset: var(--header) var(--safe-right) var(--safe-bottom) auto; width: min(48vw, 420px); max-height: none; border-radius: 0; }
   .workspace.panel-expanded .game-panel { width: var(--safe-width); }
 }
-@media (max-width: 400px) {
+@media (max-width: 440px) {
+  .brand > span:last-child { display: none; }
   .app-header { gap: 6px; padding-inline: 7px; }
   .brand, .header-actions { gap: 5px; }
   .header-actions button { padding-inline: 6px; }

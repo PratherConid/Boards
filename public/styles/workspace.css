@@ -39,7 +39,11 @@
 .game-list span { font-size: .76rem; color: var(--muted); }
 .library-footer { display: grid; gap: 3px; margin-top: auto; }
 .library-footer button { text-align: left; }
-#online-section { display: grid; gap: 8px; }
+#online-section { display: grid; gap: 8px; min-width: 0; }
+.online-views { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; }
+.online-views button, #archive-more { padding-inline: 3px; font-size: .86rem; white-space: normal; }
+#online-games, #archive-games { max-height: 42dvh; overflow: auto; }
+#directory-error { overflow-wrap: anywhere; }
 
 .game-header {
   container-type: inline-size;

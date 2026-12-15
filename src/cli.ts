@@ -96,6 +96,7 @@ console.log("Type help for commands.");
 for await (const input of reader) {
   try {
     const command = parseCommand(input);
+    if (command.kind === "rewind") throw new Error("Rewind is only available in online games.");
     if (scheduledMove && command.kind !== "help" && command.kind !== "board") {
       clearImmediate(scheduledMove);
       scheduledMove = undefined;
@@ -111,7 +112,7 @@ for await (const input of reader) {
     switch (command.kind) {
       case "quit": reader.close(); break;
       case "help":
-        console.log("play e2 e4 | play Nf3 | play D4 [stone] | pass | finish | cancel | analyze [visits] | ai [visits] [moves] | em [moves] | temp value | model list | model ID[=CHECKPOINT] | model file.json | model default | s (toggle random self-play) | moves | board | back | next | goto id | live | rewind | resign | draw | save file | load file | quit");
+        console.log("play e2 e4 | play Nf3 | play D4 [stone] | pass | finish | cancel | analyze [visits] | ai [visits] [moves] | em [moves] | temp value | model list | model ID[=CHECKPOINT] | model file.json | model default | s (toggle random self-play) | moves | board | back | next | goto id | live | resign | draw | save file | load file | quit");
         break;
       case "model":
         console.log(command.path === "list" ? ai.list(session) : "Evaluator set to " + await ai.select(command.path, session));
@@ -189,11 +190,6 @@ for await (const input of reader) {
       case "draw":
         if (viewed !== head) throw new Error("Agree to a draw from the live position.");
         viewed = session.agreeDraw(session.revision);
-        draft = [];
-        display();
-        break;
-      case "rewind":
-        viewed = session.rewind(session.revision, viewed);
         draft = [];
         display();
         break;

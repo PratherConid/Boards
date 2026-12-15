@@ -82,10 +82,12 @@ h3 { font-size: .9rem; }
 .brand-mark i:nth-child(2), .brand-mark i:nth-child(3) { opacity: .54; }
 .header-actions { display: flex; align-items: center; gap: 6px; min-width: 0; }
 .connect {
-  color: var(--accent);
-  font-weight: 650;
+  display: flex;
+  align-items: center;
   min-width: 0;
   max-width: 12rem;
-  overflow: hidden;
-  text-overflow: ellipsis;
+  color: var(--accent);
+  font-weight: 650;
 }
+#account-label { overflow: hidden; text-overflow: ellipsis; }
+#online-notice { white-space: pre; }

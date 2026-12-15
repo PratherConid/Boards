@@ -2,12 +2,12 @@ import { parseCommand } from "../core/commands.js";
 import { element } from "./dom.js";
 import type { Playroom } from "./playroom.js";
 
-const commands = ["play ", "pass", "finish", "cancel", "moves", "board", "back", "next", "goto ", "live", "rewind", "resign", "draw", "s", "analyze", "ai", "em", "temp ", "help"];
+const commands = ["play ", "pass", "finish", "cancel", "moves", "board", "back", "next", "goto ", "live", "resign", "draw", "s", "analyze", "ai", "em", "temp ", "help"];
 
 function complete(playroom: Playroom, value: string): string {
   const match = /^(\s*(?:play|move)\s+)([^"']*)$/i.exec(value);
   let start = "", partial = value;
-  let choices = commands;
+  let choices = playroom.match?.online ? [...commands, "rewind"] : commands;
   if (match) {
     const parts = match[2].split(/\s+/);
     partial = parts.pop()!;

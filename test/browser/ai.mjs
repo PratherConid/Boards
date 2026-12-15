@@ -92,11 +92,12 @@ export async function ai(page) {
   await submitSetup();
   await waitFor(`${viewedNode} === "1" && document.getElementById("turn-status").textContent.includes("White")`);
   await click("#previous-node");
-  await click("#rewind-node");
+  await click("#pause-ai");
   await waitFor('document.getElementById("pause-ai").textContent === "Resume AI"');
   assert.equal(await evaluate(viewedNode), "0");
   await click("#pause-ai");
-  await waitFor(`${viewedNode} === "1" || ${viewedNode} === "2"`);
+  await click("#live-node");
+  await waitFor(`${viewedNode} === "1"`);
   // Change an existing game to two human players and load a local
   // checkpoint without submitting a move or modifying the game config.
   await click("#ai-local summary");

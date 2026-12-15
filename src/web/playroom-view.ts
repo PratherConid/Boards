@@ -151,10 +151,12 @@ export class PlayroomView {
     finish.textContent = actions.finishLabel;
     element<HTMLButtonElement>("cancel-move").disabled = busy || !draft.length;
     element("stop-self-play").hidden = !playing;
-    const rewindTarget = match.rewindTarget(viewed);
-    const rewindLabel = live && online ? "Rewind before your last move" : "Rewind to viewed position";
+    const rewindTarget = online ? match.rewindTarget(viewed) : null;
+    const rewindLabel = live ? "Rewind before your last move" : "Rewind to viewed position";
     for (const button of this.rewindButtons) {
-      button.disabled = busy || playing || rewindTarget === null;
+      button.hidden = !online;
+      button.disabled = busy || rewindTarget === null;
+      if (!online) continue;
       button.setAttribute("aria-label", rewindLabel);
       button.title = rewindLabel;
       if (button.id === "rewind-node") button.textContent = rewindLabel;
@@ -162,7 +164,7 @@ export class PlayroomView {
     const canResign = live && !busy && !playing && match.resignableSeats.length > 0;
     for (const button of this.resignButtons) button.disabled = !canResign;
     const draw = element<HTMLButtonElement>("draw-game");
-    draw.hidden = !match.agreeDraw || !info.allowAgreedDraw;
+    draw.hidden = online || !info.allowAgreedDraw;
     draw.disabled = playing || !live || position.actor === null;
     element("copy-position").hidden = !canContinue || (live && !online);
     if (this.exportedGame !== game) {

@@ -15,7 +15,7 @@ void discoverServer();
 const library = new LocalLibrary();
 const layout = installLayout();
 const playroom = new Playroom(renderLibrary);
-const online = new OnlineLobby(playroom, () => openLocal(library.active!), layout.closeGames);
+const online = new OnlineLobby(playroom, () => openLocal(library.active!), layout);
 
 function renderLibrary() {
   const items = library.cards().map(({ id, title, detail }) => {

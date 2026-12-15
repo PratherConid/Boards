@@ -239,7 +239,19 @@ fieldset.move-programs pre {
 .command-reference dt { font: 650 .86rem ui-monospace, Consolas, monospace; margin-top: 9px; }
 .command-reference dd { margin: 2px 0 0; color: var(--muted); }
 
-#account-active .game-list { max-height: 42dvh; overflow: auto; }
+#connect-dialog .dialog-grid { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
+#join-by-id label { flex: 1 1 10rem; min-width: 0; }
+#join-by-id input { min-width: 0; }
+#match-invitation {
+  display: grid;
+  gap: 7px;
+  padding: 10px;
+  border: 1px solid #adc7b6;
+  border-radius: var(--radius);
+  background: var(--accent-soft);
+  overflow-wrap: anywhere;
+}
+#match-invitation .inline-actions button { flex: 1; padding-inline: 6px; }
 .seat-setup, #setup-seats, #archive { display: grid; gap: 8px; }
 .seat-setup { min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--divider); border-radius: 6px; }
 .seat-row { display: grid; grid-template-columns: minmax(0, 1fr) 6rem minmax(0, 1.6fr); align-items: center; gap: 6px; }

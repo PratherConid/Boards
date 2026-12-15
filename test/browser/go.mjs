@@ -92,7 +92,7 @@ export async function touch(page) {
   await waitFor("window.innerWidth === 1366");
 }
 
-export async function rewind(page) {
+export async function localHistory(page) {
   const { evaluate, waitFor, click, square, viewedNode, startGame } = page;
   await openLocal(page);
   await startGame("go", { "go-preset": "three", "go-board-preset": "rect_5_5" });
@@ -104,10 +104,13 @@ export async function rewind(page) {
   })()`);
   await waitFor(`${viewedNode} === "2"`);
   await click("#first-node");
-  await click("#rewind-node");
-  await waitFor(`${viewedNode} === "4" && document.getElementById("turn-status").textContent.includes("Seat 2 to move")`);
+  assert.ok(await evaluate('document.getElementById("rewind-node").hidden'));
+  await evaluate('document.getElementById("command-input").value = "rewind"; document.getElementById("command-form").requestSubmit()');
+  await waitFor('document.getElementById("command-output").textContent.includes("only available in online games")');
   await square("A1");
-  await waitFor(`${viewedNode} === "5" && document.getElementById("game-mode").textContent.endsWith("Live")`);
+  await waitFor('document.getElementById("game-mode").textContent.endsWith("Variation")');
+  await click("#live-node");
+  await waitFor(`${viewedNode} === "2" && document.getElementById("turn-status").textContent.includes("Seat 2 to move")`);
 }
 
 export async function projection(page) {

@@ -50,11 +50,8 @@ export class Directory {
   }
 
   private list(scope: "active" | "archive" | "recent", user?: User, offset = 0): MatchListing[] {
-    const filters = {
-      active: "mode IN ('waiting', 'playing') AND (related OR following)",
-      archive: "mode = 'finished' AND (related OR following)",
-      recent: "mode != 'cancelled'",
-    };
+    const status = scope === "archive" ? "mode = 'finished'" : "mode IN ('waiting', 'playing')";
+    const membership = scope === "recent" ? "" : "AND (related OR following)";
     // Following never grants access. Apply visibility and account filters before paging.
     const rows = this.db.prepare(`
       WITH rooms AS (
@@ -68,7 +65,7 @@ export class Directory {
         FROM matches m JOIN match_definitions d ON d.match_id = m.id
         LEFT JOIN match_follows f ON f.match_id = m.id AND f.account_key = $key
       )
-      SELECT id, game, data, following FROM rooms WHERE (listed OR related) AND ${filters[scope]}
+      SELECT id, game, data, following FROM rooms WHERE (listed OR related) AND ${status} ${membership}
       ORDER BY updated DESC, id LIMIT $limit OFFSET $offset
     `).all({ $key: user?.key ?? null, $limit: scope === "recent" ? 100 : scope === "archive" ? pageSize + 1 : -1,
       $offset: offset }) as unknown as Row[];

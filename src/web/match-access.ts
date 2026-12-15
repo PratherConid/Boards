@@ -19,31 +19,40 @@ export interface LocalAI {
   checkpoints?: readonly Checkpoint[];
 }
 
-export interface MatchAccess extends MatchChat {
-  readonly online: boolean;
+interface SharedMatchAccess extends MatchChat {
   readonly engines?: SeatEngines;
   /** Every open game can use private checkpoints. Only local games own seat assignments. */
   readonly localAI: Partial<LocalAI>;
   readonly session: MatchSession;
   readonly names?: readonly (string | null)[];
   readonly notice?: string;
-  readonly pendingRewindTarget?: NodeIndex;
   clockTime(): number;
-  tick?(): boolean;
-  startSelfPlay?(from: NodeIndex): RandomSelfPlay;
   canPlay(seat: number): boolean;
   readonly resignableSeats: readonly number[];
-  rewindTarget(viewed: NodeIndex): NodeIndex | null;
   canVary(): boolean;
   submit(revision: number, decision: Decision): Promise<void>;
   vary(parent: NodeIndex, decision: Decision): Promise<NodeIndex>;
-  /** A completed rewind returns its settled node. A pending vote has no node yet. */
-  rewind(revision: number, target: NodeIndex): Promise<NodeIndex | undefined>;
   resign(revision: number, seat: number): Promise<void>;
-  agreeDraw?(revision: number): Promise<void>;
 }
 
-export class LocalMatch implements MatchAccess {
+interface LocalMatchAccess extends SharedMatchAccess {
+  readonly online: false;
+  tick(): boolean;
+  startSelfPlay(from: NodeIndex): RandomSelfPlay;
+  agreeDraw(revision: number): Promise<void>;
+}
+
+export interface OnlineMatchAccess extends SharedMatchAccess {
+  readonly online: true;
+  readonly pendingRewindTarget?: NodeIndex;
+  rewindTarget(viewed: NodeIndex): NodeIndex | null;
+  /** A completed rewind returns its settled node. A pending vote has no node yet. */
+  rewind(revision: number, target: NodeIndex): Promise<NodeIndex | undefined>;
+}
+
+export type MatchAccess = LocalMatchAccess | OnlineMatchAccess;
+
+export class LocalMatch implements LocalMatchAccess {
   readonly online = false;
 
   readonly localAI: LocalAI;
@@ -62,9 +71,6 @@ export class LocalMatch implements MatchAccess {
   get resignableSeats(): readonly number[] {
     const actor = this.session.game.view(this.session.head).actor;
     return actor === null ? [] : [actor];
-  }
-  rewindTarget(viewed: NodeIndex): NodeIndex | null {
-    return this.session.game.canRewind(this.session.head, viewed) ? viewed : null;
   }
   readonly messages: ChatMessage[] = [];
   readonly earlierMessages = 0;
@@ -86,10 +92,6 @@ export class LocalMatch implements MatchAccess {
 
   async vary(parent: NodeIndex, decision: Decision): Promise<NodeIndex> {
     return this.session.variation(parent, decision);
-  }
-
-  async rewind(revision: number, target: NodeIndex): Promise<NodeIndex> {
-    return this.session.rewind(revision, target);
   }
 
   async resign(revision: number, seat: number): Promise<void> {

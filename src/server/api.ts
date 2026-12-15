@@ -80,7 +80,7 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
       json(response, matches.create(user, await jsonBody(request)), 201);
       return true;
     }
-    const match = /^\/api\/matches\/([a-f0-9]+)(?:\/(events|join|leave|cancel|invite|uninvite|decline|action|chat|follow))?$/.exec(pathname);
+    const match = /^\/api\/matches\/([a-f0-9]+)(?:\/(events|join|leave|cancel|invite|uninvite|accept|decline|action|chat|follow))?$/.exec(pathname);
     if (match && !validMatchId.test(match[1])) throw new HttpError(404, "Unknown match.");
     if (match && get) {
       const [, id, action] = match;
@@ -112,6 +112,7 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
         case "uninvite":
           result = matches.uninvite(id, user, nonnegativeInteger(body.seat, "seat"));
           break;
+        case "accept": result = matches.join(id, user, "invitation"); break;
         case "decline": result = matches.decline(id, user); break;
         case "action": result = matches.mutate(id, user, body, matchCursor(query)); break;
         case "chat": result = matches.chat(id, user, body.text, matchCursor(query)); break;

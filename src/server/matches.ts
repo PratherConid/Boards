@@ -142,8 +142,11 @@ export class Matches {
     return room.view(user);
   }
 
-  join(id: string, user: User, seat: number) {
+  join(id: string, user: User, target: number | "invitation") {
     return this.edit(id, room => {
+      // A withdrawn invitation must never turn into a public seat claim.
+      const seat = target === "invitation" ? room.slots.findIndex(slot => slot.invitation?.key === user.key) : target;
+      if (seat < 0) throw new HttpError(409, "This invitation is no longer available.");
       if (joinSeat(room, user, seat)) room.startIfReady(this.random);
       return room.view(user);
     });

@@ -267,7 +267,7 @@ Each completed turn advances the regular turn order and records one Go history e
 - **Subscribe.** Supply a viewer-specific snapshot followed by stream updates. A reconnect resumes from a valid cursor or takes a fresh snapshot. The stream cursor tracks delivery, including match events such as chat. The game revision identifies the state a decision targets. A commit can contain several rule transitions, such as a move followed by forced passes. Use stable history references for individual positions available to review. Countdown display updates leave the revision alone. A timeout or another authoritative change that invalidates a decision advances it.
 - **Track games.** One event stream per tab carries personalized activity cards for hosted, played, invited, and followed games. The open online game also receives tree and chat updates on this stream. On reconnect the server sends the active list again. A separate archive query filters finished games by account and visibility before paging. Following changes only the follower’s subscription. [Directory](src/server/match-directory.ts) · [Streams](src/server/events.ts)
 - **Chat.** Local matches own an in-memory log. The server appends numbered messages in SQLite, separately from the game tree. A fresh snapshot includes the latest 50 messages. Earlier pages use an inclusive message number and the same access check as the game. Stream updates carry the latest message number independently of the game revision. [Records](src/server/room-records.ts) · [Chat interface](src/web/match-access.ts)
-- **Rewind.** The requester can name an earlier playable node or omit the target to find the parent of their latest voluntary move on the live branch. The match pauses play and requests one vote from each other account with a non-resigned seat. Each vote identifies the proposal so several accounts can respond concurrently. An accepted rewind records the target node, updates the live pointer, and creates a new match revision. Preserve the previous continuation as a variation. If restoration changes rule state, such as carrying over a permanent Goes resignation and applying forced passes, record those changes on a new branch from the target so the original node still replays faithfully.
+- **Online rewind.** Only online matches expose rewind requests. The requester can name an earlier playable node or omit the target to find the parent of their latest voluntary move on the live branch. The match pauses play and requests one vote from each other account with a non-resigned seat. Each vote identifies the proposal so several accounts can respond concurrently. An accepted rewind records the target node, updates the live pointer, and creates a new match revision. Preserve the previous continuation as a variation. If restoration changes rule state, such as carrying over a permanent Goes resignation and applying forced passes, record those changes on a new branch from the target so the original node still replays faithfully.
 - **Replay.** Store the initial game definition, submitted structured decisions, rule-visible controls, and resolved chance outcomes in a versioned record. A permitted attempt that becomes a pass still records the submitted decision. Record clock changes when they are part of the review record. Apply viewer permissions to replay, history, and live updates. The host retains private positions and authoritative events. Transport schemas and storage formats live at the adapter boundary.
 
 A headless runner, in-process local host, and network host can use this contract. Human and AI decisions take the same validation path.
@@ -276,25 +276,36 @@ A headless runner, in-process local host, and network host can use this contract
 
 Use a board-first workspace for local games, online play, spectating, and replay. Keep direct board controls, command entry, and docked or expanded panels. **Focused** mode hides the panels and secondary controls within the current browser window. The workspace restores the previous layout and keyboard focus on exit. Organize the panels by task so players can keep playing while opening history or chat, and give longer tasks such as editing a custom board the space they need. [Goes layout and controls](../Goes/index.html) · [Goes panel navigation](../Goes/src/sidePanel.ts) · [Goes responsive behavior](../Goes/src/renderer.ts)
 
+### Control information duplication
+
+Give each task one authoritative view where the player can see the full details and take the relevant actions. Repeat information elsewhere only when it helps the player make a decision or notice something that needs attention. Derive every summary from the same state as the authoritative view.
+
+Make actionable summaries a direct route to the relevant item. Open the right panel or dialog, reveal the item and bring its actions into view, even on a phone. Use plain text for informational counts and make it clear where to find the details.
+
+For example, **Online** in the Games sidebar lists invitations. Selecting one opens that match’s **Game** tab with the host, offered seats, **Accept** and **Decline** together. Answering it updates the list and the count after the username together. Keep match lists out of the account popup.
+
 ### Workspace layout
 
 ```text
 Wide layout
 
+┌────────────────────────────────────────────────────────────────────┐
+│ Boards                          Games   Panels   Focused   Account │
+└────────────────────────────────────────────────────────────────────┘
 ┌─────────────────┬────────────────────────────┬─────────────────────┐
 │ Games           │ Match · seats · turn       │ Game · History      │
 │ New game        │                            │ Analysis · Chat     │
-│ Local / online  │           Board            │                     │
-│ Import game     │                            │ Active panel        │
-│ Help / Account  │ Move controls · View       │                     │
+│ Local games     │           Board            │                     │
+│ Online          │                            │ Active panel        │
+│ Import / Help   │ Move controls · View       │                     │
 │                 │ Review navigation          │                     │
 │                 │ Command input and feedback │                     │
 └─────────────────┴────────────────────────────┴─────────────────────┘
 
 Compact play view
 
-┌────────────────────────────────┐
-│ Games       Match      Panels   │
+┌─────────────────────────────────┐
+│ Games   Panels  Focused Account │
 │ Seats · turn · clocks           │
 │                                 │
 │             Board               │
@@ -302,15 +313,16 @@ Compact play view
 │ Move controls   View   More     │
 │ Review navigation       Live    │
 │ Command input             Run   │
-└────────────────────────────────┘
+└─────────────────────────────────┘
 ```
 
 | Region | Contents and behavior |
 | --- | --- |
-| Games sidebar | New Game, active local and online games, pending invitations, and game file import. New Game opens the ruleset and board presets, seat setup, and board preview. The custom board editor includes rule settings and board-language help. Account and command reference stay accessible here. |
+| Games sidebar | New Game, local games, **Online**, file import and command reference. New Game opens the ruleset and board presets, seat setup, and board preview. Under **Online**, **Games** lists waiting and playing matches with invitations first. **Archive** lists finished games you played, hosted or followed. Keeping a board open for review does not keep its match in **Games**. |
+| Account | **Connect** or the username opens sign-in, account controls and the field for a match ID or server link. Show the number of games with updates as plain text after the username within the same button. |
 | Main board | Seat names, side to move, clocks when enabled, and live or review status. Keep the board centered in the space available after the controls, command bar, and panels are laid out. Use a restrained panel palette, clear focus and selection states, and board visuals appropriate to each game. |
 | Game panel | **Game** shows settings, seats, scores or counts, and match actions. **History** shows the current line and alternatives. **AI** shows analysis for the viewed node and local engine settings. **Chat** keeps its own log and composer. Each panel can be docked, hidden, or expanded for reading and editing. |
-| Main controls | Show **Finish** and **Pass** near the board when applicable. Keep **Cancel** visible in both layouts and enable it only while a draft can be cleared. Put **Reset view** and **Lock board view** in the View group. Keep rewind and resign accessible from the main area, with less frequent actions under **More** on compact screens. In review, expose **Rewind to this position** when eligible and **Live**. Allow normal move input where branch play is permitted. |
+| Main controls | Show **Finish** and **Pass** near the board when applicable. Keep **Cancel** visible in both layouts and enable it only while a draft can be cleared. Put **Reset view** and **Lock board view** in the View group. Keep **Resign** accessible from the main area. Show **Rewind** only in online games. In local review, playing an alternative move creates a variation and **Live** returns to the current game. |
 | Command bar | A labeled input with **Run**, Enter support, command history, completion, and a nearby result area. Show command help and examples without leaving the match. Route commands through the same actions and permission checks as buttons. Keep chat text separate. |
 
 ### Responsive behavior

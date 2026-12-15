@@ -1,6 +1,6 @@
 import { element } from "./dom.js";
 
-function installPanelTabs(): void {
+function installPanelTabs() {
   const tabs = [...document.querySelectorAll<HTMLButtonElement>("[data-tab]")];
   const activate = (tab: HTMLButtonElement) => {
     for (const peer of tabs) {
@@ -22,9 +22,16 @@ function installPanelTabs(): void {
       tabs[target].focus();
     });
   }
+  return activate;
 }
 
-export function installLayout() {
+export interface WorkspaceLayout {
+  closeGames(): void;
+  showGameDetails(): void;
+  dismissGameDetails(): void;
+}
+
+export function installLayout(): WorkspaceLayout {
   const workspace = element("workspace");
   const games = element("games-panel");
   const panel = element("game-panel");
@@ -140,7 +147,7 @@ export function installLayout() {
       close();
     }
   });
-  installPanelTabs();
+  const activateTab = installPanelTabs();
   for (const item of document.querySelectorAll<HTMLButtonElement>(".dialog-close")) {
     item.addEventListener("click", () => item.closest("dialog")?.close());
   }
@@ -159,5 +166,17 @@ export function installLayout() {
     for (const menu of menus) if (menu.open && !menu.contains(event.target as Node)) menu.open = false;
   });
   render();
-  return { closeGames: () => { if (overlay === "games") close(); } };
+  return {
+    closeGames() { if (overlay === "games") close(); },
+    dismissGameDetails() { if ((overlay === "panel" || expanded) && !element("game-tab").hidden) close(); },
+    showGameDetails() {
+      if (overlay === "games") close();
+      if (narrowPanel.matches && !expanded) openOverlay("panel");
+      else { showPanel = true; render(); }
+      const tab = element<HTMLButtonElement>("game-tab-button");
+      activateTab(tab);
+      panel.scrollTop = 0;
+      tab.focus({ preventScroll: true });
+    },
+  };
 }

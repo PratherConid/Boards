@@ -6,6 +6,9 @@ import type { RemoteMatch } from "./network.js";
 export class OnlinePanel {
   private selectedInvite: { match: RemoteMatch; seat: number } | null = null;
   private active: RemoteMatch | null = null;
+  private readonly invitation = element("match-invitation");
+  private readonly accept = element<HTMLButtonElement>("accept-invitation");
+  private readonly decline = element<HTMLButtonElement>("decline-invitation");
 
   constructor(
     private readonly account: () => AccountView | null,
@@ -13,7 +16,10 @@ export class OnlinePanel {
     private readonly lobby: () => Promise<void>,
     private readonly signIn: () => void,
     private readonly leave: () => void,
+    private readonly dismissGameDetails: () => void,
   ) {
+    this.accept.addEventListener("click", () => { void this.answer(true); });
+    this.decline.addEventListener("click", () => { void this.answer(false); });
     element<HTMLFormElement>("invite-form").addEventListener("submit", event => {
       event.preventDefault();
       const selected = this.selectedInvite;
@@ -36,6 +42,45 @@ export class OnlinePanel {
     try { await action(); } catch (error) { this.report((error as Error).message); }
   }
 
+  get hasInvitation(): boolean { return !this.invitation.hidden; }
+
+  private async answer(accept: boolean): Promise<void> {
+    const match = this.active;
+    if (!match || !this.hasInvitation || this.accept.disabled) return;
+    const error = element("invitation-error");
+    error.textContent = "";
+    this.accept.disabled = this.decline.disabled = true;
+    try {
+      if (accept) await match.accept();
+      else await match.decline();
+      if (this.active !== match) return;
+      if (!accept && !match.view.listed && !match.view.viewerSeats.length) this.leave();
+      await this.run(this.lobby);
+    } catch (failure) {
+      if (this.active === match) error.textContent = (failure as Error).message;
+    } finally {
+      if (this.active === match) this.accept.disabled = this.decline.disabled = false;
+    }
+  }
+
+  private renderInvitation(match: RemoteMatch | null, username?: string): void {
+    const view = match?.view;
+    const seats = username && view?.mode === "waiting" ? view.seats.filter(slot => slot.invited === username) : [];
+    const invited = seats.length > 0;
+    // The activity stream can withdraw the invitation before the response arrives.
+    if (this.hasInvitation && !invited) this.dismissGameDetails();
+    if (this.active !== match || invited !== this.hasInvitation) {
+      element("invitation-error").textContent = "";
+      this.accept.disabled = this.decline.disabled = false;
+    }
+    this.invitation.hidden = !invited;
+    if (!invited || !view) return;
+    element("invitation-heading").textContent = `Invitation from ${view.owner}`;
+    element("invitation-offer").textContent = view.randomizeSeats
+      ? `${seats.length} ${seats.length === 1 ? "seat" : "seats"} · Assigned randomly at start`
+      : `Play as ${seats.map(slot => slot.label).join(", ")}`;
+  }
+
   private invite(match: RemoteMatch, seat: number): void {
     this.selectedInvite = { match, seat };
     element("invite-seat").textContent = `Seat: ${match.view.seats[seat].label}`;
@@ -46,20 +91,20 @@ export class OnlinePanel {
 
   render(match: RemoteMatch | null) {
     const unchanged = this.active === match;
+    const account = this.account()?.name;
+    this.renderInvitation(match, account);
     this.active = match;
     const actions = element("match-actions");
     const previousFocus = document.activeElement;
     const focusedAction = unchanged && previousFocus instanceof HTMLButtonElement && actions.contains(previousFocus)
       ? previousFocus.textContent : null;
     actions.replaceChildren();
-    const user = this.account();
     if (!match) return;
     const { view } = match;
-    const account = user?.name;
     const participant = view.viewerSeats.length > 0;
     const host = account === view.owner;
     actions.append(label("p", `Match ID · ${view.id}`, "panel-stat"));
-    if (view.mode === "waiting" && view.randomizeSeats) {
+    if (view.mode === "waiting" && view.randomizeSeats && !this.hasInvitation) {
       actions.append(label("p", "The host will shuffle seats when everyone joins.", "panel-note"));
     }
     actions.append(button("Copy match link", () => { void this.run(async () => {
@@ -75,24 +120,11 @@ export class OnlinePanel {
         await this.lobby();
       }); }));
     }
-    const invitations = view.seats.flatMap((slot, i) => slot.invited === account ? [i] : []);
-    if (invitations.length) {
-      const names = invitations.map(i => view.seats[i].label).join(", ");
-      actions.append(button("Accept invitation · " + names, () => { void this.run(async () => {
-        await match.join(invitations[0]);
-        await this.lobby();
-      }); }, "primary"));
-      actions.append(button("Decline invitation", () => { void this.run(async () => {
-        await match.decline();
-        if (this.active === match && !participant && !view.listed) this.leave();
-        await this.lobby();
-      }); }));
-    }
     for (const [seat, slot] of view.seats.entries()) {
       const assignment = slot.engine ? `AI · ${describeEngine(match.session.game.info.evaluators, slot.engine)}` : slot.user ?? (slot.invited ? `Invited ${slot.invited}` : slot.reserved ? "Reserved" : "Open");
       actions.append(label("p", `${slot.label} · ${assignment}`, "panel-stat"));
       if (slot.user || slot.engine || view.mode !== "waiting") continue;
-      if (!slot.reserved && (host || (!participant && !invitations.length && view.listed))) {
+      if (!slot.reserved && (host || (!participant && !this.hasInvitation && view.listed))) {
         actions.append(button(`Join as ${slot.label}`, () => { void this.run(async () => {
           if (!account) { this.signIn(); return; }
           await match.join(seat);

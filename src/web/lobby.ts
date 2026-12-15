@@ -1,6 +1,7 @@
 import { validMatchId, type AccountView, type MatchDirectory, type OnlineMatchView, type OnlineSetup, type SignInView } from "../match/protocol.js";
 import { element } from "./dom.js";
 import { GameDirectory } from "./game-directory.js";
+import type { WorkspaceLayout } from "./layout.js";
 import { RemoteMatch } from "./network.js";
 import { OnlineClient } from "./online-client.js";
 import { OnlinePanel } from "./online-panel.js";
@@ -14,7 +15,6 @@ export class OnlineLobby {
   private readonly directory = new GameDirectory(
     id => { void this.run(() => this.open(id)); },
     offset => this.client.request("/archive?offset=" + offset),
-    message => { element("account-error").textContent = message; },
   );
   private refreshing?: { account: AccountView; promise: Promise<void> };
   private readonly dialog = element<HTMLDialogElement>("connect-dialog");
@@ -25,13 +25,12 @@ export class OnlineLobby {
   private changingAccount = false;
   private switchingAccount = false;
 
-  constructor(private readonly playroom: Playroom, private readonly local: () => void, private readonly concealGames: () => void) {
+  constructor(private readonly playroom: Playroom, private readonly local: () => void, private readonly layout: WorkspaceLayout) {
     this.panel = new OnlinePanel(
       () => this.account, text => this.playroom.feedback(text), () => this.refresh(),
-      () => this.show(), this.local,
+      () => this.show(), this.local, layout.dismissGameDetails,
     );
     element("connect").addEventListener("click", () => this.show());
-    element("online-refresh").addEventListener("click", () => this.show());
     element("account-switch").addEventListener("click", () => {
       this.switchingAccount = !this.switchingAccount;
       element("account-error").textContent = "";
@@ -118,7 +117,6 @@ export class OnlineLobby {
   }
 
   show(): void {
-    this.directory.browse();
     this.render();
     element("account-error").textContent = "";
     if (!this.dialog.open) this.dialog.showModal();
@@ -175,6 +173,7 @@ export class OnlineLobby {
     this.match?.close();
     const remote = new RemoteMatch(view, this.client, () => {
       if (this.match === remote) {
+        this.directory.select(remote.view);
         this.playroom.update();
         this.panel.render(remote);
       }
@@ -184,14 +183,15 @@ export class OnlineLobby {
       if ("id" in update && update.id === remote.id && !update.match && !remote.view.listed) this.local();
     });
     this.match = remote;
-    this.directory.select(remote.id);
+    this.directory.select(remote.view);
     this.playroom.open(remote);
     this.panel.render(remote);
     remote.watch();
     this.pendingLink = null;
     this.setMatchLocation(remote.id);
     this.dialog.close();
-    this.concealGames();
+    if (this.panel.hasInvitation) this.layout.showGameDetails();
+    else this.layout.closeGames();
     this.render();
   }
 

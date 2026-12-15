@@ -61,7 +61,7 @@ export class Playroom {
     });
     window.setInterval(() => {
       if (!this.current?.session.clock) return;
-      if (this.current.tick?.()) this.update();
+      if (!this.current.online && this.current.tick()) this.update();
       else updateClocks(this.current, element("workspace"));
     }, 250);
     window.addEventListener("keydown", event => {
@@ -113,7 +113,7 @@ export class Playroom {
     this.applyViewLock(access.id);
     this.lineAnchor = this.lastHead = this.viewed = access.session.head;
     this.lastRevision = access.session.revision;
-    this.lastRewindTarget = access.pendingRewindTarget;
+    this.lastRewindTarget = access.online ? access.pendingRewindTarget : undefined;
     this.draft = [];
     this.feedback("");
     this.render();
@@ -125,13 +125,14 @@ export class Playroom {
     this.stopSelfPlay();
     const { head, revision } = this.current.session;
     if (revision !== this.lastRevision) {
-      const reviewingRewind = this.viewed === this.lastRewindTarget && this.current.pendingRewindTarget === undefined;
+      const pending = this.current.online ? this.current.pendingRewindTarget : undefined;
+      const reviewingRewind = this.viewed === this.lastRewindTarget && pending === undefined;
       if ((this.viewed === this.lastHead || reviewingRewind) && head !== this.lastHead) {
         this.lineAnchor = this.viewed = head;
       }
       this.lastRevision = revision;
       this.lastHead = head;
-      this.lastRewindTarget = this.current.pendingRewindTarget;
+      this.lastRewindTarget = pending;
       this.draft = [];
     }
     this.render();
@@ -190,7 +191,7 @@ export class Playroom {
   toggleSelfPlay(): void {
     if (this.playing) return this.cancel();
     const match = this.ready();
-    if (!match.startSelfPlay) throw new Error("Self-play is only available in local games.");
+    if (match.online) throw new Error("Self-play is only available in local games.");
     if (this.busy) throw new Error("A request is already in progress.");
     const { session } = match;
     const run = match.startSelfPlay(this.viewed);
@@ -308,16 +309,16 @@ export class Playroom {
   async draw(): Promise<void> {
     if (this.playing) this.cancel();
     const match = this.ready();
-    if (!match.agreeDraw || !match.session.game.info.allowAgreedDraw || this.viewed !== match.session.head) {
+    if (match.online || !match.session.game.info.allowAgreedDraw || this.viewed !== match.session.head) {
       throw new Error("Draw by agreement is available in the live local game. For an online match, use the Game panel.");
     }
     if (!window.confirm("Do both players agree to a draw?")) return;
-    await this.transact(() => match.agreeDraw!(match.session.revision));
+    await this.transact(() => match.agreeDraw(match.session.revision));
   }
 
   async rewind(): Promise<void> {
-    if (this.playing) this.cancel();
     const match = this.ready();
+    if (!match.online) throw new Error("Rewind is only available in online games.");
     const target = match.rewindTarget(this.viewed);
     if (target === null) {
       throw new Error("Choose an earlier playable position on the live line.");
