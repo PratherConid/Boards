@@ -2,7 +2,7 @@ import { parseCommand } from "../core/commands.js";
 import { element } from "./dom.js";
 import type { Playroom } from "./playroom.js";
 
-const commands = ["play ", "pass", "finish", "cancel", "moves", "board", "back", "next", "goto ", "live", "rewind", "resign", "draw", "s", "analyze", "ai", "help"];
+const commands = ["play ", "pass", "finish", "cancel", "moves", "board", "back", "next", "goto ", "live", "rewind", "resign", "draw", "s", "analyze", "ai", "em", "temp ", "help"];
 
 function complete(playroom: Playroom, value: string): string {
   const match = /^(\s*(?:play|move)\s+)([^"']*)$/i.exec(value);
@@ -40,8 +40,9 @@ export function installCommandBar(playroom: Playroom) {
       const command = parseCommand(line);
       switch (command.kind) {
         case "model": throw new Error("Open Local AI settings in the AI tab to select a neural model file.");
-        case "ai":
-        case "analyze": playroom.search(command.kind === "ai", command.visits); break;
+        case "temp": playroom.temperature(command.temperature); break;
+        case "ai": playroom.search(true, command.visits, command.count); break;
+        case "analyze": playroom.search(false, command.visits); break;
         case "s": playroom.toggleSelfPlay(); break;
         case "play": await playroom.selectLabels(command.targets); break;
         case "pass": await playroom.pass(); break;

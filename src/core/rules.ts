@@ -61,7 +61,7 @@ export interface Rules<Position, Choice extends MoveChoice = MoveChoice> {
   readonly id: string;
   readonly version: number;
   readonly title: string;
-  readonly trainedModel?: string;
+  readonly modelEncoder?: string;
   readonly board: BoardGraph;
   readonly seats: readonly string[];
   readonly colors: readonly string[];

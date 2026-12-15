@@ -1,4 +1,3 @@
-import { readCheckpoint } from "../ai/checkpoint.js";
 import { element, label } from "./dom.js";
 import type { MatchAccess } from "./match-access.js";
 import { Seats } from "./setup/seats.js";
@@ -9,55 +8,38 @@ export class AiPlayers {
   private readonly editor = new Seats("ai");
   private readonly panel = element<HTMLDetailsElement>("ai-local");
   private readonly form = element<HTMLFormElement>("ai-local-form");
-  private readonly file = element<HTMLInputElement>("ai-model-file");
-  private readonly restore = element<HTMLButtonElement>("ai-restore");
   private readonly apply = element<HTMLButtonElement>("ai-apply");
   private readonly error = element("ai-error");
   private match?: MatchAccess;
   private blocked = false;
   private loading = false;
-  private restoreBundled = false;
 
   constructor(private readonly changed: () => void) {
     this.form.onsubmit = event => {
       event.preventDefault();
       void this.save();
     };
-    this.restore.onclick = () => {
-      this.restoreBundled = true;
-      this.file.value = "";
-      this.modelCaption();
-    };
-    this.file.onchange = () => {
-      this.restoreBundled = false;
-      this.modelCaption();
-    };
-  }
-
-  private modelCaption() {
-    const current = this.match?.localAI?.checkpoint?.name;
-    const selected = this.file.files?.[0];
-    this.restore.hidden = this.restoreBundled || (!current && !selected);
-    element("ai-model-name").textContent = selected ? "Ready to load" : this.restoreBundled
-      ? "Ready to restore bundled model" : current ?? "Bundled model";
   }
 
   open(match: MatchAccess) {
     this.match = match;
     this.panel.open = false;
-    this.panel.hidden = !match.localAI;
-    this.restoreBundled = false;
+    this.panel.hidden = match.online && !match.session.game.info.modelEncoder;
+    this.panel.querySelector("summary")!.textContent = match.online ? "Browser model for analysis" : "Local AI settings";
     this.form.reset();
     this.editor.reset();
     this.error.textContent = "";
     const { info } = match.session.game;
-    if (match.localAI) {
-      this.editor.render(info, false, false, match.engines);
-      element("ai-checkpoint").hidden = !info.trainedModel;
-      this.modelCaption();
-    }
+    const { checkpoint, players } = match.localAI;
+    if (players) this.editor.render(info, undefined, { checkpoint, players });
+    else if (info.modelEncoder) this.editor.showModel(checkpoint);
+    this.describe(match);
+  }
+
+  describe(match: MatchAccess) {
+    const { info } = match.session.game;
     const lines = match.engines?.flatMap((e, index) => !e ? [] : [
-      label("p", `${info.seats[index]} AI · ${e.model} · ${e.visits} visits`, "panel-note"),
+      label("p", `${info.seats[index]} AI · ${match.localAI.players?.[index]?.host ?? "server"} · ${e.model} · ${e.visits} visits · T ${e.temperature}`, "panel-note"),
     ]) ?? [];
     element("ai-players").replaceChildren(...lines);
   }
@@ -69,20 +51,14 @@ export class AiPlayers {
 
   private async save() {
     const match = this.match;
-    if (!match?.localAI || this.blocked || this.loading) return;
+    if (!match || this.blocked || this.loading) return;
     const { localAI, session } = match;
     this.loading = this.apply.disabled = true;
     try {
-      const players = this.editor.local();
-      let checkpoint = this.restoreBundled ? undefined : localAI.checkpoint;
-      const file = this.file.files?.[0];
-      if (file) {
-        const source = await file.text();
-        if (this.match !== match || this.blocked) return;
-        checkpoint = { name: file.name, weights: readCheckpoint(source, session.config) };
-      }
-      localAI.checkpoint = checkpoint;
-      localAI.players = players;
+      const settings = await this.editor.local(session.config);
+      if (this.match !== match || this.blocked) return;
+      localAI.checkpoint = settings.checkpoint;
+      if (!match.online) localAI.players = settings.players;
       this.open(match);
       this.changed();
     } catch (error) {

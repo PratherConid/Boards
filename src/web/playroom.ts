@@ -13,7 +13,7 @@ import { PlayroomView } from "./playroom-view.js";
 const hideAction: ActionView = { vertices: [], options: [], finish: 0, canFinish: false, finishLabel: "Finish" };
 
 export class Playroom {
-  private readonly ai = new AiPanel(() => this.render(), move => this.commit(move), text => this.feedback(text));
+  private readonly ai = new AiPanel(() => this.render(), (move, variation) => this.commit(move, variation), text => this.feedback(text));
   private readonly chat = new ChatPanel(message => this.feedback(message));
   private readonly board = new BoardSurface(element("board"), id => { void this.select(id); });
   private readonly view = new PlayroomView(
@@ -104,6 +104,7 @@ export class Playroom {
 
   open(access: MatchAccess): void {
     this.stopSelfPlay();
+    if (this.ai.running) this.ai.stop();
     this.current = access;
     this.applyViewLock(access.id);
     this.lineAnchor = this.lastHead = this.viewed = access.session.head;
@@ -140,6 +141,7 @@ export class Playroom {
   }
 
   private show(node: number): void {
+    if (this.ai.running) this.ai.stop();
     if (this.playing) {
       this.stopSelfPlay();
       this.changed();
@@ -178,7 +180,8 @@ export class Playroom {
     return this.line.path;
   }
 
-  search(play: boolean, visits?: number) { this.ai.request(play, visits); }
+  search(play: boolean, visits?: number, count?: number) { this.ai.request(play, visits, count); }
+  temperature(value: number) { this.ai.temperature(value); }
 
   toggleSelfPlay(): void {
     if (this.playing) return this.cancel();
@@ -269,12 +272,12 @@ export class Playroom {
     await this.commit([...this.draft, actions.finish]);
   }
 
-  private async commit(decision: Move | number[]): Promise<void> {
+  private async commit(decision: Move | number[], variation = false): Promise<void> {
     const match = this.ready();
     const from = this.viewed;
     const { head, revision } = match.session;
     await this.transact(async () => {
-      if (from !== head) {
+      if (variation || from !== head) {
         const next = await match.vary(from, decision);
         if (match === this.current && this.viewed === from) {
           this.lineAnchor = this.viewed = next;

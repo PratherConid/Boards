@@ -1,16 +1,53 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { mkdtempSync, rmdirSync, unlinkSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { remoteSearch, type ServerInfo } from "../src/ai/remote.js";
+import { defaultEngine, requestSearch, type Analysis } from "../src/ai/protocol.js";
+import { MatchSession } from "../src/match/session.js";
+import { serverFixture } from "./server-fixture.js";
+import { testCheckpoint } from "./ai-fixture.js";
+import { loadModels } from "../src/ai/node-models.js";
 import { ServerAgents } from "../src/server/agents.js";
 import { openDatabase } from "../src/server/database.js";
 import { Matches } from "../src/server/matches.js";
+
+test("server analysis replays a private line without accepting checkpoints or committing moves", async t => {
+  const { request } = await serverFixture(t, new Map([["othello", testCheckpoint()]]));
+  const session = new MatchSession({ game: "othello" }, "Local only");
+  const { data: info } = await request<ServerInfo>("/ai");
+  assert.deepEqual(info.neuralGames, ["othello"]);
+  const settings = { ...defaultEngine(true), visits: 8 };
+  const body = () => remoteSearch({ ...requestSearch("private", session, session.head, settings), checkpoint: testCheckpoint() });
+  assert.ok(!("checkpoint" in body()) && !("root" in body()));
+  const { data } = await request<{ report: Analysis }>("/ai", body());
+  assert.equal(data.report.visits, 8);
+  assert.equal(session.head, 0);
+  session.submit(0, data.report.candidates[0].move);
+  const next = body();
+  const { data: reply } = await request<{ report: Analysis }>("/ai", next);
+  session.submit(1, reply.report.candidates[0].move);
+  assert.ok(!JSON.stringify(reply).includes("valueBias"));
+  for (const bad of [{ checkpoint: testCheckpoint() }, { actor: 0 }, { settings: { ...settings, visits: 513 } },
+    { settings: { ...settings, temperature: -1 } }, { line: [{ kind: "chance", outcome: "bad" }] }]) {
+    await request("/ai", { ...next, ...bad }, {}, 400);
+  }
+  const { data: directory } = await request<{ matches: unknown[] }>("/matches");
+  assert.deepEqual(directory.matches, []);
+});
 
 test("online AI seats are server controlled and resume after a restart", { timeout: 15_000 }, async t => {
   const db = openDatabase(":memory:");
   t.after(() => db.close());
   const host = { key: "alpha", name: "Alpha" };
-  const engine = { model: "neural", visits: 16 };
+  const engine = { model: "neural", visits: 16, temperature: 0.6 };
   const setup = { config: { game: "othello" }, title: "Analysis", listed: true, seats: [{ engine }, "open"] };
-  const original = new Matches(db);
+  const dir = mkdtempSync(join(tmpdir(), "boards-models-"));
+  const file = join(dir, "othello.json");
+  writeFileSync(file, JSON.stringify(testCheckpoint()));
+  t.after(() => { unlinkSync(file); rmdirSync(dir); });
+  const original = new Matches(db, undefined, undefined, loadModels(dir));
   assert.throws(() => original.create(host, { ...setup, seats: [{ engine: { ...engine, visits: 513 } }, "host"] }), /budget/);
   const room = original.create(host, setup);
   assert.equal(room.mode, "waiting");
@@ -19,9 +56,15 @@ test("online AI seats are server controlled and resume after a restart", { timeo
   assert.throws(() => original.mutate(room.id, host, {
     revision: 1, requestId: "not-ai", action: { kind: "play", decision: [19, 64] },
   }), /another player's turn/);
-  const matches = new Matches(db);
+  const offline = new Matches(db);
+  assert.throws(() => offline.create(host, setup), /unavailable/);
+  assert.equal(offline.view(room.id, host).seats[0].engine?.model, "heuristic");
+  assert.equal(offline.engineRequest(room.id)!.settings.model, "heuristic");
+  const matches = new Matches(db, undefined, undefined, loadModels(dir));
   const request = matches.engineRequest(room.id)!;
   assert.deepEqual(request.settings, engine);
+  assert.deepEqual(request.checkpoint, testCheckpoint());
+  assert.ok(!JSON.stringify(matches.view(room.id)).includes("othello-v1"));
   const moved = new Promise<void>(resolve => {
     matches.onCommit(current => { if (current.session.head > 0) resolve(); });
   });

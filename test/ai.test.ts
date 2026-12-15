@@ -1,14 +1,16 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { testCheckpoint } from "./ai-fixture.js";
 import { SearchAgent } from "../src/ai/agent.js";
 import { AgentClient } from "../src/ai/client.js";
 import { currentRoot, defaultEngine, engineMove, requestSearch, type Response } from "../src/ai/protocol.js";
+import { parseCommand } from "../src/core/commands.js";
 import { compileClegBoard } from "../src/core/cleg/index.js";
 import { standardGo } from "../src/games/go/config.js";
 import { MatchSession } from "../src/match/session.js";
 
 function request(session: MatchSession, visits: number, draft: number[] = [], node = session.head) {
-  const settings = { ...defaultEngine(session.game.info), visits };
+  const settings = { ...defaultEngine(), visits };
   return { ...requestSearch("test", session, node, settings, draft), seed: 12345 };
 }
 
@@ -54,12 +56,16 @@ test("neural evaluation is repeatable, reuses the played subtree, and rebuilds a
   const session = new MatchSession({ game: "othello" }, "Othello");
   const agent = new SearchAgent();
   const task = request(session, 64);
-  assert.equal(task.settings.model, "neural");
-  const first = agent.search(task);
-  assert.deepEqual(first, new SearchAgent().search(task));
+  assert.equal(task.settings.model, "heuristic");
+  const neural = (visits: number) => ({
+    ...request(session, visits), settings: { ...defaultEngine(true), visits }, checkpoint: testCheckpoint(),
+  });
+  assert.throws(() => agent.search({ ...neural(8), checkpoint: undefined }), /Load a neural model/);
+  const first = agent.search(neural(64));
+  assert.deepEqual(first, new SearchAgent().search(neural(64)));
   const best = first.candidates[0];
   session.submit(0, best.move);
-  const next = request(session, 16);
+  const next = neural(16);
   const reply = agent.search(next);
   assert.equal(reply.reusedVisits, best.visits);
   assert.equal(reply.visits, best.visits + 16);
@@ -67,7 +73,23 @@ test("neural evaluation is repeatable, reuses the played subtree, and rebuilds a
   session.rewind(1, 0);
   assert.equal(currentRoot(next.root, "test", session), false);
   assert.equal(currentRoot(task.root, "test", session), false);
-  assert.deepEqual(agent.search(request(session, 64)), first);
+  assert.deepEqual(agent.search(neural(64)), first);
+  assert.equal(agent.search(request(session, 4)).reusedVisits, 0);
+});
+
+test("move temperature samples by visits and leaves the analysis intact", () => {
+  const session = new MatchSession({ game: "othello" }, "Sampling");
+  const report = new SearchAgent().search(request(session, 24));
+  const [first, second] = report.candidates;
+  const choices = { ...report, candidates: [{ ...first, visits: 3 }, { ...second, visits: 1 }] };
+  const pick = (temperature: number) => engineMove(choices, temperature, size => Math.floor(0.8 * size));
+  assert.deepEqual(pick(0), first.move);
+  assert.deepEqual(pick(0.5), first.move);
+  assert.deepEqual(pick(1), second.move);
+  assert.deepEqual(engineMove({ ...choices, recovery: first }, 1, size => size - 1), first.move);
+  assert.deepEqual(parseCommand("em 4"), { kind: "ai", count: 4 });
+  assert.deepEqual(parseCommand("ai 24 3"), { kind: "ai", visits: 24, count: 3 });
+  for (const text of ["ai 10 0", "em 2.5", "temp -1", "temp Infinity"]) assert.throws(() => parseCommand(text));
 });
 
 test("a verified back-rank mate ranks ahead of popular nonwinning moves", () => {

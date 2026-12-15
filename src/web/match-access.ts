@@ -1,4 +1,4 @@
-import type { SeatEngines } from "../ai/protocol.js";
+import type { EngineChoice, SeatEngines } from "../ai/protocol.js";
 import type { NodeIndex } from "../core/game-tree.js";
 import type { ChatMessage } from "../match/protocol.js";
 import type { Decision, MatchSession } from "../match/session.js";
@@ -14,14 +14,15 @@ export interface MatchChat {
 }
 
 export interface LocalAI {
-  players: SeatEngines;
+  players: readonly (EngineChoice | null)[];
   checkpoint?: { name: string; weights: object };
 }
 
 export interface MatchAccess extends MatchChat {
   readonly online: boolean;
   readonly engines?: SeatEngines;
-  readonly localAI?: LocalAI;
+  /** Every open game can use a private checkpoint. Only local games own seat assignments. */
+  readonly localAI: Partial<LocalAI>;
   readonly session: MatchSession;
   readonly names?: readonly (string | null)[];
   readonly notice?: string;
@@ -46,8 +47,8 @@ export class LocalMatch implements MatchAccess {
 
   readonly localAI: LocalAI;
 
-  constructor(readonly id: string, readonly session: MatchSession, engines?: SeatEngines) {
-    this.localAI = { players: engines ?? session.game.info.seats.map(() => null) };
+  constructor(readonly id: string, readonly session: MatchSession, ai?: LocalAI) {
+    this.localAI = ai ?? { players: session.game.info.seats.map(() => null) };
   }
 
   get engines() { return this.localAI.players; }

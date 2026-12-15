@@ -15,7 +15,7 @@ export interface BrowserSession {
   readonly sessionId?: string;
 }
 
-export async function serverFixture(context: TestContext) {
+export async function serverFixture(context: TestContext, models?: ReadonlyMap<string, object>) {
   const temp = await realpath(tmpdir());
   const work = await mkdtemp(join(temp, "boards-online-test-"));
   const database = join(work, "test.sqlite");
@@ -30,7 +30,7 @@ export async function serverFixture(context: TestContext) {
   });
 
   function createService() {
-    return createBoardsServer({ data: database, now: () => now, random: () => 0 });
+    return createBoardsServer({ data: database, models, now: () => now, random: () => 0 });
   }
 
   async function listen() {

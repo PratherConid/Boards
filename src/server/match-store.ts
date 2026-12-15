@@ -3,8 +3,7 @@ import type { RecordEvent, RecordedNode } from "../core/game-tree.js";
 import type { GameConfig } from "../games/catalog.js";
 import { MatchSession, type MatchHeader } from "../match/session.js";
 import { HttpError } from "./errors.js";
-import { Room } from "./room.js";
-import { RoomRecords } from "./room-records.js";
+import type { Room } from "./room.js";
 
 interface MatchRow { id: string; data: string }
 interface NodeRow { node_id: number; parent: number; event: string }
@@ -44,7 +43,7 @@ export class MatchStore {
     return JSON.parse(row.config) as GameConfig;
   }
 
-  load(id: string): Room {
+  load(id: string) {
     const row = this.db.prepare("SELECT id, data FROM matches WHERE id = ?").get(id) as MatchRow | undefined;
     if (!row) throw new HttpError(404, "Match not found.");
     const data = JSON.parse(row.data) as StoredRoom;
@@ -54,7 +53,7 @@ export class MatchStore {
     const session = cached?.source === row.data ? cached.session
       : new MatchSession(this.readConfig(id), snapshot.title, { ...snapshot, tree: { nodes: this.readNodes(id, nodeCount) } });
     this.remember(id, row.data, session, nodeCount);
-    return new Room(id, session, data, new RoomRecords(this.db, id), this.now);
+    return { session, data };
   }
 
   save(room: Room, insert = false): void {

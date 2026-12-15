@@ -34,9 +34,7 @@ impl Othello {
 
 impl Evaluate for Othello {
     const MODEL: Option<ModelSpec> = Some(ModelSpec {
-        name: "Othello neural network",
         encoder: "othello-v1",
-        bundled: include_str!("model.json"),
     });
 
     fn encode(&self, p: &Position<Discs>, prefix: &[usize]) -> Result<crate::ai::Input> {

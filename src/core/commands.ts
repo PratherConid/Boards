@@ -2,11 +2,20 @@ import type { ActionIndex, ActionView } from "./move.js";
 import type { Vertex } from "./board.js";
 
 export type Command =
-  | { kind: "analyze" | "ai"; visits?: number }
+  | { kind: "analyze"; visits?: number }
+  | { kind: "ai"; visits?: number; count: number }
+  | { kind: "temp"; temperature: number }
   | { kind: "play"; targets: string[] }
   | { kind: "go"; node: number }
   | { kind: "s" | "pass" | "finish" | "cancel" | "resign" | "draw" | "back" | "next" | "live" | "rewind" | "help" | "moves" | "board" | "quit" }
   | { kind: "save" | "load" | "model"; path: string };
+
+function positive(input: string, name: string) {
+  if (!/^[1-9]\d*$/.test(input) || !Number.isSafeInteger(Number(input))) {
+    throw new Error(`Supply a positive whole number of ${name}.`);
+  }
+  return Number(input);
+}
 
 export function parseCommand(text: string): Command {
   const tokens = text.trim().match(/"[^"]*"|'[^']*'|[^\s]+/g)?.map(word => word.replace(/^(['"])(.*)\1$/, "$2")) ?? [];
@@ -14,11 +23,21 @@ export function parseCommand(text: string): Command {
   if (!verb) throw new Error("Type a command. Enter help for examples.");
   switch (verb.toLowerCase()) {
     case "analyze":
-    case "ai": {
-      if (args.length > 1 || (args.length && !/^[1-9]\d*$/.test(args[0]))) {
-        throw new Error("Supply a positive whole number of visits or leave it blank.");
+      if (args.length > 1) throw new Error("Use analyze [visits].");
+      return { kind: "analyze", visits: args.length ? positive(args[0], "visits") : undefined };
+    case "ai":
+      if (args.length > 2) throw new Error("Use ai [visits] [moves].");
+      return { kind: "ai", visits: args.length ? positive(args[0], "visits") : undefined,
+        count: args.length > 1 ? positive(args[1], "moves") : 1 };
+    case "em":
+      if (args.length > 1) throw new Error("Use em [moves].");
+      return { kind: "ai", count: args.length ? positive(args[0], "moves") : 1 };
+    case "temp": {
+      const temperature = Number(args[0]);
+      if (args.length !== 1 || !args[0].trim() || !Number.isFinite(temperature) || temperature < 0) {
+        throw new Error("Use temp followed by a finite nonnegative temperature.");
       }
-      return { kind: verb.toLowerCase() as "analyze" | "ai", visits: args.length ? Number(args[0]) : undefined };
+      return { kind: "temp", temperature };
     }
     case "play":
       if (!args.length) throw new Error("Specify one or more selections after play.");

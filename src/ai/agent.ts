@@ -22,6 +22,7 @@ export class SearchAgent {
   }
 
   search({ root, config, line, settings, checkpoint, seed, stopAt, includeOwnership }: SearchRequest): Analysis {
+    if (settings.model === "neural" && !checkpoint) throw new Error("Load a neural model before searching.");
     const identity = JSON.stringify([root.match, config]);
     if (this.identity !== identity) {
       this.send({ op: "init", config });
@@ -43,7 +44,7 @@ export class SearchAgent {
 
     const position = line.length;
     if (this.send({ position, op: "actor" }) !== root.actor) throw new Error("The search root has changed.");
-    const selected = settings.model === "neural" ? checkpoint ?? "bundled" : null;
+    const selected = settings.model === "neural" ? checkpoint : null;
     const key = JSON.stringify(selected);
     if (this.model !== key) {
       this.send({ op: "model", checkpoint: selected });

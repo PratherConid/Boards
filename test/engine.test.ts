@@ -1,3 +1,4 @@
+import { testCheckpoint } from "./ai-fixture.js";
 import assert from "node:assert/strict";
 import { readdirSync, readFileSync } from "node:fs";
 import test from "node:test";
@@ -72,12 +73,13 @@ test("native and WebAssembly bindings agree on Othello branches and invalid requ
   assert.deepEqual(query({ op: "view" }).Ok.scores, [2, 2]);
 });
 
-test("native and WebAssembly agents honor a live clock and run the bundled network", t => {
+test("native and WebAssembly agents honor a live clock and load runtime weights", t => {
   const native = new NativeEngine(), web = new WebEngine();
   const query = bindings(t, native, web);
   const config = { game: "othello", dimensions: { width: 6, height: 8 } };
-  assert.ok(query({ op: "init", config }).Ok.trainedModel);
-  assert.equal(query({ op: "model", checkpoint: "bundled" }).Ok, null);
+  assert.equal(query({ op: "init", config }).Ok.modelEncoder, "othello-v1");
+  assert.ok(query({ op: "model", checkpoint: { ...testCheckpoint(), encoder: "other" } }).Err);
+  assert.equal(query({ op: "model", checkpoint: testCheckpoint() }).Ok, null);
   const run = (engine: InstanceType<typeof NativeEngine>, timeMs?: number) => {
     const request = { op: "analyze", seed: 23, visits: 48, reset: true, timeMs };
     return JSON.parse(engine.request(JSON.stringify(request))).Ok;

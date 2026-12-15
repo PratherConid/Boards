@@ -64,6 +64,7 @@
           <div class="move-options" id="move-options" aria-label="Move options"></div>
           <div class="primary-controls">
             <button type="button" id="cancel-move" class="quiet" hidden>Cancel</button>
+            <button type="button" id="stop-ai-run" hidden>Stop AI moves</button>
             <button type="button" id="pause-ai" hidden>Pause AI</button>
             <button type="button" id="stop-self-play" class="primary" hidden>Stop self-play</button>
             <button type="button" id="finish-move" class="primary" hidden>Finish</button>
@@ -174,19 +175,15 @@
           <summary>Local AI settings</summary>
           <form id="ai-local-form">
             <div id="ai-seats"></div>
-            <div id="ai-checkpoint" hidden>
-              <label>Neural model for this game
-                <input type="file" id="ai-model-file" accept="application/json,.json">
-              </label>
-              <p id="ai-model-name" class="panel-note"></p>
-              <button type="button" id="ai-restore" hidden>Use bundled model</button>
-            </div>
             <p id="ai-error" class="error" role="alert"></p>
             <button type="submit" id="ai-apply">Apply settings</button>
           </form>
         </details>
         <h3>Position analysis</h3>
         <div id="ai-settings"></div>
+        <label class="ai-count">Moves to play
+          <input id="ai-count" type="number" min="1" step="1" value="1" required>
+        </label>
         <div class="ai-actions">
           <button type="button" id="ai-analyze" class="primary">Analyze</button>
           <button type="button" id="ai-play">Play AI move</button>
@@ -299,7 +296,9 @@
         <dt>play D4</dt><dd>Select a Go vertex. Add a stone name when offered a choice.</dd>
         <dt>moves</dt><dd>List the selections available for the current draft.</dd>
         <dt>analyze [visits]</dt><dd>Evaluate the viewed position or the rest of your selection. See the AI tab for candidates.</dd>
-        <dt>ai [visits]</dt><dd>Play one engine move from the viewed position. Escape stops a search.</dd>
+        <dt>ai [visits] [moves]</dt><dd>Play one or more AI moves. Escape or cancel stops the run.</dd>
+        <dt>em [moves]</dt><dd>Play AI moves using the current visit budget.</dd>
+        <dt>temp value</dt><dd>Set move temperature. Zero plays the top move. One samples by visits.</dd>
         <dt>s</dt><dd>Start random self-play from the viewed position in a local game. In review it plays a variation. Enter s again or press Escape to stop.</dd>
         <dt>pass, finish, cancel</dt><dd>Pass where allowed, finish the draft, or clear it.</dd>
         <dt>back, next, goto 5, live</dt><dd>Navigate the tree or return to the live position.</dd>

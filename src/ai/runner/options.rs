@@ -2,8 +2,8 @@ use crate::{graph::Grid, Result};
 use serde_json::{json, Value};
 
 pub const HELP: &str =
-    "boards-ai selfplay --output PATH [--model heuristic|bundled|PATH] [--cheap-probability P] [--cheap-visits N]
-boards-ai match --against heuristic|random|bundled|PATH [--model heuristic|bundled|PATH] [--opening N] [--ms N]
+    "boards-ai selfplay --output PATH [--model heuristic|PATH] [--cheap-probability P] [--cheap-visits N]
+boards-ai match --against heuristic|random|PATH [--model heuristic|PATH] [--opening N] [--ms N]
 boards-ai predict --model PATH < features.json
 Common options: --games 16 --workers 2 --visits 64 --seed 1 --max-events 10000
 Use --config FILE for a Boards game configuration or record, or --sizes 6,8,6x8 for Othello.

@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import type { RandomIndex } from "../core/chance.js";
 import { Accounts } from "./accounts.js";
+import { ServerAnalysis } from "./analysis.js";
 import { ServerAgents } from "./agents.js";
 import { apiHandler } from "./api.js";
 import { openDatabase } from "./database.js";
@@ -10,13 +11,14 @@ import { json } from "./http.js";
 import { Matches } from "./matches.js";
 import { serveStatic } from "./static.js";
 
-export function createBoardsServer(options: { data: string; secureCookies?: boolean; now?: () => number; random?: RandomIndex }) {
+export function createBoardsServer(options: { data: string; models?: ReadonlyMap<string, object>; secureCookies?: boolean; now?: () => number; random?: RandomIndex }) {
   const db = openDatabase(options.data);
   const accounts = new Accounts(db);
-  const matches = new Matches(db, options.now, options.random);
+  const matches = new Matches(db, options.now, options.random, options.models);
   const streams = new MatchEvents(accounts, matches);
   const agents = new ServerAgents(matches);
-  const api = apiHandler(accounts, matches, streams, options.secureCookies ?? false);
+  const analysis = new ServerAnalysis(options.models);
+  const api = apiHandler(accounts, matches, streams, analysis, options.secureCookies ?? false);
   const clocks = setInterval(() => {
     try {
       matches.expireClocks();
@@ -47,6 +49,7 @@ export function createBoardsServer(options: { data: string; secureCookies?: bool
     close: () => stopping ??= new Promise<void>((resolve, reject) => {
       clearInterval(clocks);
       agents.close();
+      analysis.close();
       streams.close();
       const forceClose = setTimeout(() => server.closeAllConnections(), 5000);
       forceClose.unref();

@@ -6,11 +6,11 @@ import { element } from "./dom.js";
 import { boardPresenter } from "./board-presenters.js";
 import { setting, type GameSetup, type SetupChanged } from "./setup/fields.js";
 import { Seats } from "./setup/seats.js";
-import type { SeatEngines } from "../ai/protocol.js";
+import type { LocalAI } from "./match-access.js";
 import { gameSetups } from "./setup-registry.js";
 
 type SetupRequest =
-  | (MatchSetup & { readonly mode: "local"; readonly engines: SeatEngines })
+  | (MatchSetup & { readonly mode: "local"; readonly ai: LocalAI })
   | (OnlineSetup & { readonly mode: "online" });
 
 export function installSetup(create: (request: SetupRequest) => Promise<void> | void) {
@@ -55,7 +55,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     holder.setAttribute("aria-label", `${info.title} board preview with ${summary}`);
     preview.update(start.view(0), [], []);
     caption.textContent = summary;
-    assignments.render(info, !onlineFields.disabled, randomized.checked);
+    assignments.render(info, !onlineFields.disabled ? { random: randomized.checked } : undefined);
   }
 
   function invalidate(): number {
@@ -137,7 +137,9 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
         config: selection.config, title: name || defaultTitle,
         ...(clock && { clock: { initialMs: minutes * 60_000, incrementMs: seconds * 1000 } }),
       };
-      await create(playMode === "local" ? { ...setup, mode: "local", engines: assignments.local() } : {
+      const ai = playMode === "local" ? await assignments.local(selection.config) : undefined;
+      if (!dialog.open || prepared !== selection) return;
+      await create(ai ? { ...setup, mode: "local", ai } : {
         ...setup, mode: "online", seats: assignments.read(), randomizeSeats: randomized.checked,
         listed: element<HTMLInputElement>("setup-public").checked,
       });

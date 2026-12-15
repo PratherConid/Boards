@@ -109,7 +109,7 @@ impl<G: Evaluate> Runtime for Store<G> {
     fn info(&self) -> Value {
         let mut info = self.game.info().view();
         if let Some(model) = G::MODEL {
-            info["trainedModel"] = json!(model.name);
+            info["modelEncoder"] = json!(model.encoder);
         }
         info
     }

@@ -1,4 +1,4 @@
-import { uniformIndex } from "../core/chance.js";
+import { uniformIndex, type RandomIndex } from "../core/chance.js";
 import type { RecordEvent } from "../core/game-tree.js";
 import type { MoveChoice } from "../core/move.js";
 import type { GameConfig } from "../games/catalog.js";
@@ -12,22 +12,30 @@ export type SeatEngines = readonly (EngineSettings | null)[];
 
 export interface EngineSettings {
   readonly visits: number;
+  readonly temperature: number;
   readonly model: "heuristic" | "neural";
 }
 
-export function defaultEngine(info: { trainedModel?: string }): EngineSettings {
-  return { visits: 96, model: info.trainedModel ? "neural" : "heuristic" };
+export interface EngineChoice extends EngineSettings {
+  readonly host: "browser" | "server";
 }
 
-export function readEngine(input: unknown, info: { trainedModel?: string }, maxVisits = localVisitLimit): EngineSettings {
-  const { visits, model } = (input ?? {}) as Partial<EngineSettings>;
+export function defaultEngine(hasModel = false): EngineSettings {
+  return { visits: 96, temperature: 0, model: hasModel ? "neural" : "heuristic" };
+}
+
+export function readEngine(input: unknown, hasModel: boolean, maxVisits = localVisitLimit): EngineSettings {
+  const { visits, model, temperature = 0 } = (input ?? {}) as Partial<EngineSettings>;
   if (typeof visits !== "number" || !Number.isSafeInteger(visits) || visits < 1 || visits > maxVisits) {
     throw new Error(`Choose a search budget of 1 to ${maxVisits} visits.`);
   }
-  if (model !== "heuristic" && !(model === "neural" && info.trainedModel)) {
+  if (model !== "heuristic" && !(model === "neural" && hasModel)) {
     throw new Error("The selected evaluator is unavailable for this game.");
   }
-  return { visits, model };
+  if (typeof temperature !== "number" || !Number.isFinite(temperature) || temperature < 0) {
+    throw new Error("Temperature must be a finite nonnegative number.");
+  }
+  return { visits, model, temperature };
 }
 
 export interface SearchRoot {
@@ -46,7 +54,7 @@ export interface SearchRequest {
   readonly seed: number;
   /** Host-local wall clock deadline for a live move. Never part of a saved seat. */
   readonly stopAt?: number;
-  /** Local experiments may replace a bundled checkpoint. */
+  /** Supplied by the executing host. Never part of seat settings or a match record. */
   readonly checkpoint?: object;
   readonly includeOwnership?: boolean;
 }
@@ -76,8 +84,19 @@ export interface Analysis {
 
 /** Automated moves can have an explicit fallback after repeated retries.
  * Review still reports every legal action, ranked by search alone. */
-export function engineMove(report: Analysis) {
-  return (report.recovery ?? report.candidates[0]).move;
+export function engineMove(report: Analysis, temperature = 0, random: RandomIndex = uniformIndex) {
+  if (report.recovery) return report.recovery.move;
+  const best = report.candidates[0];
+  if (!temperature || best.winsNow || report.candidates.length === 1) return best.move;
+  // Scale before exponentiation so very low temperatures cannot overflow.
+  // Sample complete moves, after combining equivalent selection orders.
+  const weights = report.candidates.map(c => (c.visits / best.visits) ** (1 / temperature));
+  let draw = random(2 ** 32) / 2 ** 32 * weights.reduce((sum, n) => sum + n, 0);
+  for (const [i, weight] of weights.entries()) {
+    draw -= weight;
+    if (draw < 0) return report.candidates[i].move;
+  }
+  return best.move;
 }
 
 export type Response = { root: SearchRoot; analysis: Analysis } | { root: SearchRoot; error: string };
@@ -92,15 +111,20 @@ function moveDeadline(session: MatchSession, node: number, now?: number) {
   return Date.now() + Math.floor(budget);
 }
 
-export function requestSearch(match: string, session: MatchSession, node: number, settings: EngineSettings,
-  prefix: readonly number[] = [], playAt?: number): SearchRequest {
-  const { game, revision, config } = session;
+export function searchRoot(match: string, session: MatchSession, node: number, prefix: readonly number[]): SearchRoot {
+  const { game, revision } = session;
   const actor = game.actor(node);
   if (actor === null || !game.isDecision(node)) throw new Error("Choose a playable position for the engine.");
+  return { match, revision, node, actor, prefix: [...prefix] };
+}
+
+export function requestSearch(match: string, session: MatchSession, node: number, settings: EngineSettings,
+  prefix: readonly number[] = [], playAt?: number): SearchRequest {
+  const { game, config } = session;
   return {
     stopAt: moveDeadline(session, node, playAt),
-    root: { match, revision, node, actor, prefix: [...prefix] },
-    config, line: game.lineTo(node), settings: readEngine(settings, game.info), seed: uniformIndex(2 ** 32),
+    root: searchRoot(match, session, node, prefix),
+    config, line: game.lineTo(node), settings: readEngine(settings, Boolean(game.info.modelEncoder)), seed: uniformIndex(2 ** 32),
   };
 }
 

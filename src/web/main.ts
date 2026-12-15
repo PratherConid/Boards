@@ -1,15 +1,17 @@
-import type { SeatEngines } from "../ai/protocol.js";
+import type { LocalAI } from "./match-access.js";
 import { matchFileAccept, readMatchFile, writeMatchFile } from "../match/files.js";
 import { MatchSession } from "../match/session.js";
 import { withBrowserClegFonts } from "./cleg-files.js";
 import { installCommandBar } from "./command-bar.js";
 import { button, element, label } from "./dom.js";
+import { discoverServer } from "./inference.js";
 import { installLayout } from "./layout.js";
 import { LocalLibrary } from "./local-library.js";
 import { OnlineLobby } from "./lobby.js";
 import { Playroom } from "./playroom.js";
 import { installSetup } from "./setup.js";
 
+void discoverServer();
 const library = new LocalLibrary();
 const layout = installLayout();
 const playroom = new Playroom(renderLibrary);
@@ -34,8 +36,8 @@ function openLocal(id: string, preserveLink = false) {
   layout.closeGames();
 }
 
-function addLocal(session: MatchSession, preserveLink = false, engines?: SeatEngines) {
-  openLocal(library.add(session, engines), preserveLink);
+function addLocal(session: MatchSession, preserveLink = false, ai?: LocalAI) {
+  openLocal(library.add(session, ai), preserveLink);
 }
 
 const openSetup = installSetup(async request => {
@@ -43,7 +45,7 @@ const openSetup = installSetup(async request => {
     await online.create(request);
     return;
   }
-  addLocal(new MatchSession(request.config, request.title, undefined, request.clock), false, request.engines);
+  addLocal(new MatchSession(request.config, request.title, undefined, request.clock), false, request.ai);
 });
 element("new-game").addEventListener("click", () => openSetup(online.isSignedIn, playroom.match?.online ? "online" : "local"));
 element("open-help").addEventListener("click", () => element<HTMLDialogElement>("help-dialog").showModal());

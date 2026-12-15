@@ -31,9 +31,9 @@ export class OnlineClient {
     return url;
   }
 
-  async request<T>(path: string, body?: unknown): Promise<T> {
+  async request<T>(path: string, body?: unknown, signal?: AbortSignal): Promise<T> {
     const response = await fetch(this.url(path), body === undefined ? { cache: "no-store" } : {
-      method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
+      method: "POST", signal, headers: { "Content-Type": "application/json" }, body: JSON.stringify(body),
     });
     const type = response.headers.get("Content-Type") ?? "";
     if (!type.startsWith("application/json")) throw new Error("The online server did not respond with match data.");

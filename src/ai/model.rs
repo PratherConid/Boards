@@ -10,12 +10,10 @@ use std::{
 pub type Features = [i8; 16];
 pub type Input = Vec<Features>;
 
-/// A game owns its encoder contract, the display name and its default weights.
+/// The game defines the feature contract. Hosts supply weights at runtime.
 #[derive(Clone, Copy)]
 pub struct ModelSpec {
-    pub name: &'static str,
     pub encoder: &'static str,
-    pub bundled: &'static str,
 }
 
 #[derive(Deserialize, Clone)]
@@ -31,12 +29,7 @@ pub struct Model {
 }
 
 impl ModelSpec {
-    pub fn load(self, checkpoint: serde_json::Value) -> Result<Model> {
-        let data = if checkpoint == "bundled" {
-            serde_json::from_str(self.bundled).map_err(|e| format!("Invalid bundled model: {e}"))?
-        } else {
-            checkpoint
-        };
+    pub fn load(self, data: serde_json::Value) -> Result<Model> {
         let encoder = self.encoder;
         let net: Model = serde_json::from_value(data).map_err(|e| format!("Invalid model: {e}"))?;
         if net.format != "boards-pointwise-v1" || net.encoder != encoder {

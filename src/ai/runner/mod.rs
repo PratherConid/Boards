@@ -39,13 +39,8 @@ impl GameOperation for ModelForGame {
 
 fn load(name: &str, spec: Option<ModelSpec>) -> Result<Model> {
     let spec = spec.ok_or("No neural evaluator for this game.")?;
-    let checkpoint = if name == "bundled" {
-        json!("bundled")
-    } else {
-        let data = std::fs::read(name).map_err(|e| format!("Cannot read {name}: {e}"))?;
-        serde_json::from_slice(&data).map_err(|e| e.to_string())?
-    };
-    spec.load(checkpoint)
+    let data = std::fs::read(name).map_err(|e| format!("Cannot read {name}: {e}"))?;
+    spec.load(serde_json::from_slice(&data).map_err(|e| e.to_string())?)
 }
 
 enum Service {

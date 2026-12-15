@@ -42,17 +42,33 @@ Playing the same move again reuses its branch. If the move involves chance, such
 
 ### Play and analyze with AI
 
-In **New game → Players**, choose **AI** for any seat. The default budget is 96 visits per move. Increasing it gives the engine more simulations and takes longer. In a timed game, the AI can stop early to conserve its clock. All games have a heuristic evaluator. Othello also includes a neural model trained on Boards self-play. You can play without Python or a model download.
+In **New game → Players**, choose **AI** for any seat. The default budget is 96 visits per move. Increasing it gives the engine more simulations and takes longer. In a timed game, the AI can stop early to conserve its clock. All games have a heuristic evaluator. Othello also supports optional neural checkpoints. You can play without Python or a model download.
 
+- **Run AI on.** Choose **Browser** (the default) or **Server** for each local AI seat and separately for analysis and manual AI moves. Browser search works offline. Server search sends the game configuration, events on the selected branch and current selections to the Boards server. It supports up to 512 visits per move. Sign in when connecting from another device. Online AI seats always run on the server.
 - **Local games.** Set both sides to AI to watch them play. **Pause AI** lets you make their moves, and **Resume AI** returns control to them. Local engines play only while you are viewing the live position in the active game. Rewinding pauses them. In Quantum Go’s retry mode an automated player passes after three failed placements on the same turn. Human players can keep retrying. Use **AI → Local AI settings** to change seats or budgets during play, including in an imported game. These settings stay in the tab and are left out of game exports.
-- **Online games.** The server plays its own seats even if the creator disconnects. Leave at least one seat for a person. The server accepts up to 512 visits per move and uses bundled evaluators. Human players decide rewind votes. The usual clocks and online game availability apply. Quantum Go remains local only.
+- **Online games.** The server plays its own seats even if the creator disconnects. Leave at least one seat for a person. The server offers **Neural** only for games with an installed model. Human players decide rewind votes. The usual clocks and online game availability apply. Quantum Go remains local only.
 - **Review.** Select a position in **History** and choose **AI → Analyze**. You can also select part of a move first. The table ranks complete moves by visits, putting a verified immediate win first. **Next actions** shows the search visits and starting weights for the next selection. **Suggested line** appears when the search found a continuation. It shows up to eight decisions and stops before any random outcome. Values run from −1 to +1, with zero for an even estimate. A value of +0.6 does not indicate a 60% win probability.
-- **Play one move.** Choose **Play AI move** when you can legally play. From an earlier position this follows or creates a variation. A live online move is a real submission. Escape cancels a local search. An analysis alone never changes the game.
+- **Cached results.** Return to the same node and selections with the same settings to see the previous analysis immediately. **Analyze again** performs another search. Results stay in memory and older entries can be evicted. Switching games, hosts or models keeps their results separate.
+- **Temperature.** Zero plays the top move. At one, the chance of choosing each move is proportional to its visits. Higher values spread the chances more evenly. An immediate win and the Quantum Go retry fallback take priority.
+- **Play AI moves.** Set **Moves to play** in the **AI** tab and press **Play AI move**. The count includes player decisions only. Automatic passes and chance events do not use it up. Starting in review keeps the entire run on a variation even if it reaches the live node. Multi-move runs pause assigned local AI seats. Stop with **Stop AI moves**, Escape or `cancel`. Navigating away also stops the run. A live online move is a real submission, and the run stops at another player's turn.
 - **Go and Quantum Go.** Enable **Show estimated ownership** after analyzing. A square on an empty site means one stone color occupied or surrounded it in a majority of the sampled positions. The square grows with agreement. Pending Quantum Go resolutions are excluded. This is a search estimate and has no effect on scoring.
 
-Both the browser command bar and the terminal accept `analyze [visits]` and `ai [visits]`. For example, after `play e2`, `analyze 200` evaluates continuations from e2 and `ai 200` plays one. A matching search tree can contribute earlier visits to the displayed total.
+The browser command bar and terminal share these commands. A reused search tree can contribute earlier visits to the displayed total.
 
-For native self-play, training and paired matches, see the [training guide](training/Readme.md). To try your own Othello checkpoint, choose its JSON file in **Local AI settings** and apply the settings. This replaces the neural model for that local game. In the terminal use `model path.json`, `model heuristic`, or `model default`.
+| Command | Example |
+| --- | --- |
+| `analyze [visits]` | After `play e2`, `analyze 200` evaluates continuations from e2. |
+| `ai [visits] [moves]` | `ai 200 5` plays up to five decisions at 200 visits each. |
+| `em [moves]` | `em 5` plays up to five decisions using the current browser budget or the terminal default. |
+| `temp value` | `temp 0.5` changes the temperature for manual AI moves. Each automated seat has its own setting. |
+
+### Using an Othello model
+
+- **Browser.** For local play, choose a JSON checkpoint under **New game → Players** before the first move, or use **AI → Local AI settings** during play. For online review use **AI → Browser model for analysis**. Choose **Neural** or **Heuristic** separately for each local AI seat and for analysis. Removing the file switches browser evaluation back to the heuristic. The browser keeps the file in the tab and leaves it out of saved games and network requests.
+- **Server and terminal.** Place a validated checkpoint at `~/.boards/models/othello.json` (in PowerShell, `$HOME\.boards\models\othello.json`). Set `BOARDS_MODEL_DIR` to use a different directory. Restart the process to pick up changes. Both hosts use the heuristic if the file is absent or invalid. In the terminal use `model path.json`, `model heuristic`, or `model default` to override or restore the startup choice.
+- **Online.** Server AI seats use the server's private file. A client cannot upload a replacement. If the server restarts without a model, existing neural seats continue with the heuristic until the model is available again.
+
+Keep trained models outside the source tree. See the [training guide](training/Readme.md) for self-play, training and paired matches.
 
 ### Random self-play
 

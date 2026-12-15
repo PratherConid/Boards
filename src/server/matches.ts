@@ -15,7 +15,7 @@ import { asObject, HttpError, nonnegativeInteger, requiredString } from "./error
 import { validateOnlineGame } from "./online-games.js";
 import { applyMatchMutation } from "./match-mutation.js";
 import { MatchStore } from "./match-store.js";
-import { Room } from "./room.js";
+import { Room, type RoomData } from "./room.js";
 
 function newSession(title: string, input: unknown, clock: unknown): MatchSession {
   const config = asObject(input);
@@ -39,17 +39,29 @@ export class Matches {
     return () => this.observers.delete(observer);
   }
 
-  constructor(private readonly db: DatabaseSync, private readonly now = Date.now, private readonly random: RandomIndex = uniformIndex) {
+  constructor(private readonly db: DatabaseSync, private readonly now = Date.now,
+    private readonly random: RandomIndex = uniformIndex, private readonly models: ReadonlyMap<string, object> = new Map()) {
     this.store = new MatchStore(db, now);
     this.directory = new Directory(db);
+  }
+
+  private room(id: string, session: MatchSession, data: RoomData) {
+    return new Room(id, session, data, new RoomRecords(this.db, id), this.models.has(session.config.game), this.now);
+  }
+
+  private load(id: string) {
+    const { session, data } = this.store.load(id);
+    return this.room(id, session, data);
   }
 
   engineTurns() { return this.store.engineTurns(); }
 
   engineRequest(id: string) {
-    const room = this.store.load(id);
+    const room = this.load(id);
     const settings = room.activeEngine;
-    return settings && requestSearch(id, room.session, room.session.head, settings, [], this.now());
+    if (!settings) return;
+    const request = requestSearch(id, room.session, room.session.head, settings, [], this.now());
+    return settings.model === "neural" ? { ...request, checkpoint: this.models.get(request.config.game) } : request;
   }
 
   // Deliberately separate from account mutations. No network endpoint can
@@ -83,7 +95,7 @@ export class Matches {
     let commit;
     try {
       commit = transaction(this.db, () => {
-        const room = this.store.load(id);
+        const room = this.load(id);
         const audience = room.participants();
         room.sequence++;
         const result = action(room);
@@ -100,10 +112,10 @@ export class Matches {
     return commit.result;
   }
 
-  view(id: string, user?: User) { return this.store.load(id).view(user); }
+  view(id: string, user?: User) { return this.load(id).view(user); }
 
   stream(id: string, user?: User, cursor?: MatchCursor) {
-    return this.store.load(id).stream(user, cursor);
+    return this.load(id).stream(user, cursor);
   }
 
   create(user: User, body: Record<string, unknown>) {
@@ -112,12 +124,12 @@ export class Matches {
     if (body.randomizeSeats !== undefined && typeof body.randomizeSeats !== "boolean") throw new HttpError(400, "Set how seats are assigned.");
     const session = newSession(title, body.config, body.clock);
     if (session.game.view(session.head).result) throw new HttpError(400, "Start online games from a playable position.");
-    const slots = planSeats(body.seats, session.game.info, user, name => findAccount(this.db, name));
+    const slots = planSeats(body.seats, session.game.info.seats.length, this.models.has(session.config.game), user, name => findAccount(this.db, name));
     const id = randomBytes(matchIdBytes).toString("hex");
-    const room = new Room(id, session, {
+    const room = this.room(id, session, {
       sequence: 0, owner: user, listed: body.listed, randomizeSeats: body.randomizeSeats, slots,
       rewind: null, draw: null,
-    }, new RoomRecords(this.db, id), this.now);
+    });
     room.startIfReady(this.random);
     transaction(this.db, () => this.store.save(room, true));
     for (const observer of this.observers) observer(room, room.participants());
@@ -196,7 +208,7 @@ export class Matches {
   }
 
   follow(id: string, user: User, value: unknown): ActivityChange {
-    const room = this.store.load(id);
+    const room = this.load(id);
     if (!room.listed || room.cancelled) throw new HttpError(404, "Match not found.");
     if (typeof value !== "boolean") throw new HttpError(400, "Choose whether to follow this match.");
     // This is an account preference. It must not reorder the public lobby or notify other players.
@@ -207,7 +219,7 @@ export class Matches {
   }
 
   earlierChat(id: string, user: User | undefined, through: number) {
-    const room = this.store.load(id);
+    const room = this.load(id);
     if (!room.mayView(user)) throw new HttpError(404, "Match not found.");
     return room.records.messages(through);
   }

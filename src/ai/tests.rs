@@ -12,7 +12,14 @@ use serde_json::json;
 
 #[test]
 fn mixed_batches_reuse_raw_predictions_before_masking() {
-    let model = Othello::MODEL.unwrap().load(json!("bundled")).unwrap();
+    let spec = Othello::MODEL.unwrap();
+    let model = spec
+        .load(json!({
+            "format": "boards-pointwise-v1", "encoder": spec.encoder,
+            "hidden": vec![[0.1; 16]], "bias": [0.], "policy": [1.],
+            "value": [0.1], "valueBias": 0.,
+        }))
+        .unwrap();
     let game = |width, height| {
         Othello::new(&json!({"dimensions":{ "width":width,"height":height }})).unwrap()
     };

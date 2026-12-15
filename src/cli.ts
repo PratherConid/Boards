@@ -2,9 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
-import { SearchAgent } from "./ai/agent.js";
-import { readCheckpoint } from "./ai/checkpoint.js";
-import { defaultEngine, engineMove, requestSearch } from "./ai/protocol.js";
+import { TerminalAI } from "./terminal/ai.js";
 import { parseCommand } from "./core/commands.js";
 import { readMatchFile, writeMatchFile } from "./match/files.js";
 import { MatchSession, type Decision } from "./match/session.js";
@@ -22,8 +20,8 @@ async function readGame(path?: string): Promise<MatchSession> {
 const [, , requested = "chess", ...args] = process.argv;
 let session = requested === "record"
   ? await readGame(args[0]) : new MatchSession(await terminalConfig(requested, ...args), requested);
-const engine = new SearchAgent();
-let model: "heuristic" | object | undefined;
+const ai = new TerminalAI();
+let scheduledMove: NodeJS.Immediate | undefined;
 let viewed = session.head;
 let draft: number[] = [];
 const reader = createInterface({ input: stdin, output: stdout });
@@ -70,9 +68,27 @@ function commit() {
   submit([...draft, actions.finish]);
 }
 
-function submit(selection: Decision) {
-  viewed = viewed === session.head ? session.submit(session.revision, selection) : session.variation(viewed, selection);
+function submit(selection: Decision, variation = viewed !== session.head) {
+  viewed = variation ? session.variation(viewed, selection) : session.submit(session.revision, selection);
   draft = [];
+}
+
+function playAI(remaining: number, visits: number | undefined, variation: boolean) {
+  scheduledMove = undefined;
+  try {
+    do {
+      submit(ai.move(session, viewed, draft, visits), variation);
+      if (--remaining === 0 || !session.game.isDecision(viewed)) break;
+      if (stdin.isTTY) {
+        display();
+        scheduledMove = setImmediate(playAI, remaining, visits, variation);
+        return;
+      }
+    } while (remaining);
+    display();
+  } catch (error) {
+    console.error((error as Error).message);
+  }
 }
 
 display();
@@ -80,6 +96,10 @@ console.log("Type help for commands.");
 for await (const input of reader) {
   try {
     const command = parseCommand(input);
+    if (scheduledMove && command.kind !== "help" && command.kind !== "board") {
+      clearImmediate(scheduledMove);
+      scheduledMove = undefined;
+    }
     if (selfPlay && command.kind !== "help" && command.kind !== "board") {
       stopSelfPlay();
       if (command.kind === "s" || command.kind === "cancel") {
@@ -91,38 +111,21 @@ for await (const input of reader) {
     switch (command.kind) {
       case "quit": reader.close(); break;
       case "help":
-        console.log("play e2 e4 | play Nf3 | play D4 [stone] | pass | finish | cancel | analyze [visits] | ai [visits] | model file.json | model heuristic | model default | s (toggle random self-play) | moves | board | back | next | goto id | live | rewind | resign | draw | save file | load file | quit");
+        console.log("play e2 e4 | play Nf3 | play D4 [stone] | pass | finish | cancel | analyze [visits] | ai [visits] [moves] | em [moves] | temp value | model file.json | model heuristic | model default | s (toggle random self-play) | moves | board | back | next | goto id | live | rewind | resign | draw | save file | load file | quit");
         break;
-      case "model": {
-        const path = command.path;
-        model = path === "default" ? undefined : path === "heuristic" ? path
-          : readCheckpoint(await readFile(path, "utf8"), session.config);
-        console.log("Evaluator set to " + path);
+      case "model":
+        console.log("Evaluator set to " + await ai.select(command.path, session));
         break;
-      }
+      case "temp":
+        ai.temperature = command.temperature;
+        console.log(`Temperature set to ${ai.temperature}.`);
+        break;
       case "ai":
-      case "analyze": {
-        const settings = defaultEngine(game.info);
-        const request = requestSearch("terminal", session, viewed,
-          { model: model === "heuristic" ? "heuristic" : settings.model, visits: command.visits ?? settings.visits }, draft,
-          command.kind === "ai" ? Date.now() : undefined);
-        const report = engine.search({ ...request, checkpoint: typeof model === "object" ? model : undefined });
-        if (command.kind === "ai") {
-          submit(engineMove(report));
-          display();
-        } else {
-          console.log(`${report.visits} visits · ${report.reusedVisits} reused`);
-          console.log(report.values.map((value, seat) => game.info.seats[seat] + " " + value.toFixed(3)).join(" · "));
-          if (report.recovery) console.log("After repeated retries the AI will play " + report.recovery.label);
-          if (report.line.length > 1) {
-            console.log("Suggested line   " + report.line.map(step => step.label).join(" → "));
-          }
-          for (const c of report.candidates.slice(0, 10)) {
-            console.log(`${c.label} · ${c.visits} visits · ${c.values[request.root.actor].toFixed(3)}`);
-          }
-        }
+        playAI(command.count, command.visits, viewed !== head);
         break;
-      }
+      case "analyze":
+        ai.analyze(session, viewed, draft, command.visits);
+        break;
       case "s": {
         const run = new RandomSelfPlay(session, viewed);
         draft = [];
@@ -201,7 +204,7 @@ for await (const input of reader) {
       }
       case "load": {
         session = await readGame(command.path);
-        model = undefined;
+        await ai.select("default", session);
         viewed = session.head;
         draft = [];
         display();
@@ -212,4 +215,5 @@ for await (const input of reader) {
     console.error(error instanceof Error ? error.message : error);
   }
 }
+clearImmediate(scheduledMove);
 stopSelfPlay();

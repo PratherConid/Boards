@@ -7,3 +7,6 @@ data/
 target/
 __pycache__/
 .venv/
+/models/
+/checkpoints/
+/src/**/model.json

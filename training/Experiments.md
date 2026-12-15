@@ -1,6 +1,6 @@
 # Othello engine measurements
 
-The [bundled checkpoint](../src/games/othello/model.json) is generation D. It is a small CPU policy and value network trained on Boards self-play. All scores below count half a point for a draw. Each pair uses a common random opening and reverses player assignments. Standard errors are computed over pair scores. These measurements describe this engine and these boards on one laptop. They do not estimate a human rating.
+Generation D is the reference checkpoint. It is a small CPU policy and value network trained on Boards self-play. All scores below count half a point for a draw. Each pair uses a common random opening and reverses player assignments. Standard errors are computed over pair scores. These measurements describe this engine and these boards on one laptop. They do not estimate a human rating.
 
 ## Exploration
 
@@ -26,19 +26,19 @@ These development comparisons used separate experimental builds with identical m
 
 ## Default play budget
 
-At 96 visits per move, the bundled engine won 2,538 games, lost 391 and drew 71 against the heuristic. Its score was **85.78%** with a paired standard error of 0.60 percentage points. It scored 72.05% on 6×6, 91.35% on 8×8 and 93.95% on 8×10. With the original exploration setting it scored 83.62% over the same opening pairs.
+At 96 visits per move, generation D won 2,538 games, lost 391 and drew 71 against the heuristic. Its score was **85.78%** with a paired standard error of 0.60 percentage points. It scored 72.05% on 6×6, 91.35% on 8×8 and 93.95% on 8×10. With the original exploration setting it scored 83.62% over the same opening pairs.
 
-To repeat the current comparison, build the [runner](Readme.md#run-a-small-experiment) and use a fresh output file.
+To repeat the comparison, build the [runner](Readme.md#run-a-small-experiment), supply a local checkpoint and use a fresh output file. The measurements use the generation D file with SHA-256 `40b216c9e581bf0a015a733d57a830a191752f2b21867d054f301edf0b9aa864`.
 
 ```powershell
-& $runner match --model bundled --against heuristic --visits 96 --games 3000 --workers 2 --seed 8457205 --opening 6 --sizes 6,8,8x10 --output fixed.jsonl
+& $runner match --model "$HOME\.boards\models\othello.json" --against heuristic --visits 96 --games 3000 --workers 2 --seed 8457205 --opening 6 --sizes 6,8,8x10 --output fixed.jsonl
 ```
 
 The median neural search took 1.09 ms versus 0.38 ms for the heuristic. That difference motivates the equal-time comparisons below.
 
 ## Equal search time
 
-The challenger uses the bundled neural evaluator. The opponent uses the Othello heuristic with the same Rust search. Each time control uses the same 450 opening pairs across three board sizes. A seed fixes openings, while scheduling still affects the number of completed visits. Compare the opponents within a row. The rows reuse openings.
+The challenger uses generation D. The opponent uses the Othello heuristic with the same Rust search. Each time control uses the same 450 opening pairs across three board sizes. A seed fixes openings, while scheduling still affects the number of completed visits. Compare the opponents within a row. The rows reuse openings.
 
 | Time per move | Wins | Losses | Draws | Score | Paired SE | 6×6 | 8×8 | 8×10 |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -54,7 +54,7 @@ The [replay tool](replay.mjs) verified all 6,600 games from the default and equa
 The original exploration setting scored 83.83% at 10 ms, 84.67% at 40 ms and 83.78% at 80 ms. Other tests ran on the same laptop during some matches. Use the following commands for the 10 ms comparison.
 
 ```powershell
-& $runner match --model bundled --against heuristic --ms 10 --games 900 --workers 2 --seed 2450917 --opening 6 --sizes 6,8,8x10 --output arena.jsonl
+& $runner match --model "$HOME\.boards\models\othello.json" --against heuristic --ms 10 --games 900 --workers 2 --seed 2450917 --opening 6 --sizes 6,8,8x10 --output arena.jsonl
 & $python training/evaluate.py arena.jsonl
 ```
 
@@ -76,7 +76,7 @@ The exact size schedules for `--sizes` were as follows. Repeating a size increas
 - C used `4,6,6,6x8,8,8,8,8,8,8x10,10,8x6`.
 - D used `4,6,6x8,8,8,8,8,8x10,10,8x6`.
 
-For D, 204,725 positions were used for training and 23,073 for validation. The exported checkpoint passed a Rust versus PyTorch comparison across six distinct vertex counts. The runner evolved during these experiments, including a change to use consistent math functions on native and WebAssembly builds. Regeneration from the seeds can produce different weights. The exact bundled model is in the repository.
+For D, 204,725 positions were used for training and 23,073 for validation. The exported checkpoint passed a Rust versus PyTorch comparison across six distinct vertex counts. The runner evolved during these experiments, including a change to use consistent math functions on native and WebAssembly builds. Regeneration from the seeds can produce different weights. Model files are separate from the source distribution.
 
 | Challenger vs opponent | Visits per move | Opening seed | Wins | Losses | Draws | Score |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
@@ -100,7 +100,7 @@ Each comparison below used 160 visits per move, sizes `6,8,8x10` and six opening
 
 - **Budgets.** The full-budget comparison used 2,832 games at 384 visits and 54,736,128 total simulations. Mixed budgets used 54,731,280. Holding total simulations nearly constant gave the full-budget model more training examples despite fewer games. Full budgets are the runner default.
 - **Targets.** Retraining on the same B data with `--raw-visits` gave no clear evidence for pruning. Both visit counts remain available for comparison.
-- **Disagreement weighting.** With `--surprise` the trainer used the generating model as its reference. The larger repeat on D data did not establish an advantage, so the bundled model uses ordinary training.
+- **Disagreement weighting.** With `--surprise` the trainer used the generating model as its reference. The larger repeat on D data did not establish an advantage, so generation D uses ordinary training.
 
 ## CPU inference
 

@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import { sessionParameter, validMatchId, type MatchCursor, type SignInView } from "../match/protocol.js";
 import { type Accounts, sessionCookie, sessionToken } from "./accounts.js";
 import { HttpError, nonnegativeInteger } from "./errors.js";
+import type { ServerAnalysis } from "./analysis.js";
 import type { MatchEvents } from "./events.js";
 import { json, jsonBody, requireSameOrigin } from "./http.js";
 import type { Matches } from "./matches.js";
@@ -18,7 +19,7 @@ function matchCursor(query: URLSearchParams): MatchCursor | undefined {
   return after === undefined ? undefined : { after, chatVersion: cursor(query, "chat") };
 }
 
-export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEvents, secureCookies: boolean) {
+export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEvents, analysis: ServerAnalysis, secureCookies: boolean) {
   return async (request: IncomingMessage, response: ServerResponse, pathname: string): Promise<boolean> => {
     if (!pathname.startsWith("/api/")) return false;
     const get = request.method === "GET";
@@ -27,6 +28,22 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
     const token = sessionToken(request.headers.cookie, query.get(sessionParameter));
     const user = accounts.lookup(token);
     if (post) requireSameOrigin(request);
+    if (pathname === "/api/ai" && get) {
+      json(response, analysis.info);
+      return true;
+    }
+    if (pathname === "/api/ai" && post) {
+      const peer = request.socket.remoteAddress;
+      if (!user && peer !== "127.0.0.1" && peer !== "::1" && peer !== "::ffff:127.0.0.1") {
+        throw new HttpError(401, "Sign in to use server analysis from another device.");
+      }
+      const report = await analysis.search(await jsonBody(request), () => response.destroyed);
+      if (!response.destroyed) {
+        if (!report) throw new HttpError(503, "Server analysis stopped.");
+        json(response, { report, info: analysis.info });
+      }
+      return true;
+    }
     if (pathname === "/api/me" && get) {
       json(response, { user: user ? { name: user.name } : null });
       return true;

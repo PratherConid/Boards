@@ -4,9 +4,9 @@ import { engineMove, type SearchRoot } from "../ai/protocol.js";
 import type { Matches } from "./matches.js";
 import { HttpError } from "./errors.js";
 
-function spawnAgent(): AgentClient {
+export function spawnAgent(url = new URL("./ai-worker.js", import.meta.url)): AgentClient {
   return new AgentClient((receive, failed) => {
-    const worker = new Worker(new URL("./ai-worker.js", import.meta.url));
+    const worker = new Worker(url);
     worker.on("message", receive);
     worker.on("error", error => failed(error.message));
     worker.on("exit", () => failed("The engine worker exited."));
@@ -61,7 +61,7 @@ export class ServerAgents {
         this.active = request.root;
         const report = await this.client.search(request);
         this.active = undefined;
-        if (report && !this.closed) this.matches.playEngine(request.root, engineMove(report));
+        if (report && !this.closed) this.matches.playEngine(request.root, engineMove(report, request.settings.temperature));
       } catch (error) {
         this.active = undefined;
         if (!(error instanceof HttpError && error.status === 409)) {

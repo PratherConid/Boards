@@ -88,7 +88,7 @@ export class OnlinePanel {
       }); }));
     }
     for (const [seat, slot] of view.seats.entries()) {
-      const assignment = slot.engine ? `AI · ${slot.engine.model} · ${slot.engine.visits} visits` : slot.user ?? (slot.invited ? `Invited ${slot.invited}` : slot.reserved ? "Reserved" : "Open");
+      const assignment = slot.engine ? `AI · ${slot.engine.model} · ${slot.engine.visits} visits · T ${slot.engine.temperature}` : slot.user ?? (slot.invited ? `Invited ${slot.invited}` : slot.reserved ? "Reserved" : "Open");
       actions.append(label("p", `${slot.label} · ${assignment}`, "panel-stat"));
       if (slot.user || slot.engine || view.mode !== "waiting") continue;
       if (!slot.reserved && (host || (!participant && !invitations.length && view.listed))) {

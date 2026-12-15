@@ -40,7 +40,8 @@ export class Room {
   draw: User | null;
   cancelled: boolean;
 
-  constructor(readonly id: string, readonly session: MatchSession, data: RoomData, readonly records: RoomRecords, private readonly now = Date.now) {
+  constructor(readonly id: string, readonly session: MatchSession, data: RoomData,
+    readonly records: RoomRecords, private readonly neuralAvailable: boolean, private readonly now: () => number) {
     this.slots = data.slots.map(slot => ({ ...slot }));
     this.owner = data.owner;
     this.listed = data.listed;
@@ -99,10 +100,16 @@ export class Room {
     return this.session.game.view(this.session.head).result ? "finished" : "playing";
   }
 
+  // An operator can remove a checkpoint between server starts. Keep the
+  // saved preference and report the same effective settings that will play.
+  private effectiveEngine(engine?: EngineSettings): EngineSettings | undefined {
+    return engine?.model === "neural" && !this.neuralAvailable ? { ...engine, model: "heuristic" } : engine;
+  }
+
   get activeEngine() {
     if (this.rewind || this.mode !== "playing") return;
     const seat = this.session.game.actor(this.session.head);
-    return seat === null ? undefined : this.slots[seat]?.engine;
+    return seat === null ? undefined : this.effectiveEngine(this.slots[seat]?.engine);
   }
 
   private header(user: User | undefined): Omit<OnlineMatchView, "game" | "chat"> {
@@ -120,7 +127,7 @@ export class Room {
       seats: this.slots.map((slot, seat) => ({
         label: unresolved ? `Player ${seat + 1}` : this.session.game.info.seats[seat],
         user: slot.user?.name ?? null,
-        ...(slot.engine && { engine: slot.engine }),
+        ...(slot.engine && { engine: mode === "finished" ? slot.engine : this.effectiveEngine(slot.engine) }),
         reserved: mode === "waiting" && slot.invitation !== null,
         invited: mode === "waiting" && (user?.key === slot.invitation?.key || user?.key === this.owner.key)
           ? slot.invitation?.name ?? null : null,

@@ -1,11 +1,10 @@
 import { onlineVisitLimit, readEngine } from "../ai/protocol.js";
-import type { OpenGame } from "../games/catalog.js";
 import type { User } from "./accounts.js";
 import { asObject, HttpError } from "./errors.js";
 import type { Room, Slot } from "./room.js";
 
-export function planSeats(input: unknown, info: OpenGame["info"], host: User, lookup: (name: unknown) => User): Slot[] {
-  if (!Array.isArray(input) || input.length !== info.seats.length) throw new HttpError(400, "Choose an assignment for every seat.");
+export function planSeats(input: unknown, seatCount: number, hasModel: boolean, host: User, lookup: (name: unknown) => User): Slot[] {
+  if (!Array.isArray(input) || input.length !== seatCount) throw new HttpError(400, "Choose an assignment for every seat.");
   const slots: Slot[] = input.map(entry => {
     if (entry === "open") return { user: null, invitation: null };
     if (entry === "host") return { user: host, invitation: null };
@@ -13,7 +12,7 @@ export function planSeats(input: unknown, info: OpenGame["info"], host: User, lo
     if ("engine" in data) {
       if ("invite" in data) throw new HttpError(400, "Choose either a player or an AI.");
       try {
-        return { engine: readEngine(data.engine, info, onlineVisitLimit), user: null, invitation: null };
+        return { engine: readEngine(data.engine, hasModel, onlineVisitLimit), user: null, invitation: null };
       } catch (error) {
         throw new HttpError(400, (error as Error).message);
       }

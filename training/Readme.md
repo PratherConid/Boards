@@ -1,6 +1,6 @@
 # Boards self-play and training
 
-You can play and analyze games with the [bundled engines](../Readme.md#play-and-analyze-with-ai) without installing Python. The native runner plays any current game using its Rust rules. Othello has the first feature encoder, PyTorch trainer and neural checkpoint. See [experiments](Experiments.md) for measured results and the origin of the bundled weights.
+You can play and analyze games with the [heuristic engines](../Readme.md#play-and-analyze-with-ai) without installing Python. The native runner plays any current game using its Rust rules. Othello has the first feature encoder and PyTorch trainer. See [experiments](Experiments.md) for measurements of the trained checkpoints. Keep weights outside the repository.
 
 ## Run a small experiment
 
@@ -9,7 +9,10 @@ Run these commands from the repository root. The examples use PowerShell and the
 ```powershell
 cargo build --locked --release --features training --bin boards-ai
 $runner = ".\target\release\boards-ai.exe"
-& $runner selfplay --games 120 --sizes 4,6,8,6x8 --visits 96 --workers 2 --seed 431 --output games.jsonl
+$run = Join-Path $HOME ".boards/training/trial"
+New-Item -ItemType Directory -Force -Path $run | Out-Null
+$model = Join-Path $run "trial.json"
+& $runner selfplay --games 120 --sizes 4,6,8,6x8 --visits 96 --workers 2 --seed 431 --output "$run\games.jsonl"
 ```
 
 The executable runs all searches and simulations directly in Rust. For offline training, use Python 3.10 or later with NumPy and a CPU build of PyTorch.
@@ -18,14 +21,14 @@ The executable runs all searches and simulations directly in Rust. For offline t
 python -m venv .venv
 $python = ".\.venv\Scripts\python.exe"
 & $python -m pip install -r training/requirements.txt
-& $python training/train.py games.jsonl --epochs 12 --threads 2 --seed 29 --out trial.json --verify $runner
-& $runner match --model trial.json --against heuristic --games 60 --sizes 6,8,6x8 --opening 6 --ms 10 --workers 2 --seed 923 --output matches.jsonl
-& $python training/evaluate.py matches.jsonl
+& $python training/train.py "$run\games.jsonl" --epochs 12 --threads 2 --seed 29 --out $model --verify $runner
+& $runner match --model $model --against heuristic --games 60 --sizes 6,8,6x8 --opening 6 --ms 10 --workers 2 --seed 923 --output "$run\matches.jsonl"
+& $python training/evaluate.py "$run\matches.jsonl"
 ```
 
 Use fresh output filenames. The tools refuse to overwrite a dataset or model. The example exercises the pipeline. Use a larger independent match to judge playing strength.
 
-Load `trial.json` through **AI → Local AI settings** in a local Othello game, then select **Neural**. For another generation, pass `--model trial.json` to self-play and `--resume trial.json` to training. The browser never uploads a local checkpoint to the match server.
+Load `trial.json` through **AI → Local AI settings** in a local Othello game, then select **Neural**. For another generation, pass `--model $model` to self-play and `--resume $model` to training. [Install a model](../Readme.md#using-an-othello-model) separately for online seats and terminal play. The browser never uploads a local checkpoint to the match server.
 
 **Laptop parallelism.** Keep all concurrent AI tests together below 16 workers on this laptop. Count game workers, evaluator threads, trainer threads, concurrent tests and nested numerical libraries. The examples run in sequence. Search inside one game is single-threaded. The optional batch service adds one thread per neural model. Use `--threads` for PyTorch and `--workers` for the Rust runner.
 
@@ -39,7 +42,7 @@ Export a game from Boards as JSON, then substitute `--config` for `--sizes`.
 ```
 
 - **Setup.** The runner takes the resolved configuration from an exported record or a complete configuration object. It starts at the initial position and ignores the saved moves, clock and seat assignments. A saved Cleg board uses its resolved graph. Without a configuration, the default is 8×8 Othello. A comma-separated size list cycles by game in self-play and by pair in a match.
-- **Players.** Self-play uses the same evaluator for all seats and supports multiplayer configurations. Matches require two seats. Choose `heuristic`, `bundled` or a checkpoint path for `--model` and `--against`. Only `--against` also accepts `random`. The default model is heuristic. Neural models require the matching game encoder.
+- **Players.** Self-play uses the same evaluator for all seats and supports multiplayer configurations. Matches require two seats. Choose `heuristic` or an explicit checkpoint path for `--model` and `--against`. Only `--against` also accepts `random`. The default model is heuristic. Neural models require the matching game encoder.
 - **Budget.** `--visits` specifies additional simulations for a whole decision. Each simulation continues through Finish. A match can use `--ms` instead. The deadline is checked between simulations, so a slow simulation or reporting can exceed the allowance. `--max-events` defaults to 10,000 moves and chance events per game. Reaching it without a result aborts generation, preventing a stalled game from receiving a fabricated label.
 - **Inference.** `--inference inline` is the default. Each worker has its own model cache. `--inference batch` sends feature tables through a bounded queue shared by independent games. The service coalesces available requests without waiting to fill a batch.
 - **Reproducibility.** Each game has an index and deterministic streams derived from `--seed`. Workers can complete in any order. Compare fixed-visit results by index. Wall-time matches vary with machine load.
