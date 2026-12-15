@@ -33,7 +33,7 @@ impl Chess {
         bishops.any(|shade| Some(shade) != first)
     }
     fn can_reach_pawn(&self, b: &Board, side: i8, mut blocked: Vec<bool>) -> bool {
-        let mut pending = vec![b.king(side)];
+        let mut pending = vec![b.royal(side)];
         while let Some(i) = pending.pop() {
             for d in self.geo.directions() {
                 if let Some(j) = self.geo.offset(i, d) {

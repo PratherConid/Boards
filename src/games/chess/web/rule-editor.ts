@@ -17,14 +17,15 @@ export const ruleFields = `
   <fieldset class="move-programs" id="chess-programs">
     <legend>Move Rules</legend>
     <div id="chess-builtins"></div>
-    <p class="panel-note">In a Custom starting position, use C for Cannon, E for Elephant and H for Horse. Uppercase is White and lowercase is Black. White uses red Chinese characters. New pieces need a unique name and an unused letter.</p>
+    <p class="panel-note">Use G for General, A for Advisor, E for Elephant, H for Horse, T for Chariot, C for Cannon and S for Soldier. Uppercase is White (red characters) and lowercase is Black. Each side needs exactly one King or General. New pieces need a unique name and an unused letter.</p>
     <div id="chess-custom-pieces"></div>
     <button id="chess-add-piece" type="button">Add piece</button>
     ${predicateReference(`
       <p><code>homeHalf(A,S)</code> places a cell on side S of the board, split halfway along the rank axis. Both sides include any cells on the midline.</p>
-      <p>Define <code>attacks(A,T)</code> for attacked squares, including the opposing king, and <code>pseudoLegalMove(A,T)</code> for destinations. Each piece has private helper relations.</p>
+      <p><code>crossedRiver(A,S)</code> identifies the opposite half beyond the midline. Use <code>palaceCenter(A,S)</code>, <code>palace(A,S)</code> and <code>palaceDiagonal(A,S,T)</code> for the center, area and diagonal steps of each palace.</p>
+      <p>Define <code>attacks(A,T)</code> for attacked squares, including the opposing King or General, and <code>pseudoLegalMove(A,T)</code> for destinations. Each piece has private helper relations.</p>
       <p>Use <code>source(A)</code>, <code>side(S)</code>, <code>piece(A,K,S)</code>, <code>empty(T)</code>, <code>occupied(T)</code>, <code>friendly(T)</code>, <code>enemy(T)</code> and <code>available(T)</code>. Piece names are lowercase constants, as are <code>white</code> and <code>black</code>.</p>
-      <p>When Check Attack on King is off, <code>enemy(T)</code> and <code>available(T)</code> include the opposing king. Save custom games with Boards JSON.</p>`)}
+      <p>When attack checking is off, <code>enemy(T)</code> and <code>available(T)</code> include the opposing King or General. Save custom games with Boards JSON.</p>`)}
   </fieldset>`;
 
 export function installRuleEditor(defaults: ChessPrograms, changed: SetupChanged): () => ChessExtensions {
@@ -53,8 +54,8 @@ export function installRuleEditor(defaults: ChessPrograms, changed: SetupChanged
     box.innerHTML = `
       <summary></summary>
       <div class="rule-fields">
-        <label>Piece name<input type="text" class="piece-name" placeholder="scout" autocapitalize="off" spellcheck="false"></label>
-        <label>Symbol<input type="text" class="piece-symbol" maxlength="1" placeholder="S" autocapitalize="characters"></label>
+        <label>Piece name<input type="text" class="piece-name" placeholder="jumper" autocapitalize="off" spellcheck="false"></label>
+        <label>Symbol<input type="text" class="piece-symbol" maxlength="1" placeholder="J" autocapitalize="characters"></label>
       </div>
       <label>Datalog program<textarea class="code-input" rows="8" spellcheck="false" autocapitalize="off"></textarea></label>
       <button type="button">Remove piece</button>`;

@@ -3,6 +3,7 @@ export const boardPresetNames = [
   "rect_5_5",
   "rect_8_8",
   "rect_9_9",
+  "rect_9_10",
   "rect_10_10",
   "rect_13_13",
   "rect_19_19",

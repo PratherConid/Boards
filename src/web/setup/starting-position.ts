@@ -7,13 +7,14 @@ interface OpeningOptions<Layout> {
   game: string;
   classify(graph: EmbeddedGraph): Layout;
   ordinary?(board: Layout): boolean;
-  randomize?: HTMLInputElement;
+  randomize?: { control: HTMLInputElement; opening: string };
 }
 
 /** Keep a random opening stable through preview and rule edits. Custom can use
  * the most recently previewed opening as its starting text. */
 export function installStartingPosition<Layout>(options: OpeningOptions<Layout>, changed: SetupChanged) {
-  const { game, randomize } = options;
+  const { game } = options;
+  const randomize = options.randomize?.control;
   const start = element<HTMLSelectElement>(game + "-start");
   const ordinary = start.querySelector<HTMLOptionElement>('option[value="ordinary"]');
   const randomOptions = element(game + "-random-options");
@@ -24,10 +25,11 @@ export function installStartingPosition<Layout>(options: OpeningOptions<Layout>,
 
   function showOptions() {
     const custom = start.value === "custom";
-    const randomized = !custom && (randomize?.checked ?? start.value === "randomized");
+    const allowShuffle = start.value === options.randomize?.opening;
+    const randomized = randomize ? allowShuffle && randomize.checked : start.value === "randomized";
     if (randomize) {
-      randomize.disabled = custom;
-      element(game + "-randomized-label").hidden = custom;
+      randomize.disabled = !allowShuffle;
+      element(game + "-randomized-label").hidden = !allowShuffle;
     }
     randomOptions.hidden = !randomized;
     customFields.hidden = !custom;
@@ -62,7 +64,7 @@ export function installStartingPosition<Layout>(options: OpeningOptions<Layout>,
       } else if (!randomized && !custom) {
         random = undefined;
       }
-      return { board, key, custom, seed: random?.key === key ? random.seed : undefined };
+      return { board, key, name: start.value, custom, seed: random?.key === key ? random.seed : undefined };
     },
   };
 }

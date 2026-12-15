@@ -7,7 +7,7 @@ import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { boardPresetNames, boardPresetUrl } from "../assets/cleg-presets.js";
 import { clegFontNames } from "../core/cleg/font-names.js";
-import { programNames as chessProgramNames } from "../games/chess/program-names.js";
+import { programFile, programNames as chessProgramNames } from "../games/chess/program-names.js";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const types: Record<string, string> = {
@@ -30,7 +30,7 @@ const files = new Map([
   ["/build/main.js.map", "dist/browser/main.js.map"],
   ...clegFontNames.map(font => [`/fonts/cleg/${font}.ttf`, `public/fonts/cleg/${font}.ttf`] as const),
   ...boardPresetNames.map(name => [boardPresetUrl(name), `public/board_presets/${name}.cleg`] as const),
-  ...chessProgramNames.map(name => [`/chess_moves/${name}.dl`, `public/chess_moves/${name}.dl`] as const),
+  ...chessProgramNames.map(name => [`/chess_moves/${name}.dl`, `public/chess_moves/${programFile(name)}`] as const),
 ]);
 
 interface Asset {

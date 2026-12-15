@@ -1,0 +1,2 @@
+attacks(A,T) :- source(A), side(S), palaceDiagonal(A,S,T).
+pseudoLegalMove(A,T) :- attacks(A,T), available(T).

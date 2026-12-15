@@ -3,6 +3,7 @@
 mod board;
 mod inputs;
 mod sources;
+pub(super) use board::BaseDefinitions;
 pub(crate) use inputs::PieceInputs;
 pub(crate) use sources::Sources;
 
@@ -164,16 +165,15 @@ impl Movement {
     }
 
     pub fn compile(
-        geo: &Geometry,
-        board: &crate::graph::Graph,
-        patterns: &Patterns,
-        opening: &opening::Opening,
+        base: BaseDefinitions,
+        start: &Board,
         sources: &Sources,
         types: &Pieces,
     ) -> Result<Self> {
-        let (mut schema, geometry) =
-            inputs::geometry(geo, board, patterns, &opening.castles, sources, types)
-                .map_err(|e| format!("Base Definitions program — {e}"))?;
+        let BaseDefinitions {
+            mut schema,
+            geometry,
+        } = base;
         let inputs =
             Inputs::declare(&mut schema).map_err(|e| format!("Base Definitions program — {e}"))?;
         let mut pieces = vec![];
@@ -188,7 +188,7 @@ impl Movement {
                 .map_err(|e| format!("{name} program — {e}"))?;
             // Extra pieces can only enter through the starting position. Validate
             // their programs, but skip unused kinds in every move and attack query.
-            if !pieces::orthodox(kind) && !opening.board.cells.iter().any(|p| p.abs() == kind) {
+            if !pieces::orthodox(kind) && !start.cells.iter().any(|p| p.abs() == kind) {
                 continue;
             }
             for i in 0..schema.len() {

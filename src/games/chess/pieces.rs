@@ -2,8 +2,13 @@
 use super::*;
 use serde::{Deserialize, Serialize};
 
-const LETTERS: &str = " PNBRQKCEH";
+// One alphabet for every opening, including mixed armies. T is the chariot.
+const LETTERS: &str = " PNBRQKCEHGATS";
 const _: () = assert!(LETTERS.len() == NAMES.len());
+
+pub(super) fn royal(piece: i8) -> bool {
+    matches!(piece.abs(), KING | GENERAL)
+}
 
 /// Only the original six types follow orthodox chess material rules.
 pub(super) fn orthodox(piece: i8) -> bool {

@@ -101,10 +101,15 @@ impl Adjudication {
 }
 
 impl Chess {
-    // A captured king ends play before generating replies or adjudicating draws.
-    pub(super) fn king_capture(board: Board, ply: usize) -> Position<State> {
+    // Capture ends play before generating replies or adjudicating draws.
+    pub(super) fn royal_capture(board: Board, ply: usize, target: i8) -> Position<State> {
         let actor = seat(board.side);
         let winner = 1 - actor;
+        let reason = if target.abs() == GENERAL {
+            "General captured"
+        } else {
+            "King captured"
+        };
         Position {
             state: State {
                 board,
@@ -117,7 +122,7 @@ impl Chess {
             },
             actor: actor.into(),
             ply,
-            result: Some(Outcome::new("king-capture", vec![winner], "King captured")),
+            result: Some(Outcome::new("king-capture", vec![winner], reason)),
         }
     }
 

@@ -75,7 +75,8 @@ void main() {
     return;
   }
   if (vGraphic.z > 0.) {
-    vec4 artwork = texture(uArtwork, vGraphic.xy + vUV * vGraphic.zw);
+    // Favor the finer level slightly to keep small character strokes distinct.
+    vec4 artwork = texture(uArtwork, vGraphic.xy + vUV * vGraphic.zw, -.4);
     if (artwork.a < .35) discard;
     fragment = vec4(color * artwork.rgb, artwork.a);
     return;

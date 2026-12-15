@@ -73,7 +73,10 @@ pub(super) fn read(cells: &[i8], rights: &str, method: Castling) -> Result<Vec<C
     for mark in rights.chars() {
         let side = if mark.is_ascii_uppercase() { 1 } else { -1 };
         let rank = if side == 1 { 0 } else { 56 };
-        let from = cells.iter().position(|&p| p == side * KING).unwrap();
+        let from = cells
+            .iter()
+            .position(|&p| p == side * KING)
+            .ok_or("Castling rights require a King.")?;
         let castle = if method == Castling::Standard {
             let rook = rank
                 + if mark.eq_ignore_ascii_case(&'k') {

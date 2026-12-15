@@ -1,0 +1,4 @@
+% The soldier can also move sideways once it starts across the river.
+attacks(A,T) :- source(A), side(S), forward(A,S,T).
+attacks(A,T) :- source(A), side(S), crossedRiver(A,S), adjacent(A,T), sameRank(A,T).
+pseudoLegalMove(A,T) :- attacks(A,T), available(T).

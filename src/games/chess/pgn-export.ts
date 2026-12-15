@@ -7,7 +7,7 @@ import { chessDefaults, chessRules, customChessPrograms, type ChessGameConfig } 
 type PgnConfig = Extract<ChessGameConfig, { variant?: "standard" | "chess960" }>;
 
 export function canExportPgn(config: SavedGame["config"]): config is PgnConfig {
-  return config.game === "chess" && config.checkAttackOnKing !== false && !customChessPrograms(config)
+  return config.game === "chess" && config.checkAttackOnKing !== false && !config.palaceCenters && !customChessPrograms(config)
     && (config.variant === undefined || config.variant === "standard" || config.variant === "chess960")
     && (!config.fen || /^[pnbrqk1-8/]+$/i.test(config.fen.trim().split(/\s+/, 1)[0]));
 }

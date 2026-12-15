@@ -3,13 +3,17 @@ import type { GridDimensions } from "../../core/grid.js";
 import { engineRules } from "../../engine/adapter.js";
 import type { ProgramName } from "./program-names.js";
 
+type Generated =
+  | { readonly opening: "xiangqi"; readonly seed?: never }
+  | { readonly opening?: never; readonly seed: number };
+
 type GridStart =
-  | { readonly fen?: string; readonly seed?: never }
-  | { readonly seed: number; readonly fen?: never };
+  | { readonly fen?: string; readonly seed?: never; readonly opening?: never }
+  | (Generated & { readonly fen?: never });
 
 type LabeledStart =
-  | { readonly position?: string; readonly seed?: never }
-  | { readonly seed: number; readonly position?: never };
+  | { readonly position?: string; readonly seed?: never; readonly opening?: never }
+  | (Generated & { readonly position?: never });
 
 type ChessStart =
   | ({ readonly variant?: "standard" } & GridStart)
@@ -28,6 +32,7 @@ export interface CustomPiece {
 }
 
 export interface ChessExtensions {
+  readonly palaceCenters?: readonly [string, string];
   readonly baseDefinitions?: string;
   readonly customPieces?: readonly CustomPiece[];
 }

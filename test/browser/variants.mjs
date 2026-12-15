@@ -97,7 +97,30 @@ export async function variants(page) {
 
   await click("#new-game");
   await setupFields({ "setup-game": "chess" });
-  assert.deepEqual(await evaluate('Array.from(document.getElementById("chess-start").options, o => o.text)'), ["Chess", "Custom"]);
+  assert.deepEqual(await evaluate('Array.from(document.getElementById("chess-start").options, o => o.text)'), ["Chess", "Xiangqi", "Custom"]);
+  await setupFields({ "chess-start": "xiangqi" });
+  await waitFor('!document.getElementById("chess-xiangqi-help").hidden && document.getElementById("setup-preview").textContent.startsWith("64 squares") && !document.getElementById("setup-submit").disabled');
+  assert.equal(await evaluate('document.getElementById("chess-board-preset").value'), "rect_8_8");
+  await setupFields({ "chess-board-preset": "rect_9_10" });
+  await waitFor('document.getElementById("setup-preview").textContent.startsWith("90 squares")');
+  await setupFields({ "chess-start": "custom" });
+  await waitFor('document.getElementById("setup-fen").value.startsWith("theagaeht/")');
+  assert.equal(await evaluate('document.getElementById("chess-palace-white").value'), "e2");
+  assert.equal(await evaluate('document.getElementById("chess-palace-black").value'), "e9");
+  await setupFields({ "chess-start": "xiangqi" });
+  await submitSetup();
+  await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=b3]")?.style.left');
+  assert.ok(await evaluate('document.querySelector("#board [data-label=e1]").getAttribute("aria-label").includes("general")'));
+  await mouseClick("b3");
+  await waitFor('document.querySelector("#board [data-label=b10]").getAttribute("aria-disabled") === "false"');
+  await mouseClick("b10");
+  await waitFor('document.querySelector("#board [data-label=b10]").getAttribute("aria-label").includes("cannon")');
+  await click("#new-game");
+  await setupFields({ "chess-start": "chess" });
+  await waitFor('document.getElementById("setup-preview").textContent.startsWith("90 squares")');
+  assert.equal(await evaluate('document.getElementById("chess-board-preset").value'), "rect_9_10");
+  await setupFields({ "chess-board-preset": "rect_8_8" });
+  await waitFor('document.getElementById("setup-preview").textContent.startsWith("64 squares")');
   assert.equal(await evaluate('document.getElementById("chess-randomized").checked'), false);
   await click("#chess-randomized");
   await waitFor('!document.getElementById("chess-random-options").hidden');
@@ -108,9 +131,9 @@ export async function variants(page) {
   assert.equal(await evaluate('document.getElementById("chess-automatic-moves").valueAsNumber'), 75);
   assert.equal(await evaluate('document.querySelector("#chess-programs legend").textContent'), "Move Rules");
   assert.equal(await evaluate('document.querySelector("#chess-base legend").textContent'), "Base Definitions");
-  assert.equal(await evaluate('document.querySelectorAll("#chess-builtins details pre").length'), 9);
-  assert.deepEqual(await evaluate('[...document.querySelectorAll("#chess-builtins summary")].slice(-3).map(s => s.textContent)'),
-    ["Cannon", "Elephant", "Horse"]);
+  assert.equal(await evaluate('document.querySelectorAll("#chess-builtins details pre").length'), 13);
+  assert.deepEqual(await evaluate('[...document.querySelectorAll("#chess-builtins summary")].slice(-7).map(s => s.textContent)'),
+    ["Cannon", "Elephant", "Horse", "General", "Advisor", "Chariot", "Soldier"]);
   assert.equal(await evaluate('document.querySelectorAll("#chess-builtins textarea").length'), 0);
   await click("#chess-base summary");
   assert.ok(await evaluate('document.getElementById("chess-base-default").textContent.includes("turn(A,B,C)")'));

@@ -10,6 +10,7 @@ export const fields = `
   <label>Starting Position
     <select id="chess-start">
       <option value="chess">Chess</option>
+      <option value="xiangqi">Xiangqi</option>
       <option value="custom">Custom</option>
     </select>
   </label>
@@ -26,9 +27,18 @@ export const fields = `
     </label>
     <label id="chess-castling" class="choice"><input id="chess-960-castling" type="checkbox">Use Chess960 castling</label>
     <p id="chess-position-help" class="panel-note"></p>
+    <details>
+      <summary>Palace centers</summary>
+      <p class="panel-note">Enter both vertex labels, or leave both blank to use the most forward neighbor of each General's home point. On a 9×10 board the centers are e2 and e9.</p>
+      <div class="rule-fields">
+        <label>White<input type="text" id="chess-palace-white" autocapitalize="off" spellcheck="false"></label>
+        <label>Black<input type="text" id="chess-palace-black" autocapitalize="off" spellcheck="false"></label>
+      </div>
+    </details>
   </div>
-  <label class="choice"><input id="chess-check-attack-on-king" type="checkbox" aria-describedby="chess-king-help">Check Attack on King</label>
-  <p id="chess-king-help" class="panel-note">When off, kings can move into attack or stay under attack. Capturing the opposing king wins.</p>
+  <p id="chess-xiangqi-help" class="panel-note" hidden>The armies adapt to the selected board. Choose the 9×10 preset for the traditional opening. Red moves first. Chess draw and stalemate rules apply.</p>
+  <label class="choice"><input id="chess-check-attack-on-king" type="checkbox" aria-describedby="chess-king-help">Check Attack on King or General</label>
+  <p id="chess-king-help" class="panel-note">When off, a King or General may stay under attack. Capturing it wins.</p>
   <fieldset>
     <legend>Draw limits</legend>
     <p class="panel-note" id="chess-draw-help">Count moves per player. A capture or pawn move resets both counts.</p>

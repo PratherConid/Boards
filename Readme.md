@@ -52,6 +52,7 @@ Choose a **Starting Position** and check the preview. If the opening does not fi
 
 - **Chess** is available on every board. White starts at the lowest ranks and Black at the highest. Include all vertices tied for eighth place at each end. Take the middle eight in ascending `(x1, x0, x2, …)` order for White and descending order for Black. Reverse Black’s piece order so both queens start on the d-file in standard chess. On a nine-file board White uses files a–h and Black uses b–i. Each empty vertex adjacent to just one side’s pieces gets a pawn of that color. Vertices touching both sides stay empty. On a 10×10 rectangle each player has ten pawns, including one beside each rook. The formation needs at least 16 vertices and the two sets of eight must not overlap.
   - Check **Randomized** to shuffle the eight non-pawns in the same order for both sides. Pawns and empty squares stay put. The shuffle is unrestricted on every board, including 8×8, and disables castling. Choose **Randomize again** for a new order.
+- **Xiangqi** places the Chinese chess armies on the selected board, with Red to move. Choose the **9×10** rectangle for the traditional position, or keep your current Cleg board. The board uses the same Chess rendering for every opening. Choose **Custom** afterward to edit the position and palace centers. For terminal play, run `npm run cli -- xiangqi`. Chess settings still govern the ending. Stalemate is a draw, and repetition uses the usual Chess thresholds. There are no tournament penalties for perpetual check or chase.
 - **Custom** accepts six-field FEN on rectangles and cylinders. On an 8×8 rectangle, select **Use Chess960 castling** for a Chess960 position. To castle, select the king and then its rook. For hexagons and other graphs, enter `w` or `b` for the side to move, then a space-separated list of pieces with their vertex labels. White uses `K Q R B N P` and Black uses lowercase. Try `w KV1 RV2 PV5 kV9` on `lineB(9);` or `w Ka1 ka3 qd2` on `trihexB(5);`. Hexagonal files skip j.
 
 On other graphs, such as `cublatB(4, 4, 4);`, pieces sit at vertices. Pieces, legal move dots and selection rings face the camera as you rotate the board. Arbitrary graphs have no castling, initial double pawn advance or en passant.
@@ -60,25 +61,37 @@ White pawns move toward larger second coordinates (ranks) and Black pawns toward
 
 A pawn promotes when it lands somewhere with no further forward step in the board geometry. On arbitrary graphs this means no edge leads to a higher rank for White or a lower rank for Black. An occupied vertex ahead still counts. On a one-dimensional board all vertices share a rank, so pawns have no moves by default. Rotating the view leaves these rules unchanged.
 
-**Check Attack on King** is on by default. Turn it off to play every pseudo-legal move, even if it exposes your king or castles through an attacked square. There is no check or checkmate. Capturing the opposing king wins immediately, so even two lone kings can keep playing.
+**Check Attack on King or General** is on by default. Each side needs exactly one King or General. Turn this setting off to allow moves that expose it to attack or castle through an attacked square. Capturing the opposing King or General then wins immediately.
 
 In **Draw limits**, choose how many moves each player must make without a capture or pawn move. **Allow Draw Claim After** defaults to 50 and **Automatic draw after** defaults to 75. Enter a positive whole number for each. A player can also claim by declaring a move that would reach the claim limit. Any capture or pawn move resets the count. Checkmate takes precedence over an automatic draw. Repetition rules are independent of both settings.
 
-In **Base Definitions**, expand **Default** to inspect the [board relations](public/chess_moves/base_definitions.dl). Add your own Datalog relations in **Additional definitions**. They run once per game and can use the board geometry and the default relations. The default definitions and the nine built-in piece programs under **Move Rules** are read-only.
+In **Base Definitions**, expand **Default** to inspect the [board relations](public/chess_moves/base_definitions.dl). Add your own Datalog relations in **Additional definitions**. They run once per game and can use the board geometry and the default relations. The default definitions and the thirteen built-in piece programs under **Move Rules** are read-only.
 
 To create a piece, choose **Add piece**. Give it a unique name starting with a letter and containing only letters A–Z, digits and underscores. Names are case-insensitive. Pick one unused letter as its symbol. Use uppercase for White and lowercase for Black in a **Custom** starting position, in either FEN or labeled positions. A custom piece appears as a disk bearing that letter. Its Datalog program must define `attacks(A,T)` and `pseudoLegalMove(A,T)`. See the [predicate reference](Architecture.md#chess-movement-rules).
 
-Three [Chinese chess pieces](https://www.xiangqi.com/help/pieces-and-moves) are built in. Choose **Custom** and use the letters below in FEN or labeled positions. White uses the red Xiangqi pieces and Black uses the black ones. The Chess opening and pawn promotion choices stay the same.
+The seven [Chinese chess pieces](https://www.wxf-xiangqi.org/images/wxf-rules/2018_World_XiangQi_Rules_English2018.pdf#page=12) can share the board with Western pieces. Boards uses the same symbols for all starting positions, including mixed armies. Uppercase moves first in the standard openings and appears in red on Chinese pieces. `R`, `K` and `P` always mean Rook, King and Pawn. The 9×10 Xiangqi opening uses this Boards FEN.
+
+```text
+theagaeht/9/1c5c1/s1s1s1s1s/9/9/S1S1S1S1S/1C5C1/9/THEAGAEHT w - - 0 1
+```
 
 | Piece | White / Black | Movement |
 | --- | --- | --- |
+| [General](public/chess_moves/general.dl) | `G` / `g` | Steps orthogonally within its palace. The two Generals cannot face each other along an open file while attack checking is on. |
+| [Advisor](public/chess_moves/advisor.dl) | `A` / `a` | Steps along a palace diagonal through its center. |
+| [Chariot](public/chess_moves/rook.dl) | `T` / `t` | Moves like a Rook and cannot castle. |
+| [Soldier](public/chess_moves/soldier.dl) | `S` / `s` | Steps forward and, after crossing the river, can also step sideways. It never promotes. |
 | [Cannon](public/chess_moves/cannon.dl) | `C` / `c` | Moves like a rook to an empty square. A capture must jump over exactly one piece of either color. |
 | [Elephant](public/chess_moves/elephant.dl) | `E` / `e` | Moves two diagonal steps on its own half of the board. The intermediate square must be empty. |
 | [Horse](public/chess_moves/horse.dl) | `H` / `h` | Reaches the same squares as a knight when the first square along the long axis of the move is empty. |
 
-The river for elephants is halfway between the lowest and highest ranks. On a 9×10 board, White uses ranks 1–5 and Black uses 6–10. If any cells lie exactly on the midline, both sides can use them.
+The river is halfway between the lowest and highest ranks. On a 9×10 board, White uses ranks 1–5 and Black uses 6–10. If any cells lie exactly on the midline, both sides can use them.
 
-Use **Export game** to save games with Chinese chess pieces, custom rules or variations in Boards JSON. PGN export requires standard pieces, default movement programs and **Check Attack on King** enabled. Games with extra pieces or custom rules skip the usual material and forced-line draw tests.
+Xiangqi uses the same ordering as Chess, with nine back pieces per side. Each General takes the middle of its nine sites. Its palace center is the adjacent vertex that advances farthest in the second coordinate, increasing for Red and decreasing for Black. Equal advances favor the same file. The opening needs two nonoverlapping sets of nine sites and a forward edge from each General. On 9×10 the centers are e2 and e9, so the palaces span files d–f and ranks 1–3 and 8–10. **Custom → Palace centers** accepts a pair of vertex labels to override the defaults.
+
+Advisors use the nearest free palace diagonals when their usual places fall outside the palace. Cannons start two steps ahead of the Horses and Soldiers three steps ahead of alternating back pieces. If those sites are unavailable, Boards looks for the nearest free sites on each army’s side of the river. On cramped or uneven boards it omits matching pairs that cannot fit.
+
+Use **Export game** to save games with Chinese chess pieces, custom rules or variations in Boards JSON. PGN export requires standard pieces, default movement programs and **Check Attack on King or General** enabled. Games with extra pieces or custom rules skip the usual material and forced-line draw tests.
 
 With the default rules, standard Chess automatically recognizes common dead material, forced lines that eliminate mating possibilities, and sealed pawn walls. Players can use an agreed draw for other dead positions. [FIDE Laws of Chess](https://handbook.fide.com/chapter/E012023)
 

@@ -29,7 +29,7 @@ impl Movement {
         let mut schema = Schema::default();
         schema.constant("queen", 1);
         let (mut schema, geometry) = sources
-            .board_rules(geo, graph, schema, |_| {})
+            .board_rules(geo, graph, schema, None, |_| {})
             .map_err(|e| format!("Base Definitions program — {e}"))?;
         let blocked = schema
             .input("blocked", 1)

@@ -72,7 +72,12 @@ impl Setup {
 }
 
 impl Preset {
-    fn build(self, pieces: &Pieces) -> Result<Setup> {
+    fn build(self, pieces: &Pieces, xiangqi: bool) -> Result<Setup> {
+        let generation = |seed| match (xiangqi, seed) {
+            (true, Some(_)) => Err("The Xiangqi opening cannot be shuffled."),
+            (true, None) => Ok(opening::Generation::Xiangqi),
+            (false, seed) => Ok(opening::Generation::Chess(seed)),
+        };
         let standard = Grid::square(8);
         let cylinder = matches!(self, Self::Cylinder { .. });
         match self {
@@ -80,9 +85,21 @@ impl Preset {
                 standard,
                 false,
                 "Chess".into(),
-                |graph| Opening::grid(standard, graph, Castling::Standard, fen, seed, pieces),
+                |graph| {
+                    Opening::grid(
+                        standard,
+                        graph,
+                        Castling::Standard,
+                        fen,
+                        generation(seed)?,
+                        pieces,
+                    )
+                },
                 true,
             ),
+            Self::Chess960 { .. } if xiangqi => {
+                Err("Chess960 cannot use a Xiangqi opening.".into())
+            }
             Self::Chess960 { number, fen } => Setup::grid(
                 standard,
                 false,
@@ -107,7 +124,16 @@ impl Preset {
                     grid,
                     cylinder,
                     title,
-                    |graph| Opening::grid(grid, graph, Castling::Disabled, fen, seed, pieces),
+                    |graph| {
+                        Opening::grid(
+                            grid,
+                            graph,
+                            Castling::Disabled,
+                            fen,
+                            generation(seed)?,
+                            pieces,
+                        )
+                    },
                     false,
                 )
             }
@@ -119,7 +145,7 @@ impl Preset {
                 let hex = Hexagon::from_size(size)?;
                 let patterns = Patterns::glinski(&hex);
                 let (geo, graph) = Geometry::hexagonal(hex)?;
-                let opening = Opening::labeled(&graph, &geo, position, seed, pieces)?;
+                let opening = Opening::labeled(&graph, &geo, position, generation(seed)?, pieces)?;
                 Ok(Setup {
                     title: format!("Hexagonal Chess · {size}"),
                     geo,
@@ -138,7 +164,7 @@ impl Preset {
                 let graph = Graph::parse(board)?;
                 let geo = Geometry::Graph;
                 let patterns = Patterns::graph(graph.len());
-                let opening = Opening::labeled(&graph, &geo, position, seed, pieces)?;
+                let opening = Opening::labeled(&graph, &geo, position, generation(seed)?, pieces)?;
                 Ok(Setup {
                     title: "Graph Chess".into(),
                     geo,
@@ -160,6 +186,16 @@ impl Chess {
             .ok_or("Invalid Chess configuration.")?;
         input.remove("game");
         let pieces = Pieces::read(input.remove("customPieces"))?;
+        let xiangqi = match input.remove("opening") {
+            None => false,
+            Some(Value::String(name)) if name == "xiangqi" => true,
+            _ => return Err("Unknown Chess opening.".into()),
+        };
+        let centers = input
+            .remove("palaceCenters")
+            .map(serde_json::from_value::<[String; 2]>)
+            .transpose()
+            .map_err(|_| "Provide two vertex labels for the palace centers.")?;
         let programs = program::Sources::chess(input.remove("baseDefinitions"))?;
         let custom = !pieces.custom.is_empty() || !programs.extension.is_empty();
         let draw_limits = DrawLimits::read(input.remove("drawLimits"))?;
@@ -176,13 +212,43 @@ impl Chess {
             title,
             geo,
             graph,
-            patterns,
-            opening,
+            mut patterns,
+            mut opening,
             mut adjudication,
             algebraic,
-        } = preset.build(&pieces)?;
+        } = preset.build(&pieces, xiangqi)?;
         // Save the actual armies so replay never has to repeat a shuffle.
         let record = resolved.as_object_mut().unwrap();
+        let centers_were_set = centers.is_some();
+        if let Some(centers) = centers {
+            patterns.set_palaces(&graph, &centers)?;
+        } else {
+            patterns.palace_centers = opening.default_palaces(&graph)?;
+        }
+        if let Some(centers) = patterns.palace_centers {
+            if centers_were_set || xiangqi {
+                record.insert(
+                    "palaceCenters".into(),
+                    json!(centers.map(|id| graph.name(id))),
+                );
+            }
+        }
+        let base = program::BaseDefinitions::compile(
+            &geo,
+            &graph,
+            &patterns,
+            &opening.castles,
+            &programs,
+            &pieces,
+        )?;
+        if xiangqi {
+            let centers = patterns
+                .palace_centers
+                .ok_or("Xiangqi needs two palace centers.")?;
+            opening.finish_xiangqi(&graph, centers, &base.advisor_sites()?);
+        }
+        base.validate_palaces(&graph, &opening.board, &pieces)?;
+        let movement = Movement::compile(base, &opening.board, &programs, &pieces)?;
         if !pieces.custom.is_empty() {
             record.insert("customPieces".into(), json!(pieces.custom));
         }
@@ -240,15 +306,16 @@ impl Chess {
         info.extra = json!({
             "defaultPrograms": programs.record(),
             "settings": [
-                {"label": "Check Attack on King", "value": if check_attack_on_king { "On" } else { "Off" }},
+                {"label": "Check Attack on King or General", "value": if check_attack_on_king { "On" } else { "Off" }},
                 draw_limits.setting()
             ]
         });
         if let Some(ends) = geo.wraparound_files() {
             info.extra["markers"] = json!([{"vertices":ends,"color":2,"label":"Wraparound file"}]);
         }
-        let movement =
-            Movement::compile(&geo, &info.board, &patterns, &opening, &programs, &pieces)?;
+        if opening.board.cells.contains(&GENERAL) && opening.board.cells.contains(&-GENERAL) {
+            info.seats[0] = "Red".into();
+        }
         let mut game = Self {
             movement,
             pieces,

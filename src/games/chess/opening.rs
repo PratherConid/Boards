@@ -1,4 +1,6 @@
 mod ordinary;
+mod ranks;
+mod xiangqi;
 
 use super::{castling::Castling, *};
 use crate::graph::{Graph, Grid};
@@ -10,9 +12,16 @@ pub(super) struct Opening {
     pub source: Source,
 }
 
+/// Consumed at setup. Records always contain the resulting position.
+pub(super) enum Generation {
+    Chess(Option<u32>),
+    Xiangqi,
+}
+
 pub(super) enum Source {
     Fixed(String),
     Shuffled(ordinary::BackRanks, u32),
+    Xiangqi([[usize; 9]; 2]),
 }
 
 impl Source {
@@ -20,35 +29,41 @@ impl Source {
     // be checkmated, in which case initial() records the result at ply zero.
     pub fn resolve(self, game: &mut Chess) -> Result<String> {
         let mut work = game.start.budget();
-        let (ranks, seed) = match self {
-            Self::Fixed(text) => {
+        match self {
+            Self::Fixed(_) | Self::Xiangqi(_) => {
                 if game.check(&game.start, -game.start.side, &mut work)? {
                     return Err("The side that just moved cannot be in check.".into());
                 }
-                return Ok(text);
-            }
-            Self::Shuffled(ranks, seed) => (ranks, seed),
-        };
-
-        let mut rng = Sampler(seed.into());
-        for _ in 0..64 {
-            ranks.shuffle(&mut game.start.cells, &mut rng);
-            if game.check(&game.start, -game.start.side, &mut work)? {
-                continue;
-            }
-            return Ok(match game.geo {
-                Geometry::Rectangle(grid) | Geometry::Cylinder(grid) => {
-                    fen::opening(grid, &game.start.cells, "-", &game.pieces)
+                if let Self::Fixed(text) = self {
+                    return Ok(text);
                 }
-                _ => labeled::format_position(
-                    &game.info.board,
-                    game.start.side,
-                    &game.start.cells,
-                    &game.pieces,
-                ),
-            });
+            }
+            Self::Shuffled(ranks, seed) => {
+                let mut rng = Sampler(seed.into());
+                for _ in 0..64 {
+                    ranks.shuffle(&mut game.start.cells, &mut rng);
+                    if !game.check(&game.start, -game.start.side, &mut work)? {
+                        return Ok(Self::format(game));
+                    }
+                }
+                return Err("Could not shuffle the pieces without leaving Black in check. Randomize again or choose Custom.".into());
+            }
         }
-        Err("Could not shuffle the pieces without leaving Black in check. Randomize again or choose Custom.".into())
+        Ok(Self::format(game))
+    }
+
+    fn format(game: &Chess) -> String {
+        match game.geo {
+            Geometry::Rectangle(grid) | Geometry::Cylinder(grid) => {
+                fen::opening(grid, &game.start.cells, "-", &game.pieces)
+            }
+            _ => labeled::format_position(
+                &game.info.board,
+                game.start.side,
+                &game.start.cells,
+                &game.pieces,
+            ),
+        }
     }
 }
 
@@ -78,22 +93,25 @@ impl Opening {
         graph: &Graph,
         method: Castling,
         fen: Option<String>,
-        seed: Option<u32>,
+        generation: Generation,
         pieces: &Pieces,
     ) -> Result<Self> {
-        match (fen, seed) {
-            (Some(_), Some(_)) => Err("Choose a custom or randomized position.".into()),
-            (Some(text), None) => Self::from_fen(grid, method, text, pieces),
-            (None, seed) => Self::generated(graph, Some((grid, method)), seed, pieces),
+        match (fen, generation) {
+            (Some(text), Generation::Chess(None)) => Self::from_fen(grid, method, text, pieces),
+            (Some(_), _) => Err("Choose a custom or generated position.".into()),
+            (None, generation) => Self::generated(graph, Some((grid, method)), generation, pieces),
         }
     }
 
     pub(super) fn generated(
         graph: &Graph,
         grid: Option<(Grid, Castling)>,
-        seed: Option<u32>,
+        generation: Generation,
         pieces: &Pieces,
     ) -> Result<Self> {
+        let Generation::Chess(seed) = generation else {
+            return Self::xiangqi(graph);
+        };
         let ordinary::Formation { cells, ranks } = ordinary::Formation::new(graph)?;
         // Unrestricted shuffles have no castling rights, even on the standard board.
         if let Some(seed) = seed {

@@ -66,7 +66,7 @@ pub(super) fn parse(
             return Err(format!("Every FEN rank must have {width} squares."));
         }
     }
-    Board::validate_kings(&cells)?;
+    Board::validate_royals(&cells)?;
     // On wider boards a pawn can start beside a rook on its own back rank.
     let first = &cells[..width];
     let last = &cells[cells.len() - width..];

@@ -1,4 +1,11 @@
 import { gridIndex, type GridDimensions } from "../../core/grid.js";
+import type { ChessGameConfig } from "./rules.js";
+
+// The terminal's default board. The browser uses the selected Cleg board.
+export const xiangqiBoard = {
+  game: "chess", variant: "rectangular", dimensions: { width: 9, height: 10 },
+} as const satisfies ChessGameConfig;
+export const xiangqiOpening = { ...xiangqiBoard, opening: "xiangqi" } as const satisfies ChessGameConfig;
 
 const standardDimensions = { width: 8, height: 8 } as const;
 

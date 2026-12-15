@@ -64,17 +64,17 @@ test("elephants stay on their half of a 9×10 board and need a clear eye", () =>
 });
 
 test("Chess protects the default programs, piece names and symbols", () => {
-  const piece = { name: "scout", symbol: "S", program: chessDefaults().programs.knight };
+  const piece = { name: "scout", symbol: "U", program: chessDefaults().programs.knight };
   assert.throws(() => prepareGame({ game: "chess", programs: { pawn: "bad(X)." } }), /programs/);
   assert.throws(() => chessRules({ baseDefinitions: "free(A) :- empty(A)." }), /Base Definitions.*empty/);
   assert.throws(() => chessRules({ baseDefinitions: "straight(A,A,A) :- cell(A)." }), /redefine.*straight/);
-  for (const name of ["Rook", "WHITE", "Scout", "Cannon", "elephant", "HORSE"]) {
+  for (const name of ["Rook", "WHITE", "Scout", "Cannon", "elephant", "HORSE", "General", "Advisor", "Chariot", "Soldier"]) {
     assert.throws(() => chessRules({ customPieces: [piece, { ...piece, name, symbol: "Z" }] }), /piece name/);
   }
-  for (const symbol of ["n", "s", "c", "E", "H"]) {
+  for (const symbol of ["n", "u", "c", "E", "H", "s", "T", "a", "G"]) {
     assert.throws(() => chessRules({ customPieces: [piece, { ...piece, name: "jumper", symbol }] }), /symbol/);
   }
   assert.throws(() => chessRules({ customPieces: [{ ...piece, program: "attacks(A,T) :- source(A), cell(T)." }] }), /scout program.*pseudoLegalMove/);
   const program = "attacks(A,A) :- source(A). pseudoLegalMove(A,999) :- source(A).";
-  assert.throws(() => chessRules({ fen: "7k/8/8/8/8/8/8/S6K w - - 0 1", customPieces: [{ ...piece, program }] }), /scout program.*outside/);
+  assert.throws(() => chessRules({ fen: "7k/8/8/8/8/8/8/U6K w - - 0 1", customPieces: [{ ...piece, program }] }), /scout program.*outside/);
 });

@@ -1,6 +1,6 @@
 //! Label-based openings for hexagons and arbitrary embedded graphs.
 use super::{
-    opening::{Opening, Source},
+    opening::{Generation, Opening, Source},
     *,
 };
 use crate::graph::Graph;
@@ -11,7 +11,7 @@ impl Opening {
         graph: &Graph,
         geo: &Geometry,
         position: Option<String>,
-        seed: Option<u32>,
+        generation: Generation,
         pieces: &Pieces,
     ) -> Result<Self> {
         if graph
@@ -21,13 +21,13 @@ impl Opening {
         {
             return Err("Chess position labels cannot contain whitespace.".into());
         }
-        match (position, seed) {
-            (Some(_), Some(_)) => Err("Choose a custom or randomized position.".into()),
-            (Some(text), None) => {
+        match (position, generation) {
+            (Some(text), Generation::Chess(None)) => {
                 let (side, cells) = parse(graph, geo, &text, pieces)?;
                 Ok(Self::from_labeled(graph, side, cells, pieces))
             }
-            (None, seed) => Self::generated(graph, None, seed, pieces),
+            (Some(_), _) => Err("Choose a custom or generated position.".into()),
+            (None, generation) => Self::generated(graph, None, generation, pieces),
         }
     }
 
@@ -77,6 +77,6 @@ fn parse(graph: &Graph, geo: &Geometry, text: &str, pieces: &Pieces) -> Result<(
         }
         cells[id] = piece;
     }
-    Board::validate_kings(&cells)?;
+    Board::validate_royals(&cells)?;
     Ok((side, cells))
 }

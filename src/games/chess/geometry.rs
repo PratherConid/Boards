@@ -1,6 +1,21 @@
 use crate::graph::{Graph, Grid, Layout, TileShape, Tiling, Vertex};
 use crate::Result;
 
+/// Forward progress and the river use the original embedding, even if a
+/// higher-dimensional board is projected differently in the viewer.
+pub(super) fn rank(graph: &Graph, id: usize) -> f64 {
+    graph.vertices[id].position.get(1).copied().unwrap_or(0.0)
+}
+
+pub(super) fn river(graph: &Graph) -> f64 {
+    let (low, high) = (0..graph.len())
+        .map(|i| rank(graph, i))
+        .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), y| {
+            (lo.min(y), hi.max(y))
+        });
+    low.midpoint(high)
+}
+
 pub(super) type Dir = (i32, i32);
 // Cyclic order distinguishes adjacent directions even across a cylinder's seam.
 const SQUARE: [Dir; 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];

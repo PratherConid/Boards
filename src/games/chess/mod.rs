@@ -32,8 +32,16 @@ const BISHOP: i8 = 3;
 const ROOK: i8 = 4;
 const QUEEN: i8 = 5;
 const KING: i8 = 6;
-const NAMES: [&str; 10] = [
+const CANNON: i8 = 7;
+const ELEPHANT: i8 = 8;
+const HORSE: i8 = 9;
+const GENERAL: i8 = 10;
+const ADVISOR: i8 = 11;
+const CHARIOT: i8 = 12;
+const SOLDIER: i8 = 13;
+const NAMES: [&str; 14] = [
     "", "pawn", "knight", "bishop", "rook", "queen", "king", "cannon", "elephant", "horse",
+    "general", "advisor", "chariot", "soldier",
 ];
 const PROMOTIONS: [i8; 4] = [QUEEN, ROOK, BISHOP, KNIGHT];
 
@@ -61,21 +69,29 @@ impl Board {
         evaluation_budget(self.cells.len(), 5_000_000)
     }
 
-    fn validate_kings(cells: &[i8]) -> Result<()> {
-        if [KING, -KING]
-            .iter()
-            .any(|king| cells.iter().filter(|&p| p == king).count() != 1)
-        {
-            return Err("Chess needs one king per side.".into());
+    fn validate_royals(cells: &[i8]) -> Result<()> {
+        if [1, -1].iter().any(|&side| {
+            cells
+                .iter()
+                .filter(|&&p| p * side > 0 && pieces::royal(p))
+                .count()
+                != 1
+        }) {
+            return Err("Each side needs exactly one King or General.".into());
         }
         Ok(())
     }
 
-    fn king(&self, side: i8) -> usize {
-        self.cells.iter().position(|&n| n == side * KING).unwrap()
+    fn royal(&self, side: i8) -> usize {
+        self.cells
+            .iter()
+            .position(|&p| p * side > 0 && pieces::royal(p))
+            .unwrap()
     }
     fn has_piece(&self, side: i8) -> bool {
-        self.cells.iter().any(|&p| p * side > 0 && p.abs() != KING)
+        self.cells
+            .iter()
+            .any(|&p| p * side > 0 && !pieces::royal(p))
     }
 }
 pub struct Chess {
@@ -196,8 +212,9 @@ impl Game for Chess {
             .find(|&&m| self.selections(m, false) == offsets)
             .ok_or("That move is illegal.")?;
         let b = self.advance(&s.board, m);
-        let mut next = if s.board.cells[m.to.index()] == -s.board.side * KING {
-            Self::king_capture(b, p.ply + 1)
+        let target = s.board.cells[m.to.index()];
+        let mut next = if m.castle.is_none() && pieces::royal(target) {
+            Self::royal_capture(b, p.ply + 1, target)
         } else {
             let history = if b.half == 0 || b.rights != s.board.rights {
                 vec![]

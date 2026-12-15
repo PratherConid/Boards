@@ -12,6 +12,10 @@ const DEFAULTS: [&str; NAMES.len()] = [
     include_str!("../../../../public/chess_moves/cannon.dl"),
     include_str!("../../../../public/chess_moves/elephant.dl"),
     include_str!("../../../../public/chess_moves/horse.dl"),
+    include_str!("../../../../public/chess_moves/general.dl"),
+    include_str!("../../../../public/chess_moves/advisor.dl"),
+    include_str!("../../../../public/chess_moves/rook.dl"), // Chariot
+    include_str!("../../../../public/chess_moves/soldier.dl"),
 ];
 
 pub(crate) struct Sources {

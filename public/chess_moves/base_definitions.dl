@@ -44,3 +44,14 @@ hasForward(A,S) :- forward(A,S,T).
 % Capture along a slanted edge or one horizontal step from a file step.
 pawnDiagonal(A,S,B) :- ahead(A,S,B), not sameFile(A,B).
 pawnDiagonal(A,S,B) :- fileStep(A,S,C), adjacent(C,B), sameRank(C,B).
+
+% A point on the midline belongs to both home halves.
+crossedRiver(A,white) :- cell(A), not homeHalf(A,white).
+crossedRiver(A,black) :- cell(A), not homeHalf(A,black).
+
+% Each palace includes its center and the surrounding points. Only the
+% diagonals through the center are drawn and usable by an advisor.
+palace(C,S) :- palaceCenter(C,S).
+palace(A,S) :- palaceCenter(C,S), neighbor(C,A), homeHalf(A,S).
+palaceDiagonal(C,S,A) :- palaceCenter(C,S), diagonal(C,A), palace(A,S).
+palaceDiagonal(A,S,C) :- palaceCenter(C,S), diagonal(C,A), palace(A,S).

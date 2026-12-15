@@ -1,15 +1,20 @@
 use super::geometry::Hexagon;
-use crate::graph::Grid;
+use crate::{
+    graph::{Graph, Grid},
+    Result,
+};
 
-/// Pawn homes are rule data and do not depend on which squares a loaded FEN occupies.
+/// Fixed regions depend on the board, never on the current positions of pieces.
 pub(super) struct Patterns {
     pub pawn_homes: Vec<i8>,
+    pub palace_centers: Option<[usize; 2]>,
 }
 
 impl Patterns {
     pub fn graph(n: usize) -> Self {
         Self {
             pawn_homes: vec![0; n],
+            palace_centers: None,
         }
     }
 
@@ -21,7 +26,22 @@ impl Patterns {
                 pawn_homes[i + (grid.height - 2) * grid.width] = -1;
             }
         }
-        Self { pawn_homes }
+        Self {
+            pawn_homes,
+            palace_centers: None,
+        }
+    }
+
+    pub fn set_palaces(&mut self, graph: &Graph, [white, black]: &[String; 2]) -> Result<()> {
+        let locate = |label: &str| {
+            graph
+                .vertices
+                .iter()
+                .position(|v| v.label == label)
+                .ok_or_else(|| format!("Unknown palace center '{label}'."))
+        };
+        self.palace_centers = Some([locate(white)?, locate(black)?]);
+        Ok(())
     }
 
     pub fn glinski(hex: &Hexagon) -> Self {
@@ -36,6 +56,9 @@ impl Patterns {
             pawn_homes[white] = 1;
             pawn_homes[black] = -1;
         }
-        Self { pawn_homes }
+        Self {
+            pawn_homes,
+            palace_centers: None,
+        }
     }
 }

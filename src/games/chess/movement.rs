@@ -18,14 +18,14 @@ pub struct Key {
 
 impl Chess {
     pub(super) fn can_capture(&self, target: i8, by: i8) -> bool {
-        target * by < 0 && (!self.check_attack_on_king || target.abs() != KING)
+        target * by < 0 && (!self.check_attack_on_king || !pieces::royal(target))
     }
 
     pub(super) fn check(&self, b: &Board, side: i8, work: &mut Budget) -> Result<bool> {
         if !self.check_attack_on_king {
             return Ok(false);
         }
-        self.attacked(b, b.king(side), -side, work)
+        self.attacked(b, b.royal(side), -side, work)
     }
 
     fn safe(&self, b: &Board, m: Step, work: &mut Budget) -> Result<bool> {

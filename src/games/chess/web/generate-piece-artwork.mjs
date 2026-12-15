@@ -9,6 +9,7 @@ const kinds = {
   king: chess("k"), queen: chess("q"), rook: chess("r"),
   bishop: chess("b"), knight: chess("n"), pawn: chess("p"),
   cannon: xiangqi("c"), elephant: xiangqi("e"), horse: xiangqi("h"),
+  general: xiangqi("g"), advisor: xiangqi("a"), chariot: xiangqi("r"), soldier: xiangqi("s"),
 };
 const trace = contours().size([size, size]).thresholds([128]);
 

@@ -8,6 +8,7 @@ import { gridBoard } from "../src/engine/graph.js";
 import { openGame, type GameConfig } from "../src/games/catalog.js";
 import { checkersRules } from "../src/games/checkers/rules.js";
 import { pieceNames } from "../src/games/chess/pieces.js";
+import { xiangqiBoard, xiangqiOpening } from "../src/games/chess/position.js";
 import { chessPiece } from "../src/games/chess/web/piece-meshes.js";
 import { standardGo } from "../src/games/go/config.js";
 import { BoardCamera, project } from "../src/web/board/camera.js";
@@ -86,13 +87,19 @@ test("all game boards provide selectable WebGL geometry at the fitted camera pos
   }
 });
 
+test("the Chess surface stays the same when the opening changes", () => {
+  const presenter = boardPresenter("chess");
+  const surface = (config: GameConfig) => presenter.prepare(openGame(config).info).base;
+  assert.deepEqual(surface(xiangqiOpening), surface(xiangqiBoard));
+});
+
 test("Chess uses image-derived prisms and matching top artwork on square and hexagonal boards", () => {
   const meshes = new Map<string, Float32Array>();
   const faces = new Set<string>();
   const games: GameConfig[] = [
     { game: "chess" },
     { game: "chess", variant: "hexagonal", size: 6 },
-    { game: "chess", fen: "1ceh3k/8/8/8/8/8/8/1CEH3K w - - 0 1" },
+    xiangqiOpening,
   ];
   for (const config of games) {
     const game = openGame(config);

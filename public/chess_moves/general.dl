@@ -1,0 +1,9 @@
+% A general steps orthogonally inside its own palace.
+attacks(A,T) :- source(A), side(S), palace(A,S), adjacent(A,T), palace(T,S).
+
+% Only the opposing general is threatened at long range. Test piece,
+% not enemy, because a protected general is not a capturable target.
+fileRay(A,A,T) :- source(A), adjacent(A,T), sameFile(A,T).
+fileRay(A,B,T) :- fileRay(A,X,B), empty(B), straight(X,B,T), sameFile(B,T), different(A,T).
+attacks(A,T) :- fileRay(A,B,T), side(S), piece(T,general,O), different(S,O).
+pseudoLegalMove(A,T) :- attacks(A,T), available(T).

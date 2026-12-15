@@ -13,27 +13,9 @@ pub(super) fn geometry(
         schema.constant(name, kind as usize);
     }
     let home = schema.input("home", 2)?;
-    let home_half = schema.input("homeHalf", 2)?;
     let promotion = schema.input("promotion", 1)?;
     let castle = schema.input("castle", 5)?;
-    sources.board_rules(geo, board, schema, |facts| {
-        // Split the original embedding along the rank axis. A vertex right
-        // on the midline belongs to both halves, including on odd-size boards.
-        let rank = |a: usize| board.vertices[a].position.get(1).copied().unwrap_or(0.0);
-        let (low, high) = (0..board.len())
-            .map(rank)
-            .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), y| {
-                (lo.min(y), hi.max(y))
-            });
-        let middle = low.midpoint(high);
-        for a in 0..board.len() {
-            if rank(a) <= middle {
-                facts.insert(home_half, &[a, seat(1)]);
-            }
-            if rank(a) >= middle {
-                facts.insert(home_half, &[a, seat(-1)]);
-            }
-        }
+    sources.board_rules(geo, board, schema, patterns.palace_centers, |facts| {
         for (a, &start) in patterns.pawn_homes.iter().enumerate() {
             if start != 0 {
                 facts.insert(home, &[a, seat(start)]);
