@@ -72,6 +72,23 @@ test("native and WebAssembly bindings agree on Othello branches and invalid requ
   assert.deepEqual(query({ op: "view" }).Ok.scores, [2, 2]);
 });
 
+test("native and WebAssembly agents honor a live clock and run the bundled network", t => {
+  const native = new NativeEngine(), web = new WebEngine();
+  const query = bindings(t, native, web);
+  const config = { game: "othello", dimensions: { width: 6, height: 8 } };
+  assert.ok(query({ op: "init", config }).Ok.trainedModel);
+  assert.equal(query({ op: "model", checkpoint: "bundled" }).Ok, null);
+  const run = (engine: InstanceType<typeof NativeEngine>, timeMs?: number) => {
+    const request = { op: "analyze", seed: 23, visits: 48, reset: true, timeMs };
+    return JSON.parse(engine.request(JSON.stringify(request))).Ok;
+  };
+  for (const time of [0, undefined]) {
+    const n = run(native, time), w = run(web, time);
+    assert.equal(n.visits, time === 0 ? 1 : 48);
+    assert.deepEqual(n, w);
+  }
+});
+
 test("random decisions for every game replay as ordinary moves, including collapses and forced turns", () => {
   for (const config of [
     { game: "chess" }, { game: "checkers", variant: "international" }, { game: "amazons" },

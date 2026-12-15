@@ -6,6 +6,7 @@ import type { BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
 import { graphStone } from "../../../web/board/pieces.js";
 import { graphEdges } from "../../../web/board/surfaces.js";
 import { intersectionScene } from "../../../web/board/vertex-scene.js";
+import { ownershipMark } from "./ownership.js";
 import { goBoardBackground } from "./theme.js";
 
 const prepare: PrepareBoard = (info, projection) => {
@@ -20,6 +21,7 @@ const prepare: PrepareBoard = (info, projection) => {
     describePiece: piece => `Color ${piece.color + 1} stone`,
     frame: view => intersectionScene(board.layout, view, selectionMarks(view, highlight), (at, id, piece) => {
       if (piece) return [graphStone(at, id, spacing, info.colors[piece.color])];
+      if (view.control?.[id]) return ownershipMark(at, id, spacing, info.colors, view.control[id]);
       return stars.has(id)
         ? [shape("sphere", at, hoshiRadius, hoshiRadius, hoshiRadius, "#594932", id)]
         : [];

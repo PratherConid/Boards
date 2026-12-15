@@ -14,11 +14,11 @@
     }
   },
   "scripts": {
-    "build": "node scripts/build-engine.mjs && tsc -p tsconfig.json && esbuild dist/src/web/main.js public/styles.css --bundle --format=esm --target=es2022 --minify --sourcemap --outdir=dist/browser --entry-names=[name]",
+    "build": "node scripts/build-engine.mjs && tsc -p tsconfig.json && esbuild dist/src/web/main.js dist/src/web/ai-worker.js public/styles.css --bundle --format=esm --target=es2022 --minify --sourcemap --outdir=dist/browser --entry-names=[name]",
     "cli": "npm run build && node dist/src/cli.js",
     "import:goes": "npm run build && node dist/src/games/go/terminal/import-goes.js",
     "test:rust": "node scripts/build-engine.mjs --test",
-    "test": "npm run test:rust && npm run build && node --test \"dist/test/*.test.js\"",
+    "test": "npm run test:rust && npm run build && node --test --test-concurrency=4 \"dist/test/*.test.js\"",
     "test:browser": "npm run build && node test/browser-smoke.mjs",
     "start": "npm run build && node dist/src/server/main.js"
   },

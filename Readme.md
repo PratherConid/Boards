@@ -1,6 +1,6 @@
 # Boards
 
-Boards is a platform for graph-based board games. It supports human play and local random self-play, with shared move and replay APIs designed for a future AI engine.
+Boards is a platform for graph-based board games. Play locally or online, explore variations, and [play against an AI or analyze a position](#play-and-analyze-with-ai) in any game. The browser, server, terminal and search engine share the same Rust rules.
 
 **Pre-production.** Backward compatibility with earlier Boards versions is optional during development. Edits may change APIs, network protocols, database schemas, and saved-game formats. Keep the code readable and maintainable, with clear interfaces between modules. [Code quality guidelines](Roadmap.md#code-quality)
 
@@ -29,7 +29,7 @@ Open `http://127.0.0.1:4173`. The site opens a local Chess game. Use **New game*
 
 For online play, connect to the same Boards server. You can sign in as different players in two tabs or windows of one browser. If a copied tab opens with the first player's account, choose **Switch account** to sign in as the second player there. **Connect** accepts a server URL, match link, or match ID.
 
-- **Set up a room.** Choose **Online** in **New game**. Set each seat to **Me**, **Open**, or **Invite**. Repeat a username to offer several seats together. Choose no seats for yourself to host as a spectator. For a private game, turn off listing and invite the other players by username. You can change invitations in the **Game** panel while waiting.
+- **Set up a room.** Choose **Online** in **New game**. Set each seat to **Me**, **Open**, **Invite**, or **AI**. Repeat a username to offer several seats together. Choose no seats for yourself to host as a spectator. For a private game, turn off listing and invite the other players by username. You can change invitations in the **Game** panel while waiting.
 - **Play several seats.** Accept once to take every seat reserved for you. If the host enabled random assignment, the server shuffles the seats when everyone joins. When you control multiple active seats, **Resign** asks which one to give up.
 - **Track games.** The games sidebar shows invitations, rewind votes, and updates while you play or review another game. Open a listed match as a spectator and choose **Follow game** in the **Game** panel to receive updates. Click your account name and choose **My archive** to reopen finished games you played, hosted, or followed.
 - **Read chat.** Each local game keeps a conversation for the life of the tab. The server saves online conversations with their games. Open **Chat** and choose **Load earlier messages** to read older pages.
@@ -40,9 +40,27 @@ While reviewing an earlier position in a local game, make a move to explore a br
 
 Playing the same move again reuses its branch. If the move involves chance, such as a random group resolution in Quantum Go, the game draws again. The tree branches at the first new outcome. To revisit a particular result without drawing again, select it in **History**.
 
+### Play and analyze with AI
+
+In **New game → Players**, choose **AI** for any seat. The default budget is 96 visits per move. Increasing it gives the engine more simulations and takes longer. In a timed game, the AI can stop early to conserve its clock. All games have a heuristic evaluator. Othello also includes a neural model trained on Boards self-play. You can play without Python or a model download.
+
+- **Local games.** Set both sides to AI to watch them play. **Pause AI** lets you make their moves, and **Resume AI** returns control to them. Local engines play only while you are viewing the live position in the active game. Rewinding pauses them. In Quantum Go’s retry mode an automated player passes after three failed placements on the same turn. Human players can keep retrying. Use **AI → Local AI settings** to change seats or budgets during play, including in an imported game. These settings stay in the tab and are left out of game exports.
+- **Online games.** The server plays its own seats even if the creator disconnects. Leave at least one seat for a person. The server accepts up to 512 visits per move and uses bundled evaluators. Human players decide rewind votes. The usual clocks and online game availability apply. Quantum Go remains local only.
+- **Review.** Select a position in **History** and choose **AI → Analyze**. You can also select part of a move first. The table ranks complete moves by visits, putting a verified immediate win first. **Next actions** shows the search visits and starting weights for the next selection. **Suggested line** appears when the search found a continuation. It shows up to eight decisions and stops before any random outcome. Values run from −1 to +1, with zero for an even estimate. A value of +0.6 does not indicate a 60% win probability.
+- **Play one move.** Choose **Play AI move** when you can legally play. From an earlier position this follows or creates a variation. A live online move is a real submission. Escape cancels a local search. An analysis alone never changes the game.
+- **Go and Quantum Go.** Enable **Show estimated ownership** after analyzing. A square on an empty site means one stone color occupied or surrounded it in a majority of the sampled positions. The square grows with agreement. Pending Quantum Go resolutions are excluded. This is a search estimate and has no effect on scoring.
+
+Both the browser command bar and the terminal accept `analyze [visits]` and `ai [visits]`. For example, after `play e2`, `analyze 200` evaluates continuations from e2 and `ai 200` plays one. A matching search tree can contribute earlier visits to the displayed total.
+
+For native self-play, training and paired matches, see the [training guide](training/Readme.md). To try your own Othello checkpoint, choose its JSON file in **Local AI settings** and apply the settings. This replaces the neural model for that local game. In the terminal use `model path.json`, `model heuristic`, or `model default`.
+
+### Random self-play
+
 Enter `s` in the browser command bar or terminal to start **random self-play** from the position you’re viewing in a local game. Starting at **Live** advances the match. Starting at an earlier position or on a variation leaves the live position unchanged, even if the run follows existing moves back to it. You can explore a playable position after the live game has ended.
 
 Self-play clears an unfinished selection and plays all seats. Enter `s` again to stop at the current position. In the browser you can also click **Stop self-play** or press Escape. The board updates while play runs and the history panel catches up when it stops. Switching games stops the run. Go passes only when no placement is available, so games can run for a long time. Set `maxPlies` in the Go rules for a fixed upper bound.
+
+### Games and rule options
 
 The game picker includes Chess, generalized Go, Quantum Go, English checkers, international draughts, Othello, Gomoku, Hex, Dots and Boxes, and Amazons.
 

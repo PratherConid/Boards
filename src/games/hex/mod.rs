@@ -1,3 +1,4 @@
+mod ai;
 use crate::{
     game::*,
     graph::{Grid, Layout},

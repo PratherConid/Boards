@@ -47,8 +47,8 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
   }
 
   get info() {
-    const { id, version, title, board, seats, colors, markers, settings, agreeDraw } = this.rules;
-    return { id, version, title, board, seats, colors, markers, settings, allowAgreedDraw: Boolean(agreeDraw) };
+    const { id, version, title, board, seats, colors, markers, settings, trainedModel, agreeDraw } = this.rules;
+    return { id, version, title, board, seats, colors, markers, settings, trainedModel, allowAgreedDraw: Boolean(agreeDraw) };
   }
 
   private at(id: NodeIndex): Node<Position> {
@@ -324,6 +324,15 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
       if (actor === null) return head;
       head = this.recordedMove(head, move, true) ?? this.restore(head, { kind: "move", actor, move, automatic: true });
     }
+  }
+
+  /** The ordered events on one branch, including automatic moves and chance. */
+  lineTo(id: NodeIndex): RecordEvent[] {
+    const line: RecordEvent[] = [];
+    for (let node = this.at(id); node.parent !== null; node = this.at(node.parent)) {
+      line.push(node.event!);
+    }
+    return line.reverse();
   }
 
   record(): TreeRecord {

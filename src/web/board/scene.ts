@@ -31,6 +31,8 @@ export interface BoardView {
   readonly enabled: readonly VertexIndex[];
   readonly selected: readonly VertexIndex[];
   readonly focus?: VertexIndex;
+  /** Per-vertex color and support among the sampled positions. */
+  readonly control?: readonly (readonly [color: number, support: number] | null)[];
 }
 
 export interface BoardFrame {

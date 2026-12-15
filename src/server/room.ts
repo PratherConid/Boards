@@ -1,3 +1,4 @@
+import type { EngineSettings } from "../ai/protocol.js";
 import type { MatchCursor, MatchListing, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
 import type { RandomIndex } from "../core/chance.js";
 import type { MatchSession } from "../match/session.js";
@@ -6,6 +7,7 @@ import type { RoomRecords } from "./room-records.js";
 import { HttpError } from "./errors.js";
 
 export interface Slot {
+  readonly engine?: EngineSettings;
   user: User | null;
   invitation: User | null;
 }
@@ -93,8 +95,14 @@ export class Room {
 
   get mode(): MatchListing["mode"] {
     if (this.cancelled) return "cancelled";
-    if (this.slots.some(slot => !slot.user)) return "waiting";
+    if (this.slots.some(slot => !slot.user && !slot.engine)) return "waiting";
     return this.session.game.view(this.session.head).result ? "finished" : "playing";
+  }
+
+  get activeEngine() {
+    if (this.rewind || this.mode !== "playing") return;
+    const seat = this.session.game.actor(this.session.head);
+    return seat === null ? undefined : this.slots[seat]?.engine;
   }
 
   private header(user: User | undefined): Omit<OnlineMatchView, "game" | "chat"> {
@@ -112,6 +120,7 @@ export class Room {
       seats: this.slots.map((slot, seat) => ({
         label: unresolved ? `Player ${seat + 1}` : this.session.game.info.seats[seat],
         user: slot.user?.name ?? null,
+        ...(slot.engine && { engine: slot.engine }),
         reserved: mode === "waiting" && slot.invitation !== null,
         invited: mode === "waiting" && (user?.key === slot.invitation?.key || user?.key === this.owner.key)
           ? slot.invitation?.name ?? null : null,

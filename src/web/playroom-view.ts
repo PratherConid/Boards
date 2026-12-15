@@ -3,7 +3,7 @@ import type { PositionView } from "../core/rules.js";
 import type { OpenGame } from "../games/catalog.js";
 import { matchExportFormats } from "../match/files.js";
 import { ProjectionEditor } from "./board/projection-editor.js";
-import type { BoardInfo, BoardPresenter } from "./board/scene.js";
+import type { BoardInfo, BoardPresenter, BoardView } from "./board/scene.js";
 import type { BoardSurface } from "./board/surface.js";
 import { updateClocks } from "./clock.js";
 import { button, element, label } from "./dom.js";
@@ -19,6 +19,7 @@ interface PlayroomViewState {
   readonly playing: boolean;
   readonly draft: readonly number[];
   readonly actions: ActionView;
+  readonly control?: BoardView["control"];
 }
 
 function updateMode({ online, session: { game, head } }: MatchAccess, viewed: number) {
@@ -79,7 +80,7 @@ export class PlayroomView {
       .forEach((chip, index) => updateSeat(chip, index, position, colors));
   }
 
-  render({ match, viewed, path, busy, draft, actions, playing }: PlayroomViewState): void {
+  render({ match, viewed, path, busy, draft, actions, playing, control }: PlayroomViewState): void {
     const { session, online, names } = match;
     const { game, head, title } = session;
     const info = game.info;
@@ -107,7 +108,7 @@ export class PlayroomView {
     if (!busy || this.renderedBoard?.game !== game || this.renderedBoard.node !== viewed) {
       const preview = game.preview(viewed, draft);
       this.board.update(preview ? { ...position, pieces: preview } : position,
-        actions.vertices, draft.filter(action => action < info.board.vertices.length));
+        actions.vertices, draft.filter(action => action < info.board.vertices.length), control);
       this.renderedBoard = { game, node: viewed };
     }
     updateMode(match, viewed);

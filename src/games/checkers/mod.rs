@@ -1,3 +1,4 @@
+mod ai;
 mod movement;
 use crate::{game::*, graph::Grid, moves::*, Result};
 use movement::Options;
@@ -36,6 +37,7 @@ impl Checkers {
         let playable = |i: usize| (i % width + i / width).is_multiple_of(2);
         let invalid = "Invalid checkers position.";
         let actor = match config["side"].as_i64() {
+            None if config.get("side").is_none() => 0,
             Some(1) => 0,
             Some(-1) => 1,
             _ => return Err(invalid.into()),

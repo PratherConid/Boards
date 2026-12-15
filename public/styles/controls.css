@@ -186,9 +186,10 @@ fieldset.move-programs pre {
 .command-reference dd { margin: 2px 0 0; color: var(--muted); }
 
 #account-active .game-list { max-height: 42dvh; overflow: auto; }
-#setup-online, #setup-seats, #archive { display: grid; gap: 8px; }
-#setup-online { min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--divider); border-radius: 6px; }
+.seat-setup, #setup-seats, #archive { display: grid; gap: 8px; }
+.seat-setup { min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--divider); border-radius: 6px; }
 .seat-row { display: grid; grid-template-columns: minmax(0, 1fr) 6rem minmax(0, 1.6fr); align-items: center; gap: 6px; }
+.seat-row > .engine-fields { grid-column: 1 / -1; }
 .seat-row label { overflow-wrap: anywhere; }
 .seat-row > input { min-width: 0; }
 @media (max-width: 420px) {

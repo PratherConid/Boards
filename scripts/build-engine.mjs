@@ -16,7 +16,8 @@ function run(command, ...args) {
 }
 
 if (process.argv.includes("--test")) {
-  run("cargo", "test", "--locked");
+  process.env.RUST_TEST_THREADS ??= "4";
+  run("cargo", "test", "--locked", "--all-features");
   process.exit(0);
 }
 const target = "wasm32-unknown-unknown";

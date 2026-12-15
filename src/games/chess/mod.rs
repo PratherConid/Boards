@@ -1,4 +1,5 @@
 mod adjudication;
+mod ai;
 mod castling;
 mod fen;
 pub(crate) mod geometry;

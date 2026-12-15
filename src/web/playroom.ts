@@ -1,5 +1,6 @@
-import type { ActionView } from "../core/move.js";
+import type { ActionView, Move } from "../core/move.js";
 import type { OpenGame } from "../games/catalog.js";
+import { AiPanel } from "./ai-panel.js";
 import { BoardSurface } from "./board/surface.js";
 import { ChatPanel } from "./chat-panel.js";
 import { chooseResignation } from "./resignation.js";
@@ -12,6 +13,7 @@ import { PlayroomView } from "./playroom-view.js";
 const hideAction: ActionView = { vertices: [], options: [], finish: 0, canFinish: false, finishLabel: "Finish" };
 
 export class Playroom {
+  private readonly ai = new AiPanel(() => this.render(), move => this.commit(move), text => this.feedback(text));
   private readonly chat = new ChatPanel(message => this.feedback(message));
   private readonly board = new BoardSurface(element("board"), id => { void this.select(id); });
   private readonly view = new PlayroomView(
@@ -63,7 +65,7 @@ export class Playroom {
       else updateClocks(this.current, element("workspace"));
     }, 250);
     window.addEventListener("keydown", event => {
-      if (event.key === "Escape" && !event.defaultPrevented && (this.draft.length || this.playing) && !document.querySelector("dialog[open]")) {
+      if (event.key === "Escape" && !event.defaultPrevented && (this.draft.length || this.playing || this.ai.running) && !document.querySelector("dialog[open]")) {
         event.preventDefault();
         this.cancel();
       }
@@ -176,6 +178,8 @@ export class Playroom {
     return this.line.path;
   }
 
+  search(play: boolean, visits?: number) { this.ai.request(play, visits); }
+
   toggleSelfPlay(): void {
     if (this.playing) return this.cancel();
     const match = this.ready();
@@ -183,6 +187,7 @@ export class Playroom {
     if (this.busy) throw new Error("A request is already in progress.");
     const { session } = match;
     const run = match.startSelfPlay(this.viewed);
+    this.ai.pause();
     this.draft = [];
     const tick = () => {
       try {
@@ -210,6 +215,7 @@ export class Playroom {
   }
 
   cancel(): void {
+    if (this.ai.running) this.ai.pause();
     this.draft = [];
     if (this.playing) this.update();
     else this.render();
@@ -220,7 +226,7 @@ export class Playroom {
     const { game, head } = this.current.session;
     if (!game.isDecision(this.viewed)) return false;
     if (this.viewed !== head) return this.current.canVary();
-    return this.current.canPlay(game.view(this.viewed).actor!);
+    return !this.ai.controls(this.current, this.viewed) && this.current.canPlay(game.view(this.viewed).actor!);
   }
 
   actions(): ActionView {
@@ -260,8 +266,11 @@ export class Playroom {
   async finish(): Promise<void> {
     const actions = this.actions();
     if (!actions.canFinish) throw new Error("Complete the move before submitting.");
+    await this.commit([...this.draft, actions.finish]);
+  }
+
+  private async commit(decision: Move | number[]): Promise<void> {
     const match = this.ready();
-    const decision = [...this.draft, actions.finish];
     const from = this.viewed;
     const { head, revision } = match.session;
     await this.transact(async () => {
@@ -306,6 +315,7 @@ export class Playroom {
     if (target === null) {
       throw new Error("Choose an earlier playable position on the live line.");
     }
+    this.ai.pause();
     await this.transact(async () => {
       const settled = await match.rewind(match.session.revision, target);
       if (settled !== undefined && match === this.current && this.viewed === target) {
@@ -333,9 +343,13 @@ export class Playroom {
   private render(): void {
     if (!this.current) return;
     this.chat.render(this.current);
+    this.ai.sync({
+      match: this.current, node: this.viewed, draft: this.draft,
+      blocked: this.busy || this.playing, canPlay: this.canDecide(),
+    });
     this.view.render({
       match: this.current, viewed: this.viewed, path: this.historyPath(), busy: this.busy,
-      draft: this.draft, actions: this.actions(), playing: this.playing,
+      draft: this.draft, actions: this.actions(), playing: this.playing, control: this.ai.control,
     });
   }
 }

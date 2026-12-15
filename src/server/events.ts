@@ -23,7 +23,7 @@ export class MatchEvents {
   private readonly timer: ReturnType<typeof setInterval>;
 
   constructor(private readonly accounts: Accounts, private readonly matches: Matches) {
-    matches.onCommit = (room, audience) => this.publish(room, audience);
+    matches.onCommit((room, audience) => this.publish(room, audience));
     matches.onFollow = (key, update) => {
       for (const sub of this.streams) {
         if (sub.account !== key) continue;

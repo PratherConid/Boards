@@ -1,0 +1,55 @@
+import { sameRoot, type Analysis, type Response, type SearchRequest, type SearchRoot } from "./protocol.js";
+
+interface Port {
+  send(request: SearchRequest): void;
+  stop(): void;
+}
+
+type Spawn = (receive: (reply: Response) => void, failed: (message: string) => void) => Port;
+
+/** One outstanding job per worker. Terminating the worker also interrupts
+ * synchronous Rust searches. Late callbacks belong to the old port. */
+export class AgentClient {
+  private port?: Port;
+  private pending?: { root: SearchRoot; resolve: (analysis?: Analysis) => void; reject: (error: Error) => void };
+
+  constructor(private readonly spawn: Spawn) {}
+
+  search(request: SearchRequest): Promise<Analysis | undefined> {
+    if (this.pending) this.stop();
+    return new Promise((resolve, reject) => {
+      if (!this.port) {
+        const port = this.spawn(reply => {
+          if (this.port !== port) return;
+          const job = this.pending;
+          if (!job) return;
+          this.pending = undefined;
+          if (!sameRoot(job.root, reply.root)) job.reject(new Error("Unexpected engine response for a different position."));
+          else if ("error" in reply) job.reject(new Error(reply.error));
+          else job.resolve(reply.analysis);
+        }, message => {
+          if (this.port !== port) return;
+          this.pending?.reject(new Error(message));
+          this.stop();
+        });
+        this.port = port;
+      }
+      this.pending = { root: request.root, resolve, reject };
+      try {
+        this.port.send(request);
+      } catch (error) {
+        this.pending = undefined;
+        this.stop();
+        reject(error);
+      }
+    });
+  }
+
+  stop() {
+    const port = this.port;
+    this.port = undefined;
+    this.pending?.resolve();
+    this.pending = undefined;
+    port?.stop();
+  }
+}

@@ -1,0 +1,177 @@
+import assert from "node:assert/strict";
+import test from "node:test";
+import { SearchAgent } from "../src/ai/agent.js";
+import { AgentClient } from "../src/ai/client.js";
+import { currentRoot, defaultEngine, engineMove, requestSearch, type Response } from "../src/ai/protocol.js";
+import { compileClegBoard } from "../src/core/cleg/index.js";
+import { standardGo } from "../src/games/go/config.js";
+import { MatchSession } from "../src/match/session.js";
+
+function request(session: MatchSession, visits: number, draft: number[] = [], node = session.head) {
+  const settings = { ...defaultEngine(session.game.info), visits };
+  return { ...requestSearch("test", session, node, settings, draft), seed: 12345 };
+}
+
+test("search stays outside the recorded tree and returns complete legal moves in all games", () => {
+  const agent = new SearchAgent();
+  for (const config of [
+    { game: "othello", dimensions: { width: 6, height: 8 } }, { game: "go", rules: standardGo(5) },
+    { game: "hex", size: 5 }, { game: "gomoku", size: 7 }, { game: "chess" }, { game: "dots" },
+    { game: "amazons" }, { game: "checkers" }, { game: "quantum-go", board: compileClegBoard("rectB(4, 3);") },
+  ]) {
+    const session = new MatchSession(config, config.game);
+    const { game } = session;
+    const root = request(session, 12);
+    const report = agent.search({ ...root, includeOwnership: true });
+    if (config.game === "go") {
+      assert.equal(report.ownership?.samples, 12);
+      assert.equal(report.ownership.points.length, game.info.board.vertices.length);
+    } else if (config.game !== "quantum-go") assert.equal(report.ownership, undefined);
+    assert.equal(game.size, 1, config.game);
+    const replay = new MatchSession(config, config.game);
+    assert.deepEqual(report.line[0].move, report.candidates[0].move);
+    for (const step of report.line) {
+      assert.equal(replay.game.actor(replay.head), step.actor);
+      assert.ok(replay.game.actions(replay.head, step.selections).canFinish);
+      replay.submit(replay.revision, step.move);
+    }
+    assert.equal(report.visits, 12);
+    assert.equal(report.candidates.reduce((n, c) => n + c.visits, 0), report.visits, config.game);
+    assert.deepEqual(report.values.length, game.info.seats.length);
+    assert.ok(report.values.every(v => v >= -1 && v <= 1));
+    assert.ok(Math.abs(report.policy.reduce((p, a) => p + a.prior, 0) - 1) < 1e-5);
+    for (const candidate of report.candidates) {
+      assert.ok(game.actions(0, candidate.selections).canFinish, config.game);
+      assert.ok(session.variation(0, candidate.move) > 0, config.game);
+    }
+    session.submit(0, report.candidates[0].move);
+    assert.equal(currentRoot(root.root, "test", session), false);
+    assert.equal(agent.search(request(session, 4)).values.length, game.info.seats.length);
+  }
+});
+
+test("neural evaluation is repeatable, reuses the played subtree, and rebuilds after rewind", () => {
+  const session = new MatchSession({ game: "othello" }, "Othello");
+  const agent = new SearchAgent();
+  const task = request(session, 64);
+  assert.equal(task.settings.model, "neural");
+  const first = agent.search(task);
+  assert.deepEqual(first, new SearchAgent().search(task));
+  const best = first.candidates[0];
+  session.submit(0, best.move);
+  const next = request(session, 16);
+  const reply = agent.search(next);
+  assert.equal(reply.reusedVisits, best.visits);
+  assert.equal(reply.visits, best.visits + 16);
+  assert.equal(currentRoot(next.root, "test", session), true);
+  session.rewind(1, 0);
+  assert.equal(currentRoot(next.root, "test", session), false);
+  assert.equal(currentRoot(task.root, "test", session), false);
+  assert.deepEqual(agent.search(request(session, 64)), first);
+});
+
+test("a verified back-rank mate ranks ahead of popular nonwinning moves", () => {
+  const session = new MatchSession({ game: "chess", fen: "6k1/5ppp/8/8/8/3Q4/6PP/6K1 w - - 0 1" }, "Mate");
+  const [best] = new SearchAgent().search(request(session, 96)).candidates;
+  assert.equal(best.winsNow, true);
+  session.submit(0, best.move);
+  assert.equal(session.game.view(session.head).result?.kind, "checkmate");
+});
+
+test("a Quantum Go draft can finish or continue, and sampled collapses replay on the selected branch", () => {
+  const session = new MatchSession({ game: "quantum-go", board: compileClegBoard("rectB(3, 3);"),
+    resolution: "random", touchAutocollapse: false }, "Groups");
+  const agent = new SearchAgent();
+  const task = request(session, 128, [8, 0]);
+  const opening = agent.search(task);
+  assert.ok(opening.policy.some(p => p.action === 9 && p.visits));
+  assert.ok(opening.candidates.some(c => c.selections.length === 3));
+  for (const c of opening.candidates) assert.deepEqual(c.selections.slice(0, 2), [8, 0]);
+  assert.equal(currentRoot(task.root, "test", session, 0, [0, 8]), false);
+  session.submit(0, [0, 8, 9]);
+  const branch = session.head;
+  const contact = request(session, 64, [1, 3, 6]);
+  const one = agent.search(contact);
+  assert.equal(one.candidates.length, 1);
+  assert.equal(one.line.length, 1, "the next state requires chance resolution");
+  session.submit(1, [1, 3, 6, 9]);
+  const settled = request(session, 16);
+  assert.ok(settled.line.some(e => e.kind === "chance"));
+  assert.ok(agent.search(settled).reusedVisits > 0);
+  const other = session.variation(branch, [4, 9]);
+  const alternative = request(session, 12, [], other);
+  assert.equal(alternative.line.length, 2);
+  assert.deepEqual(agent.search(alternative), new SearchAgent().search(alternative));
+});
+
+test("an automated retry can always leave a position where every placement fails", () => {
+  const session = new MatchSession({ game: "quantum-go", board: compileClegBoard("rectB(1,1);"),
+    failedPlacement: "retry" }, "Retry");
+  const agent = new SearchAgent();
+  const failed = [0, 1];
+  for (let i = 0; i < 3; i++) {
+    assert.equal(agent.search(request(session, 4)).recovery, undefined);
+    session.submit(session.revision, failed);
+  }
+  const report = agent.search(request(session, 16));
+  assert.ok(report.policy.some(p => p.action === 0));
+  assert.equal(agent.search(request(session, 4, [0])).recovery, undefined);
+  assert.deepEqual(engineMove(report), { fields: {} });
+  session.submit(session.revision, engineMove(report));
+  assert.equal(agent.search(request(session, 4)).recovery, undefined);
+});
+
+test("analysis respects superko even when a different history reaches the same board", () => {
+  const setup = Array<number>(25).fill(0);
+  for (const point of [12, 8, 18, 14]) setup[point] = 1;
+  for (const point of [7, 17, 11]) setup[point] = 2;
+  const rules = { ...standardGo(5), koRule: "positional", setup };
+  const played = new MatchSession({ game: "go", rules: {
+    ...rules, turns: [{ player: 1, stones: [2] }, { player: 0, stones: [1] }],
+  } }, "Captured");
+  played.submit(0, [13, played.game.actions(0).finish]);
+  const after = [...setup];
+  after[12] = 0;
+  after[13] = 2;
+  const fresh = new MatchSession({ game: "go", rules: { ...rules, setup: after } }, "Set up");
+  assert.deepEqual(played.game.view(played.head).pieces, fresh.game.view(0).pieces);
+  const agent = new SearchAgent();
+  for (const session of [played, fresh, played]) {
+    const report = agent.search(request(session, 12));
+    assert.equal(report.policy.some(p => p.action === 12), session === fresh);
+  }
+});
+
+test("a timed play can stop early while review still gets the requested visits", () => {
+  const session = new MatchSession({ game: "checkers" }, "Clock", undefined, { initialMs: 3000, incrementMs: 0 });
+  session.startClock(0);
+  const review = request(session, 12);
+  const move = requestSearch("test", session, 0, review.settings, [], 2999);
+  assert.equal(review.stopAt, undefined);
+  assert.ok(move.stopAt! <= Date.now());
+  const report = new SearchAgent().search(move);
+  assert.equal(report.visits, 1);
+  assert.ok(session.game.actions(0, report.candidates[0].selections).canFinish);
+  assert.equal(new SearchAgent().search(review).visits, 12);
+});
+
+test("stopping a search drops its late reply even after another job has started", async () => {
+  const session = new MatchSession({ game: "othello" }, "Othello");
+  const task = request(session, 1);
+  const callbacks: ((reply: Response) => void)[] = [];
+  const client = new AgentClient(receive => {
+    callbacks.push(receive);
+    return { send() {}, stop() {} };
+  });
+  const old = client.search(task);
+  client.stop();
+  const latest = client.search(task);
+  callbacks[0]({ root: task.root, error: "obsolete" });
+  const reply = new SearchAgent().respond(task);
+  callbacks[1](reply);
+  assert.equal(await old, undefined);
+  assert.ok((await latest)?.visits);
+  const invalid = client.search(task);
+  callbacks[1]({ ...reply, root: { ...task.root, actor: 1 } });
+  await assert.rejects(invalid, /different position/);
+});

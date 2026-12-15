@@ -64,6 +64,7 @@
           <div class="move-options" id="move-options" aria-label="Move options"></div>
           <div class="primary-controls">
             <button type="button" id="cancel-move" class="quiet" hidden>Cancel</button>
+            <button type="button" id="pause-ai" hidden>Pause AI</button>
             <button type="button" id="stop-self-play" class="primary" hidden>Stop self-play</button>
             <button type="button" id="finish-move" class="primary" hidden>Finish</button>
             <div class="focused-actions">
@@ -133,6 +134,7 @@
       <nav class="panel-tabs" aria-label="Game details" role="tablist">
         <button type="button" id="history-tab-button" data-tab="history" role="tab" aria-controls="history-tab" aria-selected="true">History</button>
         <button type="button" id="game-tab-button" data-tab="game" role="tab" aria-controls="game-tab" aria-selected="false" tabindex="-1">Game</button>
+        <button type="button" id="ai-tab-button" data-tab="ai" role="tab" aria-controls="ai-tab" aria-selected="false" tabindex="-1">AI</button>
         <button type="button" id="chat-tab-button" data-tab="chat" role="tab" aria-controls="chat-tab" aria-selected="false" tabindex="-1">Chat</button>
       </nav>
       <section id="history-tab" class="panel-content" role="tabpanel" aria-labelledby="history-tab-button">
@@ -165,6 +167,37 @@
           <p id="projection-error" class="error" role="status" hidden></p>
         </details>
         <div id="match-actions"></div>
+      </section>
+      <section id="ai-tab" class="panel-content" role="tabpanel" aria-labelledby="ai-tab-button" hidden>
+        <div id="ai-players"></div>
+        <details id="ai-local">
+          <summary>Local AI settings</summary>
+          <form id="ai-local-form">
+            <div id="ai-seats"></div>
+            <div id="ai-checkpoint" hidden>
+              <label>Neural model for this game
+                <input type="file" id="ai-model-file" accept="application/json,.json">
+              </label>
+              <p id="ai-model-name" class="panel-note"></p>
+              <button type="button" id="ai-restore" hidden>Use bundled model</button>
+            </div>
+            <p id="ai-error" class="error" role="alert"></p>
+            <button type="submit" id="ai-apply">Apply settings</button>
+          </form>
+        </details>
+        <h3>Position analysis</h3>
+        <div id="ai-settings"></div>
+        <div class="ai-actions">
+          <button type="button" id="ai-analyze" class="primary">Analyze</button>
+          <button type="button" id="ai-play">Play AI move</button>
+          <button type="button" id="ai-stop" hidden>Stop</button>
+        </div>
+        <p id="ai-status" class="panel-note" role="status"></p>
+        <div id="ai-overlay" hidden>
+          <label class="choice"><input id="ai-control" type="checkbox"> Show estimated ownership</label>
+          <p id="ai-samples" class="panel-note"></p>
+        </div>
+        <div id="ai-result"></div>
       </section>
       <section id="chat-tab" class="panel-content chat-content" role="tabpanel" aria-labelledby="chat-tab-button" hidden>
         <p id="chat-status" class="panel-note"></p>
@@ -207,9 +240,12 @@
         <div id="setup-preview-board" class="visual-board"></div>
       </div>
       <p id="setup-preview" class="panel-note"></p>
-      <fieldset id="setup-online" hidden disabled>
-        <legend>Seats</legend>
+      <fieldset class="seat-setup">
+        <legend>Players</legend>
         <div id="setup-seats"></div>
+      </fieldset>
+      <fieldset id="setup-online" class="seat-setup" hidden disabled>
+        <legend>Online settings</legend>
         <p class="panel-note">Repeat a username to invite someone to several seats. Leave yourself off the list to spectate.</p>
         <label class="choice"><input id="setup-random-seats" type="checkbox"> Assign seats randomly when the game starts</label>
         <label class="choice"><input id="setup-public" type="checkbox" checked> List this match for other users</label>
@@ -262,6 +298,8 @@
         <dt>play e2 e4, play Nf3</dt><dd>Select chess squares or enter a move in algebraic notation.</dd>
         <dt>play D4</dt><dd>Select a Go vertex. Add a stone name when offered a choice.</dd>
         <dt>moves</dt><dd>List the selections available for the current draft.</dd>
+        <dt>analyze [visits]</dt><dd>Evaluate the viewed position or the rest of your selection. See the AI tab for candidates.</dd>
+        <dt>ai [visits]</dt><dd>Play one engine move from the viewed position. Escape stops a search.</dd>
         <dt>s</dt><dd>Start random self-play from the viewed position in a local game. In review it plays a variation. Enter s again or press Escape to stop.</dd>
         <dt>pass, finish, cancel</dt><dd>Pass where allowed, finish the draft, or clear it.</dd>
         <dt>back, next, goto 5, live</dt><dd>Navigate the tree or return to the live position.</dd>

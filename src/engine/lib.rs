@@ -1,4 +1,8 @@
 //! Shared rules. Only the host boundary depends on Node or WebAssembly.
+#[path = "../ai/mod.rs"]
+mod ai;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub use ai::runner::run as run_ai;
 #[path = "../games/amazons/mod.rs"]
 mod amazons;
 #[path = "../games/checkers/mod.rs"]
@@ -31,22 +35,29 @@ mod sampling;
 
 use game::Info;
 use id::Id;
-use runtime::{store, Runtime, Session};
+use runtime::Session;
 use serde_json::Value;
 
 type Result<T> = std::result::Result<T, String>;
 
-fn open(mut config: Value) -> Result<Box<dyn Runtime>> {
+/// Dispatch once per game, whether a host wants a long-lived runtime
+/// or a native self-play worker wants direct access to typed positions.
+trait GameOperation {
+    type Output;
+    fn apply<G: ai::Evaluate + 'static>(self, game: G) -> Result<Self::Output>;
+}
+
+fn with_game<T: GameOperation>(mut config: Value, operation: T) -> Result<T::Output> {
     match config["game"].as_str() {
-        Some("quantum-go") => store(quantum::Quantum::new(config)?),
-        Some("gomoku") => store(gomoku::Gomoku::new(&config)?),
-        Some("hex") => store(hex::Hex::new(&config)?),
-        Some("dots") => store(dots::Dots::new(config)?),
-        Some("amazons") => store(amazons::Amazons::new(config)?),
-        Some("checkers") => store(checkers::Checkers::new(config)?),
-        Some("chess") => store(chess::Chess::new(config)?),
-        Some("go") => store(go::Go::new(config["rules"].take())?),
-        Some("othello") => store(othello::Othello::new(&config)?),
+        Some("quantum-go") => operation.apply(quantum::Quantum::new(config)?),
+        Some("gomoku") => operation.apply(gomoku::Gomoku::new(&config)?),
+        Some("hex") => operation.apply(hex::Hex::new(&config)?),
+        Some("dots") => operation.apply(dots::Dots::new(config)?),
+        Some("amazons") => operation.apply(amazons::Amazons::new(config)?),
+        Some("checkers") => operation.apply(checkers::Checkers::new(config)?),
+        Some("chess") => operation.apply(chess::Chess::new(config)?),
+        Some("go") => operation.apply(go::Go::new(config["rules"].take())?),
+        Some("othello") => operation.apply(othello::Othello::new(&config)?),
         _ => Err("Unknown game.".into()),
     }
 }

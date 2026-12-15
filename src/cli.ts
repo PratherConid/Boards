@@ -2,9 +2,12 @@ import { readFile, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
+import { SearchAgent } from "./ai/agent.js";
+import { readCheckpoint } from "./ai/checkpoint.js";
+import { defaultEngine, engineMove, requestSearch } from "./ai/protocol.js";
 import { parseCommand } from "./core/commands.js";
 import { readMatchFile, writeMatchFile } from "./match/files.js";
-import { MatchSession } from "./match/session.js";
+import { MatchSession, type Decision } from "./match/session.js";
 import { RandomSelfPlay } from "./match/self-play.js";
 import { terminalBoard } from "./terminal/board.js";
 import { withNodeClegFonts } from "./terminal/cleg-files.js";
@@ -19,6 +22,8 @@ async function readGame(path?: string): Promise<MatchSession> {
 const [, , requested = "chess", ...args] = process.argv;
 let session = requested === "record"
   ? await readGame(args[0]) : new MatchSession(await terminalConfig(requested, ...args), requested);
+const engine = new SearchAgent();
+let model: "heuristic" | object | undefined;
 let viewed = session.head;
 let draft: number[] = [];
 const reader = createInterface({ input: stdin, output: stdout });
@@ -62,7 +67,10 @@ function display() {
 function commit() {
   const actions = session.game.actions(viewed, draft);
   if (!actions.canFinish) throw new Error("Complete the move before submitting.");
-  const selection = [...draft, actions.finish];
+  submit([...draft, actions.finish]);
+}
+
+function submit(selection: Decision) {
   viewed = viewed === session.head ? session.submit(session.revision, selection) : session.variation(viewed, selection);
   draft = [];
 }
@@ -83,8 +91,38 @@ for await (const input of reader) {
     switch (command.kind) {
       case "quit": reader.close(); break;
       case "help":
-        console.log("play e2 e4 | play Nf3 | play D4 [stone] | pass | finish | cancel | s (toggle random self-play) | moves | board | back | next | goto id | live | rewind | resign | draw | save file | load file | quit");
+        console.log("play e2 e4 | play Nf3 | play D4 [stone] | pass | finish | cancel | analyze [visits] | ai [visits] | model file.json | model heuristic | model default | s (toggle random self-play) | moves | board | back | next | goto id | live | rewind | resign | draw | save file | load file | quit");
         break;
+      case "model": {
+        const path = command.path;
+        model = path === "default" ? undefined : path === "heuristic" ? path
+          : readCheckpoint(await readFile(path, "utf8"), session.config);
+        console.log("Evaluator set to " + path);
+        break;
+      }
+      case "ai":
+      case "analyze": {
+        const settings = defaultEngine(game.info);
+        const request = requestSearch("terminal", session, viewed,
+          { model: model === "heuristic" ? "heuristic" : settings.model, visits: command.visits ?? settings.visits }, draft,
+          command.kind === "ai" ? Date.now() : undefined);
+        const report = engine.search({ ...request, checkpoint: typeof model === "object" ? model : undefined });
+        if (command.kind === "ai") {
+          submit(engineMove(report));
+          display();
+        } else {
+          console.log(`${report.visits} visits · ${report.reusedVisits} reused`);
+          console.log(report.values.map((value, seat) => game.info.seats[seat] + " " + value.toFixed(3)).join(" · "));
+          if (report.recovery) console.log("After repeated retries the AI will play " + report.recovery.label);
+          if (report.line.length > 1) {
+            console.log("Suggested line   " + report.line.map(step => step.label).join(" → "));
+          }
+          for (const c of report.candidates.slice(0, 10)) {
+            console.log(`${c.label} · ${c.visits} visits · ${c.values[request.root.actor].toFixed(3)}`);
+          }
+        }
+        break;
+      }
       case "s": {
         const run = new RandomSelfPlay(session, viewed);
         draft = [];
@@ -163,6 +201,7 @@ for await (const input of reader) {
       }
       case "load": {
         session = await readGame(command.path);
+        model = undefined;
         viewed = session.head;
         draft = [];
         display();

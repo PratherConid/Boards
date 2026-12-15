@@ -8,6 +8,14 @@ publish = false
 path = "src/engine/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
+[features]
+training = []
+
+[[bin]]
+name = "boards-ai"
+path = "src/ai/main.rs"
+required-features = ["training"]
+
 [dependencies]
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 libm = "0.2"

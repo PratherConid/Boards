@@ -29,7 +29,3 @@
 ## Chinese chess
 
 - [ ] **09 · Handle perpetual check (长将) and perpetual chase (长捉).** Boards currently applies the ordinary Chess repetition rules to Xiangqi. Choose and document a rules standard, then use the move history on the active branch to distinguish repeated checks and chases from ordinary repetition. Cover one-sided and mutual cases, mixed check and chase sequences, and ordinary Chess repetition in tests. [Chess adjudication](src/games/chess/adjudication.rs) · [Xiangqi tests](test/xiangqi.test.ts)
-
-## Deferred to the AI phase
-
-Boards supports local random self-play with `s`. Local and server AI seats, on-demand engine moves, per-seat search settings, ownership estimates, visit counts, and AI training through self-play remain open. [Goes engine controls](../Goes/src/renderer.ts#L1533) · [Goes training and search](../Goes/ai/Readme.md) · [Boards AI design](Architecture.md#ai-apis)

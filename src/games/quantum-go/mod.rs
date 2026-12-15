@@ -1,3 +1,4 @@
+mod ai;
 mod input;
 mod setup;
 mod turn;
@@ -31,6 +32,9 @@ pub struct State {
     groups: Rc<[Group]>,
     pending: Option<Turn>,
     failure: Option<&'static str>,
+    // Consecutive rejected placements on this ply, including attempts that
+    // required several resolution events. A committed placement or pass resets it.
+    retries: usize,
 }
 
 impl State {
@@ -63,6 +67,7 @@ impl Quantum {
                 groups: state.groups.clone(),
                 pending: None,
                 failure,
+                retries: 0,
             },
             ply + 1,
         )
@@ -79,6 +84,7 @@ impl Quantum {
                     groups: state.groups.clone(),
                     pending: Some(turn),
                     failure: None,
+                    retries: state.retries,
                 },
                 owner,
                 ply,
@@ -99,6 +105,7 @@ impl Quantum {
                         groups: state.groups.clone(),
                         pending: None,
                         failure: Some(reason),
+                        retries: state.retries + 1,
                     },
                     previous_ply,
                 );
@@ -131,6 +138,7 @@ impl Quantum {
                 groups: turn.groups.into(),
                 pending: None,
                 failure,
+                retries: 0,
             },
             ply,
         )
@@ -160,6 +168,7 @@ impl Game for Quantum {
                 groups: Rc::from([]),
                 pending: None,
                 failure: None,
+                retries: 0,
             },
             0,
             0,

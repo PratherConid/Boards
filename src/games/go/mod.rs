@@ -1,3 +1,4 @@
+mod ai;
 mod algo;
 mod config;
 mod history;

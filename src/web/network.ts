@@ -36,10 +36,12 @@ export class RemoteMatch implements MatchAccess {
   get session(): MatchSession { return this.model; }
   get view(): MatchOverview { return this.state; }
   get pendingRewindTarget(): NodeIndex | undefined { return this.state.rewind?.target; }
-  get names(): readonly (string | null)[] | undefined {
+  private get assignedSeats() {
     const { mode, randomizeSeats, seats } = this.state;
-    return randomizeSeats && (mode === "waiting" || mode === "cancelled") ? undefined : seats.map(slot => slot.user);
+    return randomizeSeats && (mode === "waiting" || mode === "cancelled") ? undefined : seats;
   }
+  get names() { return this.assignedSeats?.map(slot => slot.engine ? slot.label + " AI" : slot.user); }
+  get engines() { return this.assignedSeats?.map(slot => slot.engine ?? null); }
   clockTime(): number { return this.state.serverTime + Math.floor(performance.now() - this.receivedAt); }
   get notice(): string | undefined {
     if (this.disconnected) return "Reconnecting…";

@@ -1,3 +1,4 @@
+import type { EngineSettings } from "../ai/protocol.js";
 import type { NodeIndex } from "../core/game-tree.js";
 import type { GameConfig } from "../games/catalog.js";
 import type { TimeControl } from "./clock.js";
@@ -17,7 +18,7 @@ export interface SignInView {
   readonly sessionId: string;
 }
 
-export type SeatPlan = "open" | "host" | { readonly invite: string };
+export type SeatPlan = "open" | "host" | { readonly invite: string } | { readonly engine: EngineSettings };
 
 export interface MatchSetup {
   readonly config: GameConfig;
@@ -32,6 +33,7 @@ export interface OnlineSetup extends MatchSetup {
 }
 
 export interface OnlineSeat {
+  readonly engine?: EngineSettings;
   readonly label: string;
   readonly user: string | null;
   readonly reserved: boolean;

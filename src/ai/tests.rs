@@ -1,0 +1,127 @@
+use super::{
+    model::Inference,
+    tree::{Branch, Edge, Node},
+    Budget, Evaluate, Evaluator,
+};
+use crate::{
+    game::{Chance, Game, Sampler},
+    othello::Othello,
+    sampling::ChanceTable,
+};
+use serde_json::json;
+
+#[test]
+fn mixed_batches_reuse_raw_predictions_before_masking() {
+    let model = Othello::MODEL.unwrap().load(json!("bundled")).unwrap();
+    let game = |width, height| {
+        Othello::new(&json!({"dimensions":{ "width":width,"height":height }})).unwrap()
+    };
+    let small = game(4, 4);
+    let large = game(8, 6);
+    let position = small.initial().unwrap();
+    let x = small.encode(&position, &[]).unwrap();
+    let y = large.encode(&large.initial().unwrap(), &[]).unwrap();
+    let mut plain = Inference::new(model.clone(), 0);
+    let mut shared = Inference::new(model, 64);
+    let batch = shared.batch(vec![x.clone(), y.clone(), x.clone()]);
+    for (input, prediction) in [x, y].into_iter().zip(&batch) {
+        let single = plain.batch(vec![input]);
+        assert_eq!(prediction.logits, single[0].logits);
+        assert_eq!(prediction.value, single[0].value);
+    }
+    assert_eq!(shared.metrics.hits, 1);
+    assert_eq!(shared.metrics.evaluated, 2);
+    let mut evaluator = Evaluator::Local(Box::new(shared));
+    let actions = small.inspect(&position, &[]).next;
+    let first = evaluator.predict(&small, &position, &[], &actions).unwrap();
+    let second = evaluator
+        .predict(&small, &position, &[], &actions[..2])
+        .unwrap();
+    assert_eq!(first.values, second.values);
+    assert_eq!(first.logits.len(), 4);
+    assert_eq!(second.logits, vec![0.5, 0.5]);
+    let Evaluator::Local(cache) = evaluator else {
+        unreachable!()
+    };
+    assert_eq!(cache.metrics.hits, 3);
+}
+
+#[test]
+fn chance_follows_rule_weights_even_when_values_favor_the_rare_event() {
+    let outcomes = [("rare", 1), ("common", 3)].map(|(name, weight)| Chance {
+        id: name.into(),
+        label: name.into(),
+        weight,
+    });
+    let chance = Node {
+        branch: Branch::Chance(ChanceTable::new(outcomes.into()).unwrap()),
+        edges: vec![
+            Edge {
+                action: 0,
+                prior: 1.,
+                child: Some(0),
+            },
+            Edge {
+                action: 1,
+                prior: 0.,
+                child: Some(1),
+            },
+        ],
+        visits: 0,
+        values: vec![0., 0.],
+    };
+    let children = [1., -1.].map(|v| Node {
+        branch: Branch::Terminal,
+        edges: vec![],
+        visits: 1,
+        values: vec![v, -v],
+    });
+    let mut rng = Sampler(11);
+    let rare = (0..10_000)
+        .filter(|_| chance.select(&children, &mut rng) == 0)
+        .count();
+    assert!((2300..2700).contains(&rare));
+}
+
+#[test]
+fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
+    use super::Search;
+    use crate::hex::Hex;
+    let game = Hex::new(&json!({"size": 11, "swap": true})).unwrap();
+    let position = game.initial().unwrap();
+    let search = |compact| {
+        let mut tree = Search::default();
+        let mut evaluator = Evaluator::Heuristic;
+        let mut rng = Sampler(1350);
+        tree.start(&game, 0usize.into(), &position, &[], &mut evaluator)
+            .unwrap();
+        if compact {
+            tree.run(
+                &game,
+                &position,
+                Budget::new(120, None),
+                &mut rng,
+                &mut evaluator,
+                std::slice::from_ref(&position),
+            )
+            .unwrap();
+            for node in &mut tree.nodes {
+                node.compact();
+            }
+            assert!(tree.nodes[0].edges.len() < 121);
+            tree.start(&game, 0usize.into(), &position, &[], &mut evaluator)
+                .unwrap();
+        }
+        tree.run(
+            &game,
+            &position,
+            Budget::new(if compact { 120 } else { 240 }, None),
+            &mut rng,
+            &mut evaluator,
+            std::slice::from_ref(&position),
+        )
+        .unwrap();
+        json!(tree.report(&game, &position, 0).unwrap())
+    };
+    assert_eq!(search(true), search(false));
+}

@@ -39,6 +39,21 @@ pub fn regions(cells: &[u64], neighbors: &[Vec<Id>], include: impl Fn(u64) -> bo
     result
 }
 impl Go {
+    pub(super) fn territory<'a>(
+        &self,
+        cells: &'a [u64],
+    ) -> impl Iterator<Item = (u64, Vec<Id>)> + 'a {
+        regions(cells, &self.info.board.neighbors, |color| color == 0)
+            .into_iter()
+            .filter_map(move |r| {
+                let owner = cells[r.border.first()?.index()];
+                r.border
+                    .iter()
+                    .all(|&i| cells[i.index()] == owner)
+                    .then_some((owner, r.members))
+            })
+    }
+
     pub fn score(&self, world: &World) -> (Vec<f64>, Vec<u64>) {
         let cells = world.cells();
         let mut territory = vec![0; cells.len()];
@@ -49,17 +64,12 @@ impl Go {
                 points[Id::new(group.color - 1).index()] += group.members.len();
             }
         }
-        for r in regions(cells, &self.info.board.neighbors, |color| color == 0) {
-            if let Some(&first) = r.border.first() {
-                let owner = cells[first.index()];
-                if r.border.iter().all(|&i| cells[i.index()] == owner) {
-                    if rule != Scoring::Stone {
-                        points[Id::new(owner - 1).index()] += r.members.len()
-                    }
-                    for i in r.members {
-                        territory[i.index()] = owner
-                    }
-                }
+        for (owner, members) in self.territory(cells) {
+            if rule != Scoring::Stone {
+                points[Id::new(owner - 1).index()] += members.len()
+            }
+            for i in members {
+                territory[i.index()] = owner
             }
         }
         let mut scores = self.config.komi.clone();

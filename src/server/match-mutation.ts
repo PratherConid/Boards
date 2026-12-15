@@ -48,7 +48,7 @@ export function applyMatchMutation(room: Room, actor: User, revision: number, in
     }
     case "offer-draw":
       if (!session.game.info.allowAgreedDraw) throw new HttpError(400, "A draw by agreement is unavailable.");
-      if (active.length === room.slots.length) return ruleAction(() => session.agreeDraw(revision, now));
+      if (room.slots.every(slot => slot.engine || slot.user?.key === actor.key)) return ruleAction(() => session.agreeDraw(revision, now));
       if (room.draw) throw new HttpError(409, "A draw offer is already pending.");
       room.draw = actor;
       return undefined;

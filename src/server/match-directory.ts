@@ -16,7 +16,7 @@ function describe(id: string, title: string, game: MatchListing["game"], data: S
   const mine = !!user && slots.some(slot => slot.user?.key === user.key);
   return {
     id, title, game, mode, ply, sequence, mine, following,
-    occupied: slots.filter(slot => slot.user).length, seats: slots.length,
+    occupied: slots.filter(slot => slot.user || slot.engine).length, seats: slots.length,
     invitation: mode === "waiting" && !!user && slots.some(slot => slot.invitation?.key === user.key),
     yourTurn: mode === "playing" && !data.rewind && actor !== null && !!user && slots[actor]?.user?.key === user.key,
     vote: !!data.rewind?.remaining.some(voter => voter.key === user?.key),

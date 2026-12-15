@@ -26,6 +26,8 @@ const files = new Map([
   ["/styles.css", "dist/browser/styles.css"],
   ["/styles.css.map", "dist/browser/styles.css.map"],
   ["/build/boards_bg.wasm", "dist/engine/boards_bg.wasm"],
+  ["/build/ai-worker.js", "dist/browser/ai-worker.js"],
+  ["/build/ai-worker.js.map", "dist/browser/ai-worker.js.map"],
   ["/build/main.js", "dist/browser/main.js"],
   ["/build/main.js.map", "dist/browser/main.js.map"],
   ...clegFontNames.map(font => [`/fonts/cleg/${font}.ttf`, `public/fonts/cleg/${font}.ttf`] as const),

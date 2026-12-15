@@ -3,6 +3,7 @@ import type { BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
 import { billboardDisc, graphStone } from "../../../web/board/pieces.js";
 import { graphEdges } from "../../../web/board/surfaces.js";
 import { intersectionScene } from "../../../web/board/vertex-scene.js";
+import { ownershipMark } from "../../go/web/ownership.js";
 import { goBoardBackground } from "../../go/web/theme.js";
 
 const prepare: PrepareBoard = (info, projection) => {
@@ -23,7 +24,7 @@ const prepare: PrepareBoard = (info, projection) => {
       const highlight: VertexHighlight = (id, color) =>
         view.position.pieces[id]?.kind === "quantum" ? discRing(id, color) : boardRing(id, color);
       return intersectionScene(board.layout, view, selectionMarks(view, highlight), (at, id, piece) => {
-        if (!piece) return [];
+        if (!piece) return ownershipMark(at, id, s, info.colors, view.control?.[id]);
         const color = info.colors[piece.color];
         if (piece.kind !== "quantum") return [graphStone(at, id, s, color)];
         const white = piece.color === 1;

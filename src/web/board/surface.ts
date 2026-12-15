@@ -130,10 +130,11 @@ export class BoardSurface {
     this.frame.setAttribute("aria-disabled", String(pending));
   }
 
-  update(position: BoardView["position"], enabled: readonly number[], selected: readonly number[]): void {
+  update(position: BoardView["position"], enabled: readonly number[], selected: readonly number[],
+    control?: BoardView["control"]): void {
     if (!this.info || !this.prepared) return;
     if (!this.reducedMotion.matches) this.prepared.positionChanged?.(this.view?.position, position, performance.now());
-    this.view = { position, enabled, selected };
+    this.view = { position, enabled, selected, control };
     if (this.select) describeBoard(this.info, this.nodes, this.view, this.prepared.describePiece);
     this.invalidate();
   }

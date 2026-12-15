@@ -1,3 +1,4 @@
+import type { SeatEngines } from "../ai/protocol.js";
 import type { MatchSession } from "../match/session.js";
 import { LocalMatch } from "./match-access.js";
 
@@ -23,9 +24,9 @@ export class LocalLibrary {
     return match;
   }
 
-  add(session: MatchSession): string {
+  add(session: MatchSession, engines?: SeatEngines): string {
     const id = `local-${this.nextId++}`;
-    this.games.set(id, new LocalMatch(id, session));
+    this.games.set(id, new LocalMatch(id, session, engines));
     return id;
   }
 }

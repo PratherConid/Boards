@@ -4,7 +4,7 @@ import type { ActionId, Move, MoveChoice } from "../core/move.js";
 import type { PieceView, Rules } from "../core/rules.js";
 
 type EngineRules = Rules<number>;
-type Info = Pick<EngineRules, "id" | "version" | "title" | "seats" | "colors" | "palette" | "board" | "markers" | "settings">;
+type Info = Pick<EngineRules, "id" | "version" | "title" | "trainedModel" | "seats" | "colors" | "palette" | "board" | "markers" | "settings">;
 type Feature = "chance" | "preview" | "draw" | "retained" | "forced" | "notation" | "transition";
 type Initialization<Resolved> = Info & { features: Record<Feature, boolean>; resolved: Resolved };
 

@@ -1,5 +1,47 @@
 //! A fresh host-supplied seed drives one decision. Only the chosen move enters the record.
-use crate::{game::Game, game::Position, moves::Choice, Result};
+use crate::{
+    game::{Chance, Game, Position},
+    moves::Choice,
+    Result,
+};
+
+/// The same exact integer distribution drives actual events in self-play
+/// and sampled events in search. The labels are only needed by the UI.
+pub struct ChanceTable {
+    ids: Vec<String>,
+    cumulative: Vec<u64>,
+}
+
+impl ChanceTable {
+    pub fn new(outcomes: Vec<Chance>) -> Result<Self> {
+        let mut total = 0_u64;
+        let mut ids = Vec::with_capacity(outcomes.len());
+        let mut cumulative = Vec::with_capacity(outcomes.len());
+        for o in outcomes {
+            if o.weight == 0 {
+                return Err("Chance outcomes need positive weights.".into());
+            }
+            total = total
+                .checked_add(o.weight as u64)
+                .ok_or("Chance weight overflow.")?;
+            ids.push(o.id);
+            cumulative.push(total);
+        }
+        if total == 0 {
+            return Err("No chance outcomes.".into());
+        }
+        Ok(Self { ids, cumulative })
+    }
+
+    pub fn ids(&self) -> &[String] {
+        &self.ids
+    }
+
+    pub fn draw(&self, rng: &mut Sampler) -> usize {
+        let pick = rng.index_u64(*self.cumulative.last().unwrap());
+        self.cumulative.partition_point(|&end| end <= pick)
+    }
+}
 
 pub struct Sampler(pub u64);
 

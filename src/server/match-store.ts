@@ -85,6 +85,18 @@ export class MatchStore {
     this.remember(room.id, data, room.session, nodeCount);
   }
 
+  /** Recover unfinished searches without replaying every stored game. */
+  engineTurns(): string[] {
+    const rows = this.db.prepare(`
+      SELECT id FROM matches
+      WHERE json_extract(data, '$.mode') = 'playing'
+        AND json_extract(data, '$.rewind') IS NULL
+        AND json_extract(data, '$.slots[' || json_extract(data, '$.actor') || '].engine') IS NOT NULL
+      ORDER BY updated
+    `).all() as { id: string }[];
+    return rows.map(row => row.id);
+  }
+
   due(now: number): readonly string[] {
     const rows = this.db.prepare("SELECT match_id AS id FROM match_deadlines WHERE due <= ? ORDER BY due LIMIT 100")
       .all(now) as { id: string }[];

@@ -5,11 +5,12 @@ import { BoardSurface } from "./board/surface.js";
 import { element } from "./dom.js";
 import { boardPresenter } from "./board-presenters.js";
 import { setting, type GameSetup, type SetupChanged } from "./setup/fields.js";
-import { OnlineSeats } from "./setup/online-seats.js";
+import { Seats } from "./setup/seats.js";
+import type { SeatEngines } from "../ai/protocol.js";
 import { gameSetups } from "./setup-registry.js";
 
 type SetupRequest =
-  | (MatchSetup & { readonly mode: "local" })
+  | (MatchSetup & { readonly mode: "local"; readonly engines: SeatEngines })
   | (OnlineSetup & { readonly mode: "online" });
 
 export function installSetup(create: (request: SetupRequest) => Promise<void> | void) {
@@ -20,7 +21,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
   titleField.maxLength = maxMatchTitleLength;
   const mode = element<HTMLSelectElement>("setup-mode");
   const online = mode.querySelector<HTMLOptionElement>('option[value="online"]')!;
-  const assignments = new OnlineSeats();
+  const assignments = new Seats("setup");
   const onlineFields = element<HTMLFieldSetElement>("setup-online");
   const randomized = element<HTMLInputElement>("setup-random-seats");
   const error = element("setup-error");
@@ -54,7 +55,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
     holder.setAttribute("aria-label", `${info.title} board preview with ${summary}`);
     preview.update(start.view(0), [], []);
     caption.textContent = summary;
-    if (!onlineFields.disabled) assignments.render(info.seats, randomized.checked);
+    assignments.render(info, !onlineFields.disabled, randomized.checked);
   }
 
   function invalidate(): number {
@@ -136,7 +137,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
         config: selection.config, title: name || defaultTitle,
         ...(clock && { clock: { initialMs: minutes * 60_000, incrementMs: seconds * 1000 } }),
       };
-      await create(playMode === "local" ? { ...setup, mode: "local" } : {
+      await create(playMode === "local" ? { ...setup, mode: "local", engines: assignments.local() } : {
         ...setup, mode: "online", seats: assignments.read(), randomizeSeats: randomized.checked,
         listed: element<HTMLInputElement>("setup-public").checked,
       });

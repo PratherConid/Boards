@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
+import { currentRoot, requestSearch, type SearchRoot } from "../ai/protocol.js";
+import type { Move } from "../core/move.js";
 import { uniformIndex, type RandomIndex } from "../core/chance.js";
 import type { TimeControl } from "../match/clock.js";
 import { matchIdBytes, maxMatchTitleLength, type ActivityChange, type MatchCursor, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
@@ -30,11 +32,36 @@ export class Matches {
   private readonly store: MatchStore;
   readonly directory: Directory;
   onFollow?: (account: string, change: ActivityChange) => void;
-  onCommit?: (room: Room, audience: ReadonlySet<string>) => void;
+  private readonly observers = new Set<(room: Room, audience: ReadonlySet<string>) => void>();
+
+  onCommit(observer: (room: Room, audience: ReadonlySet<string>) => void) {
+    this.observers.add(observer);
+    return () => this.observers.delete(observer);
+  }
 
   constructor(private readonly db: DatabaseSync, private readonly now = Date.now, private readonly random: RandomIndex = uniformIndex) {
     this.store = new MatchStore(db, now);
     this.directory = new Directory(db);
+  }
+
+  engineTurns() { return this.store.engineTurns(); }
+
+  engineRequest(id: string) {
+    const room = this.store.load(id);
+    const settings = room.activeEngine;
+    return settings && requestSearch(id, room.session, room.session.head, settings, [], this.now());
+  }
+
+  // Deliberately separate from account mutations. No network endpoint can
+  // request an engine turn, select a checkpoint or submit on a bot's behalf.
+  playEngine(root: SearchRoot, move: Move) {
+    this.edit(root.match, room => {
+      if (!room.activeEngine || !currentRoot(root, room.id, room.session)) {
+        throw new HttpError(409, "The AI turn has changed.");
+      }
+      room.session.submit(root.revision, move, this.now());
+      room.draw = null;
+    });
   }
 
   expireClocks(): readonly string[] {
@@ -69,7 +96,7 @@ export class Matches {
       this.store.invalidate(id);
       throw error;
     }
-    this.onCommit?.(commit.room, commit.audience);
+    for (const observer of this.observers) observer(commit.room, commit.audience);
     return commit.result;
   }
 
@@ -85,7 +112,7 @@ export class Matches {
     if (body.randomizeSeats !== undefined && typeof body.randomizeSeats !== "boolean") throw new HttpError(400, "Set how seats are assigned.");
     const session = newSession(title, body.config, body.clock);
     if (session.game.view(session.head).result) throw new HttpError(400, "Start online games from a playable position.");
-    const slots = planSeats(body.seats, session.game.info.seats.length, user, name => findAccount(this.db, name));
+    const slots = planSeats(body.seats, session.game.info, user, name => findAccount(this.db, name));
     const id = randomBytes(matchIdBytes).toString("hex");
     const room = new Room(id, session, {
       sequence: 0, owner: user, listed: body.listed, randomizeSeats: body.randomizeSeats, slots,
@@ -93,7 +120,7 @@ export class Matches {
     }, new RoomRecords(this.db, id), this.now);
     room.startIfReady(this.random);
     transaction(this.db, () => this.store.save(room, true));
-    this.onCommit?.(room, room.participants());
+    for (const observer of this.observers) observer(room, room.participants());
     return room.view(user);
   }
 

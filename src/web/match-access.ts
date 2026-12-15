@@ -1,3 +1,4 @@
+import type { SeatEngines } from "../ai/protocol.js";
 import type { NodeIndex } from "../core/game-tree.js";
 import type { ChatMessage } from "../match/protocol.js";
 import type { Decision, MatchSession } from "../match/session.js";
@@ -12,8 +13,15 @@ export interface MatchChat {
   loadEarlier?(): Promise<void>;
 }
 
+export interface LocalAI {
+  players: SeatEngines;
+  checkpoint?: { name: string; weights: object };
+}
+
 export interface MatchAccess extends MatchChat {
   readonly online: boolean;
+  readonly engines?: SeatEngines;
+  readonly localAI?: LocalAI;
   readonly session: MatchSession;
   readonly names?: readonly (string | null)[];
   readonly notice?: string;
@@ -36,7 +44,17 @@ export interface MatchAccess extends MatchChat {
 export class LocalMatch implements MatchAccess {
   readonly online = false;
 
-  constructor(readonly id: string, readonly session: MatchSession) {}
+  readonly localAI: LocalAI;
+
+  constructor(readonly id: string, readonly session: MatchSession, engines?: SeatEngines) {
+    this.localAI = { players: engines ?? session.game.info.seats.map(() => null) };
+  }
+
+  get engines() { return this.localAI.players; }
+
+  get names() {
+    return this.engines.map((engine, index) => engine ? this.session.game.info.seats[index] + " AI" : null);
+  }
 
   canPlay(): boolean { return true; }
   get resignableSeats(): readonly number[] {

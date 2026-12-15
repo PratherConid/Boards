@@ -1,3 +1,4 @@
+mod ai;
 use crate::{game::*, graph::Grid, moves::*, Result};
 use serde_json::{json, Value};
 pub struct Gomoku {
@@ -60,18 +61,26 @@ impl Gomoku {
             target,
         })
     }
-    fn line(&self, cells: &[u64], i: usize) -> bool {
-        [(1, 0), (0, 1), (1, 1), (1, -1)].iter().any(|&(x, y)| {
+    fn runs(&self, cells: &[u64], i: usize, color: u64) -> [u64; 4] {
+        [(1, 0), (0, 1), (1, 1), (1, -1)].map(|(x, y)| {
             let mut length = 1;
             for d in [(x, y), (-x, -y)] {
                 let mut cursor = i;
-                while let Some(j) = self.grid.step(cursor, d).filter(|&j| cells[j] == cells[i]) {
+                while let Some(j) = self.grid.step(cursor, d).filter(|&j| cells[j] == color) {
                     length += 1;
                     cursor = j;
                 }
             }
-            length == self.target || (self.freestyle && length > self.target)
+            length
         })
+    }
+    fn wins(&self, length: u64) -> bool {
+        length == self.target || (self.freestyle && length > self.target)
+    }
+    fn line(&self, cells: &[u64], i: usize) -> bool {
+        self.runs(cells, i, cells[i])
+            .into_iter()
+            .any(|n| self.wins(n))
     }
     fn win(&self, actor: usize) -> Outcome {
         Outcome::new("goal", vec![actor], format!("{} in a row", self.target))

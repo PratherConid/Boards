@@ -1,6 +1,7 @@
 import { createServer } from "node:http";
 import type { RandomIndex } from "../core/chance.js";
 import { Accounts } from "./accounts.js";
+import { ServerAgents } from "./agents.js";
 import { apiHandler } from "./api.js";
 import { openDatabase } from "./database.js";
 import { HttpError } from "./errors.js";
@@ -14,6 +15,7 @@ export function createBoardsServer(options: { data: string; secureCookies?: bool
   const accounts = new Accounts(db);
   const matches = new Matches(db, options.now, options.random);
   const streams = new MatchEvents(accounts, matches);
+  const agents = new ServerAgents(matches);
   const api = apiHandler(accounts, matches, streams, options.secureCookies ?? false);
   const clocks = setInterval(() => {
     try {
@@ -44,6 +46,7 @@ export function createBoardsServer(options: { data: string; secureCookies?: bool
     server,
     close: () => stopping ??= new Promise<void>((resolve, reject) => {
       clearInterval(clocks);
+      agents.close();
       streams.close();
       const forceClose = setTimeout(() => server.closeAllConnections(), 5000);
       forceClose.unref();

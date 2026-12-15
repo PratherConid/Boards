@@ -1,3 +1,4 @@
+mod ai;
 use crate::{
     game::*,
     graph::{compass, Grid},
@@ -27,26 +28,31 @@ impl Othello {
         info.features.forced = true;
         Ok(Self { info, grid })
     }
-    fn flips(&self, cells: &[u64], i: usize, color: u64) -> Vec<usize> {
-        let mut flipped = vec![];
-        for direction in compass() {
-            let start = flipped.len();
+    /// Directions with bracketed opponent discs and the length of each run.
+    /// Legality can stop at the first run. Playing and encoding use all of them.
+    fn captures<'a>(
+        &'a self,
+        cells: &'a [u64],
+        i: usize,
+        color: u64,
+    ) -> impl Iterator<Item = ((i32, i32), usize)> + 'a {
+        compass().filter_map(move |direction| {
+            let mut count = 0;
             let mut target = self.grid.step(i, direction);
             while let Some(j) = target.filter(|&j| cells[j] == 3 - color) {
-                flipped.push(j);
+                count += 1;
                 target = self.grid.step(j, direction);
             }
-            if !target.is_some_and(|j| cells[j] == color) {
-                flipped.truncate(start)
-            }
-        }
-        flipped
+            (count > 0 && target.is_some_and(|j| cells[j] == color)).then_some((direction, count))
+        })
     }
+
     fn position(&self, cells: Vec<u64>, actor: usize, ply: usize) -> Position<Discs> {
         let cells_ref = &cells;
         let playable = |color| {
-            (0..cells.len())
-                .filter(move |&i| cells_ref[i] == 0 && !self.flips(cells_ref, i, color).is_empty())
+            (0..cells.len()).filter(move |&i| {
+                cells_ref[i] == 0 && self.captures(cells_ref, i, color).next().is_some()
+            })
         };
         let legal: Vec<_> = playable(actor as u64 + 1).map(crate::Id::from).collect();
         let scores = [1, 2].map(|color| cells.iter().filter(|&&n| n == color).count());
@@ -105,10 +111,15 @@ impl Game for Othello {
         let mut cells = p.state.cells.clone();
         if let &[site] = choice.selections.as_slice() {
             let i = site.index();
-            for j in self.flips(&cells, i, p.actor.value() + 1) {
-                cells[j] = p.actor.value() + 1
+            let color = p.actor.value() + 1;
+            for (direction, count) in self.captures(&p.state.cells, i, color) {
+                let mut j = i;
+                for _ in 0..count {
+                    j = self.grid.step(j, direction).unwrap();
+                    cells[j] = color;
+                }
             }
-            cells[i] = p.actor.value() + 1;
+            cells[i] = color;
         }
         Ok(self.position(cells, 1 - p.actor.index(), p.ply + 1))
     }

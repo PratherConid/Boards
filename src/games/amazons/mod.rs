@@ -1,3 +1,4 @@
+mod ai;
 mod movement;
 mod opening;
 mod setup;

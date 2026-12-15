@@ -1,3 +1,4 @@
+mod ai;
 use crate::{game::*, graph::Graph, moves::*, Id, Result};
 use serde_json::{json, Value};
 use std::collections::HashSet;
