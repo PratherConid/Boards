@@ -96,13 +96,10 @@ impl GameOperation for Run<'_> {
         } = self;
         let training = o.against.is_none();
         let registry = Registry::new(&game)?;
-        let encoder = registry.training_encoder(players[0].id.unwrap_or(registry.default_id()));
-        let [first, second] = players.each_mut().map(|player| match player.id {
-            Some(id) => registry.get(id)?.bind(&game, &mut player.backend),
-            None => Ok(Strategy::Direct(|game: &G, position, _, rng| {
-                game.random_move(position, rng)
-            })),
-        });
+        let encoder = registry.training_encoder(players[0].id);
+        let [first, second] = players
+            .each_mut()
+            .map(|player| registry.get(player.id)?.bind(&game, &mut player.backend));
         let mut strategies = [first?, second?];
         let seats = game.info().seats.len();
         if !training && seats != 2 {

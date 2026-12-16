@@ -148,7 +148,7 @@ export class Playroom {
     if (match.online) throw new Error("Self-play is only available in local games.");
     if (this.busy) throw new Error("A request is already in progress.");
     const run = match.startSelfPlay(this.node);
-    this.ai.pause();
+    if (this.ai.running) this.ai.stop();
     this.draft = [];
     const tick = () => {
       try {

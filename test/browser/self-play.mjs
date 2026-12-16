@@ -19,6 +19,27 @@ export async function selfPlay(page) {
   await page.boardBounds();
   assert.equal(await evaluate(ply), "Ply 0");
 
+  // Pausing an AI does not turn its seat into a human seat.
+  await click("#new-game");
+  await page.setupFields({ "setup-game": "chess" });
+  await waitFor('document.querySelector("#setup-seat-1-evaluator option[value=random]")');
+  await page.setupFields({ "setup-seat-1": "ai", "setup-seat-1-evaluator": "random" });
+  await page.submitSetup();
+  await waitFor('!document.getElementById("setup-dialog").open');
+  await page.activate("#pause-ai");
+  await evaluate(toggle);
+  await page.boardBounds();
+  assert.ok(await evaluate(`${stopped} && ${ply} === "Ply 1"`), "stop before the paused AI's turn");
+  await evaluate(toggle);
+  assert.ok(await evaluate(`${stopped} && document.getElementById("command-output").textContent.includes("human")`));
+  await page.activate("#pause-ai");
+  await waitFor(`${ply} === "Ply 2"`);
+  await evaluate(toggle);
+  await waitFor(`${stopped} && ${ply} === "Ply 4"`); // The assigned AI still replies normally.
+  await click("#previous-node");
+  await evaluate(toggle);
+  assert.ok(await evaluate(`${stopped} && ${ply} === "Ply 3"`), "review uses the viewed seat");
+
   // Stop a real run between frames. The history should catch up with the board.
   await startGame("go", { "go-cleg-source": "rectB(19, 19);" });
   const [running, before, after, paused] = await evaluate(`new Promise(resolve => {

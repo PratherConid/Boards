@@ -20,14 +20,12 @@ impl GameOperation for Catalog {
 }
 
 pub(super) struct Player {
-    /// None is the runner's generic random opponent, independent of game registrations.
-    pub id: Option<&'static str>,
+    pub id: &'static str,
     pub backend: Backend,
 }
 
 pub(super) enum Service {
     Builtin(&'static str),
-    Random,
     Shared(&'static str, batch::Client, JoinHandle<Metrics>),
     Local(&'static str, Model),
 }
@@ -79,16 +77,7 @@ impl Service {
             Self::Shared(id, client, _) => (*id, Backend::Shared(client.clone())),
             Self::Local(id, model) => (*id, Backend::local(model.clone())),
             Self::Builtin(id) => (*id, Backend::None),
-            Self::Random => {
-                return Player {
-                    id: None,
-                    backend: Backend::None,
-                }
-            }
         };
-        Player {
-            id: Some(id),
-            backend,
-        }
+        Player { id, backend }
     }
 }

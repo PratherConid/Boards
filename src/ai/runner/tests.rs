@@ -2,6 +2,15 @@ use super::*;
 use crate::{game::Game, graph::Grid, quantum::Quantum};
 
 #[test]
+fn othello_rejects_unregistered_random_opponent() {
+    let args = "match --sizes 4 --games 2 --against random";
+    assert_eq!(
+        run(args.split_whitespace().map(String::from)).unwrap_err(),
+        "Unknown evaluator 'random' for this game."
+    );
+}
+
+#[test]
 fn selfplay_keeps_each_policy_aligned_with_the_recorded_branch() {
     let mut options = Options::parse(
         true,

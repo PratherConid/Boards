@@ -38,11 +38,11 @@ Export a game from Boards as JSON, then substitute `--config` for `--sizes`.
 
 ```powershell
 & $runner selfplay --config my-game.json --games 8 --visits 64 --output games-on-my-board.jsonl
-& $runner match --config my-game.json --games 20 --against random --visits 96 --output versus-random.jsonl
+& $runner match --config my-game.json --games 20 --against default --visits 96 --output matches-on-my-board.jsonl
 ```
 
 - **Setup.** The runner takes the resolved configuration from an exported record or a complete configuration object. It starts at the initial position and ignores the saved moves, clock and seat assignments. A saved Cleg board uses its resolved graph. Without a configuration, the default is 8×8 Othello. A comma-separated size list cycles by game in self-play and by pair in a match.
-- **Players.** Self-play uses one evaluator for all seats and supports multiplayer configurations. Matches require two seats. Use a [registered game-specific ID](../Readme.md#built-in-evaluators) with `--model` and `--against`, such as `--model mobility --against corners` for Othello. The runner defaults to the game's first built-in evaluator. For neural inference supply a JSON path or explicitly select the evaluator with `--model neural=models/othello/generation-d.json`. Chess registers `random` and Go registers `random-no-eye-fill` for either side. All games also support `--against random` for an unfiltered random opponent. Use `--opening 0` to apply the selected players from the first move. Direct players record moves without searches or training targets.
+- **Players.** Self-play uses one evaluator for all seats and supports multiplayer configurations. Matches require two seats. Both `--model` and `--against` accept the same [registered game-specific IDs](../Readme.md#built-in-evaluators), such as `--model mobility --against corners` for Othello. The `default` ID selects the game's first built-in evaluator. Chess registers `random` and Go registers `random-no-eye-fill`. For neural inference supply a JSON path or explicitly select the evaluator with `--model neural=models/othello/generation-d.json`. Use `--opening 0` to apply the selected players from the first move. Direct players record moves without searches or training targets.
 - **Budget.** `--visits` specifies additional simulations for a whole decision. Each simulation continues through Finish. A match can use `--ms` instead. The deadline is checked between simulations, so a slow simulation or reporting can exceed the allowance. `--max-events` defaults to 10,000 moves and chance events per game. Reaching it without a result aborts generation, preventing a stalled game from receiving a fabricated label.
 - **Inference.** `--inference inline` is the default. Each worker has its own model cache. `--inference batch` sends feature tables through a bounded queue shared by independent games. The service coalesces available requests without waiting to fill a batch.
 - **Reproducibility.** Each game has an index and deterministic streams derived from `--seed`. Workers can complete in any order. Compare fixed-visit results by index. Wall-time matches vary with machine load.
@@ -57,7 +57,7 @@ node training/replay.mjs games-on-my-board.jsonl 0 review.json
 
 ## Read the output
 
-`selfplay` and `match` print a JSON summary. Search counts, visits, latency percentiles in microseconds and match results refer to the requested engines in command-line order. A random opponent performs no searches. Throughput includes game setup, applying moves and recording results.
+`selfplay` and `match` print a JSON summary. Search counts, visits, latency percentiles in microseconds and match results refer to the requested engines in command-line order. Direct evaluators report zero searches. Throughput includes game setup, applying moves and recording results.
 
 A match reverses seats after each game. Both sides of a pair start with the same random opening, four plies by default. Use an even game count. The evaluator gives a win one point, a draw half a point and a loss zero. It computes standard error across **pairs** to account for the common opening. Choose a fresh seed for evaluation and compare models with the same allowed time on the same machine.
 

@@ -102,7 +102,9 @@ See the [training guide](training/Readme.md) for self-play, training and paired 
 
 Enter `s` in the browser command bar or terminal to start **random self-play** from the position you’re viewing in a local game. Starting at **Live** advances the match. Starting at an earlier position or on a variation leaves the live position unchanged, even if the run follows existing moves back to it. You can explore a playable position after the live game has ended.
 
-Self-play clears an unfinished selection and plays all seats. Enter `s` again to stop at the current position. In the browser you can also click **Stop self-play** or press Escape. The board updates while play runs and the history panel catches up when it stops. Switching games stops the run. Go passes only when no placement is available, so games can run for a long time. Set `maxPlies` in the Go rules for a fixed upper bound.
+Self-play starts only on a **human seat’s turn**. It clears any unfinished selection and plays consecutive human turns until the game ends or an AI seat is next. The assigned AI can then reply as usual. A paused AI stays paused. Enter `s` again on a human turn to start another run.
+
+To stop a run, enter `s` again, click **Stop self-play** or press Escape in the browser. Switching games also stops the run. The board updates while play runs and the history panel catches up when it stops. Go passes only when no placement is available, so games can run for a long time. Set `maxPlies` in the Go rules for a fixed upper bound.
 
 ### Games and rule options
 

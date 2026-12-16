@@ -84,10 +84,7 @@ fn generate(o: &Options) -> Result<()> {
     }
     let services = [
         Service::new(&o.model, o, &entries)?,
-        match o.against.as_deref() {
-            Some("random") if !entries.iter().any(|entry| entry.id == "random") => Service::Random,
-            other => Service::new(other.unwrap_or("default"), o, &entries)?,
-        },
+        Service::new(o.against.as_deref().unwrap_or("default"), o, &entries)?,
     ];
     let mut file = o
         .output

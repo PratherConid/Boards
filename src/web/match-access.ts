@@ -85,7 +85,9 @@ export class LocalMatch implements LocalMatchAccess {
     if (!this.session.expireClock()) this.session.startClock();
   }
   tick(): boolean { return this.session.expireClock(); }
-  startSelfPlay(from: NodeIndex): RandomSelfPlay { return new RandomSelfPlay(this.session, from); }
+  startSelfPlay(from: NodeIndex): RandomSelfPlay {
+    return new RandomSelfPlay(this.session, from, seat => this.engines[seat] === null);
+  }
 
   async submit(revision: number, decision: Decision): Promise<void> {
     this.session.submit(revision, decision);
