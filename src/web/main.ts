@@ -3,7 +3,8 @@ import { matchFileAccept, readMatchFile, writeMatchFile } from "../match/files.j
 import { MatchSession } from "../match/session.js";
 import { withBrowserClegFonts } from "./cleg-files.js";
 import { installCommandBar } from "./command-bar.js";
-import { button, element, label } from "./dom.js";
+import { element } from "./dom.js";
+import { renderCards } from "./game-cards.js";
 import { discoverServer } from "./inference.js";
 import { installLayout } from "./layout.js";
 import { LocalLibrary } from "./local-library.js";
@@ -15,39 +16,40 @@ void discoverServer();
 const library = new LocalLibrary();
 const layout = installLayout();
 const playroom = new Playroom(renderLibrary);
-const online = new OnlineLobby(playroom, () => openLocal(library.active!), layout);
+const online = new OnlineLobby(playroom, () => returnToLocal(library.active!), layout);
 
 function renderLibrary() {
-  const items = library.cards().map(({ id, title, detail }) => {
-    const current = playroom.match?.id === id && !playroom.match.online;
-    const card = button("", () => { void playroom.run(() => openLocal(id)); }, current ? "current" : "");
-    card.append(label("strong", title), label("span", detail));
-    if (current) card.setAttribute("aria-current", "true");
-    return card;
-  });
-  element("local-games").replaceChildren(...items);
+  const current = playroom.match?.online ? undefined : playroom.match?.id;
+  renderCards(element("local-games"), library.cards(), current, id => { void playroom.run(() => openLocal(id)); });
 }
 
 function openLocal(id: string, preserveLink = false) {
+  returnToLocal(id, preserveLink);
+  layout.openBoard();
+}
+
+function returnToLocal(id: string, preserveLink = false) {
   const match = library.open(id);
   online.closeMatch(preserveLink);
   match.activate();
   playroom.open(match);
-  layout.closeGames();
 }
 
 function addLocal(session: MatchSession, preserveLink = false, ai?: LocalAI) {
   openLocal(library.add(session, ai), preserveLink);
 }
 
-const openSetup = installSetup(async request => {
+const openSetup = installSetup(async (request, signal) => {
   if (request.mode === "online") {
-    await online.create(request);
+    await online.create(request, signal);
     return;
   }
   addLocal(new MatchSession(request.config, request.title, undefined, request.clock), false, request.ai);
 });
-element("new-game").addEventListener("click", () => openSetup(online.isSignedIn, playroom.match?.online ? "online" : "local"));
+element("new-game").addEventListener("click", () => {
+  layout.cancelOpen();
+  openSetup(online.isSignedIn, playroom.match?.online ? "online" : "local");
+});
 element("open-help").addEventListener("click", () => element<HTMLDialogElement>("help-dialog").showModal());
 const importFile = element<HTMLInputElement>("import-file");
 importFile.accept = matchFileAccept();
@@ -58,8 +60,16 @@ importFile.addEventListener("change", event => {
     const file = input.files?.[0];
     input.value = "";
     if (!file) return;
-    const source = await file.text();
-    addLocal(await withBrowserClegFonts(() => readMatchFile(file.name, source)));
+    const current = layout.beginOpen();
+    try {
+      const source = await file.text();
+      const session = await withBrowserClegFonts(() => readMatchFile(file.name, source));
+      const id = library.add(session);
+      if (current()) openLocal(id);
+      else renderLibrary();
+    } catch (error) {
+      if (current()) throw error;
+    }
   });
 });
 element("more-menu").addEventListener("click", event => {
@@ -80,7 +90,7 @@ element("more-menu").addEventListener("click", event => {
 });
 element("copy-position").addEventListener("click", () => { void playroom.run(() => {
   const current = playroom.match;
-  if (!current || !current.session.game.isDecision(playroom.node)) throw new Error("Choose a playable position.");
+  if (!current || !playroom.canCopy) throw new Error("Choose a playable position to copy.");
   const { clock: _clock, ...record } = current.session.snapshot();
   const copy = MatchSession.fromRecord({
     ...record, title: record.title.slice(0, 73) + " · Copy", head: playroom.node,

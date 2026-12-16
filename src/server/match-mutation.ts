@@ -32,7 +32,7 @@ export function applyMatchMutation(room: Room, actor: User, revision: number, in
       if (position.actor === null || !active.includes(position.actor)) throw new HttpError(403, "It is another player's turn.");
       return ruleAction(() => {
         const node = session.submit(revision, mutation.decision as Decision, now);
-        if (room.draw && room.draw.key !== actor.key) room.draw = null;
+        if (room.draw && room.draw.requester.key !== actor.key) room.draw = null;
         return node;
       });
     case "resign": {
@@ -50,14 +50,18 @@ export function applyMatchMutation(room: Room, actor: User, revision: number, in
       if (!session.game.info.allowAgreedDraw) throw new HttpError(400, "A draw by agreement is unavailable.");
       if (room.slots.every(slot => slot.engine || slot.user?.key === actor.key)) return ruleAction(() => session.agreeDraw(revision, now));
       if (room.draw) throw new HttpError(409, "A draw offer is already pending.");
-      room.draw = actor;
+      // Offering a draw does not invalidate a move draft. The offer itself needs
+      // an identity because it can be withdrawn and replaced at the same position.
+      room.draw = { requester: actor, proposal: room.sequence };
       return undefined;
     case "cancel-draw":
-      if (room.draw?.key !== actor.key) throw new HttpError(403, "You have no draw offer to withdraw.");
+      if (room.draw?.requester.key !== actor.key) throw new HttpError(403, "You have no draw offer to withdraw.");
+      if (room.draw.proposal !== mutation.proposal) throw new HttpError(409, "The draw offer changed.");
       room.draw = null;
       return undefined;
     case "answer-draw": {
-      if (!room.draw || room.draw.key === actor.key) throw new HttpError(403, "You have no draw offer to answer.");
+      if (!room.draw || room.draw.requester.key === actor.key) throw new HttpError(403, "You have no draw offer to answer.");
+      if (room.draw.proposal !== mutation.proposal) throw new HttpError(409, "The draw offer changed.");
       if (typeof mutation.accept !== "boolean") throw new HttpError(400, "Choose whether to accept the draw.");
       const node = mutation.accept ? ruleAction(() => session.agreeDraw(revision, now)) : undefined;
       room.draw = null;

@@ -1,5 +1,5 @@
 import { validMatchId, type AccountView, type MatchDirectory, type OnlineMatchView, type OnlineSetup, type SignInView } from "../match/protocol.js";
-import { element } from "./dom.js";
+import { AccountDialog } from "./account-dialog.js";
 import { GameDirectory } from "./game-directory.js";
 import type { WorkspaceLayout } from "./layout.js";
 import { RemoteMatch } from "./network.js";
@@ -13,57 +13,41 @@ export class OnlineLobby {
   private match: RemoteMatch | null = null;
   private activity?: EventSource;
   private readonly directory = new GameDirectory(
-    id => { void this.run(() => this.open(id)); },
+    id => this.open(id),
     offset => this.client.request("/archive?offset=" + offset),
   );
   private refreshing?: { account: AccountView; promise: Promise<void> };
-  private readonly dialog = element<HTMLDialogElement>("connect-dialog");
+  private readonly dialog: AccountDialog;
   private readonly panel: OnlinePanel;
   private pendingLink = new URL(location.href).searchParams.get("match");
-  private opening = 0;
-  private accountVersion = 0;
-  private changingAccount = false;
-  private switchingAccount = false;
 
   constructor(private readonly playroom: Playroom, private readonly local: () => void, private readonly layout: WorkspaceLayout) {
     this.panel = new OnlinePanel(
-      () => this.account, text => this.playroom.feedback(text), () => this.refresh(),
-      () => this.show(), this.local, layout.dismissGameDetails,
+      () => this.account, () => this.refresh(),
+      () => this.dialog.show(), this.local,
     );
-    element("connect").addEventListener("click", () => this.show());
-    element("account-switch").addEventListener("click", () => {
-      this.switchingAccount = !this.switchingAccount;
-      element("account-error").textContent = "";
-      this.render();
-      (this.switchingAccount ? element<HTMLInputElement>("account-name") : element("account-switch")).focus();
-    });
-    element<HTMLFormElement>("join-by-id").addEventListener("submit", event => {
-      event.preventDefault();
-      void this.run(() => this.openAddress(element<HTMLInputElement>("match-id").value.trim()));
-    });
-    element<HTMLFormElement>("account-form").addEventListener("submit", event => {
-      event.preventDefault();
-      const mode = (event.submitter as HTMLButtonElement | null)?.value === "register" ? "register" : "login";
-      const password = element<HTMLInputElement>("account-password");
-      void this.changeAccount(async () => {
-        const { user, sessionId } = await this.client.request<SignInView>(`/${mode}`, {
-          name: element<HTMLInputElement>("account-name").value.trim(), password: password.value,
-        });
-        password.value = "";
+    this.dialog = new AccountDialog({
+      onShow: () => layout.cancelOpen(),
+      signIn: async (mode, name, password, signal) => {
+        const { user, sessionId } = await this.client.request<SignInView>("/" + mode, { name, password }, signal);
+        if (signal.aborted) return;
         const target = this.pendingLink ?? this.match?.id;
         this.useAccount(user, sessionId);
         if (target) {
           this.pendingLink = target;
           this.setMatchLocation(target);
         }
+        const current = layout.beginOpen();
         await this.refresh();
-        if (target) await this.open(target);
-      });
+        if (target && current() && !signal.aborted) await this.open(target, signal);
+      },
+      signOut: async () => {
+        const client = this.client;
+        await client.request("/logout", {});
+        if (this.client === client) this.useAccount(null);
+      },
+      openAddress: (text, signal) => this.openAddress(text, signal),
     });
-    element("account-logout").addEventListener("click", () => { void this.changeAccount(async () => {
-      await this.client.request("/logout", {});
-      this.useAccount(null);
-    }); });
     window.setInterval(() => {
       if (this.account && document.visibilityState === "visible") void this.refresh().catch(() => {});
     }, 15_000);
@@ -72,66 +56,33 @@ export class OnlineLobby {
   get isSignedIn(): boolean { return this.account !== null; }
 
   async initialize() {
-    const version = this.accountVersion;
+    const current = this.layout.beginOpen();
+    let client = this.client;
     try {
       const { user } = await this.client.request<{ user: AccountView | null }>("/me");
-      if (version !== this.accountVersion) return;
-      if (!user) this.client = OnlineClient.select();
+      if (this.client !== client) return;
+      if (!user && client.signedIn) client = this.client = OnlineClient.select();
       this.account = user;
       this.directory.reset(user);
       this.watchActivity();
-      this.render();
+      if (user) this.dialog.use(user);
       if (this.account) await this.refresh();
-      if (version === this.accountVersion && this.pendingLink) await this.open(this.pendingLink);
+      if (current() && this.client === client && this.pendingLink) await this.open(this.pendingLink);
     } catch (error) {
-      if (version === this.accountVersion && this.pendingLink) this.playroom.feedback((error as Error).message + " Use Connect to sign in.");
+      if (this.client === client && this.pendingLink) this.playroom.feedback((error as Error).message + " Use Connect to sign in.");
     }
   }
 
   private useAccount(user: AccountView | null, sessionId?: string): void {
+    this.layout.cancelOpen();
     this.client = OnlineClient.select(sessionId);
-    this.accountVersion++;
     this.account = user;
     this.stopActivity();
     this.directory.reset(user);
-    this.playroom.clearChatDrafts();
-    this.switchingAccount = false;
+    this.playroom.clearOnlineViews();
+    this.dialog.use(user);
     if (this.match) this.local();
-    else {
-      this.opening++;
-      this.watchActivity();
-      this.render();
-    }
-  }
-
-  private async changeAccount(action: () => Promise<void>): Promise<void> {
-    if (this.changingAccount) return;
-    this.changingAccount = true;
-    const buttons = this.dialog.querySelectorAll<HTMLButtonElement>("#account-form button[type=submit], #account-logout, #account-switch");
-    buttons.forEach(button => { button.disabled = true; });
-    try { await this.run(action); }
-    finally {
-      this.changingAccount = false;
-      buttons.forEach(button => { button.disabled = false; });
-    }
-  }
-
-  show(): void {
-    this.render();
-    element("account-error").textContent = "";
-    if (!this.dialog.open) this.dialog.showModal();
-    if (this.account) void this.run(() => this.refresh());
-  }
-
-  private async run(action: () => unknown | Promise<unknown>): Promise<void> {
-    try {
-      element("account-error").textContent = "";
-      await action();
-    } catch (error) {
-      const message = (error as Error).message;
-      if (this.dialog.open) element("account-error").textContent = message;
-      else this.playroom.feedback(message);
-    }
+    else this.watchActivity();
   }
 
   private setMatchLocation(id?: string) {
@@ -158,24 +109,27 @@ export class OnlineLobby {
   }
 
   closeMatch(keepLink = false): void {
-    this.opening++;
-    this.match?.close();
+    if (this.match) {
+      this.layout.resolveRequest(this.match.id);
+      this.match.close();
+    }
     this.match = null;
     this.directory.select();
     this.watchActivity();
     this.panel.render(null);
     if (!keepLink) { this.pendingLink = null; this.setMatchLocation(); }
-    this.render();
   }
 
   private install(view: OnlineMatchView): void {
     this.stopActivity();
     this.match?.close();
-    const remote = new RemoteMatch(view, this.client, () => {
+    const remote = new RemoteMatch(view, this.client, change => {
       if (this.match === remote) {
         this.directory.select(remote.view);
+        if (change === "chat") return this.playroom.updateChat();
         this.playroom.update();
         this.panel.render(remote);
+        if (!remote.view.request) this.layout.resolveRequest(remote.id);
       }
     }, update => {
       if (this.match !== remote) return;
@@ -190,33 +144,43 @@ export class OnlineLobby {
     this.pendingLink = null;
     this.setMatchLocation(remote.id);
     this.dialog.close();
-    if (this.panel.hasInvitation) this.layout.showGameDetails();
-    else this.layout.closeGames();
-    this.render();
+    this.layout.openBoard(view.request ? view.id : undefined);
   }
 
-  async open(id: string): Promise<void> {
+  private async open(id: string, signal?: AbortSignal): Promise<void> {
     if (!validMatchId.test(id)) throw new Error("Enter a valid match ID.");
-    const sequence = ++this.opening;
-    const view = await this.client.request<OnlineMatchView>(`/matches/${id}`);
-    if (sequence === this.opening) this.install(view);
-  }
-
-  private async openAddress(text: string): Promise<void> {
-    const id = text.toLowerCase();
-    if (validMatchId.test(id)) {
-      this.pendingLink = id;
-      await this.open(id);
+    const current = this.layout.beginOpen();
+    if (this.match?.id === id) {
+      this.dialog.close();
+      this.pendingLink = null;
+      this.layout.openBoard(this.match.view.request ? id : undefined);
       return;
     }
+    try {
+      const view = await this.client.request<OnlineMatchView>(`/matches/${id}`, undefined, signal);
+      if (!signal?.aborted && current()) this.install(view);
+    } catch (error) {
+      if (!signal?.aborted && current()) throw error;
+    }
+  }
+
+  private async openAddress(text: string, signal: AbortSignal): Promise<void> {
+    const open = async (id: string) => {
+      try { await this.open(id, signal); }
+      catch (error) {
+        this.pendingLink = id;
+        throw error;
+      }
+    };
+    const id = text.toLowerCase();
+    if (validMatchId.test(id)) return open(id);
     let link: URL;
     try { link = new URL(text); } catch { throw new Error("Enter a match ID or a full Boards server URL."); }
     if (!/^https?:$/.test(link.protocol) || link.username || link.password) throw new Error("Enter a Boards HTTP or HTTPS address.");
     const match = link.searchParams.get("match")?.toLowerCase();
     if (match !== undefined && !validMatchId.test(match)) throw new Error("The link has an invalid match ID.");
     if (link.origin === location.origin && match) {
-      this.pendingLink = match;
-      await this.open(match);
+      await open(match);
     } else {
       const address = new URL(link.origin);
       if (match) address.searchParams.set("match", match);
@@ -224,11 +188,11 @@ export class OnlineLobby {
     }
   }
 
-  async create(input: OnlineSetup): Promise<void> {
+  async create(input: OnlineSetup, signal: AbortSignal): Promise<void> {
     if (!this.account) throw new Error("Log in to start an online match.");
-    const sequence = ++this.opening;
-    const view = await this.client.request<OnlineMatchView>("/matches", input);
-    if (sequence === this.opening) this.install(view);
+    const current = this.layout.beginOpen();
+    const view = await this.client.request<OnlineMatchView>("/matches", input, signal);
+    if (!signal.aborted && current()) this.install(view);
     void this.refresh().catch(() => {});
   }
 
@@ -236,6 +200,7 @@ export class OnlineLobby {
     const account = this.account;
     if (!account) return Promise.resolve();
     if (this.refreshing?.account === account) return this.refreshing.promise;
+    const apply = this.directory.beginRefresh();
     const pending = this.client.request<MatchDirectory>("/matches").then(async ({ matches, user }) => {
       if (this.account !== account) return;
       if (!user) {
@@ -248,20 +213,11 @@ export class OnlineLobby {
         return;
       }
       this.watchActivity();
-      this.directory.discover(matches);
+      apply(matches);
     }).finally(() => {
       if (this.refreshing?.promise === pending) this.refreshing = undefined;
     });
     this.refreshing = { account, promise: pending };
     return pending;
-  }
-
-  private render(): void {
-    const signedIn = this.account !== null;
-    element("account-form").hidden = signedIn && !this.switchingAccount;
-    element("account-active").hidden = !signedIn;
-    element("account-switch").textContent = this.switchingAccount ? "Cancel switch" : "Switch account";
-    element("online-section").hidden = !signedIn;
-    element("signed-in").textContent = this.account ? `Signed in as ${this.account.name}` : "";
   }
 }

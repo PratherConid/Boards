@@ -1,6 +1,6 @@
 import { supports, type AvailableEvaluator } from "../ai/evaluators.js";
 import type { EngineSettings } from "../ai/protocol.js";
-import type { MatchCursor, MatchListing, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
+import type { MatchCursor, MatchListing, MatchStatus, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
 import type { RandomIndex } from "../core/chance.js";
 import type { MatchSession } from "../match/session.js";
 import type { User } from "./accounts.js";
@@ -20,6 +20,11 @@ export interface PendingRewind {
   remaining: User[];
 }
 
+interface PendingDraw {
+  readonly proposal: number;
+  readonly requester: User;
+}
+
 export interface RoomData {
   readonly sequence: number;
   readonly owner: User;
@@ -27,8 +32,31 @@ export interface RoomData {
   readonly randomizeSeats?: boolean;
   readonly slots: Slot[];
   readonly rewind: PendingRewind | null;
-  readonly draw: User | null;
+  readonly draw: PendingDraw | null;
   readonly cancelled?: boolean;
+}
+
+export interface RoomSummary extends RoomData {
+  readonly mode: MatchStatus["mode"];
+  readonly actor: number | null;
+  readonly ply: number;
+}
+
+/** Both persisted directory rows and live rooms answer the same question for the viewer. */
+export function matchStatus(id: string, room: RoomSummary, user: User | undefined, following: boolean): MatchStatus {
+  const { mode, sequence, slots, rewind, draw, actor, ply } = room;
+  const seated = !!user && slots.some(slot => slot.user?.key === user.key);
+  const invited = mode === "waiting" && !!user && slots.some(slot => slot.invitation?.key === user.key);
+  const tracked = following || seated || invited || room.owner.key === user?.key;
+  let request: MatchStatus["request"] = null;
+  if (invited) request = "invitation";
+  else if (mode === "playing" && seated) {
+    if (rewind?.remaining.some(voter => voter.key === user?.key)) request = "rewind";
+    else if (!rewind && draw && draw.requester.key !== user?.key) request = "draw";
+  }
+  const occupied = slots.filter(slot => slot.user || slot.engine).length;
+  const yourTurn = mode === "playing" && !rewind && actor !== null && !!user && slots[actor]?.user?.key === user.key;
+  return { id, sequence, mode, tracked, following, request, occupied, yourTurn, ply };
 }
 
 export class Room {
@@ -38,7 +66,7 @@ export class Room {
   readonly randomizeSeats: boolean;
   sequence: number;
   rewind: PendingRewind | null;
-  draw: User | null;
+  draw: PendingDraw | null;
   cancelled: boolean;
 
   constructor(readonly id: string, readonly session: MatchSession, data: RoomData,
@@ -53,10 +81,11 @@ export class Room {
     this.cancelled = data.cancelled ?? false;
   }
 
-  serialize(): RoomData & { readonly mode: MatchListing["mode"] } {
+  serialize(): RoomSummary {
     const mode = this.mode;
+    const { actor, ply } = this.session.game.view(this.session.head);
     return {
-      sequence: this.sequence, slots: this.slots, rewind: this.rewind,
+      actor, ply, sequence: this.sequence, slots: this.slots, rewind: this.rewind,
       owner: this.owner, listed: this.listed, mode,
       draw: mode === "playing" ? this.draw : null,
       ...(this.randomizeSeats && { randomizeSeats: true }),
@@ -116,14 +145,16 @@ export class Room {
 
   private header(user: User | undefined): Omit<OnlineMatchView, "game" | "chat"> {
     if (!this.mayView(user)) throw new HttpError(404, "Match not found.");
-    const mode = this.mode;
+    const status = matchStatus(this.id, this.serialize(), user, this.records.follows(user));
+    const { mode } = status;
     const viewerSeats = this.seatsOf(user);
     const unresolved = this.randomizeSeats && (mode === "waiting" || mode === "cancelled");
     return {
-      id: this.id, sequence: this.sequence, owner: this.owner.name, listed: this.listed, mode, revision: this.session.revision,
+      ...status,
+      owner: this.owner.name, listed: this.listed, revision: this.session.revision,
       randomizeSeats: this.randomizeSeats,
       serverTime: this.now(),
-      viewerSeats, following: this.records.follows(user), chatVersion: this.records.chatVersion,
+      viewerSeats, chatVersion: this.records.chatVersion,
       previousMoveTarget: mode === "playing" && viewerSeats.length
         ? this.session.game.beforeLastMove(this.session.head, viewerSeats) : null,
       seats: this.slots.map((slot, seat) => ({
@@ -138,7 +169,7 @@ export class Room {
         proposal: this.rewind.proposal, target: this.rewind.target, requestedBy: this.rewind.requester.name,
         waitingFor: this.rewind.remaining.map(participant => participant.name),
       },
-      draw: mode === "playing" && this.draw ? { offeredBy: this.draw.name } : null,
+      draw: mode === "playing" && this.draw ? { offeredBy: this.draw.requester.name, proposal: this.draw.proposal } : null,
     };
   }
 

@@ -1,0 +1,55 @@
+import { element } from "./dom.js";
+import type { RemoteMatch } from "./network.js";
+
+interface Invitation {
+  match: RemoteMatch;
+  seat: number;
+  sending: boolean;
+}
+
+export class InviteDialog {
+  private readonly dialog = element<HTMLDialogElement>("invite-dialog");
+  private readonly name = element<HTMLInputElement>("invite-name");
+  private readonly error = element("invite-error");
+  private readonly submit = this.dialog.querySelector<HTMLButtonElement>('button[type="submit"]')!;
+  private selection?: Invitation;
+
+  constructor() {
+    this.dialog.addEventListener("close", () => {
+      if (!this.dialog.open) this.selection = undefined;
+    });
+    element("invite-form").addEventListener("submit", event => {
+      event.preventDefault();
+      if (this.selection && !this.selection.sending) void this.send(this.selection);
+    });
+  }
+
+  open(match: RemoteMatch, seat: number): void {
+    this.selection = { match, seat, sending: false };
+    element("invite-seat").textContent = `Seat · ${match.view.seats[seat].label}`;
+    this.name.value = this.error.textContent = "";
+    this.submit.disabled = this.name.readOnly = false;
+    this.dialog.showModal();
+  }
+
+  sync(match: RemoteMatch | null): void {
+    if (!this.selection) return;
+    if (match !== this.selection.match || match.view.mode !== "waiting" || match.view.seats[this.selection.seat].user) {
+      this.selection = undefined;
+      this.dialog.close();
+    }
+  }
+
+  private async send(selection: Invitation): Promise<void> {
+    this.submit.disabled = this.name.readOnly = selection.sending = true;
+    this.error.textContent = "";
+    try {
+      await selection.match.invite(selection.seat, this.name.value.trim());
+      if (this.selection === selection) this.dialog.close();
+    } catch (error) {
+      if (this.selection === selection) this.error.textContent = (error as Error).message;
+    } finally {
+      if (this.selection === selection) this.submit.disabled = this.name.readOnly = selection.sending = false;
+    }
+  }
+}

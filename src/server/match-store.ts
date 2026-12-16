@@ -11,8 +11,6 @@ interface NodeRow { node_id: number; parent: number; event: string }
 export type StoredRoom = ReturnType<Room["serialize"]> & {
   readonly snapshot: Omit<MatchHeader, "config">;
   readonly nodeCount: number;
-  readonly actor: number | null;
-  readonly ply: number;
 };
 
 export class MatchStore {
@@ -61,8 +59,7 @@ export class MatchStore {
     const persisted = insert ? 0 : this.cache.get(room.id)?.nodeCount;
     if (persisted === undefined) throw new Error("Load a match before saving changes.");
     const { config, ...snapshot } = room.session.header();
-    const { actor, ply } = room.session.game.view(snapshot.head);
-    const record: StoredRoom = { ...room.serialize(), snapshot, nodeCount, actor, ply };
+    const record: StoredRoom = { ...room.serialize(), snapshot, nodeCount };
     const data = JSON.stringify(record);
     const date = this.now();
     if (insert) {

@@ -1,13 +1,13 @@
 import type { ActionView, Move } from "../core/move.js";
-import type { OpenGame } from "../games/catalog.js";
 import { AiPanel } from "./ai-panel.js";
 import { BoardSurface } from "./board/surface.js";
+import { GameViews, type GameView, type Destination } from "./game-view.js";
 import { ChatPanel } from "./chat-panel.js";
 import { chooseResignation } from "./resignation.js";
 import { updateClocks } from "./clock.js";
 import { element } from "./dom.js";
-import { branchPath, jumpByPlies } from "./history.js";
 import type { MatchAccess } from "./match-access.js";
+import { canDecide, playControls } from "./play-controls.js";
 import { PlayroomView } from "./playroom-view.js";
 
 const hideAction: ActionView = { vertices: [], options: [], finish: 0, canFinish: false, finishLabel: "Finish" };
@@ -22,26 +22,20 @@ export class Playroom {
       resign: () => { void this.run(() => this.resign()); },
     },
   );
-  private current?: MatchAccess;
-  private viewed = 0;
-  private lastHead = 0;
-  private lastRevision = 0;
-  private lastRewindTarget?: number;
+  private readonly views = new GameViews();
+  private active?: GameView;
   private draft: number[] = [];
   private selfPlayFrame?: number;
   private readonly pending = new Set<MatchAccess>();
-  private readonly lockedViews = new Set<string>();
-  private lineAnchor = 0;
-  private line?: { game: OpenGame; anchor: number; size: number; path: readonly number[] };
 
   constructor(private readonly changed: () => void) {
-    this.when("back-ten", () => this.jump(-10));
-    this.when("forward-ten", () => this.jump(10));
-    this.when("previous-node", () => this.navigateParent());
-    this.when("next-node", () => this.navigateChild());
-    this.when("first-node", () => this.show(0));
-    this.when("last-node", () => this.navigateEnd());
-    this.when("live-node", () => this.live());
+    this.when("back-ten", () => this.go({ plies: -10 }));
+    this.when("forward-ten", () => this.go({ plies: 10 }));
+    this.when("previous-node", () => this.go("back"));
+    this.when("next-node", () => this.go("next"));
+    this.when("first-node", () => this.go("first"));
+    this.when("last-node", () => this.go("last"));
+    this.when("live-node", () => this.go("live"));
     element<HTMLSelectElement>("branch-select").addEventListener("change", event => {
       const select = event.currentTarget as HTMLSelectElement;
       if (select.value) void this.run(() => this.go(Number(select.value)));
@@ -54,15 +48,14 @@ export class Playroom {
     this.when("zoom-in", () => this.board.changeZoom(1.25));
     this.when("zoom-out", () => this.board.changeZoom(.8));
     this.when("lock-view", () => {
-      const { id } = this.ready();
-      if (this.lockedViews.has(id)) this.lockedViews.delete(id);
-      else this.lockedViews.add(id);
-      this.applyViewLock(id);
+      const { viewport } = this.place;
+      viewport.locked = !viewport.locked;
+      element("lock-view").setAttribute("aria-pressed", String(viewport.locked));
     });
     window.setInterval(() => {
-      if (!this.current?.session.clock) return;
-      if (!this.current.online && this.current.tick()) this.update();
-      else updateClocks(this.current, element("workspace"));
+      if (!this.match?.session.clock) return;
+      if (!this.match.online && this.match.tick()) this.update();
+      else updateClocks(this.match, element("workspace"));
     }, 250);
     window.addEventListener("keydown", event => {
       if (event.key === "Escape" && !event.defaultPrevented && (this.draft.length || this.playing || this.ai.running) && !document.querySelector("dialog[open]")) {
@@ -72,18 +65,20 @@ export class Playroom {
     });
   }
 
-  clearChatDrafts(): void {
-    this.chat.clearDrafts();
-    if (this.current && !this.current.online) this.chat.render(this.current);
+  clearOnlineViews(): void {
+    this.chat.clearOnlineDrafts();
+    this.views.clearOnline();
   }
 
-  get match() { return this.current; }
-  get node() { return this.viewed; }
-  private get busy(): boolean { return Boolean(this.current && this.pending.has(this.current)); }
+  get match() { return this.active?.match; }
+  get node() { return this.place.viewed; }
+  private get busy(): boolean { return Boolean(this.match && this.pending.has(this.match)); }
   private get playing(): boolean { return this.selfPlayFrame !== undefined; }
-  private ready(): MatchAccess {
-    if (!this.current) throw new Error("Open a game first.");
-    return this.current;
+  private get controls() { return playControls(this.place.match, this.node, this.busy || this.playing); }
+  get canCopy() { return this.controls.canCopy; }
+  private get place(): GameView {
+    if (!this.active) throw new Error("Open a game first.");
+    return this.active;
   }
 
   private when(id: string, action: () => unknown): void {
@@ -100,20 +95,18 @@ export class Playroom {
     output.scrollTop = 0;
   }
 
-  private applyViewLock(matchId: string): void {
-    const locked = this.lockedViews.has(matchId);
-    this.board.setLocked(locked);
-    element("lock-view").setAttribute("aria-pressed", String(locked));
-  }
-
   open(access: MatchAccess): void {
+    if (this.match === access) {
+      if (this.place.sync()) {
+        this.draft = [];
+        this.render();
+        this.changed();
+      }
+      return;
+    }
     this.stopSelfPlay();
-    if (this.ai.running) this.ai.stop();
-    this.current = access;
-    this.applyViewLock(access.id);
-    this.lineAnchor = this.lastHead = this.viewed = access.session.head;
-    this.lastRevision = access.session.revision;
-    this.lastRewindTarget = access.online ? access.pendingRewindTarget : undefined;
+    this.active = this.views.open(access);
+    this.ai.navigate(access, this.node);
     this.draft = [];
     this.feedback("");
     this.render();
@@ -121,68 +114,29 @@ export class Playroom {
   }
 
   update(): void {
-    if (!this.current) return;
+    if (!this.match) return;
     this.stopSelfPlay();
-    const { head, revision } = this.current.session;
-    if (revision !== this.lastRevision) {
-      const pending = this.current.online ? this.current.pendingRewindTarget : undefined;
-      const reviewingRewind = this.viewed === this.lastRewindTarget && pending === undefined;
-      if ((this.viewed === this.lastHead || reviewingRewind) && head !== this.lastHead) {
-        this.lineAnchor = this.viewed = head;
+    if (this.place.sync()) this.draft = [];
+    this.render();
+    if (!this.match.online) this.changed();
+  }
+
+  updateChat(): void {
+    if (this.match) this.chat.render(this.match);
+  }
+
+  go(to: Destination): void {
+    const previous = this.node;
+    this.place.navigate(to);
+    if (this.node !== previous || this.playing) {
+      this.ai.navigate(this.place.match, this.node);
+      if (this.playing) {
+        this.stopSelfPlay();
+        this.changed();
       }
-      this.lastRevision = revision;
-      this.lastHead = head;
-      this.lastRewindTarget = pending;
       this.draft = [];
     }
     this.render();
-    this.changed();
-  }
-
-  go(node: number): void {
-    this.ready().session.game.describe(node);
-    this.lineAnchor = node;
-    this.show(node);
-  }
-
-  private show(node: number): void {
-    this.ai.navigate(node);
-    if (this.playing) {
-      this.stopSelfPlay();
-      this.changed();
-    }
-    this.viewed = node;
-    this.draft = [];
-    this.render();
-  }
-
-  live(): void { this.go(this.ready().session.head); }
-
-  private jump(plies: number): void {
-    this.show(jumpByPlies(this.ready().session.game, this.historyPath(), this.viewed, plies));
-  }
-
-  navigateParent(): void {
-    const { game } = this.ready().session;
-    this.show(game.describe(this.viewed).parent ?? this.viewed);
-  }
-
-  navigateChild(): void {
-    const path = this.historyPath();
-    this.show(path[path.indexOf(this.viewed) + 1] ?? this.viewed);
-  }
-
-  navigateEnd(): void {
-    this.show(this.historyPath().at(-1)!);
-  }
-
-  private historyPath(): readonly number[] {
-    const { game } = this.ready().session;
-    const anchor = this.lineAnchor;
-    if (this.line?.game !== game || this.line.anchor !== anchor || this.line.size !== game.size) {
-      this.line = { game, anchor, size: game.size, path: branchPath(game, anchor) };
-    }
-    return this.line.path;
   }
 
   search(play: boolean, visits?: number, count?: number) { this.ai.request(play, visits, count); }
@@ -190,24 +144,22 @@ export class Playroom {
 
   toggleSelfPlay(): void {
     if (this.playing) return this.cancel();
-    const match = this.ready();
+    const match = this.place.match;
     if (match.online) throw new Error("Self-play is only available in local games.");
     if (this.busy) throw new Error("A request is already in progress.");
-    const { session } = match;
-    const run = match.startSelfPlay(this.viewed);
+    const run = match.startSelfPlay(this.node);
     this.ai.pause();
     this.draft = [];
     const tick = () => {
       try {
         const more = run.advance();
-        this.lineAnchor = this.viewed = run.node;
-        this.lastHead = session.head;
-        this.lastRevision = session.revision;
+        this.place.choose(run.node);
+        this.place.sync();
         if (!more) return this.update();
-        this.view.renderProgress(match, this.viewed);
+        this.view.renderProgress(match, this.node);
         this.selfPlayFrame = requestAnimationFrame(tick);
       } catch (error) {
-        this.lineAnchor = this.viewed = run.node;
+        this.place.choose(run.node);
         this.update();
         this.feedback((error as Error).message);
       }
@@ -230,23 +182,20 @@ export class Playroom {
   }
 
   private canDecide(): boolean {
-    if (!this.current || this.busy || this.playing) return false;
-    const { game, head } = this.current.session;
-    if (!game.isDecision(this.viewed) || this.ai.controls(this.current, this.viewed)) return false;
-    if (this.viewed !== head) return this.current.canVary();
-    return this.current.canPlay(game.view(this.viewed).actor!);
+    return !!this.match && canDecide(this.match, this.node, this.busy || this.playing)
+      && !this.ai.controls(this.match, this.node);
   }
 
   actions(): ActionView {
-    return this.canDecide() ? this.ready().session.game.actions(this.viewed, this.draft) : hideAction;
+    return this.canDecide() ? this.place.match.session.game.actions(this.node, this.draft) : hideAction;
   }
 
   commandTargets(targets: readonly string[]): string[] {
     if (!this.canDecide()) return [];
-    const { game } = this.ready().session;
+    const { game } = this.place.match.session;
     try {
-      const next = game.selectLabels(this.viewed, this.draft, targets);
-      const { vertices, options } = game.actions(this.viewed, next);
+      const next = game.selectLabels(this.node, this.draft, targets);
+      const { vertices, options } = game.actions(this.node, next);
       return [...vertices.map(id => game.info.board.vertices[id].label), ...options.map(option => option.id)];
     } catch { return []; }
   }
@@ -255,17 +204,18 @@ export class Playroom {
     await this.run(async () => {
       const current = this.actions();
       if (!current.vertices.includes(id) && !current.options.some(option => option.action === id)) return;
-      this.draft = [...this.draft, id];
-      const next = this.actions();
-      if (next.canFinish && !next.vertices.length && !next.options.length) await this.finish();
-      else this.render();
+      await this.choose([...this.draft, id]);
     });
   }
 
   async selectLabels(targets: readonly string[]): Promise<void> {
     if (!this.canDecide()) throw new Error("There is no move to submit from this view.");
-    const { game } = this.ready().session;
-    this.draft = game.selectLabels(this.viewed, this.draft, targets);
+    const { game } = this.place.match.session;
+    await this.choose(game.selectLabels(this.node, this.draft, targets));
+  }
+
+  private async choose(draft: number[]): Promise<void> {
+    this.draft = draft;
     const actions = this.actions();
     if (actions.canFinish && !actions.vertices.length && !actions.options.length) await this.finish();
     else this.render();
@@ -278,14 +228,14 @@ export class Playroom {
   }
 
   private async commit(decision: Move | number[], variation = false): Promise<void> {
-    const match = this.ready();
-    const from = this.viewed;
+    const match = this.place.match;
+    const from = this.node;
     const { head, revision } = match.session;
     await this.transact(async () => {
       if (variation || from !== head) {
         const next = await match.vary(from, decision);
-        if (match === this.current && this.viewed === from) {
-          this.lineAnchor = this.viewed = next;
+        if (match === this.match && this.node === from) {
+          this.place.choose(next);
         }
       } else await match.submit(revision, decision);
     });
@@ -297,19 +247,18 @@ export class Playroom {
   }
 
   async resign(): Promise<void> {
-    if (this.playing) this.cancel();
-    const match = this.ready();
-    const { revision, head } = match.session;
-    if (!match.resignableSeats.length || this.viewed !== head) throw new Error("Resign from a permitted live game.");
+    const match = this.place.match;
+    const { revision } = match.session;
+    if (!this.controls.canResign) throw new Error("Resign from a permitted live game.");
     const seat = await chooseResignation(match);
-    if (seat === undefined || match !== this.current) return;
+    if (seat === undefined || match !== this.match) return;
+    if (revision !== match.session.revision || !this.controls.canResign) throw new Error("The game changed. Check the live position before resigning.");
     await this.transact(() => match.resign(revision, seat));
   }
 
   async draw(): Promise<void> {
-    if (this.playing) this.cancel();
-    const match = this.ready();
-    if (match.online || !match.session.game.info.allowAgreedDraw || this.viewed !== match.session.head) {
+    const match = this.place.match;
+    if (match.online || !this.controls.canDraw) {
       throw new Error("Draw by agreement is available in the live local game. For an online match, use the Game panel.");
     }
     if (!window.confirm("Do both players agree to a draw?")) return;
@@ -317,46 +266,47 @@ export class Playroom {
   }
 
   async rewind(): Promise<void> {
-    const match = this.ready();
+    const match = this.place.match;
     if (!match.online) throw new Error("Rewind is only available in online games.");
-    const target = match.rewindTarget(this.viewed);
+    const target = this.controls.rewindTarget;
     if (target === null) {
       throw new Error("Choose an earlier playable position on the live line.");
     }
     this.ai.pause();
     await this.transact(async () => {
       const settled = await match.rewind(match.session.revision, target);
-      if (settled !== undefined && match === this.current && this.viewed === target) {
-        this.lineAnchor = this.viewed = settled;
+      if (settled !== undefined && match === this.match && this.node === target) {
+        this.place.choose(settled);
       }
     });
   }
 
   private async transact(action: () => Promise<void>): Promise<void> {
-    const match = this.ready();
+    const match = this.place.match;
     if (this.pending.has(match)) throw new Error("A request is already in progress.");
     this.pending.add(match);
     this.render();
     try {
       await action();
-      if (match === this.current) this.draft = [];
+      if (match === this.match) this.draft = [];
     } catch (error) {
-      if (match === this.current) throw error;
+      if (match === this.match) throw error;
     } finally {
       this.pending.delete(match);
-      if (match === this.current) this.update();
+      if (match === this.match) this.update();
     }
   }
 
   private render(): void {
-    if (!this.current) return;
-    this.chat.render(this.current);
+    if (!this.match) return;
+    this.updateChat();
     this.ai.sync({
-      match: this.current, node: this.viewed, draft: this.draft,
+      match: this.match, node: this.node, draft: this.draft,
       blocked: this.busy || this.playing, canPlay: this.canDecide(),
     });
     this.view.render({
-      match: this.current, viewed: this.viewed, path: this.historyPath(), busy: this.busy,
+      controls: this.controls,
+      viewport: this.place.viewport, match: this.match, viewed: this.node, path: this.place.path, busy: this.busy,
       draft: this.draft, actions: this.actions(), playing: this.playing, control: this.ai.control,
     });
   }

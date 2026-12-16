@@ -20,10 +20,13 @@ test("reservations, moves and resignations belong to seats, rewind votes belong 
   const { data: publicView } = await request<OnlineMatchView>(path);
   assert.deepEqual(publicView.seats.filter(slot => slot.reserved).map(slot => slot.invited), [null, null]);
   await request(path + "/join", { seat: 1 }, other, 409);
-  await request(path + "/decline", {}, guest);
-  await request(path + "/accept", {}, guest, 409);
+  const original = { revision: waiting.revision };
+  await request(path + "/decline", original, guest);
+  await request(path + "/accept", original, guest, 409);
   for (const seat of [1, 3]) await request(path + "/invite", { name: "Morgan", seat }, host);
-  const { data: ready } = await request<OnlineMatchView>(path + "/accept", {}, guest);
+  await request(path + "/accept", original, guest, 409);
+  const { data: invitation } = await request<OnlineMatchView>(path, undefined, guest);
+  const { data: ready } = await request<OnlineMatchView>(path + "/accept", { revision: invitation.revision }, guest);
   assert.deepEqual(ready.viewerSeats, [0, 2]);
   assert.deepEqual(ready.seats.map(slot => slot.user), ["Morgan", "Robin", "Morgan", "Robin"]);
 

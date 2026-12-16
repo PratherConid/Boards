@@ -22,6 +22,27 @@ export async function rooms(page) {
   };
   await register("draft-author");
   await click("#connect-dialog .dialog-close");
+  // Closing a submitted form releases the next setup, even while its reply is in flight.
+  let held, method = "POST";
+  on("Fetch.requestPaused", async ({ requestId, request }) => {
+    if (request.method !== method) return send("Fetch.continueRequest", { requestId });
+    held = requestId;
+    await evaluate("window.replyPaused = true");
+  });
+  await send("Fetch.enable", { patterns: [{ urlPattern: "*/api/matches?*", requestStage: "Response" }] });
+  await page.activate("#new-game");
+  await setupFields({ "setup-game": "chess", "setup-mode": "online", "setup-title": "Delayed" });
+  await waitFor('!document.getElementById("setup-submit").disabled');
+  await page.activate("#setup-submit");
+  await waitFor("window.replyPaused");
+  await page.activate("#setup-dialog .dialog-close");
+  await page.activate("#new-game");
+  await waitFor('!document.getElementById("setup-submit").disabled');
+  await send("Fetch.disable");
+  await page.boardBounds();
+  assert.ok(await evaluate(`document.getElementById("setup-dialog").open && ${matchId} === null`));
+  await page.activate("#setup-dialog .dialog-close");
+  await evaluate("window.replyPaused = false");
   await startGame("go", {
     "setup-mode": "online", "go-preset": "forced",
     "go-board-preset": "rect_19_19_nis_(rrmp_0.1_(all))_nis_(conve_quad_(conva_node_(all)))",
@@ -38,18 +59,26 @@ export async function rooms(page) {
   await startGame("chess", { "setup-mode": "online", "setup-title": "Second room" });
   const second = await evaluate(matchId);
   assert.equal(await evaluate(field), "");
+  // The older room request cannot close a dialog the player opened afterwards.
+  method = "GET";
+  await send("Fetch.enable", { patterns: [{ urlPattern: `*/matches/${first}?*`, requestStage: "Response" }] });
+  await page.activate(`#online-games [data-match="${first}"]`);
+  await waitFor("window.replyPaused");
+  await page.activate("#connect");
+  await send("Fetch.continueRequest", { requestId: held });
+  await send("Fetch.disable");
+  await page.boardBounds();
+  assert.ok(await evaluate(`document.getElementById("connect-dialog").open && ${matchId} === "${second}"`));
+  await page.activate("#connect-dialog .dialog-close");
+  await evaluate("window.replyPaused = false");
   await openRoom(first);
   assert.equal(await evaluate(field), "same draft");
 
   // Hold the first room's response while the second room sends its own message.
-  let held;
-  on("Fetch.requestPaused", async ({ requestId }) => {
-    held = requestId;
-    await evaluate("window.chatPaused = true");
-  });
+  method = "POST";
   await send("Fetch.enable", { patterns: [{ urlPattern: `*/matches/${first}/chat?*`, requestStage: "Response" }] });
   await click("#chat-form button");
-  await waitFor("window.chatPaused");
+  await waitFor("window.replyPaused");
   await openRoom(second);
   await setupFields({ "chat-text": "second room message" });
   await click("#chat-form button");

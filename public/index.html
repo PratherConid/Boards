@@ -168,14 +168,11 @@
         <p class="panel-note">Highlighted positions form the line. Select any position to review it.</p>
       </section>
       <section id="game-tab" class="panel-content" role="tabpanel" aria-labelledby="game-tab-button" hidden>
-        <section id="match-invitation" aria-labelledby="invitation-heading" hidden>
-          <h3 id="invitation-heading"></h3>
-          <p class="panel-note" id="invitation-offer"></p>
-          <div class="inline-actions">
-            <button class="primary" id="accept-invitation" type="button">Accept</button>
-            <button id="decline-invitation" type="button">Decline</button>
-          </div>
-          <p id="invitation-error" class="error" role="alert"></p>
+        <section id="match-request" aria-labelledby="request-heading" hidden>
+          <h3 id="request-heading"></h3>
+          <p class="panel-note" id="request-offer"></p>
+          <div id="request-actions" class="inline-actions"></div>
+          <p id="request-error" class="error" role="alert"></p>
         </section>
         <div id="game-summary"></div>
         <details id="board-projection" class="projection-editor" hidden>
@@ -190,6 +187,7 @@
           <p id="projection-error" class="error" role="status" hidden></p>
         </details>
         <div id="match-actions"></div>
+        <p id="match-feedback" class="panel-note" role="status"></p>
       </section>
       <section id="ai-tab" class="panel-content" role="tabpanel" aria-labelledby="ai-tab-button" hidden>
         <div id="ai-players"></div>

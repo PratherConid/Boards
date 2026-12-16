@@ -47,9 +47,17 @@ export async function selfPlay(page) {
   await click("#history-oldest");
   assert.deepEqual((await historyState()).path, [6, 5, 4, 3, 2, 1, 0]);
   await historyNode(6);
+  await page.activate("#chat-tab-button");
   await click("#next-node");
   assert.equal(await evaluate(viewedNode), "7");
   assert.equal(await evaluate(indicator), "3 / 4");
+  await page.activate("#history-tab-button");
+  await page.boardBounds();
+  assert.ok(await evaluate(`["#move-tree [aria-current=step]", "#panel-close", "#chat-tab-button"].every(selector => {
+    const item = document.querySelector(selector);
+    const r = item.getBoundingClientRect();
+    return item.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+  })`), "Return to the reviewed row without losing panel navigation");
   await click("#history-newer");
   assert.equal(await evaluate(indicator), "2 / 4");
   await click("#history-newest");

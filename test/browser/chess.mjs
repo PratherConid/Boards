@@ -93,8 +93,10 @@ export async function desktop(page) {
   const barHeight = () => evaluate('document.querySelector(".game-controls-bottom").offsetHeight');
   for (const [width, height] of [[568, 320], [800, 720], [1366, 768]]) {
     await page.viewport(width, height);
+    // The viewport changes before the media query listeners update the docks.
+    await boardBounds();
     const before = await barHeight();
-    await click("#previous-node");
+    await page.activate("#previous-node");
     assert.ok(await evaluate('document.getElementById("branch-select").offsetWidth > 0'));
     assert.equal(await barHeight(), before, `Continuations resized the control bar at ${width}×${height}`);
     await page.setupFields({ "branch-select": "2" });

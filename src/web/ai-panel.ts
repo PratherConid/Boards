@@ -80,11 +80,11 @@ export class AiPanel {
     return Boolean(this.automatic(match, node));
   }
 
-  navigate(node: number) {
+  navigate(match: MatchAccess, node: number) {
     if (this.running) this.stop();
     // Browsing a recorded reply must not immediately play it again. Playing
     // into the same variation, or visiting its unfinished tip, invites a reply.
-    const game = this.context!.match.session.game;
+    const game = match.session.game;
     this.reviewNode = game.describe(node).children.length ? node : undefined;
   }
 
@@ -144,7 +144,7 @@ export class AiPanel {
     const { match, node, blocked, draft, canPlay } = context;
     const { game } = match.session;
     const changed = match !== this.context?.match;
-    if (changed || node !== this.reviewNode) this.reviewNode = undefined;
+    if (node !== this.reviewNode) this.reviewNode = undefined;
     if (changed || (this.job && !isCurrent(this.job, context))) this.stop();
     if (changed || node !== this.context?.node || draft !== this.context?.draft) this.error = this.sample = undefined;
     this.context = context;
@@ -263,7 +263,7 @@ export class AiPanel {
     }).finally(() => {
       if (root === this.job) this.job = undefined;
       if (root === this.submitting) this.submitting = undefined;
-      if (match === this.context?.match || play) this.render();
+      if (match === this.context?.match) this.render();
     });
   }
 }

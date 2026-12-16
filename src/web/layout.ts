@@ -1,153 +1,123 @@
 import { element } from "./dom.js";
+import { panelTabs, Workspace } from "./workspace.js";
 
-function installPanelTabs() {
-  const tabs = [...document.querySelectorAll<HTMLButtonElement>("[data-tab]")];
-  const activate = (tab: HTMLButtonElement) => {
-    for (const peer of tabs) {
-      const selected = peer === tab;
-      peer.setAttribute("aria-selected", String(selected));
-      peer.tabIndex = selected ? 0 : -1;
-      element(`${peer.dataset.tab}-tab`).hidden = !selected;
+export interface WorkspaceLayout {
+  beginOpen(): () => boolean;
+  cancelOpen(): void;
+  openBoard(request?: string): void;
+  resolveRequest(request: string): void;
+}
+
+export function installLayout(): WorkspaceLayout {
+  const root = element("workspace");
+  const panel = element("game-panel");
+  const compact = matchMedia("(max-width: 720px), (max-height: 510px)");
+  const split = matchMedia("(max-width: 1080px)");
+  const space = () => compact.matches ? "compact" : split.matches ? "split" : "wide";
+  const workspace = new Workspace(space());
+  const menus = [...document.querySelectorAll<HTMLDetailsElement>(".tool-menu")];
+  const focus = (id: string) => element(id).focus({ preventScroll: true });
+  const expand = element("panel-expand");
+  const tabs = panelTabs.map(tab => ({ tab, button: element(`${tab}-tab-button`), content: element(`${tab}-tab`) }));
+
+  function render() {
+    const { tab, focused, games, panel: details, layer, front } = workspace.view;
+    document.body.classList.toggle("focused-mode", focused);
+    element("focused-toggle").setAttribute("aria-pressed", String(focused));
+    root.classList.toggle("games-hidden", !games.docked);
+    root.classList.toggle("panels-hidden", !details.docked);
+    root.classList.toggle("games-overlay", layer === "games");
+    root.classList.toggle("panels-overlay", layer === "panel");
+    root.classList.toggle("panel-expanded", layer === "expanded");
+    element("panel-backdrop").hidden = front === null;
+    element("main-area").inert = front !== null;
+    element("games-panel").inert = !games.interactive;
+    panel.inert = !details.interactive;
+    element("games-toggle").setAttribute("aria-expanded", String(games.visible));
+    element("panel-toggle").setAttribute("aria-expanded", String(details.visible));
+    expand.setAttribute("aria-pressed", String(layer === "expanded"));
+    expand.textContent = layer === "expanded" ? "Restore" : "Expand";
+    for (const item of tabs) {
+      const selected = item.tab === tab;
+      item.button.setAttribute("aria-selected", String(selected));
+      item.button.tabIndex = selected ? 0 : -1;
+      item.content.hidden = !selected;
     }
-  };
-  for (const [index, tab] of tabs.entries()) {
-    tab.addEventListener("click", () => activate(tab));
-    tab.addEventListener("keydown", event => {
+  }
+
+  function select(index: number) {
+    const { tab } = tabs[index];
+    workspace.select(tab);
+    render();
+  }
+  for (const [index, { button }] of tabs.entries()) {
+    button.addEventListener("click", () => select(index));
+    button.addEventListener("keydown", event => {
       const target = event.key === "ArrowRight" ? (index + 1) % tabs.length
         : event.key === "ArrowLeft" ? (index + tabs.length - 1) % tabs.length
           : event.key === "Home" ? 0 : event.key === "End" ? tabs.length - 1 : undefined;
       if (target === undefined) return;
       event.preventDefault();
-      activate(tabs[target]);
-      tabs[target].focus();
+      select(target);
+      tabs[target].button.focus();
     });
   }
-  return activate;
-}
 
-export interface WorkspaceLayout {
-  closeGames(): void;
-  showGameDetails(): void;
-  dismissGameDetails(): void;
-}
-
-export function installLayout(): WorkspaceLayout {
-  const workspace = element("workspace");
-  const games = element("games-panel");
-  const panel = element("game-panel");
-  const main = element("main-area");
-  const focusedToggle = element("focused-toggle");
-  const exitFocused = element("exit-focused");
-  const narrowGames = matchMedia("(max-width: 1080px), (max-height: 510px)");
-  const narrowPanel = matchMedia("(max-width: 720px), (max-height: 510px)");
-  const menus = [...document.querySelectorAll<HTMLDetailsElement>(".tool-menu")];
-  let showGames = true, showPanel = true;
-  let overlay: "games" | "panel" | null = null;
-  let expanded = false;
-  let focusedMode = false;
-  let opener: HTMLElement | null = null;
-
-  const render = () => {
-    document.body.classList.toggle("focused-mode", focusedMode);
-    focusedToggle.setAttribute("aria-pressed", String(focusedMode));
-    workspace.classList.toggle("games-hidden", !showGames);
-    workspace.classList.toggle("panels-hidden", !showPanel);
-    workspace.classList.toggle("games-overlay", overlay === "games");
-    workspace.classList.toggle("panels-overlay", overlay === "panel");
-    workspace.classList.toggle("panel-expanded", expanded);
-    workspace.classList.toggle("has-overlay", overlay !== null || expanded);
-    element("panel-backdrop").hidden = focusedMode || (overlay === null && !expanded);
-    const gamesVisible = !focusedMode && (overlay === "games" || (!narrowGames.matches && showGames && !expanded));
-    const panelVisible = !focusedMode && (overlay === "panel" || expanded || (!narrowPanel.matches && showPanel));
-    element("games-toggle").setAttribute("aria-expanded", String(gamesVisible));
-    element("panel-toggle").setAttribute("aria-expanded", String(panelVisible));
-    element("panel-expand").setAttribute("aria-pressed", String(expanded));
-    element("panel-expand").textContent = expanded ? "Restore" : "Expand";
-    games.inert = !gamesVisible || overlay === "panel" || expanded;
-    panel.inert = !panelVisible || overlay === "games";
-    main.inert = !focusedMode && (overlay !== null || expanded);
-  };
-  const close = () => {
-    overlay = null;
-    expanded = false;
+  for (const side of ["games", "panel"] as const) {
+    element(`${side}-toggle`).addEventListener("click", () => {
+      workspace.toggle(side);
+      render();
+      if (workspace.view.front === side) focus(`${side}-close`);
+    });
+    element(`${side}-close`).addEventListener("click", () => {
+      workspace.close(side);
+      render();
+      focus(`${side}-toggle`);
+    });
+  }
+  expand.addEventListener("click", () => {
+    workspace.expand();
     render();
-    opener?.focus({ preventScroll: true });
-    opener = null;
-  };
-  const openOverlay = (target: "games" | "panel") => {
-    opener = element(target === "games" ? "games-toggle" : "panel-toggle");
-    overlay = target;
-    expanded = false;
+  });
+  function dismiss() {
+    const { front } = workspace.view;
+    workspace.dismiss();
     render();
-    element(target === "games" ? "games-close" : "panel-close").focus({ preventScroll: true });
-  };
-  element("games-toggle").addEventListener("click", () => {
-    if (narrowGames.matches) {
-      if (overlay === "games") close();
-      else openOverlay("games");
-    } else {
-      if (expanded || overlay) close();
-      showGames = !showGames;
-      render();
-    }
-  });
-  element("panel-toggle").addEventListener("click", () => {
-    if (expanded || overlay === "panel") close();
-    else if (narrowPanel.matches) openOverlay("panel");
-    else { showPanel = !showPanel; render(); }
-  });
-  element("games-close").addEventListener("click", () => {
-    if (overlay === "games") close();
-    else { showGames = false; render(); element("games-toggle").focus(); }
-  });
-  element("panel-close").addEventListener("click", () => {
-    if (expanded || overlay === "panel") close();
-    else { showPanel = false; render(); element("panel-toggle").focus(); }
-  });
-  element("panel-expand").addEventListener("click", () => {
-    if (expanded) {
-      expanded = false;
-      render();
-    } else {
-      expanded = true;
-      opener ??= element("panel-expand");
-      render();
-      element("panel-close").focus({ preventScroll: true });
-    }
-  });
-  element("panel-backdrop").addEventListener("click", close);
-  const updateViewport = () => {
-    if (!focusedMode && ((overlay === "games" && !narrowGames.matches) || (overlay === "panel" && !narrowPanel.matches && !expanded))) close();
-    else render();
-  };
-  narrowGames.addEventListener("change", updateViewport);
-  narrowPanel.addEventListener("change", updateViewport);
-  const setFocusedMode = (active: boolean) => {
-    focusedMode = active;
+    if (front) focus(`${front}-toggle`);
+  }
+  element("panel-backdrop").addEventListener("click", dismiss);
+  function resize() {
+    const active = document.activeElement;
+    const games = element("games-panel");
+    workspace.resize(space(), panel.contains(active) ? "panel" : games.contains(active) ? "games" : undefined);
+    render();
+    if (workspace.view.focused) return;
+    if (panel.contains(active) && !workspace.view.panel.interactive) focus("panel-toggle");
+    if (games.contains(active) && !workspace.view.games.interactive) focus("games-toggle");
+  }
+  compact.addEventListener("change", resize);
+  split.addEventListener("change", resize);
+
+  function setFocused(active: boolean) {
+    workspace.focus(active);
     if (active) for (const menu of menus) menu.open = false;
-    updateViewport();
-    (active ? exitFocused : focusedToggle).focus({ preventScroll: true });
-  };
-  focusedToggle.addEventListener("click", () => setFocusedMode(true));
-  exitFocused.addEventListener("click", () => setFocusedMode(false));
+    render();
+    const { front } = workspace.view;
+    focus(active ? "exit-focused" : front ? `${front}-close` : "focused-toggle");
+  }
+  element("focused-toggle").addEventListener("click", () => setFocused(true));
+  element("exit-focused").addEventListener("click", () => setFocused(false));
   window.addEventListener("keydown", event => {
     if (event.key !== "Escape" || event.defaultPrevented || document.querySelector("dialog[open]")) return;
-    if (focusedMode) {
-      event.preventDefault();
-      setFocusedMode(false);
-      return;
-    }
     const menu = menus.find(menu => menu.open);
-    if (menu) {
-      event.preventDefault();
+    if (workspace.view.focused) setFocused(false);
+    else if (menu) {
       menu.open = false;
       menu.querySelector("summary")?.focus({ preventScroll: true });
-    } else if (overlay || expanded) {
-      event.preventDefault();
-      close();
-    }
+    } else if (workspace.view.front) dismiss();
+    else return;
+    event.preventDefault();
   });
-  const activateTab = installPanelTabs();
   for (const item of document.querySelectorAll<HTMLButtonElement>(".dialog-close")) {
     item.addEventListener("click", () => item.closest("dialog")?.close());
   }
@@ -167,16 +137,22 @@ export function installLayout(): WorkspaceLayout {
   });
   render();
   return {
-    closeGames() { if (overlay === "games") close(); },
-    dismissGameDetails() { if ((overlay === "panel" || expanded) && !element("game-tab").hidden) close(); },
-    showGameDetails() {
-      if (overlay === "games") close();
-      if (narrowPanel.matches && !expanded) openOverlay("panel");
-      else { showPanel = true; render(); }
-      const tab = element<HTMLButtonElement>("game-tab-button");
-      activateTab(tab);
-      panel.scrollTop = 0;
-      tab.focus({ preventScroll: true });
+    beginOpen: () => workspace.beginOpen(),
+    cancelOpen: () => workspace.cancelOpen(),
+    openBoard(request) {
+      const { front } = workspace.view;
+      workspace.openBoard(request);
+      render();
+      if (request) {
+        element("game-tab").scrollTop = 0;
+        focus("game-tab-button");
+      } else if (front) focus(`${front}-toggle`);
+    },
+    resolveRequest(request) {
+      const { front } = workspace.view;
+      if (!workspace.resolve(request)) return;
+      render();
+      if (front && !workspace.view.front) focus(`${front}-toggle`);
     },
   };
 }

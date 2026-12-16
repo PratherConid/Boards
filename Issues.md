@@ -24,31 +24,29 @@ Prioritize setup, position review and switching between games before further gam
 
 - [ ] **07 · Inspect layers of a spatial board.** Add Goes’ adjustable depth fading and slice view so players can see interior vertices. The projection editor already works. The remaining camera controls include roll, numeric focus coordinates, distance, scale, and field of view. [Goes depth controls](../Goes/src/renderer.ts#L3068) · [Goes roll](../Goes/src/camera.ts#L250) · [Boards camera](src/web/board/camera.ts)
 
-- [ ] **08 · Resume each game where it was left.** Switching games returns to the live node and can reset the camera. Remember the reviewed branch and node, camera pose and zoom per match in the current tab. Verify that review resumes when switching between active and archived games and after reconnecting. [Goes per-game state](../Goes/src/renderer.ts#L764) · [Boards game switching](src/web/playroom.ts) · [Boards camera reset](src/web/board/surface.ts)
-
 ## Chinese chess
 
-- [ ] **09 · Handle perpetual check (长将) and perpetual chase (长捉).** Boards currently applies the ordinary Chess repetition rules to Xiangqi. Choose and document a rules standard, then use the move history on the active branch to distinguish repeated checks and chases from ordinary repetition. Cover one-sided and mutual cases, mixed check and chase sequences, and ordinary Chess repetition in tests. [Chess adjudication](src/games/chess/adjudication.rs) · [Xiangqi tests](test/xiangqi.test.ts)
+- [ ] **08 · Handle perpetual check (长将) and perpetual chase (长捉).** Boards currently applies the ordinary Chess repetition rules to Xiangqi. Choose and document a rules standard, then use the move history on the active branch to distinguish repeated checks and chases from ordinary repetition. Cover one-sided and mutual cases, mixed check and chase sequences, and ordinary Chess repetition in tests. [Chess adjudication](src/games/chess/adjudication.rs) · [Xiangqi tests](test/xiangqi.test.ts)
 
 ## AI search and training
 
 Compare changes against the [existing Othello experiments](training/Experiments.md). Keep AI tests and benchmarks on this laptop within the [15-worker total](Architecture.md#contract-checks), including nested threads.
 
-- [ ] **10 · Test parallel search within one game.** Compare the current single-threaded search with workers sharing a tree and using virtual loss to discourage duplicate exploration. Measure playing strength at equal time as well as throughput. [Search](src/ai/search.rs)
+- [ ] **09 · Test parallel search within one game.** Compare the current single-threaded search with workers sharing a tree and using virtual loss to discourage duplicate exploration. Measure playing strength at equal time as well as throughput. [Search](src/ai/search.rs)
 
-- [ ] **11 · Test pruning during search.** Measure the effect of skipping moves unlikely to catch the leading move in visits before the budget runs out. Keep this experiment separate from pruning training targets. [KataGo methods](../KataGo/docs/KataGoMethods.md)
+- [ ] **10 · Test pruning during search.** Measure the effect of skipping moves unlikely to catch the leading move in visits before the budget runs out. Keep this experiment separate from pruning training targets. [KataGo methods](../KataGo/docs/KataGoMethods.md)
 
-- [ ] **12 · Compare time allocation strategies for live play.** Compare alternatives with the current share of remaining time and increment. Track playing strength and losses on time. [Live move budget](src/ai/protocol.ts)
+- [ ] **11 · Compare time allocation strategies for live play.** Compare alternatives with the current share of remaining time and increment. Track playing strength and losses on time. [Live move budget](src/ai/protocol.ts)
 
-- [ ] **13 · Evaluate three changes independently.** Test game-specific auxiliary predictions, uncertainty weighting and correction of systematic errors in subtree values. [Evaluation and training](Architecture.md#evaluation-and-training)
+- [ ] **12 · Evaluate three changes independently.** Test game-specific auxiliary predictions, uncertainty weighting and correction of systematic errors in subtree values. [Evaluation and training](Architecture.md#evaluation-and-training)
 
-- [ ] **14 · Extend neural training beyond Othello.** Add feature encoders and trainers for more games where experiments justify them. [Training guide](training/Readme.md)
+- [ ] **13 · Extend neural training beyond Othello.** Add feature encoders and trainers for more games where experiments justify them. [Training guide](training/Readme.md)
 
 **Graph search remains deferred.** Keep statistics separate for each path. Reconsider sharing nodes only if measurements show substantial repeated work after prediction caching and subtree reuse. [Search tree](Architecture.md#search-tree)
 
 ## Optional Goes features
 
-- [ ] **15 · Offer color themes** for the board and interface while preserving the stone colors defined by the game.
-- [ ] **16 · Show position thumbnails** in the history panel.
-- [ ] **17 · Support additional Goes command aliases** where they map to existing Boards commands. [Goes commands](../Goes/src/renderer.ts#L1800) · [Boards commands](src/core/commands.ts)
-- [ ] **18 · Allow automatic play of forced moves in local Go.** Offer an opt-in setting to play the sole legal placement or pass when none is available. [Goes behavior](../Goes/src/renderer.ts#L1615)
+- [ ] **14 · Offer color themes** for the board and interface while preserving the stone colors defined by the game.
+- [ ] **15 · Show position thumbnails** in the history panel.
+- [ ] **16 · Support additional Goes command aliases** where they map to existing Boards commands. [Goes commands](../Goes/src/renderer.ts#L1800) · [Boards commands](src/core/commands.ts)
+- [ ] **17 · Allow automatic play of forced moves in local Go.** Offer an opt-in setting to play the sole legal placement or pass when none is available. [Goes behavior](../Goes/src/renderer.ts#L1615)

@@ -7,11 +7,12 @@ import { records } from "./browser/records.mjs";
 import { ai } from "./browser/ai.mjs";
 import { selfPlay } from "./browser/self-play.mjs";
 import { online, rooms } from "./browser/online.mjs";
+import { workspace } from "./browser/workspace.mjs";
 
 const chrome = process.argv[2] ?? process.env.BOARDS_CHROMIUM;
 if (!chrome) throw new Error("Pass the path to Chromium or set BOARDS_CHROMIUM.");
 const scenarios = new Map([
-  desktop, mobile, touch, localHistory, projection, cleg, dots, variants, webgl, online, rooms, records, selfPlay, ai,
+  desktop, mobile, workspace, touch, localHistory, projection, cleg, dots, variants, webgl, online, rooms, records, selfPlay, ai,
 ].map(run => [run.name, run]));
 const requested = process.argv.slice(3);
 for (const name of requested.length ? requested : scenarios.keys()) {

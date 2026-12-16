@@ -28,12 +28,14 @@ export function installCommandBar(playroom: Playroom) {
   const input = element<HTMLInputElement>("command-input");
   const history: string[] = [];
   let cursor = 0;
+  let draft = "";
   form.addEventListener("submit", event => {
     event.preventDefault();
     const line = input.value.trim();
     if (!line) return;
     if (history.at(-1) !== line) history.push(line);
     cursor = history.length;
+    draft = "";
     input.value = "";
     playroom.feedback("");
     void playroom.run(async () => {
@@ -48,10 +50,8 @@ export function installCommandBar(playroom: Playroom) {
         case "pass": await playroom.pass(); break;
         case "finish": await playroom.finish(); break;
         case "cancel": playroom.cancel(); break;
-        case "back": playroom.navigateParent(); break;
-        case "next": playroom.navigateChild(); break;
+        case "back": case "next": case "live": playroom.go(command.kind); break;
         case "go": playroom.go(command.node); break;
-        case "live": playroom.live(); break;
         case "rewind": await playroom.rewind(); break;
         case "resign": await playroom.resign(); break;
         case "draw": await playroom.draw(); break;
@@ -78,12 +78,14 @@ export function installCommandBar(playroom: Playroom) {
       if (next !== input.value) { event.preventDefault(); input.value = next; }
     } else if (event.key === "ArrowUp" || event.key === "ArrowDown") {
       event.preventDefault();
+      if (cursor === history.length) draft = input.value;
       cursor = Math.max(0, Math.min(history.length, cursor + (event.key === "ArrowUp" ? -1 : 1)));
-      input.value = history[cursor] ?? "";
+      input.value = history[cursor] ?? draft;
     }
   });
   window.addEventListener("keydown", event => {
-    if (event.key !== "/" || event.isComposing || event.ctrlKey || event.metaKey
+    if (event.key !== "/" || event.isComposing || event.ctrlKey || event.metaKey || event.defaultPrevented
+        || !input.getClientRects().length || input.closest("[inert]")
         || document.querySelector("dialog[open]") || (event.target as HTMLElement | null)?.closest("input,textarea,select,[contenteditable]")) return;
     event.preventDefault();
     input.focus();

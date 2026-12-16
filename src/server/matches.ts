@@ -142,10 +142,11 @@ export class Matches {
     return room.view(user);
   }
 
-  join(id: string, user: User, target: number | "invitation") {
+  join(id: string, user: User, target: number | { revision: number }) {
     return this.edit(id, room => {
       // A withdrawn invitation must never turn into a public seat claim.
-      const seat = target === "invitation" ? room.slots.findIndex(slot => slot.invitation?.key === user.key) : target;
+      if (typeof target !== "number") room.checkRevision(target.revision);
+      const seat = typeof target === "number" ? target : room.slots.findIndex(slot => slot.invitation?.key === user.key);
       if (seat < 0) throw new HttpError(409, "This invitation is no longer available.");
       if (joinSeat(room, user, seat)) room.startIfReady(this.random);
       return room.view(user);
@@ -189,12 +190,13 @@ export class Matches {
     });
   }
 
-  decline(id: string, user: User) {
+  decline(id: string, user: User, revision: number) {
     return this.edit(id, room => {
+      room.checkRevision(revision);
       if (room.mode !== "waiting" || !room.invited(user)) throw new HttpError(403, "There is no invitation for this account.");
       for (const slot of room.slots) if (slot.invitation?.key === user.key) slot.invitation = null;
       room.session.invalidate(room.session.revision);
-      return { declined: true };
+      return room.mayView(user) ? room.view(user) : { left: true };
     });
   }
 

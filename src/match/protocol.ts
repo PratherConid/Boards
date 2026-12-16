@@ -53,21 +53,23 @@ export interface ChatMessage {
   readonly time: number;
 }
 
-export interface MatchListing {
+/** Shared by the directory, the activity stream and the open board. */
+export interface MatchStatus {
   readonly id: string;
+  readonly sequence: number;
+  readonly mode: "waiting" | "playing" | "finished" | "cancelled";
+  readonly tracked: boolean;
+  readonly following: boolean;
+  readonly request: "invitation" | "rewind" | "draw" | null;
+  readonly occupied: number;
+  readonly yourTurn: boolean;
+  readonly ply: number;
+}
+
+export interface MatchListing extends MatchStatus {
   readonly title: string;
   readonly game: GameConfig["game"];
-  readonly mode: "waiting" | "playing" | "finished" | "cancelled";
-  readonly occupied: number;
   readonly seats: number;
-  readonly mine: boolean;
-  readonly invitation: boolean;
-  readonly following: boolean;
-  readonly yourTurn: boolean;
-  readonly vote: boolean;
-  readonly drawOffer: boolean;
-  readonly ply: number;
-  readonly sequence: number;
 }
 
 export interface MatchDirectory {
@@ -87,22 +89,18 @@ export interface ArchivePage {
   readonly more: boolean;
 }
 
-export interface OnlineMatchView {
-  readonly id: string;
-  readonly sequence: number;
+export interface OnlineMatchView extends MatchStatus {
   readonly owner: string;
   readonly listed: boolean;
   readonly randomizeSeats: boolean;
-  readonly mode: MatchListing["mode"];
   readonly revision: number;
   readonly serverTime: number;
   readonly viewerSeats: readonly number[];
-  readonly following: boolean;
   readonly previousMoveTarget: NodeIndex | null;
   readonly seats: readonly OnlineSeat[];
   readonly game: MatchSnapshot;
   readonly rewind: RewindView | null;
-  readonly draw: { readonly offeredBy: string } | null;
+  readonly draw: { readonly offeredBy: string; readonly proposal: number } | null;
   readonly chat: readonly ChatMessage[];
   readonly chatVersion: number;
 }
@@ -158,8 +156,9 @@ export type MatchMutation =
   | { readonly kind: "resign"; readonly seat: number }
   | { readonly kind: "rewind"; readonly target?: NodeIndex }
   | { readonly kind: "vote"; readonly accept: boolean; readonly proposal: number }
-  | { readonly kind: "offer-draw" | "cancel-draw" }
-  | { readonly kind: "answer-draw"; readonly accept: boolean }
+  | { readonly kind: "offer-draw" }
+  | { readonly kind: "cancel-draw"; readonly proposal: number }
+  | { readonly kind: "answer-draw"; readonly proposal: number; readonly accept: boolean }
   | { readonly kind: "variation"; readonly parent: NodeIndex; readonly decision: Decision };
 
 export interface MatchUpdate<View extends OnlineMatchView | OnlineMatchPatch = OnlineMatchView> {

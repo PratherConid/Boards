@@ -10,7 +10,7 @@ export function boardGestures(
     zoom(factor: number): void;
     tap(x: number, y: number): void;
   },
-): void {
+): () => void {
   const page = canvas.ownerDocument;
   const pointers = new Map<number, Point>();
   let origin: Point = [0, 0];
@@ -60,7 +60,8 @@ export function boardGestures(
   canvas.addEventListener("lostpointercapture", event => {
     if (pointers.delete(event.pointerId)) moved = true;
   });
-  page.defaultView?.addEventListener("blur", () => pointers.clear());
+  const cancel = () => pointers.clear();
+  page.defaultView?.addEventListener("blur", cancel);
   canvas.addEventListener("wheel", event => {
     if (!options.enabled() || event.ctrlKey || event.metaKey) return;
     event.preventDefault();
@@ -68,4 +69,5 @@ export function boardGestures(
       : event.deltaMode === WheelEvent.DOM_DELTA_PAGE ? canvas.clientHeight : 1;
     options.zoom(Math.exp(Math.max(-.6, Math.min(.6, -event.deltaY * unit * .0016))));
   }, { passive: false });
+  return cancel;
 }

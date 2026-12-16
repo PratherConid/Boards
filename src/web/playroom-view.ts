@@ -3,6 +3,7 @@ import type { PositionView } from "../core/rules.js";
 import type { OpenGame } from "../games/catalog.js";
 import { matchExportFormats } from "../match/files.js";
 import { ProjectionEditor } from "./board/projection-editor.js";
+import type { BoardViewport } from "./board/camera.js";
 import type { BoardInfo, BoardPresenter, BoardView } from "./board/scene.js";
 import type { BoardSurface } from "./board/surface.js";
 import { updateClocks } from "./clock.js";
@@ -10,8 +11,11 @@ import { button, element, label } from "./dom.js";
 import { boardPresenter } from "./board-presenters.js";
 import { HistoryPanel } from "./history.js";
 import type { MatchAccess } from "./match-access.js";
+import type { playControls } from "./play-controls.js";
 
 interface PlayroomViewState {
+  readonly controls: ReturnType<typeof playControls>;
+  readonly viewport: BoardViewport;
   readonly match: MatchAccess;
   readonly viewed: number;
   readonly path: readonly number[];
@@ -56,7 +60,7 @@ export class PlayroomView {
   private exportedGame?: OpenGame;
   private renderedBoard?: { game: OpenGame; node: number };
   private readonly projectionEditor: ProjectionEditor;
-  private activeBoard?: { info: BoardInfo; presenter: BoardPresenter };
+  private activeBoard?: { info: BoardInfo; presenter: BoardPresenter; viewport: BoardViewport };
   private readonly rewindButtons = document.querySelectorAll<HTMLButtonElement>('[data-match-action="rewind"]');
   private readonly resignButtons = document.querySelectorAll<HTMLButtonElement>('[data-match-action="resign"]');
 
@@ -67,8 +71,8 @@ export class PlayroomView {
     matchActions: { rewind: () => void; resign: () => void },
   ) {
     this.history = new HistoryPanel(go);
-    this.projectionEditor = new ProjectionEditor(matrix => {
-      if (this.activeBoard) this.board.setGame(this.activeBoard.info, this.activeBoard.presenter, matrix);
+    this.projectionEditor = new ProjectionEditor(() => {
+      if (this.activeBoard) this.board.setGame(this.activeBoard.info, this.activeBoard.presenter, this.activeBoard.viewport);
     });
     for (const button of this.rewindButtons) button.addEventListener("click", matchActions.rewind);
     for (const button of this.resignButtons) button.addEventListener("click", matchActions.resign);
@@ -87,14 +91,13 @@ export class PlayroomView {
       .forEach((chip, index) => updateSeat(chip, index, position, colors));
   }
 
-  render({ match, viewed, path, busy, draft, actions, playing, control }: PlayroomViewState): void {
+  render({ match, viewed, path, busy, draft, actions, playing, control, viewport, controls }: PlayroomViewState): void {
     const { session, online, names } = match;
     const { game, head, title } = session;
     const info = game.info;
     const position = game.view(viewed);
     const node = game.describe(viewed);
     const live = viewed === head;
-    const canContinue = game.isDecision(viewed);
     const winners = position.result?.winners ?? [];
     const seatName = (seat: number) => {
       const name = names?.[seat];
@@ -109,8 +112,10 @@ export class PlayroomView {
         : `${seatName(position.actor)} to move${position.notice ? " · " + position.notice : ""}`;
     const presenter = boardPresenter(info.id);
     const dimensions = presenter.editableProjection?.(info.board) ? info.board.vertices[0].position.length : undefined;
-    this.activeBoard = { info, presenter };
-    this.board.setGame(info, presenter, this.projectionEditor.show(match.id, dimensions));
+    this.activeBoard = { info, presenter, viewport };
+    this.projectionEditor.show(viewport, dimensions);
+    this.board.setGame(info, presenter, viewport);
+    element("lock-view").setAttribute("aria-pressed", String(viewport.locked));
     this.board.setPending(busy || playing);
     if (!busy || this.renderedBoard?.game !== game || this.renderedBoard.node !== viewed) {
       const preview = game.preview(viewed, draft);
@@ -151,22 +156,20 @@ export class PlayroomView {
     finish.textContent = actions.finishLabel;
     element<HTMLButtonElement>("cancel-move").disabled = busy || !draft.length;
     element("stop-self-play").hidden = !playing;
-    const rewindTarget = online ? match.rewindTarget(viewed) : null;
     const rewindLabel = live ? "Rewind before your last move" : "Rewind to viewed position";
     for (const button of this.rewindButtons) {
       button.hidden = !online;
-      button.disabled = busy || rewindTarget === null;
+      button.disabled = controls.rewindTarget === null;
       if (!online) continue;
       button.setAttribute("aria-label", rewindLabel);
       button.title = rewindLabel;
       if (button.id === "rewind-node") button.textContent = rewindLabel;
     }
-    const canResign = live && !busy && !playing && match.resignableSeats.length > 0;
-    for (const button of this.resignButtons) button.disabled = !canResign;
+    for (const button of this.resignButtons) button.disabled = !controls.canResign;
     const draw = element<HTMLButtonElement>("draw-game");
-    draw.hidden = online || !info.allowAgreedDraw;
-    draw.disabled = playing || !live || position.actor === null;
-    element("copy-position").hidden = !canContinue || (live && !online);
+    draw.hidden = !controls.drawAvailable;
+    draw.disabled = !controls.canDraw;
+    element("copy-position").hidden = !controls.canCopy;
     if (this.exportedGame !== game) {
       this.exportedGame = game;
       const exports = matchExportFormats(session).map(({ extension, label }) => {

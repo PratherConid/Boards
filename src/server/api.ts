@@ -112,8 +112,12 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
         case "uninvite":
           result = matches.uninvite(id, user, nonnegativeInteger(body.seat, "seat"));
           break;
-        case "accept": result = matches.join(id, user, "invitation"); break;
-        case "decline": result = matches.decline(id, user); break;
+        case "accept":
+          result = matches.join(id, user, { revision: nonnegativeInteger(body.revision, "invitation revision") });
+          break;
+        case "decline":
+          result = matches.decline(id, user, nonnegativeInteger(body.revision, "invitation revision"));
+          break;
         case "action": result = matches.mutate(id, user, body, matchCursor(query)); break;
         case "chat": result = matches.chat(id, user, body.text, matchCursor(query)); break;
         default: throw new HttpError(405, "Unknown match action.");

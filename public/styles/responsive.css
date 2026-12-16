@@ -1,37 +1,25 @@
-@media (max-width: 1080px), (max-height: 510px) {
-  .workspace, .workspace.games-hidden { grid-template-columns: 0 minmax(0, 1fr) minmax(225px, 31vw); }
-  .workspace.panels-hidden, .workspace.games-hidden.panels-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
-  .games-panel { visibility: hidden; padding: 0; border: 0; overflow: hidden; }
-  .workspace.games-overlay .games-panel {
-    visibility: visible;
-    position: fixed;
-    z-index: 7;
-    top: var(--header);
-    bottom: var(--safe-bottom);
-    left: var(--safe-left);
-    width: min(var(--safe-width), 92vw, 340px);
-    padding: 14px;
-    overflow: auto;
-  }
+.workspace.games-overlay .games-panel {
+  position: fixed;
+  z-index: 7;
+  top: var(--header);
+  bottom: var(--safe-bottom);
+  left: var(--safe-left);
+  width: min(var(--safe-width), 92vw, 340px);
+  padding: 14px;
+}
+.workspace.panels-overlay .game-panel {
+  position: fixed;
+  z-index: 7;
+  right: var(--safe-right);
+  bottom: var(--safe-bottom);
+  left: var(--safe-left);
+  width: var(--safe-width);
+  height: min(var(--safe-height), 79dvh, 620px);
+  padding: 13px;
+  border-radius: 14px 14px 0 0;
 }
 @media (max-width: 720px), (max-height: 510px) {
   :root { --header-content: 48px; }
-  .workspace, .workspace.games-hidden, .workspace.panels-hidden { grid-template-columns: 0 minmax(0, 1fr) 0; }
-  .game-panel { visibility: hidden; padding: 0; border: 0; overflow: hidden; }
-  .workspace.panels-overlay .game-panel {
-    visibility: visible;
-    position: fixed;
-    z-index: 7;
-    top: auto;
-    right: var(--safe-right);
-    bottom: var(--safe-bottom);
-    left: var(--safe-left);
-    width: var(--safe-width);
-    height: min(var(--safe-height), 79dvh, 620px);
-    padding: 13px;
-    border-radius: 14px 14px 0 0;
-    overflow: auto;
-  }
   .workspace.panel-expanded .game-panel {
     top: var(--header);
     height: calc(100dvh - var(--header) - var(--safe-bottom));
@@ -41,7 +29,7 @@
   .seat-chip { font-size: .74rem; padding: 3px 6px; }
 }
 @media (max-height: 510px) and (min-width: 480px) {
-  .workspace.panels-overlay .game-panel { inset: var(--header) var(--safe-right) var(--safe-bottom) auto; width: min(48vw, 420px); max-height: none; border-radius: 0; }
+  .workspace.panels-overlay .game-panel { inset: var(--header) var(--safe-right) var(--safe-bottom) auto; width: min(48vw, 420px); height: auto; border-radius: 0; }
   .workspace.panel-expanded .game-panel { width: var(--safe-width); }
 }
 @media (max-width: 440px) {

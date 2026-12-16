@@ -1,5 +1,5 @@
 import { controlTransform, describeBoard, positionControls } from "./accessibility.js";
-import { BoardCamera, project } from "./camera.js";
+import { BoardViewport, project } from "./camera.js";
 import type { Point, Vec3 } from "./geometry.js";
 import { boardGestures } from "./gestures.js";
 import type { ProjectionMatrix } from "./layout.js";
@@ -12,7 +12,8 @@ export class BoardSurface {
   private readonly frame = document.createElement("div");
   private readonly canvas = document.createElement("canvas");
   private readonly status = document.createElement("p");
-  private readonly camera = new BoardCamera();
+  private viewport = new BoardViewport();
+  private get camera() { return this.viewport.camera; }
   private readonly renderer: WebGLBoard;
   private readonly controls = document.createElement("div");
   private readonly nodes: HTMLButtonElement[] = [];
@@ -24,9 +25,8 @@ export class BoardSurface {
   private view?: BoardView;
   private anchors: readonly Vec3[] = [];
   private matrix: Float32Array = new Float32Array(16);
-  private roving = 0;
   private pointerFocus = false;
-  private locked = false;
+  private cancelGesture?: () => void;
   private queued = false;
   private dirty = true;
   private animating = false;
@@ -50,10 +50,10 @@ export class BoardSurface {
       this.frame.append(this.controls);
       // Keep focus on the vertex during camera gestures. A completed tap moves it in tap().
       this.canvas.addEventListener("pointerdown", event => {
-        if (event.button === 0 && document.activeElement === this.nodes[this.roving]) event.preventDefault();
+        if (event.button === 0 && document.activeElement === this.nodes[this.viewport.cursor]) event.preventDefault();
       });
-      boardGestures(this.canvas, {
-        enabled: () => Boolean(this.prepared) && !this.locked,
+      this.cancelGesture = boardGestures(this.canvas, {
+        enabled: () => Boolean(this.prepared) && !this.viewport.locked,
         drag: (dx, dy, pan) => {
           if (pan) this.camera.pan(dx, dy, this.frame.clientHeight);
           else this.camera.orbit(dx, dy);
@@ -73,13 +73,15 @@ export class BoardSurface {
     }
   }
 
-  setGame(info: BoardInfo, presenter: BoardPresenter, projection?: ProjectionMatrix): void {
+  setGame(info: BoardInfo, presenter: BoardPresenter, viewport?: BoardViewport): void {
     const current = this.info;
-    const sameBoard = current?.board === info.board && current.title === info.title && current.seats === info.seats
+    const projection = viewport?.projection;
+    const sameBoard = (!viewport || viewport === this.viewport) && current?.board === info.board && current.title === info.title && current.seats === info.seats
       && current.colors === info.colors && current.markers === info.markers && this.presenter === presenter;
     if (sameBoard && this.appliedProjection === projection) return;
     if (projection !== undefined && !presenter.editableProjection?.(info.board)) throw new Error("This board does not offer an editable projection.");
     const prepared = presenter.prepare(info, projection);
+    this.cancelGesture?.();
     this.info = info;
     this.presenter = presenter;
     this.prepared = prepared;
@@ -90,7 +92,7 @@ export class BoardSurface {
     if (!sameBoard) {
       this.view = undefined;
       this.anchors = [];
-      this.camera.reset();
+      this.viewport = viewport ?? new BoardViewport();
       this.frame.setAttribute("aria-label", `${info.title} ${this.select ? "board" : "board preview"}`);
       this.renderer.setState([]);
       this.rebuildControls(info);
@@ -102,8 +104,8 @@ export class BoardSurface {
 
   private rebuildControls(info: BoardInfo): void {
     this.nodes.length = 0;
-    this.roving = 0;
     if (!this.select) return;
+    if (this.viewport.cursor >= info.board.vertices.length) this.viewport.cursor = 0;
     const select = this.select;
     const fragment = document.createDocumentFragment();
     for (const [id, vertex] of info.board.vertices.entries()) {
@@ -113,7 +115,7 @@ export class BoardSurface {
       button.dataset.vertex = String(id);
       button.dataset.label = vertex.label;
       button.setAttribute("aria-label", vertex.label);
-      button.tabIndex = id === 0 ? 0 : -1;
+      button.tabIndex = id === this.viewport.cursor ? 0 : -1;
       button.addEventListener("click", () => {
         this.setRoving(id);
         select(id);
@@ -126,6 +128,7 @@ export class BoardSurface {
   }
 
   setPending(pending: boolean): void {
+    if (pending) this.cancelGesture?.();
     this.frame.setAttribute("aria-busy", String(pending));
     this.frame.setAttribute("aria-disabled", String(pending));
   }
@@ -133,6 +136,8 @@ export class BoardSurface {
   update(position: BoardView["position"], enabled: readonly number[], selected: readonly number[],
     control?: BoardView["control"]): void {
     if (!this.info || !this.prepared) return;
+    // A pointer pressed on one position cannot select a move on another.
+    if (this.view?.position !== position) this.cancelGesture?.();
     if (!this.reducedMotion.matches) this.prepared.positionChanged?.(this.view?.position, position, performance.now());
     this.view = { position, enabled, selected, control };
     if (this.select) describeBoard(this.info, this.nodes, this.view, this.prepared.describePiece);
@@ -170,9 +175,9 @@ export class BoardSurface {
   private paint(now: number): void {
     if (!this.prepared || !this.syncCamera()) return;
     if (this.view && (this.dirty || this.animating)) {
-      const active = this.nodes[this.roving];
+      const active = this.nodes[this.viewport.cursor];
       const focus = !this.pointerFocus && active === document.activeElement && active?.matches(":focus-visible")
-        ? this.roving : undefined;
+        ? this.viewport.cursor : undefined;
       const { instances, anchors, animating = false } = this.prepared.frame({ ...this.view, focus }, now);
       if (this.select) positionControls(this.nodes, this.anchors, anchors);
       this.anchors = anchors;
@@ -200,8 +205,8 @@ export class BoardSurface {
   }
 
   private setRoving(id: number): void {
-    this.nodes[this.roving].tabIndex = -1;
-    this.roving = id;
+    this.nodes[this.viewport.cursor].tabIndex = -1;
+    this.viewport.cursor = id;
     this.nodes[id].tabIndex = 0;
   }
 
@@ -250,5 +255,4 @@ export class BoardSurface {
     this.schedule();
   }
 
-  setLocked(locked: boolean): void { this.locked = locked; }
 }

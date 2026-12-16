@@ -129,7 +129,16 @@ textarea { resize: vertical; }
 .panel-tabs { display: flex; overflow-x: auto; gap: 2px; border-bottom: 1px solid var(--divider); margin-top: 9px; }
 .panel-tabs button { flex: 1 0 auto; padding: 7px 4px; min-height: 36px; background: transparent; border-color: transparent; font-size: .88rem; }
 .panel-tabs button[aria-selected="true"] { color: var(--strong); background: var(--accent-soft); }
-.panel-content { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; padding-top: 13px; }
+.panel-content {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-content: start;
+  gap: 12px;
+  padding: 13px 0 4px;
+  overflow: auto;
+  scrollbar-gutter: stable;
+  overscroll-behavior: contain;
+}
 .panel-row { display: flex; justify-content: space-between; align-items: center; gap: 6px; }
 .history-pages {
   display: grid;
@@ -174,10 +183,21 @@ textarea { resize: vertical; }
 .projection-editor input { width: 3rem; padding: 4px; text-align: center; font-size: .85rem; }
 .projection-editor button { font-size: .82rem; }
 #match-actions { display: grid; gap: 6px; }
-.chat-log { display: grid; overflow-anchor: none; gap: 6px; max-height: 45dvh; overflow: auto; overflow-wrap: anywhere; }
+.chat-content { display: flex; flex-direction: column; }
+#chat-status:empty { display: none; }
+.chat-log {
+  /* Keep messages readable on short screens. The tab can scroll to the composer. */
+  flex: 1 0 6rem;
+  display: grid;
+  align-content: start;
+  gap: 6px;
+  overflow: auto;
+  overflow-anchor: none;
+  overflow-wrap: anywhere;
+}
 .chat-log p { white-space: pre-wrap; background: var(--paper); padding: 7px; border-radius: 6px; }
 .chat-log strong { display: block; font-size: .77rem; color: var(--accent); }
-.chat-form { display: grid; gap: 6px; }
+.chat-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .chat-form button { justify-self: end; }
 .panel-backdrop { position: fixed; z-index: 6; inset: var(--header) 0 0; background: #1b27278a; border: 0; border-radius: 0; }
 .workspace.panel-expanded .game-panel {
@@ -242,7 +262,7 @@ fieldset.move-programs pre {
 #connect-dialog .dialog-grid { grid-template-columns: minmax(0, 1fr); overflow-wrap: anywhere; }
 #join-by-id label { flex: 1 1 10rem; min-width: 0; }
 #join-by-id input { min-width: 0; }
-#match-invitation {
+#match-request {
   display: grid;
   gap: 7px;
   padding: 10px;
@@ -251,7 +271,7 @@ fieldset.move-programs pre {
   background: var(--accent-soft);
   overflow-wrap: anywhere;
 }
-#match-invitation .inline-actions button { flex: 1; padding-inline: 6px; }
+#match-request .inline-actions button { flex: 1; padding-inline: 6px; }
 .seat-setup, #setup-seats, #archive { display: grid; gap: 8px; }
 .seat-setup { min-width: 0; margin: 0; padding: 10px; border: 1px solid var(--divider); border-radius: 6px; }
 .seat-row { display: grid; grid-template-columns: minmax(0, 1fr) 6rem minmax(0, 1.6fr); align-items: center; gap: 6px; }

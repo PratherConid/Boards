@@ -6,6 +6,7 @@ import type { Decision, MatchSession } from "../match/session.js";
 import { RandomSelfPlay } from "../match/self-play.js";
 
 export interface MatchChat {
+  readonly online: boolean;
   readonly id: string;
   readonly messages: readonly ChatMessage[];
   readonly canChat: boolean;

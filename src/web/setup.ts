@@ -13,7 +13,7 @@ type SetupRequest =
   | (MatchSetup & { readonly mode: "local"; readonly ai: LocalAI })
   | (OnlineSetup & { readonly mode: "online" });
 
-export function installSetup(create: (request: SetupRequest) => Promise<void> | void) {
+export function installSetup(create: (request: SetupRequest, signal: AbortSignal) => Promise<void> | void) {
   const dialog = element<HTMLDialogElement>("setup-dialog");
   const form = element<HTMLFormElement>("setup-form");
   const game = element<HTMLSelectElement>("setup-game");
@@ -34,7 +34,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
   const setups = new Map<string, GameSetup>();
   let onlineAvailable = false;
   let started = false;
-  let submitting = false;
+  let submission: AbortController | undefined;
   let prepared: MatchSetup | undefined;
   let awaitingChange = false;
   let generation = 0;
@@ -84,7 +84,7 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
       showPreview(start.game, start.config, previewDetail);
       error.textContent = "";
       prepared = { config: start.config, title: title || start.game.info.title };
-      submit.disabled = submitting;
+      submit.disabled = !!submission;
     } catch (failure) {
       if (request !== generation) return;
       // Keep the preview's space while editing an incomplete board or rule.
@@ -114,8 +114,17 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
   });
   game.addEventListener("change", () => assignments.reset());
   for (const item of [game, mode, randomized]) item.addEventListener("change", () => refresh());
+
+  function setSubmission(controller?: AbortController): void {
+    submission = controller;
+    for (const field of form.querySelectorAll<HTMLElement>(":scope > :not(.dialog-heading)")) field.inert = !!controller;
+    submit.disabled = !!controller || !prepared;
+  }
+
   dialog.addEventListener("close", () => {
     if (dialog.open) return;
+    submission?.abort();
+    setSubmission();
     invalidate();
     const focus = started
       ? document.querySelector<HTMLElement>('#board [tabindex="0"]') : element("new-game");
@@ -126,9 +135,10 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
   form.addEventListener("submit", async event => {
     event.preventDefault();
     const selection = prepared;
-    if (!selection || submit.disabled || submitting) return;
-    submitting = true;
-    submit.disabled = true;
+    if (!selection || submission) return;
+    const attempt = new AbortController();
+    const current = () => dialog.open && submission === attempt && prepared === selection;
+    setSubmission(attempt);
     error.textContent = "";
     const name = titleField.value.trim();
     const playMode = mode.value === "online" ? "online" : "local";
@@ -142,21 +152,23 @@ export function installSetup(create: (request: SetupRequest) => Promise<void> | 
         ...(clock && { clock: { initialMs: minutes * 60_000, incrementMs: seconds * 1000 } }),
       };
       const ai = playMode === "local" ? await assignments.local() : undefined;
-      if (!dialog.open || prepared !== selection) return;
+      if (!current()) return;
       await create(ai ? { ...setup, mode: "local", ai } : {
         ...setup, mode: "online", seats: assignments.read(), randomizeSeats: randomized.checked,
         listed: element<HTMLInputElement>("setup-public").checked,
-      });
+      }, attempt.signal);
+      if (!current()) return;
       started = true;
       dialog.close();
     } catch (failure) {
-      error.textContent = (failure as Error).message;
+      if (current()) error.textContent = (failure as Error).message;
     } finally {
-      submitting = false;
-      submit.disabled = !prepared;
+      if (submission === attempt) setSubmission();
     }
   });
   return (onlineAllowed: boolean, preferred = "local") => {
+    submission?.abort();
+    setSubmission();
     started = false;
     onlineAvailable = onlineAllowed;
     mode.value = onlineAllowed && preferred === "online" ? "online" : "local";

@@ -4,25 +4,6 @@ import { moveLabels } from "./history-labels.js";
 
 const pageSize = 25;
 
-export function branchPath(game: OpenGame, node: number): number[] {
-  const chosen = game.describe(node);
-  const path = [node];
-  for (let parent = chosen.parent; parent !== null; parent = game.describe(parent).parent) path.push(parent);
-  path.reverse();
-  for (let child = chosen.children[0]; child !== undefined; child = game.describe(child).children[0]) path.push(child);
-  return path;
-}
-
-/** Stay on the selected line. A move and its resolved chance event can share a ply. */
-export function jumpByPlies(game: OpenGame, path: readonly number[], viewed: number, delta: number): number {
-  const target = game.view(viewed).ply + delta;
-  if (target <= 0) return path[0];
-  let index = path.indexOf(viewed);
-  while (index > 0 && game.view(path[index]).ply > target) index--;
-  while (index + 1 < path.length && game.view(path[index + 1]).ply <= target) index++;
-  return path[index];
-}
-
 function stylePosition(item: HTMLButtonElement, id: number, viewed: number, live: number): void {
   if (id === viewed) item.setAttribute("aria-current", "step");
   else item.removeAttribute("aria-current");
@@ -41,13 +22,16 @@ interface HistoryLine {
 export class HistoryPanel {
   private line?: HistoryLine;
   private page = 0;
+  private readonly tab = element("history-tab");
   private readonly tree = element("move-tree");
+  private revealFrame?: number;
   private readonly newest = element<HTMLButtonElement>("history-newest");
   private readonly newer = element<HTMLButtonElement>("history-newer");
   private readonly older = element<HTMLButtonElement>("history-older");
   private readonly oldest = element<HTMLButtonElement>("history-oldest");
 
   constructor(private readonly choose: (node: number) => void) {
+    new ResizeObserver(() => this.revealSelection()).observe(this.tab);
     this.newest.onclick = () => this.showPage(0);
     this.newer.onclick = () => this.showPage(this.page - 1);
     this.older.onclick = () => this.showPage(this.page + 1);
@@ -71,29 +55,49 @@ export class HistoryPanel {
         new Option(game.describe(child).label, String(child))));
     }
     const page = Math.floor((path.length - 1 - path.lastIndexOf(viewed)) / pageSize);
-    if (samePath && this.page === page) updateHistorySelection(this.tree, viewed, head, previous);
-    else this.showPage(page);
     element("history-count").textContent = `${path.length} ${path.length === 1 ? "position" : "positions"} on line`;
-    const selected = this.tree.querySelector<HTMLElement>("[aria-current=step]");
-    if (selected && !element("history-tab").hidden) {
-      const panel = element("game-panel");
-      const bounds = panel.getBoundingClientRect();
-      const row = selected.getBoundingClientRect();
-      const top = bounds.top + element("history-pages").offsetHeight;
-      if (row.top < top) panel.scrollTop += row.top - top;
-      else if (row.bottom > bounds.bottom) panel.scrollTop += row.bottom - bounds.bottom;
-    }
+    if (samePath && this.page === page) {
+      updateHistorySelection(this.tree, viewed, head, previous);
+      this.scheduleReveal();
+    } else this.showPage(page, previous?.game !== game || this.page !== page);
   }
 
-  private showPage(page: number): void {
+  private scheduleReveal(): void {
+    // A tab can hide and reopen within one frame, without a resize notification.
+    if (this.revealFrame !== undefined) return;
+    this.revealFrame = requestAnimationFrame(() => {
+      this.revealFrame = undefined;
+      this.revealSelection();
+    });
+  }
+
+  private revealSelection(): void {
+    if (!this.tab.clientHeight) return;
+    for (const item of this.tree.querySelectorAll<HTMLElement>("[aria-pressed=true]")) {
+      const row = item.parentElement!;
+      const right = item.offsetLeft + item.offsetWidth;
+      if (item.offsetLeft < row.scrollLeft) row.scrollLeft = item.offsetLeft;
+      else if (right > row.scrollLeft + row.clientWidth) row.scrollLeft = right - row.clientWidth;
+    }
+    const selected = this.tree.querySelector<HTMLElement>("[aria-current=step]");
+    if (!selected) return;
+    const bounds = this.tab.getBoundingClientRect();
+    const row = selected.getBoundingClientRect();
+    const top = bounds.top + element("history-pages").offsetHeight;
+    if (row.top < top) this.tab.scrollTop += row.top - top;
+    else if (row.bottom > bounds.bottom) this.tab.scrollTop += row.bottom - bounds.bottom;
+  }
+
+  private showPage(page: number, resetScroll = true): void {
     if (!this.line || page < 0 || page >= this.pages) return;
     this.page = page;
     this.newest.disabled = this.newer.disabled = page === 0;
     this.oldest.disabled = this.older.disabled = page === this.pages - 1;
     element("history-pages").hidden = this.pages <= 1;
     element("history-page").textContent = `${page + 1} / ${this.pages}`;
-    if (!element("history-tab").hidden) element("game-panel").scrollTop = 0;
+    if (resetScroll) this.tab.scrollTop = 0;
     renderPage(this.tree, this.line, page, this.choose);
+    this.scheduleReveal();
   }
 }
 
@@ -104,7 +108,6 @@ function renderPage(
   const rows = document.createDocumentFragment();
   const info = game.info;
   const moveLabel = moveLabels.get(info.id);
-  const selected: HTMLButtonElement[] = [];
   const start = path.length - 1 - page * pageSize;
   for (let index = start; index >= 0 && index > start - pageSize; index--) {
     const node = path[index];
@@ -119,17 +122,10 @@ function renderPage(
       item.setAttribute("aria-pressed", String(id === node));
       stylePosition(item, id, viewed, head);
       row.append(item);
-      if (id === node && alternatives.length > 1) selected.push(item);
     }
     rows.append(row);
   }
   host.replaceChildren(rows);
-  for (const item of selected) {
-    const row = item.parentElement!;
-    if (item.offsetLeft + item.offsetWidth > row.clientWidth) {
-      row.scrollLeft = item.offsetLeft + item.offsetWidth - row.clientWidth;
-    }
-  }
   if (focused) host.querySelector<HTMLButtonElement>(`[data-node="${CSS.escape(focused)}"]`)?.focus({ preventScroll: true });
 }
 

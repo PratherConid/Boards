@@ -1,4 +1,5 @@
 import { element, label } from "../dom.js";
+import type { BoardViewport } from "./camera.js";
 import { defaultProjection, type ProjectionMatrix } from "./layout.js";
 
 export class ProjectionEditor {
@@ -6,37 +7,32 @@ export class ProjectionEditor {
   private readonly columns = element("projection-columns");
   private readonly rows = element("projection-rows");
   private readonly error = element("projection-error");
-  private readonly matrices = new Map<string, ProjectionMatrix>();
-  private active?: { id: string; defaults: ProjectionMatrix };
+  private active?: { viewport: BoardViewport; defaults: ProjectionMatrix };
 
-  constructor(private readonly change: (matrix: ProjectionMatrix) => void) {
+  constructor(private readonly change: () => void) {
     element("reset-projection").addEventListener("click", () => {
       if (!this.active) return;
-      const { id, defaults } = this.active;
-      this.matrices.delete(id);
-      this.change(defaults);
+      const { viewport, defaults } = this.active;
+      viewport.projection = undefined;
+      this.change();
       this.renderMatrix(defaults);
     });
   }
 
-  show(matchId: string, dimensions?: number): ProjectionMatrix | undefined {
+  show(viewport: BoardViewport, dimensions?: number): void {
     this.details.hidden = dimensions === undefined;
     if (dimensions === undefined) {
       this.active = undefined;
-      return undefined;
+      return;
     }
-    if (this.active?.id === matchId && this.active.defaults[0].length === dimensions) {
-      return this.currentMatrix();
-    }
-    if (this.matrices.get(matchId)?.[0].length !== dimensions) this.matrices.delete(matchId);
-    this.active = { id: matchId, defaults: defaultProjection(dimensions) };
-    const matrix = this.currentMatrix()!;
-    this.renderMatrix(matrix);
-    return matrix;
+    if (this.active?.viewport === viewport && this.active.defaults[0].length === dimensions) return;
+    if (viewport.projection?.[0].length !== dimensions) viewport.projection = undefined;
+    this.active = { viewport, defaults: defaultProjection(dimensions) };
+    this.renderMatrix(viewport.projection ?? this.active.defaults);
   }
 
   private currentMatrix(): ProjectionMatrix | undefined {
-    return this.active && (this.matrices.get(this.active.id) ?? this.active.defaults);
+    return this.active && (this.active.viewport.projection ?? this.active.defaults);
   }
 
   private renderMatrix(matrix: ProjectionMatrix): void {
@@ -99,8 +95,8 @@ export class ProjectionEditor {
     const row = [...matrix[axis]];
     row[dimension] = value;
     next[axis] = row;
-    this.change(next);
-    this.matrices.set(this.active.id, next);
+    this.active.viewport.projection = next;
+    this.change();
   }
 
   private feedback(text: string): void {

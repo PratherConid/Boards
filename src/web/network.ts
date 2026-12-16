@@ -26,7 +26,8 @@ export class RemoteMatch implements OnlineMatchAccess {
 
   constructor(
     view: OnlineMatchView, private readonly client: OnlineClient,
-    private readonly changed: () => void, private readonly activity: (update: ActivityUpdate) => void,
+    private readonly changed: (change: "match" | "chat") => void,
+    private readonly activity: (update: ActivityUpdate) => void,
   ) {
     const { game, ...overview } = view;
     this.state = overview;
@@ -73,12 +74,16 @@ export class RemoteMatch implements OnlineMatchAccess {
     const page = await this.client.request<ChatMessage[]>(this.path("chat") + "?through=" + through);
     if (this.earlierMessages !== through) return;
     this.state = { ...this.state, chat: [...page, ...this.messages] };
-    this.changed();
+    this.changed("chat");
   }
 
   update(view: OnlineMatchView | OnlineMatchPatch): void {
     if (view.id !== this.id || view.sequence < this.state.sequence) return;
     if (view.sequence === this.state.sequence && !this.disconnected) return;
+    // Every chat append is one room edit. A gap containing only appends leaves
+    // the game, controls and open editors intact. Reconnects always resync.
+    const chatOnly = !this.disconnected && view.following === this.state.following
+      && view.sequence - this.state.sequence === view.chatVersion - this.state.chatVersion;
     if ("kind" in view) {
       const overview = patchOverview(this.state, view);
       const { start, nodes, ...header } = view.game;
@@ -91,7 +96,7 @@ export class RemoteMatch implements OnlineMatchAccess {
     }
     this.receivedAt = performance.now();
     this.disconnected = false;
-    this.changed();
+    this.changed(chatOnly ? "chat" : "match");
   }
 
   watch(fullSnapshot = false): void {
@@ -139,7 +144,7 @@ export class RemoteMatch implements OnlineMatchAccess {
   private markDisconnected(): void {
     if (this.disconnected) return;
     this.disconnected = true;
-    this.changed();
+    this.changed("match");
   }
 
   close(): void {
@@ -172,8 +177,8 @@ export class RemoteMatch implements OnlineMatchAccess {
     if ("id" in update && update.id === this.id) {
       const following = update.match?.following ?? false;
       if (this.state.following !== following) {
-        this.state = { ...this.state, following };
-        this.changed();
+        this.state = { ...this.state, following, tracked: !!update.match };
+        this.changed("match");
       }
     }
     this.activity(update);
@@ -183,11 +188,9 @@ export class RemoteMatch implements OnlineMatchAccess {
     this.receiveActivity(await this.client.request<ActivityChange>(this.path("follow"), { following }));
   }
 
-  accept(): Promise<void> { return this.updateRoom("accept", {}); }
-  async decline(): Promise<void> { await this.client.request(this.path("decline"), {}); }
-
-  async leaveSeats(): Promise<boolean> {
-    const view = await this.client.request<OnlineMatchView | { left: true }>(this.path("leave"), {});
+  accept(): Promise<void> { return this.updateRoom("accept", { revision: this.state.revision }); }
+  async leave(action: "leave" | "decline"): Promise<boolean> {
+    const view = await this.client.request<OnlineMatchView | { left: true }>(this.path(action), { revision: this.state.revision });
     if ("left" in view) return false;
     this.update(view);
     return true;
@@ -232,10 +235,12 @@ export class RemoteMatch implements OnlineMatchAccess {
   }
 
   async answerDraw(accept: boolean): Promise<void> {
-    await this.mutate(this.state.revision, { kind: "answer-draw", accept });
+    if (!this.state.draw) throw new Error("The draw offer is no longer available.");
+    await this.mutate(this.state.revision, { kind: "answer-draw", accept, proposal: this.state.draw.proposal });
   }
 
   async cancelDraw(): Promise<void> {
-    await this.mutate(this.state.revision, { kind: "cancel-draw" });
+    if (!this.state.draw) throw new Error("The draw offer is no longer available.");
+    await this.mutate(this.state.revision, { kind: "cancel-draw", proposal: this.state.draw.proposal });
   }
 }

@@ -232,8 +232,12 @@ test("a draw offer leaves the current revision playable until an opponent accept
   const { data: pending } = await offer(host, "propose", { kind: "offer-draw" });
   assert.equal(pending.match.draw?.offeredBy, "Robin");
   assert.equal(pending.match.revision, opponents.revision, "a draw offer leaves the active draft revision alone");
-  await offer(host, "self-answer", { kind: "answer-draw", accept: true }, 403);
-  const { data: completed } = await offer(guest, "accept", { kind: "answer-draw", accept: true });
+  const original = { kind: "answer-draw", accept: true, proposal: pending.match.draw?.proposal };
+  await offer(host, "self-answer", original, 403);
+  await offer(host, "withdraw", { kind: "cancel-draw", proposal: original.proposal });
+  const { data: replacement } = await offer(host, "again", { kind: "offer-draw" });
+  await offer(guest, "late", original, 409);
+  const { data: completed } = await offer(guest, "accept", { ...original, proposal: replacement.match.draw?.proposal });
   assert.equal(completed.match.mode, "finished");
   assert.equal(completed.match.draw, null);
   assert.deepEqual(completed.match.game.tree.nodes[0].event, { kind: "draw" });

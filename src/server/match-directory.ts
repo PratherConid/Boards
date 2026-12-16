@@ -2,36 +2,18 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ArchivePage, MatchListing } from "../match/protocol.js";
 import type { User } from "./accounts.js";
 import type { StoredRoom } from "./match-store.js";
-import type { Room, RoomData } from "./room.js";
+import { matchStatus, type Room, type RoomSummary } from "./room.js";
 
-type Summary = Pick<RoomData, "sequence" | "slots" | "rewind" | "draw"> & {
-  mode: MatchListing["mode"];
-  actor: number | null;
-  ply: number;
-};
-
-function describe(id: string, title: string, game: MatchListing["game"], data: Summary,
+function describe(id: string, title: string, game: MatchListing["game"], data: RoomSummary,
   user: User | undefined, following: boolean): MatchListing {
-  const { slots, mode, actor, ply, sequence } = data;
-  const mine = !!user && slots.some(slot => slot.user?.key === user.key);
-  return {
-    id, title, game, mode, ply, sequence, mine, following,
-    occupied: slots.filter(slot => slot.user || slot.engine).length, seats: slots.length,
-    invitation: mode === "waiting" && !!user && slots.some(slot => slot.invitation?.key === user.key),
-    yourTurn: mode === "playing" && !data.rewind && actor !== null && !!user && slots[actor]?.user?.key === user.key,
-    vote: !!data.rewind?.remaining.some(voter => voter.key === user?.key),
-    drawOffer: mode === "playing" && mine && !!data.draw && data.draw.key !== user?.key,
-  };
+  return { ...matchStatus(id, data, user, following), title, game, seats: data.slots.length };
 }
 
 export function activityCard(room: Room, user: User): MatchListing | null {
   const following = room.records.follows(user);
-  if (!room.mayView(user) || !(following || room.owner.key === user.key || room.invited(user) || room.seatsOf(user).length)) {
-    return null;
-  }
-  const { title, game, head } = room.session;
-  const { ply, actor } = game.view(head);
-  return describe(room.id, title, room.session.config.game, { ...room.serialize(), ply, actor }, user, following);
+  if (!room.mayView(user)) return null;
+  const card = describe(room.id, room.session.title, room.session.config.game, room.serialize(), user, following);
+  return card.tracked ? card : null;
 }
 
 interface Row { id: string; game: MatchListing["game"]; data: string; following: number }

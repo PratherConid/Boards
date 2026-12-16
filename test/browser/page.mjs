@@ -35,6 +35,18 @@ function controls({ send, evaluate, waitFor }) {
     await send("Input.dispatchTouchEvent", { type: "touchStart", touchPoints: [point] });
     await send("Input.dispatchTouchEvent", { type: "touchEnd", touchPoints: [] });
   };
+  // Browser hit testing catches inert controls, covered buttons and closed menus.
+  const activate = async (selector, touch = false) => {
+    const reachable = await evaluate(`(() => {
+      const target = document.querySelector(${JSON.stringify(selector)});
+      if (!target || target.disabled || target.closest("[inert]")) return false;
+      target.scrollIntoView({ block: "nearest", inline: "nearest" });
+      const r = target.getBoundingClientRect();
+      return target.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
+    })()`);
+    assert.ok(reachable, "Unreachable control " + selector);
+    await (touch ? tap : mouseClickControl)(selector);
+  };
   const boardBounds = () => evaluate(`new Promise(resolve => requestAnimationFrame(() => requestAnimationFrame(() => {
     const { x, y, width, height } = document.getElementById("board").getBoundingClientRect();
     resolve([x, y, width, height]);
@@ -81,7 +93,7 @@ function controls({ send, evaluate, waitFor }) {
   };
   return {
     click, square, historyNode, viewedNode, historyState, center, boardCenter, clearColor,
-    mouseClickControl, mouseClick, tap, boardBounds, focusedControlsAligned,
+    mouseClickControl, mouseClick, tap, activate, boardBounds, focusedControlsAligned,
     viewport, phone, setupFields, submitSetup, startGame,
   };
 }
