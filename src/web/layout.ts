@@ -1,5 +1,5 @@
 import { element } from "./dom.js";
-import { panelTabs, Workspace } from "./workspace.js";
+import { controlTabs, Workspace } from "./workspace.js";
 
 export interface WorkspaceLayout {
   beginOpen(): () => boolean;
@@ -10,31 +10,31 @@ export interface WorkspaceLayout {
 
 export function installLayout(): WorkspaceLayout {
   const root = element("workspace");
-  const panel = element("game-panel");
+  const controlPanel = element("control-panel");
   const compact = matchMedia("(max-width: 720px), (max-height: 510px)");
   const split = matchMedia("(max-width: 1080px)");
   const space = () => compact.matches ? "compact" : split.matches ? "split" : "wide";
   const workspace = new Workspace(space());
   const menus = [...document.querySelectorAll<HTMLDetailsElement>(".tool-menu")];
   const focus = (id: string) => element(id).focus({ preventScroll: true });
-  const expand = element("panel-expand");
-  const tabs = panelTabs.map(tab => ({ tab, button: element(`${tab}-tab-button`), content: element(`${tab}-tab`) }));
+  const expand = element("control-expand");
+  const tabs = controlTabs.map(tab => ({ tab, button: element(`${tab}-tab-button`), content: element(`${tab}-tab`) }));
 
   function render() {
-    const { tab, focused, games, panel: details, layer, front } = workspace.view;
+    const { tab, focused, games, control, layer, front } = workspace.view;
     document.body.classList.toggle("focused-mode", focused);
     element("focused-toggle").setAttribute("aria-pressed", String(focused));
     root.classList.toggle("games-hidden", !games.docked);
-    root.classList.toggle("panels-hidden", !details.docked);
+    root.classList.toggle("control-hidden", !control.docked);
     root.classList.toggle("games-overlay", layer === "games");
-    root.classList.toggle("panels-overlay", layer === "panel");
-    root.classList.toggle("panel-expanded", layer === "expanded");
+    root.classList.toggle("control-overlay", layer === "control");
+    root.classList.toggle("control-expanded", layer === "expanded");
     element("panel-backdrop").hidden = front === null;
     element("main-area").inert = front !== null;
     element("games-panel").inert = !games.interactive;
-    panel.inert = !details.interactive;
+    controlPanel.inert = !control.interactive;
     element("games-toggle").setAttribute("aria-expanded", String(games.visible));
-    element("panel-toggle").setAttribute("aria-expanded", String(details.visible));
+    element("control-toggle").setAttribute("aria-expanded", String(control.visible));
     expand.setAttribute("aria-pressed", String(layer === "expanded"));
     expand.textContent = layer === "expanded" ? "Restore" : "Expand";
     for (const item of tabs) {
@@ -63,7 +63,7 @@ export function installLayout(): WorkspaceLayout {
     });
   }
 
-  for (const side of ["games", "panel"] as const) {
+  for (const side of ["games", "control"] as const) {
     element(`${side}-toggle`).addEventListener("click", () => {
       workspace.toggle(side);
       render();
@@ -89,10 +89,10 @@ export function installLayout(): WorkspaceLayout {
   function resize() {
     const active = document.activeElement;
     const games = element("games-panel");
-    workspace.resize(space(), panel.contains(active) ? "panel" : games.contains(active) ? "games" : undefined);
+    workspace.resize(space(), controlPanel.contains(active) ? "control" : games.contains(active) ? "games" : undefined);
     render();
     if (workspace.view.focused) return;
-    if (panel.contains(active) && !workspace.view.panel.interactive) focus("panel-toggle");
+    if (controlPanel.contains(active) && !workspace.view.control.interactive) focus("control-toggle");
     if (games.contains(active) && !workspace.view.games.interactive) focus("games-toggle");
   }
   compact.addEventListener("change", resize);

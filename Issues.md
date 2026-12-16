@@ -14,7 +14,7 @@ Prioritize setup, position review and switching between games before further gam
 
 ### Reading a Go position
 
-- [ ] **04 · Show the full turn schedule during play.** Preview the offered colors before a player selects a vertex. In Game details, show the repeating seat order, protected and friendly colors for each turn, and which players score for each color. Boards currently shows the cycle length. [Goes turn display](../Goes/src/sidePanel.ts#L352) · [Boards settings](src/games/go/config.rs)
+- [ ] **04 · Show the full turn schedule during play.** Preview the offered colors before a player selects a vertex. In **Control → Game**, show the repeating seat order, protected and friendly colors for each turn, and which players score for each color. Boards currently shows the cycle length. [Goes turn display](../Goes/src/sidePanel.ts#L352) · [Boards settings](src/games/go/config.rs)
 
 - [ ] **05 · Track stone counts and placement limits.** For the position being reviewed, show stones on the board and territory by color alongside scores and captures. Count placements against each player’s limit and the global limit, including stones that were later captured. [Goes status](../Goes/src/renderer.ts#L2896) · [Boards summary](src/web/playroom-view.ts)
 

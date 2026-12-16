@@ -70,7 +70,7 @@ export async function desktop(page) {
   await waitFor('document.activeElement?.id === "exit-focused"');
   assert.ok((await boardBounds())[2] > desktopBoard[2], "Focused mode widens the canvas");
   assert.equal(await evaluate("document.fullscreenElement"), null);
-  assert.ok(await evaluate(`[".app-header", "#games-panel", "#game-panel", ".game-header", ".board-controls", "#branch-choice", "#live-node", ".command-area"]
+  assert.ok(await evaluate(`[".app-header", "#games-panel", "#control-panel", ".game-header", ".board-controls", "#branch-choice", "#live-node", ".command-area"]
     .every(selector => getComputedStyle(document.querySelector(selector)).display === "none")`));
   assert.ok(await focusedControlsAligned("columns"), "Focused history and actions are centered in equal halves");
   assert.ok(await evaluate('document.getElementById("focused-rewind").hidden'));
@@ -91,6 +91,8 @@ export async function desktop(page) {
   await waitFor(`${viewedNode} === "2"`);
   // A fork must leave the history row stable in wide and wrapped layouts.
   const barHeight = () => evaluate('document.querySelector(".game-controls-bottom").offsetHeight');
+  assert.equal(await barHeight(), await evaluate('document.querySelector(".game-controls-top").offsetHeight'),
+    "the two control rows have equal height when history fits on one line");
   for (const [width, height] of [[568, 320], [800, 720], [1366, 768]]) {
     await page.viewport(width, height);
     // The viewport changes before the media query listeners update the docks.
@@ -99,6 +101,11 @@ export async function desktop(page) {
     await page.activate("#previous-node");
     assert.ok(await evaluate('document.getElementById("branch-select").offsetWidth > 0'));
     assert.equal(await barHeight(), before, `Continuations resized the control bar at ${width}×${height}`);
+    assert.ok(await evaluate(`(() => {
+      const height = document.querySelector("#view-menu summary").offsetHeight;
+      return [...document.querySelectorAll(".history-controls button, #live-node")].every(button =>
+        button.offsetHeight === height && button.scrollWidth <= button.clientWidth);
+    })()`), `Navigation buttons should match View and fit their labels at ${width}×${height}`);
     await page.setupFields({ "branch-select": "2" });
     await waitFor(`${viewedNode} === "2"`);
   }

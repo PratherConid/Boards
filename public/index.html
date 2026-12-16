@@ -9,6 +9,11 @@
   <script type="module" src="/build/main.js"></script>
 </head>
 <body>
+  <svg hidden aria-hidden="true">
+    <symbol id="close-icon" viewBox="0 0 16 16">
+      <path d="M3 3 13 13M13 3 3 13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
+    </symbol>
+  </svg>
   <header class="app-header">
     <div class="brand" aria-label="Boards">
       <span class="brand-mark" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
@@ -16,7 +21,7 @@
     </div>
     <nav class="header-actions" aria-label="Workspace">
       <button id="games-toggle" type="button" aria-controls="games-panel" aria-expanded="true">Games</button>
-      <button id="panel-toggle" type="button" aria-controls="game-panel" aria-expanded="true">Panels</button>
+      <button id="control-toggle" type="button" aria-controls="control-panel" aria-expanded="true">Control</button>
       <button id="focused-toggle" type="button" aria-controls="main-area" aria-pressed="false" aria-label="Focused" title="Focused mode">
         <span class="focused-icon" aria-hidden="true">◉</span><span class="focused-label">Focused</span>
       </button>
@@ -28,7 +33,9 @@
     <aside id="games-panel" class="games-panel" aria-label="Games">
       <div class="side-heading">
         <h2>Games</h2>
-        <button type="button" id="games-close" class="close-panel" aria-label="Close games">×</button>
+        <button type="button" id="games-close" class="close-button" aria-label="Close games">
+          <svg aria-hidden="true"><use href="#close-icon"/></svg>
+        </button>
       </div>
       <button type="button" class="primary new-game" id="new-game"><span aria-hidden="true">＋</span> New game</button>
       <h3>Local games</h3>
@@ -139,13 +146,15 @@
       </div>
     </main>
 
-    <aside id="game-panel" class="game-panel" aria-label="Game panels">
+    <aside id="control-panel" class="control-panel" aria-labelledby="control-title">
       <div class="side-heading">
-        <h2>Game details</h2>
-        <button type="button" id="panel-expand" class="quiet" aria-pressed="false">Expand</button>
-        <button type="button" id="panel-close" class="close-panel" aria-label="Close panels">×</button>
+        <h2 id="control-title">Control</h2>
+        <button type="button" id="control-expand" class="quiet" aria-pressed="false">Expand</button>
+        <button type="button" id="control-close" class="close-button" aria-label="Close Control panel">
+          <svg aria-hidden="true"><use href="#close-icon"/></svg>
+        </button>
       </div>
-      <nav class="panel-tabs" aria-label="Game details" role="tablist">
+      <nav class="control-tabs" aria-labelledby="control-title" role="tablist">
         <button type="button" id="history-tab-button" data-tab="history" role="tab" aria-controls="history-tab" aria-selected="true">History</button>
         <button type="button" id="game-tab-button" data-tab="game" role="tab" aria-controls="game-tab" aria-selected="false" tabindex="-1">Game</button>
         <button type="button" id="ai-tab-button" data-tab="ai" role="tab" aria-controls="ai-tab" aria-selected="false" tabindex="-1">AI</button>
@@ -234,7 +243,9 @@
     <form id="setup-form" class="dialog-grid">
       <div class="dialog-heading">
         <h2 id="setup-heading">New game</h2>
-        <button type="button" class="quiet dialog-close" aria-label="Close setup">×</button>
+        <button type="button" class="close-button dialog-close" aria-label="Close setup">
+          <svg aria-hidden="true"><use href="#close-icon"/></svg>
+        </button>
       </div>
       <label>Game
         <select id="setup-game"></select>
@@ -274,7 +285,12 @@
 
   <dialog id="connect-dialog" aria-labelledby="connect-heading">
     <div class="dialog-grid">
-      <div class="dialog-heading"><h2 id="connect-heading">Online play</h2><button type="button" class="quiet dialog-close" aria-label="Close online play">×</button></div>
+      <div class="dialog-heading">
+        <h2 id="connect-heading">Online play</h2>
+        <button type="button" class="close-button dialog-close" aria-label="Close online play">
+          <svg aria-hidden="true"><use href="#close-icon"/></svg>
+        </button>
+      </div>
       <form id="account-form" class="dialog-grid">
         <label>Username<input id="account-name" required maxlength="24" autocomplete="username"></label>
         <label>Password<input id="account-password" type="password" required maxlength="256" autocomplete="current-password"></label>
@@ -300,7 +316,12 @@
 
   <dialog id="help-dialog" aria-labelledby="help-heading">
     <div class="dialog-grid">
-      <div class="dialog-heading"><h2 id="help-heading">Command reference</h2><button type="button" class="quiet dialog-close" aria-label="Close command reference">×</button></div>
+      <div class="dialog-heading">
+        <h2 id="help-heading">Command reference</h2>
+        <button type="button" class="close-button dialog-close" aria-label="Close command reference">
+          <svg aria-hidden="true"><use href="#close-icon"/></svg>
+        </button>
+      </div>
       <dl class="command-reference">
         <dt>play e2 e4, play Nf3</dt><dd>Select chess squares or enter a move in algebraic notation.</dd>
         <dt>play D4</dt><dd>Select a Go vertex. Add a stone name when offered a choice.</dd>
@@ -332,7 +353,12 @@
 
   <dialog id="invite-dialog" aria-labelledby="invite-heading">
     <form id="invite-form" class="dialog-grid">
-      <div class="dialog-heading"><h2 id="invite-heading">Invite player</h2><button type="button" class="quiet dialog-close" aria-label="Close invitation">×</button></div>
+      <div class="dialog-heading">
+        <h2 id="invite-heading">Invite player</h2>
+        <button type="button" class="close-button dialog-close" aria-label="Close invitation">
+          <svg aria-hidden="true"><use href="#close-icon"/></svg>
+        </button>
+      </div>
       <p id="invite-seat"></p>
       <label>Username<input id="invite-name" required maxlength="24" autocomplete="off"></label>
       <p id="invite-error" class="error" role="alert"></p>

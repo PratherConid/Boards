@@ -7,7 +7,7 @@
   width: min(var(--safe-width), 92vw, 340px);
   padding: 14px;
 }
-.workspace.panels-overlay .game-panel {
+.workspace.control-overlay .control-panel {
   position: fixed;
   z-index: 7;
   right: var(--safe-right);
@@ -20,7 +20,7 @@
 }
 @media (max-width: 720px), (max-height: 510px) {
   :root { --header-content: 48px; }
-  .workspace.panel-expanded .game-panel {
+  .workspace.control-expanded .control-panel {
     top: var(--header);
     height: calc(100dvh - var(--header) - var(--safe-bottom));
     border-radius: 0;
@@ -29,8 +29,8 @@
   .seat-chip { font-size: .74rem; padding: 3px 6px; }
 }
 @media (max-height: 510px) and (min-width: 480px) {
-  .workspace.panels-overlay .game-panel { inset: var(--header) var(--safe-right) var(--safe-bottom) auto; width: min(48vw, 420px); height: auto; border-radius: 0; }
-  .workspace.panel-expanded .game-panel { width: var(--safe-width); }
+  .workspace.control-overlay .control-panel { inset: var(--header) var(--safe-right) var(--safe-bottom) auto; width: min(48vw, 420px); height: auto; border-radius: 0; }
+  .workspace.control-expanded .control-panel { width: var(--safe-width); }
 }
 @media (max-width: 440px) {
   .brand > span:last-child { display: none; }

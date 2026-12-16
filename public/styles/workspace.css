@@ -1,20 +1,20 @@
 .workspace {
   display: grid;
   --library-width: clamp(184px, 17vw, 236px);
-  --details-width: clamp(237px, 23vw, 316px);
-  grid-template-columns: var(--library-width) minmax(0, 1fr) var(--details-width);
+  --control-width: clamp(237px, 23vw, 316px);
+  grid-template-columns: var(--library-width) minmax(0, 1fr) var(--control-width);
   min-height: calc(100dvh - var(--header));
 }
 @media (max-width: 1080px) {
-  .workspace { --details-width: minmax(225px, 31vw); }
+  .workspace { --control-width: minmax(225px, 31vw); }
 }
 .workspace.games-hidden { --library-width: 0px; }
-.workspace.panels-hidden { --details-width: 0px; }
+.workspace.control-hidden { --control-width: 0px; }
 /* An overlay leaves normal flow. Keep the board in its own track even then. */
 .workspace > #main-area { grid-column: 2; grid-row: 1; }
 .workspace > .games-panel { grid-column: 1; grid-row: 1; }
-.workspace > .game-panel { grid-column: 3; grid-row: 1; }
-.games-panel, .game-panel {
+.workspace > .control-panel { grid-column: 3; grid-row: 1; }
+.games-panel, .control-panel {
   background: var(--surface);
   padding: 15px 14px;
   min-width: 0;
@@ -24,17 +24,16 @@
   scrollbar-gutter: stable;
 }
 .games-panel { border-right: 1px solid var(--divider); display: flex; flex-direction: column; gap: 13px; }
-.game-panel {
+.control-panel {
   display: grid;
   grid-template: max-content max-content minmax(0, 1fr) / minmax(0, 1fr);
   border-left: 1px solid var(--divider);
   scrollbar-gutter: auto;
 }
 .games-hidden:not(.games-overlay) .games-panel,
-.panels-hidden:not(.panels-overlay, .panel-expanded) .game-panel { display: none; }
+.control-hidden:not(.control-overlay, .control-expanded) .control-panel { display: none; }
 .side-heading { display: flex; justify-content: space-between; align-items: center; min-height: 35px; gap: 6px; }
 .side-heading h2 { margin-right: auto; }
-.side-heading .close-panel { padding: 2px 8px; font-size: 1.3rem; min-height: 34px; }
 .new-game { width: 100%; text-align: left; padding-left: 11px; min-height: 42px; }
 .new-game span { margin-right: 6px; }
 .game-list { display: grid; gap: 5px; min-width: 0; }

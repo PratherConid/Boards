@@ -317,13 +317,13 @@ For example, **Online** in the Games sidebar lists invitations. Selecting one op
 Wide layout
 
 ┌────────────────────────────────────────────────────────────────────┐
-│ Boards                          Games   Panels   Focused   Account │
+│ Boards                          Games   Control  Focused   Account │
 └────────────────────────────────────────────────────────────────────┘
 ┌─────────────────┬────────────────────────────┬─────────────────────┐
-│ Games           │ Match · seats · turn       │ Game · History      │
-│ New game        │                            │ Analysis · Chat     │
-│ Local games     │           Board            │                     │
-│ Online          │                            │ Active panel        │
+│ Games           │ Match · seats · turn       │ Control             │
+│ New game        │                            │ History · Game      │
+│ Local games     │           Board            │ AI · Chat           │
+│ Online          │                            │ Selected tab        │
 │ Import / Help   │ Move controls · View       │                     │
 │                 │ Review navigation          │                     │
 │                 │ Command input and feedback │                     │
@@ -332,7 +332,7 @@ Wide layout
 Compact play view
 
 ┌─────────────────────────────────┐
-│ Games   Panels  Focused Account │
+│ Games   Control Focused Account │
 │ Seats · turn · clocks           │
 │                                 │
 │             Board               │
@@ -348,26 +348,26 @@ Compact play view
 | Games sidebar | New Game, local games, **Online**, file import and command reference. New Game opens the ruleset and board presets, seat setup, and board preview. Under **Online**, **Games** lists waiting and playing matches with invitations first. **Archive** lists finished games you played, hosted or followed. Keeping a board open for review does not keep its match in **Games**. |
 | Account | **Connect** or the username opens sign-in, account controls and the field for a match ID or server link. Show the number of games with updates as plain text after the username within the same button. |
 | Main board | Seat names, side to move, clocks when enabled, and live or review status. Keep the board centered in the space available after the controls, command bar, and panels are laid out. Use a restrained panel palette, clear focus and selection states, and board visuals appropriate to each game. |
-| Game panel | **Game** shows settings, seats, scores or counts, and match actions. **History** shows the current line and alternatives. **AI** shows analysis for the viewed node and local engine settings. **Chat** keeps its own log and composer. Dock, hide or expand the panel as a unit. Each tab scrolls its own contents, leaving the tab strip and close control available. |
+| Control panel | **Game** shows settings, seats, scores or counts, and match actions. **History** shows the current line and alternatives. **AI** shows analysis for the viewed node and local engine settings. **Chat** keeps its own log and composer. Dock, hide or expand the panel as a unit. Each tab scrolls its own contents, leaving the tab strip and close control available. |
 | Main controls | Show **Finish** and **Pass** near the board when applicable. Keep **Cancel** visible in both layouts and enable it only while a draft can be cleared. Put **Reset view** and **Lock board view** in the View group. Keep **Resign** accessible from the main area. Show **Rewind** only in online games. In local review, playing an alternative move creates a variation and **Live** returns to the current game. |
 | Command bar | A labeled input with **Run**, Enter support, command history, completion, and a nearby result area. Show command help and examples without leaving the match. Route commands through the same actions and permission checks as buttons. Keep chat text separate. |
 
 ### Responsive behavior
 
-**Parents allocate space before laying out their children.** The [play layout](public/styles/play-layout.css) sizes the header, controls and command area from the available dimensions and input capabilities. The board receives the remaining space. Within each region, use bounded tracks, local scrolling or a popover for overflow. Keep full names and scores accessible in Game details when compact labels are shortened.
+**Parents allocate space before laying out their children.** The [play layout](public/styles/play-layout.css) sizes the header, controls and command area from the available dimensions and input capabilities. The board receives the remaining space. Within each region, use bounded tracks, local scrolling or a popover for overflow. Keep full names and scores accessible in **Control → Game** when compact labels are shortened.
 
 A resize, rotation, panel toggle or change of mode can reallocate space. A changing score, clock tick, move option, continuation, validation message or command reply should leave neighboring regions in place. Check the board bounds before and after these changes on both touch and desktop layouts.
 
 | Available space | Layout |
 | --- | --- |
-| Wide laptop or desktop window | Dock both sidebars. Hide either for more board space. Expand the game panel for history, chat or analysis. |
-| Split window or tablet | Dock the game panel and open **Games** as an overlay. When the game panel loses its dock, keep a focused field or pending request reachable. Otherwise remember the selected tab for reopening. |
-| Narrow portrait screen | Give the board the main column. **Games** and **Panels** open one overlay at a time. Use a bottom sheet for brief tasks and an expanded panel for history, setup, or long forms. Return to the same board and draft when the panel closes. |
+| Wide laptop or desktop window | Dock both sidebars. Hide either for more board space. Expand the **Control** panel for history, chat or analysis. |
+| Split window or tablet | Dock the **Control** panel and open **Games** as an overlay. When the **Control** panel loses its dock, keep a focused field or pending request reachable. Otherwise remember the selected tab for reopening. |
+| Narrow portrait screen | Give the board the main column. **Games** and **Control** open one overlay at a time. Use a bottom sheet for brief tasks and an expanded panel for history, setup, or long forms. Return to the same board and draft when the panel closes. |
 | Short landscape screen | Favor board height. Use a side overlay, compact control rows, and scrollable panel content. Keep active move controls and the command launcher reachable without covering the board. |
 
 Choose the layout from the space available to the board and panels, including short windows and zoomed layouts. Use container dimensions, with touch-specific behavior selected from input capabilities. Keep buttons large enough to tap, choose toolbar rows based on the available width, and send secondary controls to **More** before shrinking primary buttons. Preserve the selected match, viewed node, open tab, camera, and valid draft through resize or rotation. When typing on a phone, keep the input and its feedback above the on-screen keyboard and let the board reflow. Expanding a panel keeps a visible route back to the board. Restore keyboard focus to its opener on close.
 
-For games with many seats, the board header shows the active player and seat count. The **Game** panel shows the full roster with scores and clocks.
+For games with many seats, the board header shows the active player and seat count. The **Game** tab under **Control** shows the full roster with scores and clocks.
 
 ### Board input and branch review
 

@@ -147,7 +147,7 @@ export async function ai(page) {
   assert.equal(await evaluate(viewedNode), live);
   await setupFields({ "ai-host": "browser", "ai-visits": 96 });
   await phone();
-  await click("#panel-toggle");
+  await click("#control-toggle");
   await click("#ai-tab-button");
   await click("#ai-analyze");
   await waitFor('document.querySelector("#ai-result tbody")');

@@ -1,14 +1,14 @@
-export const panelTabs = ["history", "game", "ai", "chat"] as const;
-type PanelTab = typeof panelTabs[number];
-type Side = "games" | "panel";
+export const controlTabs = ["history", "game", "ai", "chat"] as const;
+type ControlTab = typeof controlTabs[number];
+type Side = "games" | "control";
 type Layer = Side | "expanded" | null;
 type Space = "wide" | "split" | "compact";
 
 /** Navigation is tab-local. A change in available space never changes the selected task. */
 export class Workspace {
-  private readonly dock = { games: true, panel: true };
+  private readonly dock = { games: true, control: true };
   private layer: Layer = null;
-  private tab: PanelTab = "history";
+  private tab: ControlTab = "history";
   private focused = false;
   private request?: string;
   private opening = 0;
@@ -16,18 +16,18 @@ export class Workspace {
   constructor(private space: Space) {}
 
   private canDock(side: Side): boolean {
-    return this.space === "wide" || (side === "panel" && this.space === "split");
+    return this.space === "wide" || (side === "control" && this.space === "split");
   }
 
   get view() {
     const layer = this.focused ? null : this.layer;
-    const front = layer === "expanded" ? "panel" : layer;
+    const front = layer === "expanded" ? "control" : layer;
     const side = (name: Side) => {
       const docked = this.canDock(name) && this.dock[name];
       const visible = !this.focused && (docked || front === name);
       return { docked, visible, interactive: visible && (!front || front === name) };
     };
-    return { tab: this.tab, focused: this.focused, layer, front, games: side("games"), panel: side("panel") };
+    return { tab: this.tab, focused: this.focused, layer, front, games: side("games"), control: side("control") };
   }
 
   resize(space: Space, active?: Side): void {
@@ -37,7 +37,7 @@ export class Workspace {
       this.layer = null;
     }
     // Keep a focused field reachable when a dock becomes an overlay, e.g. on keyboard resize.
-    const keep = active ?? (this.request ? "panel" : undefined);
+    const keep = active ?? (this.request ? "control" : undefined);
     if (!this.layer && keep && !this.canDock(keep)) this.layer = keep;
   }
 
@@ -60,10 +60,10 @@ export class Workspace {
   expand(): void {
     this.request = undefined;
     if (this.layer !== "expanded") this.layer = "expanded";
-    else if (this.canDock("panel")) {
-      this.dock.panel = true;
+    else if (this.canDock("control")) {
+      this.dock.control = true;
       this.layer = null;
-    } else this.layer = "panel";
+    } else this.layer = "control";
   }
 
   dismiss(): void {
@@ -75,7 +75,7 @@ export class Workspace {
     this.focused = active;
   }
 
-  select(tab: PanelTab): void {
+  select(tab: ControlTab): void {
     this.request = undefined;
     this.tab = tab;
   }
@@ -97,8 +97,8 @@ export class Workspace {
     if (request === undefined) return;
     this.request = request;
     this.tab = "game";
-    if (this.canDock("panel")) this.dock.panel = true;
-    else this.layer = "panel";
+    if (this.canDock("control")) this.dock.control = true;
+    else this.layer = "control";
   }
 
   resolve(request: string): boolean {

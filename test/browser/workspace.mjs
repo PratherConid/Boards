@@ -4,6 +4,8 @@ import { openLocal } from "./page.mjs";
 export async function workspace(page) {
   const { activate, boardBounds, boardCenter, evaluate, mouseClick, send, waitFor, viewedNode } = page;
   await openLocal(page);
+  assert.equal(await evaluate('document.getElementById("control-toggle").textContent'), "Control");
+  assert.equal(await evaluate('document.querySelector("#control-panel h2").textContent'), "Control");
   const lock = 'document.getElementById("lock-view").getAttribute("aria-pressed") === "true"';
   const input = 'document.getElementById("chat-text")';
   const boardActive = '!document.getElementById("main-area").inert';
@@ -50,12 +52,12 @@ export async function workspace(page) {
   await activate("#games-toggle", true);
   assert.deepEqual(await boardBounds(), before);
   assert.equal(await evaluate(boardActive), false);
-  await activate("#panel-toggle", true);
-  await activate("#panel-expand", true);
+  await activate("#control-toggle", true);
+  await activate("#control-expand", true);
   await page.viewport(1366, 768, true);
   await boardBounds();
-  await activate("#panel-expand", true);
-  assert.ok(await evaluate(`${chat} && ${boardActive} && !document.getElementById("game-panel").inert`));
+  await activate("#control-expand", true);
+  assert.ok(await evaluate(`${chat} && ${boardActive} && !document.getElementById("control-panel").inert`));
   await activate("#chat-text", true);
   await page.viewport(844, 390, true);
   await boardBounds();
@@ -63,6 +65,7 @@ export async function workspace(page) {
   await page.viewport(568, 320, true);
   await boardBounds();
   await activate("#chat-log p", true);
-  await activate("#panel-close", true);
+  await activate("#control-close", true);
   assert.ok(await evaluate(boardActive));
+  assert.equal(await evaluate("document.activeElement.id"), "control-toggle");
 }

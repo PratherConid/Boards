@@ -38,7 +38,7 @@ export async function records(page) {
   await waitFor('document.getElementById("connect-dialog").open');
   assert.equal(await evaluate('document.querySelector("#connect-dialog .game-list")'), null);
   await click("#connect-dialog .dialog-close");
-  await click("#panel-close");
+  await click("#control-close");
   await click(card);
   await waitFor(`${current} === "${id}" && document.getElementById("accept-request").checkVisibility({visibilityProperty:true})`);
   assert.match(await evaluate('document.getElementById("match-request").textContent'), /remote-player\s*Play as Black/);
@@ -153,6 +153,6 @@ export async function records(page) {
   await click("#decline-request", true);
   await waitFor(`!document.querySelector('${game(extra.id)}') && ${account} === "reviewer"`);
   assert.equal(await evaluate(current), null);
-  assert.equal(await evaluate('document.getElementById("workspace").classList.contains("panels-overlay")'), false);
+  assert.equal(await evaluate('document.getElementById("workspace").classList.contains("control-overlay")'), false);
   assert.equal((await (await api("/matches/" + extra.id, undefined, host)).json()).seats[1].reserved, false);
 }

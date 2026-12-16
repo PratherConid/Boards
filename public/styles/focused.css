@@ -8,7 +8,7 @@
 .focused-actions { display: none; }
 .focused-mode .focused-actions { display: flex; flex: none; gap: 4px; justify-content: safe center; }
 body.focused-mode { overflow: hidden; }
-.focused-mode :is(.app-header, .games-panel, .game-panel, .panel-backdrop, .game-header, .command-area),
+.focused-mode :is(.app-header, .games-panel, .control-panel, .panel-backdrop, .game-header, .command-area),
 .focused-mode .game-controls-bottom > :not(.history-controls) {
   display: none;
 }

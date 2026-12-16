@@ -259,7 +259,7 @@ export class Playroom {
   async draw(): Promise<void> {
     const match = this.place.match;
     if (match.online || !this.controls.canDraw) {
-      throw new Error("Draw by agreement is available in the live local game. For an online match, use the Game panel.");
+      throw new Error("Draw by agreement is available in the live local game. For an online match, open Control → Game.");
     }
     if (!window.confirm("Do both players agree to a draw?")) return;
     await this.transact(() => match.agreeDraw(match.session.revision));

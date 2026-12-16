@@ -12,10 +12,8 @@
   --control-padding: 5px;
   --control-border: 1px;
   --action-height: calc(var(--button-min-height) + 2 * var(--control-padding));
-  --nav-button-height: 30px;
   --nav-extra-row: 0px;
-  --nav-height: calc(var(--nav-button-height) + var(--nav-extra-row) + 2 * var(--control-padding) + var(--control-border));
-  --controls-height: calc(var(--action-height) + var(--nav-height) + 2 * var(--control-border));
+  --controls-height: calc(2 * var(--action-height) + var(--nav-extra-row) + 2 * var(--control-border));
   --command-padding: 8px;
   --feedback-height: 2.2rem;
   --command-height: calc(var(--button-min-height) + var(--command-padding) + var(--feedback-height));
@@ -24,13 +22,11 @@
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: var(--heading-height) minmax(170px, 1fr) var(--controls-height) var(--command-height);
 }
-@media (pointer: coarse) {
-  .play-layout { --nav-button-height: var(--button-min-height); }
-}
-@container play (width < calc(34rem + 2px)) {
+/* Wrap history at the controls breakpoint plus the two outer borders. */
+@container play (width < calc(40rem + 2px)) {
   .play-layout {
     --heading-height: 3.6rem;
-    --nav-extra-row: calc(var(--nav-button-height) + var(--control-gap));
+    --nav-extra-row: calc(var(--button-min-height) + var(--control-gap));
   }
 }
 @media (max-height: 520px) {
@@ -43,7 +39,7 @@
 @media (max-height: 510px) and (min-width: 480px) {
   .play-layout {
     --heading-height: 3.6rem;
-    --nav-extra-row: calc(var(--nav-button-height) + var(--control-gap));
+    --nav-extra-row: calc(var(--button-min-height) + var(--control-gap));
     grid-template-columns: minmax(0, 1fr) minmax(0, min(49%, 360px));
     grid-template-rows: var(--heading-height) minmax(var(--controls-height), 1fr) var(--command-height);
     column-gap: 10px;

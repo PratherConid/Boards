@@ -53,7 +53,7 @@ export async function selfPlay(page) {
   assert.equal(await evaluate(indicator), "3 / 4");
   await page.activate("#history-tab-button");
   await page.boardBounds();
-  assert.ok(await evaluate(`["#move-tree [aria-current=step]", "#panel-close", "#chat-tab-button"].every(selector => {
+  assert.ok(await evaluate(`["#move-tree [aria-current=step]", "#control-close", "#chat-tab-button"].every(selector => {
     const item = document.querySelector(selector);
     const r = item.getBoundingClientRect();
     return item.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));

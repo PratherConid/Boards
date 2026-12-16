@@ -40,38 +40,44 @@
 .turn-actions:has(.move-options:not(:empty)) .primary-controls { max-width: 60%; }
 /* Keep the continuation slot between Live and the menus even at a leaf. */
 .game-controls-bottom {
+  --history-width: 26rem;
   display: grid;
-  grid-template-columns: minmax(0, 20rem) max-content minmax(8rem, 1fr) max-content;
+  grid-template-columns: minmax(0, var(--history-width)) max-content minmax(8rem, 1fr) max-content;
   min-height: 0;
   grid-auto-rows: minmax(0, 1fr);
+  /* Count the divider inside the padding so both rows have the same height. */
+  padding-top: calc(var(--control-padding) - var(--control-border));
   border-top: var(--control-border) solid var(--divider);
 }
 .board-controls { grid-column: -2; }
-.move-options button, .live-button, .board-controls summary, .branch-choice select { padding: 5px 8px; min-height: var(--nav-button-height); }
-.turn-actions button:focus-visible { outline-offset: -3px; }
+.move-options button, .branch-choice select { padding: 5px 8px; min-height: var(--button-min-height); }
+@media (pointer: fine) {
+  .move-options button, .branch-choice select { min-height: 30px; }
+}
+.game-controls :focus-visible { outline-offset: -3px; }
 .history-controls {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr)) auto repeat(3, minmax(0, 1fr));
   align-items: center;
   gap: 3px;
-  width: min(100%, 20rem);
+  width: min(100%, var(--history-width));
 }
-.history-controls button { padding: 5px 0; min-height: var(--nav-button-height); font-size: .85rem; }
+/* Equal grid columns provide the horizontal space around each arrow. */
+.history-controls button { padding-inline: 0; }
 .ply-number { width: 8ch; overflow: auto; font-variant-numeric: tabular-nums; text-align: center; color: var(--muted); font-size: .82rem; white-space: nowrap; }
-.live-button { color: var(--accent); }
 .branch-choice { min-width: 0; }
 .branch-choice select { display: block; max-width: min(100%, 12rem); font-size: .8rem; }
-@container controls (width < 34rem) {
-  .turn-actions button { padding-inline: 7px; }
+@container controls (width < 40rem) {
+  .turn-actions button, .live-button, .tool-menu > summary { padding-inline: 7px; }
   .game-controls-bottom { grid-template-columns: max-content minmax(0, 1fr) max-content; }
   .history-controls { grid-column: 1 / -1; justify-self: center; }
 }
 @container controls (width < 19rem) {
-  .game-controls-bottom, .live-button, .branch-choice select, .board-controls summary { padding-inline: 5px; }
+  .game-controls-bottom, .branch-choice select { padding-inline: 5px; }
 }
 .tool-menu { position: relative; }
-.tool-menu summary { cursor: pointer; border-radius: 5px; background: var(--paper); display: grid; align-items: center; list-style: none; font-size: .82rem; }
-.tool-menu summary::-webkit-details-marker { display: none; }
+.tool-menu > summary { display: grid; place-items: center; list-style: none; }
+.tool-menu > summary::-webkit-details-marker { display: none; }
 .tool-popover {
   position: absolute;
   bottom: calc(100% + 7px);
@@ -126,9 +132,9 @@ input:not([type="checkbox"], [type="file"]), textarea, select {
 textarea { resize: vertical; }
 .code-input { font-family: ui-monospace, Consolas, monospace; }
 
-.panel-tabs { display: flex; overflow-x: auto; gap: 2px; border-bottom: 1px solid var(--divider); margin-top: 9px; }
-.panel-tabs button { flex: 1 0 auto; padding: 7px 4px; min-height: 36px; background: transparent; border-color: transparent; font-size: .88rem; }
-.panel-tabs button[aria-selected="true"] { color: var(--strong); background: var(--accent-soft); }
+.control-tabs { display: flex; overflow-x: auto; gap: 2px; border-bottom: 1px solid var(--divider); margin-top: 9px; }
+.control-tabs button { flex: 1 0 auto; padding: 7px 4px; min-height: 36px; background: transparent; border-color: transparent; font-size: .88rem; }
+.control-tabs button[aria-selected="true"] { color: var(--strong); background: var(--accent-soft); }
 .panel-content {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -200,7 +206,7 @@ textarea { resize: vertical; }
 .chat-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .chat-form button { justify-self: end; }
 .panel-backdrop { position: fixed; z-index: 6; inset: var(--header) 0 0; background: #1b27278a; border: 0; border-radius: 0; }
-.workspace.panel-expanded .game-panel {
+.workspace.control-expanded .control-panel {
   position: fixed; z-index: 7;
   inset: var(--header) var(--safe-right) var(--safe-bottom) var(--safe-left);
   width: var(--safe-width);
@@ -222,7 +228,6 @@ dialog {
 dialog::backdrop { background: #2638317a; }
 .dialog-grid { display: grid; gap: 11px; }
 .dialog-heading { display: flex; align-items: center; justify-content: space-between; }
-.dialog-heading button { font-size: 1.1rem; }
 .dialog-grid label { display: grid; gap: 4px; color: var(--muted); font-size: .85rem; font-weight: 650; }
 .dialog-grid label.choice { display: flex; align-items: center; margin-top: 7px; }
 .dialog-grid details { margin-top: 7px; }
