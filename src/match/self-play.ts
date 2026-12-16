@@ -1,8 +1,11 @@
 import type { NodeIndex } from "../core/game-tree.js";
+import type { Move } from "../core/move.js";
 import type { MatchSession } from "./session.js";
 
+type Turn = "human" | "ai" | "done";
+
 export class RandomSelfPlay {
-  private readonly live: boolean;
+  readonly mode: "live" | "variation";
   private current: NodeIndex;
 
   constructor(
@@ -13,30 +16,42 @@ export class RandomSelfPlay {
     if (!session.game.isDecision(from)) throw new Error("Choose a playable position for self-play.");
     // Reusing a recorded continuation can bring a review run to the live node.
     // Only a run started there may advance the match.
-    this.live = from === session.head;
+    this.mode = from === session.head ? "live" : "variation";
     this.current = from;
-    if (!this.humanTurn()) throw new Error("Self-play requires a human seat to move.");
+    if (this.turn() !== "human") throw new Error("Self-play requires a human seat to move.");
   }
 
   get node(): NodeIndex { return this.current; }
 
-  private humanTurn(): boolean {
+  private turn(): Turn {
     const actor = this.session.game.actor(this.current);
-    return actor !== null && this.isHuman(actor);
+    return actor === null ? "done" : this.isHuman(actor) ? "human" : "ai";
+  }
+
+  private play(move: Move): Turn {
+    const { session } = this;
+    this.current = this.mode === "live"
+      ? session.submit(session.revision, move)
+      : session.variation(this.current, move);
+    return this.turn();
+  }
+
+  /** The assigned engine supplies its own move, on the same branch as the random turns. */
+  acceptAI(move: Move): Turn {
+    if (this.turn() !== "ai") throw new Error("No AI move is expected.");
+    return this.play(move);
   }
 
   /** Finish each decision (including forced moves and chance) before yielding to the host. */
-  advance(budgetMs = 8): boolean {
-    const { session } = this;
+  advance(budgetMs = 8): Turn {
     const deadline = performance.now() + budgetMs;
-    while (this.humanTurn()) {
-      const move = session.game.randomMove(this.current);
-      if (!move) return false;
-      this.current = this.live
-        ? session.submit(session.revision, move)
-        : session.variation(this.current, move);
-      if (performance.now() >= deadline) return this.humanTurn();
+    let turn = this.turn();
+    while (turn === "human") {
+      const move = this.session.game.randomMove(this.current);
+      if (!move) return "done";
+      turn = this.play(move);
+      if (performance.now() >= deadline) break;
     }
-    return false;
+    return turn;
   }
 }

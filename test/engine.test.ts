@@ -109,10 +109,10 @@ test("random decisions for every game replay as ordinary moves, including collap
     const session = new MatchSession(config, config.game);
     const run = new RandomSelfPlay(session, session.head);
     for (let i = 0; i < 8; i++) {
-      const more = run.advance(0);
+      const turn = run.advance(0);
       assert.equal(run.node, session.head);
       assert.equal(session.revision, i + 1);
-      if (!more) break;
+      if (turn === "done") break;
     }
     const snapshot = session.snapshot();
     const restored = MatchSession.restore(snapshot);
@@ -121,7 +121,7 @@ test("random decisions for every game replay as ordinary moves, including collap
       // Spend both stone allowances before passing twice.
       assert.equal(session.revision, 4);
       assert.equal(session.game.view(session.head).result?.kind, "passes");
-      assert.equal(run.advance(), false);
+      assert.equal(run.advance(), "done");
       assert.deepEqual(session.snapshot(), snapshot);
     }
   }
@@ -134,10 +134,11 @@ test("review self-play reuses the live continuation without taking over the matc
   session.startClock();
   const head = session.submit(0, [session.game.actions(0).finish]);
   const clock = session.clock;
-  const run = new RandomSelfPlay(session, 0);
-  assert.ok(run.advance(0));
+  const run = new RandomSelfPlay(session, 0, seat => seat === 0);
+  assert.equal(run.advance(), "ai");
   assert.equal(run.node, head);
-  assert.equal(run.advance(0), false);
+  assert.equal(run.advance(), "ai");
+  assert.equal(run.acceptAI(session.game.randomMove(head)!), "done");
   assert.equal(session.game.view(run.node).result?.kind, "passes");
   assert.equal(session.head, head);
   assert.equal(session.revision, 1);

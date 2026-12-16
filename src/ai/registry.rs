@@ -9,6 +9,7 @@ use crate::{
     Result,
 };
 use serde::Serialize;
+use std::{cell::OnceCell, rc::Rc};
 
 type State<G> = Position<<G as Game>::State>;
 type Pick<G> = fn(&G, &State<G>, &[usize], &mut Sampler) -> Result<Choice>;
@@ -19,7 +20,8 @@ pub enum Strategy<'a, G: Game> {
     Direct(Pick<G>),
 }
 
-type Build<G> = fn(&G) -> Box<dyn Evaluator<G>>;
+type Build<G> = dyn Fn(&G) -> Box<dyn Evaluator<G>>;
+type Score<G, T> = fn(&G, &T, &State<G>, &[usize], &[usize]) -> Result<Evaluation>;
 pub(crate) type Encode<G> = fn(&G, &State<G>, &[usize]) -> Result<Input>;
 type Decode<G> = fn(&G, &State<G>, &[usize], &Prediction) -> Result<Evaluation>;
 
@@ -38,13 +40,34 @@ pub struct Registration<G: Game> {
 }
 
 enum Factory<G: Game> {
-    Builtin(Build<G>),
+    Builtin(Box<Build<G>>),
     Direct(Pick<G>),
     Network(Encode<G>, Decode<G>),
 }
 
+struct Prepared<G: Game, T> {
+    data: Rc<T>,
+    score: Score<G, T>,
+}
+
+impl<G: Game, T> Evaluator<G> for Prepared<G, T> {
+    fn evaluate(
+        &mut self,
+        game: &G,
+        position: &State<G>,
+        prefix: &[usize],
+        actions: &[usize],
+    ) -> Result<Evaluation> {
+        (self.score)(game, &self.data, position, prefix, actions)
+    }
+}
+
 impl<G: Evaluate> Registration<G> {
-    pub fn builtin(id: &'static str, label: &'static str, build: Build<G>) -> Self {
+    pub fn builtin(
+        id: &'static str,
+        label: &'static str,
+        build: impl Fn(&G) -> Box<dyn Evaluator<G>> + 'static,
+    ) -> Self {
         Self {
             info: Descriptor {
                 id,
@@ -52,8 +75,23 @@ impl<G: Evaluate> Registration<G> {
                 direct: false,
                 encoder: None,
             },
-            factory: Factory::Builtin(build),
+            factory: Factory::Builtin(Box::new(build)),
         }
+    }
+
+    /// Prepare immutable data on first use in this game's registry. Each seat
+    /// and subsequent analysis request shares the data across all branches.
+    pub fn prepared<T: 'static>(
+        id: &'static str,
+        label: &'static str,
+        prepare: impl Fn(&G) -> T + 'static,
+        score: Score<G, T>,
+    ) -> Self {
+        let shared = OnceCell::new();
+        Self::builtin(id, label, move |game| {
+            let data = Rc::clone(shared.get_or_init(|| Rc::new(prepare(game))));
+            Box::new(Prepared { data, score })
+        })
     }
 
     pub fn direct(id: &'static str, label: &'static str, pick: Pick<G>) -> Self {

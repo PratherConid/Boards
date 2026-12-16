@@ -34,7 +34,7 @@ function stopSelfPlay() {
 
 function playBatch(run: RandomSelfPlay) {
   try {
-    if (run.advance()) return;
+    if (run.advance() === "human") return;
   } catch (error) {
     console.error((error as Error).message);
   } finally {

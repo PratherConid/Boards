@@ -1,5 +1,6 @@
 import { currentRoot, engineMove, type Analysis, type EngineChoice, type SearchRoot } from "../ai/protocol.js";
 import type { Move } from "../core/move.js";
+import type { RandomSelfPlay } from "../match/self-play.js";
 import { AiPlayers } from "./ai-players.js";
 import { AiSearch, type Position } from "./ai-search.js";
 import { showAnalysis } from "./analysis.js";
@@ -9,6 +10,7 @@ import type { MatchAccess } from "./match-access.js";
 
 interface Context extends Position {
   blocked: boolean;
+  selfPlay?: RandomSelfPlay["mode"];
   canPlay: boolean;
 }
 
@@ -66,13 +68,14 @@ export class AiPanel {
   get control() { return this.showControl.checked ? this.shown?.ownership?.points : undefined; }
   get running() { return Boolean(this.job || this.sequence); }
 
-  private automatic(match: MatchAccess, node: number) {
+  private automatic(match: MatchAccess, node: number, selfPlay = false) {
     const { players } = match.localAI;
     if (!players || this.paused.has(match)) return;
     const { game, head } = match.session;
     const actor = game.actor(node);
     if (actor === null || !players[actor]) return;
-    if (node !== head && (node === this.reviewNode || game.isAncestor(node, head))) return;
+    // A running variation can reuse recorded nodes without becoming passive review.
+    if (!selfPlay && node !== head && (node === this.reviewNode || game.isAncestor(node, head))) return;
     return players[actor];
   }
 
@@ -141,7 +144,7 @@ export class AiPanel {
   }
 
   sync(context: Context) {
-    const { match, node, blocked, draft, canPlay } = context;
+    const { match, node, blocked, draft, canPlay, selfPlay } = context;
     const { game } = match.session;
     const changed = match !== this.context?.match;
     if (node !== this.reviewNode) this.reviewNode = undefined;
@@ -155,17 +158,18 @@ export class AiPanel {
     this.pauseButton.hidden = match.online || !match.engines?.some(Boolean) || !game.isDecision(node);
     this.pauseButton.disabled = blocked || Boolean(draft.length || this.sequence);
     this.pauseButton.textContent = this.paused.has(match) ? "Resume AI" : "Pause AI";
-    const automatic = this.automatic(match, node);
+    const automatic = this.automatic(match, node, Boolean(selfPlay));
     if (ready && automatic && !draft.length && !this.running && this.submitting?.match !== match.id) {
       this.launch(automatic, true, true, false);
     }
-    this.players.block(blocked || Boolean(draft.length) || this.running);
-    this.analyzeButton.disabled = !ready || this.running;
+    const manualBlocked = blocked || Boolean(selfPlay) || this.running;
+    this.players.block(manualBlocked || Boolean(draft.length));
+    this.analyzeButton.disabled = !ready || manualBlocked;
     this.playButton.disabled = this.analyzeButton.disabled || !canPlay;
     this.stopButton.hidden = !this.running || this.autoJob;
     element("stop-ai-run").hidden = !this.sequence;
     let saved: Analysis | undefined;
-    if (ready && !this.running && !this.error) {
+    if (ready && !manualBlocked && !this.error) {
       try { saved = this.search.lookup(context, this.fields!.read()); }
       catch { /* The budget or temperature may be mid-edit. */ }
     }
@@ -174,6 +178,7 @@ export class AiPanel {
     this.analyzeButton.textContent = direct ? "Sample move" : this.shown ? "Analyze again" : "Analyze";
     if (!this.shown) this.status.textContent = this.error ?? (this.sequence ? `AI moves remaining · ${this.sequence.remaining}`
       : this.running ? "Searching…" : !ready ? "Choose a playable position to analyze."
+      : selfPlay && this.paused.has(match) ? "AI paused during self-play." : selfPlay ? "Self-play in progress."
       : direct ? this.sample ?? "Each play draws a fresh move without search."
       : draft.length ? "Analyze the remaining selections in this move." : "Analyze the position shown on the board.");
   }
@@ -186,7 +191,7 @@ export class AiPanel {
 
   request(play: boolean, visits?: number, count = 1, refresh = false) {
     try {
-      if (!this.context || this.context.blocked || this.running) throw new Error("A request is already in progress.");
+      if (!this.context || this.context.blocked || this.context.selfPlay || this.running) throw new Error("A request is already in progress.");
       if (play && !this.context.canPlay) throw new Error("You cannot play from this position.");
       if (!Number.isSafeInteger(count) || count < 1) throw new Error("Choose a positive whole number of moves.");
       if (visits !== undefined) this.fields!.visits.value = String(visits);
@@ -210,7 +215,7 @@ export class AiPanel {
   private launch(settings: EngineChoice, play: boolean, automatic: boolean, refresh: boolean) {
     const context = this.context!;
     const { match } = context;
-    const live = play && context.node === match.session.head && !this.sequence?.variation;
+    const live = play && context.node === match.session.head && !this.sequence?.variation && context.selfPlay !== "variation";
     const { root, result, cached } = this.search.start(context, settings, live, refresh);
     this.job = root;
     this.autoJob = automatic;

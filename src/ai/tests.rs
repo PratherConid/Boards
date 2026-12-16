@@ -11,6 +11,29 @@ use crate::{
 use serde_json::json;
 
 #[test]
+fn prepared_evaluator_initializes_once_per_registration() {
+    use super::{Evaluation, Registration};
+    use std::{cell::Cell, rc::Rc};
+
+    let game = Othello::new(&json!({"dimensions":{"width":4,"height":4}})).unwrap();
+    let count = Rc::new(Cell::new(0));
+    for expected in 1..=2 {
+        let calls = count.clone();
+        let entry = Registration::prepared(
+            "test",
+            "Test",
+            move |_: &Othello| calls.set(calls.get() + 1),
+            |_, _, _, _, actions| Ok(Evaluation::uniform(vec![0., 0.], actions)),
+        );
+        assert_eq!(count.get(), expected - 1);
+        for _ in 0..2 {
+            entry.bind(&game, &mut Backend::None).unwrap();
+            assert_eq!(count.get(), expected);
+        }
+    }
+}
+
+#[test]
 fn mixed_batches_reuse_raw_predictions_before_masking() {
     let spec = super::model::ModelSpec {
         encoder: "othello-v1",

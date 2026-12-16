@@ -7,12 +7,16 @@ pub(super) fn rank(graph: &Graph, id: usize) -> f64 {
     graph.vertices[id].position.get(1).copied().unwrap_or(0.0)
 }
 
-pub(super) fn river(graph: &Graph) -> f64 {
-    let (low, high) = (0..graph.len())
+pub(super) fn rank_bounds(graph: &Graph) -> (f64, f64) {
+    (0..graph.len())
         .map(|i| rank(graph, i))
         .fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), y| {
             (lo.min(y), hi.max(y))
-        });
+        })
+}
+
+pub(super) fn river(graph: &Graph) -> f64 {
+    let (low, high) = rank_bounds(graph);
     low.midpoint(high)
 }
 

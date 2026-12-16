@@ -124,8 +124,13 @@ test("move temperature samples by visits and leaves the analysis intact", () => 
 
 test("a verified back-rank mate ranks ahead of popular nonwinning moves", () => {
   const session = new MatchSession({ game: "chess", fen: "6k1/5ppp/8/8/8/3Q4/6PP/6K1 w - - 0 1" }, "Mate");
-  const [best] = new AnalysisAgent().search(request(session, 96)).candidates;
+  // Use uniform priors so tuning Positional doesn't change which moves the test explores.
+  const task = request(session, 96);
+  const [best, ...others] = new AnalysisAgent().search({
+    ...task, settings: { ...task.settings, evaluator: "material" },
+  }).candidates;
   assert.equal(best.winsNow, true);
+  assert.ok(others.some(move => !move.winsNow && move.visits > best.visits));
   session.submit(0, best.move);
   assert.equal(session.game.view(session.head).result?.kind, "checkmate");
 });

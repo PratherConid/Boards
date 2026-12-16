@@ -2,6 +2,7 @@
 //! namespace and reads the same immutable geometry and current position.
 mod board;
 mod inputs;
+mod query;
 mod sources;
 pub(super) use board::BaseDefinitions;
 pub(crate) use inputs::PieceInputs;
@@ -10,6 +11,7 @@ pub(crate) use sources::Sources;
 use super::*;
 use crate::datalog::{Budget, Facts, Program, Schema};
 use inputs::Inputs;
+use query::Dependencies;
 
 const BASE_DEFINITIONS: &str = "base_definitions";
 
@@ -20,8 +22,7 @@ struct Piece {
     moves: usize,
     promote: Option<usize>,
     castle: Option<usize>,
-    for_attacks: Vec<bool>,
-    for_moves: Vec<bool>,
+    needed: Dependencies,
 }
 
 impl Piece {
@@ -55,42 +56,35 @@ impl Piece {
             moves,
             promote,
             castle,
-            for_attacks,
-            for_moves,
+            needed: Dependencies::new(for_attacks, for_moves),
         })
     }
 
-    fn run(
-        &self,
-        geometry: &Facts,
-        local: &mut Facts,
-        attacks: bool,
-        work: &mut Budget,
-    ) -> Result<()> {
-        let mask = if attacks {
-            &self.for_attacks
-        } else {
-            &self.for_moves
-        };
-        self.code.run(geometry, local, Some(mask), work)
+    fn source_index(&self, b: &Board, by: i8, source: u64) -> Option<usize> {
+        let from = Id::new(source).checked(b.cells.len())?;
+        (b.cells[from] == by * self.kind).then_some(from)
     }
 
-    fn collect(&self, facts: &Facts, b: &Board, game: &Chess, moves: &mut Vec<Step>) -> Result<()> {
+    fn collect(
+        &self,
+        facts: &Facts,
+        b: &Board,
+        by: i8,
+        game: &Chess,
+        mut emit: impl FnMut(Step),
+    ) -> Result<()> {
         let mut add = |from: u64, to: u64, promote: Option<i8>| -> Result<()> {
             let to = Id::new(to)
                 .checked(b.cells.len())
                 .ok_or("Destination is outside the board.")?;
-            let Some(from) = Id::new(from).checked(b.cells.len()) else {
+            let Some(from) = self.source_index(b, by, from) else {
                 return Ok(());
             };
             let target = b.cells[to];
-            if b.cells[from] != b.side * self.kind
-                || from == to
-                || (target != 0 && !game.can_capture(target, b.side))
-            {
+            if from == to || (target != 0 && !game.can_capture(target, by)) {
                 return Ok(());
             }
-            moves.push(Step {
+            emit(Step {
                 from: from.into(),
                 to: to.into(),
                 promote,
@@ -117,14 +111,14 @@ impl Piece {
                     .ok_or("Invalid castle route.")?;
                 let c = &game.castles[i];
                 // A castling route still requires the original king and rook.
-                if c.side == b.side
-                    && b.cells[c.from.index()] == KING * b.side
-                    && b.cells[c.rook.index()] == ROOK * b.side
+                if c.side == by
+                    && b.cells[c.from.index()] == KING * by
+                    && b.cells[c.rook.index()] == ROOK * by
                     && [c.to, c.landing]
                         .iter()
                         .all(|&j| j == c.from || j == c.rook || b.cells[j.index()] == 0)
                 {
-                    moves.push(Step {
+                    emit(Step {
                         from: c.from,
                         to: c.to,
                         promote: None,
@@ -142,8 +136,7 @@ pub(super) struct Movement {
     schema: Schema,
     inputs: Inputs,
     pieces: Vec<Piece>,
-    attack_inputs: Vec<bool>,
-    move_inputs: Vec<bool>,
+    needed: Dependencies,
 }
 
 impl Movement {
@@ -192,8 +185,8 @@ impl Movement {
                 continue;
             }
             for i in 0..schema.len() {
-                attack_inputs[i] |= piece.for_attacks[i];
-                move_inputs[i] |= piece.for_moves[i];
+                attack_inputs[i] |= piece.needed.attacks[i];
+                move_inputs[i] |= piece.needed.moves[i];
             }
             pieces.push(piece);
         }
@@ -202,74 +195,7 @@ impl Movement {
             schema,
             inputs,
             pieces,
-            attack_inputs,
-            move_inputs,
+            needed: Dependencies::new(attack_inputs, move_inputs),
         })
-    }
-}
-
-impl Chess {
-    fn query(
-        &self,
-        b: &Board,
-        by: i8,
-        attacks: bool,
-        work: &mut Budget,
-        mut visit: impl FnMut(&Piece, &Facts) -> Result<bool>,
-    ) -> Result<bool> {
-        let m = &self.movement;
-        let mut local = m.schema.facts(&m.geometry);
-        let needed = if attacks {
-            &m.attack_inputs
-        } else {
-            &m.move_inputs
-        };
-        m.inputs.fill(&mut local, needed, b, by, self);
-        for piece in &m.pieces {
-            local.clear(m.inputs.pieces.source);
-            for (from, &p) in b.cells.iter().enumerate() {
-                if p == piece.kind * by {
-                    local.insert(m.inputs.pieces.source, &[from]);
-                }
-            }
-            if local.rows(m.inputs.pieces.source).next().is_none() {
-                continue;
-            }
-            piece
-                .run(&m.geometry, &mut local, attacks, work)
-                .map_err(|e| format!("{} program — {e}", self.pieces.name(piece.kind)))?;
-            if visit(piece, &local)? {
-                return Ok(true);
-            }
-        }
-        Ok(false)
-    }
-
-    pub(super) fn attacked(
-        &self,
-        b: &Board,
-        target: usize,
-        by: i8,
-        work: &mut Budget,
-    ) -> Result<bool> {
-        self.query(b, by, true, work, |p, facts| {
-            Ok(facts.rows(p.attacks).any(|r| {
-                r[1] == target as u64
-                    && Id::new(r[0])
-                        .checked(b.cells.len())
-                        .is_some_and(|i| b.cells[i] == by * p.kind)
-            }))
-        })
-    }
-
-    pub(super) fn pseudo_legal(&self, b: &Board, work: &mut Budget) -> Result<Vec<Step>> {
-        let mut moves = vec![];
-        self.query(b, b.side, false, work, |piece, facts| {
-            piece
-                .collect(facts, b, self, &mut moves)
-                .map_err(|e| format!("{} program — {e}", self.pieces.name(piece.kind)))?;
-            Ok(false)
-        })?;
-        Ok(moves)
     }
 }

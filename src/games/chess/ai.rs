@@ -1,5 +1,9 @@
+mod activity;
+mod coverage;
+
 use super::*;
 use crate::ai::{Evaluate, Evaluation, Registration};
+use activity::Activity;
 
 fn material(piece: i8) -> f32 {
     match piece.abs() {
@@ -26,37 +30,12 @@ impl Chess {
             .sum();
         Evaluation::duel(lead / 5., vec![0.; actions.len()])
     }
-
-    // Activity matters more than a small material difference in the opening.
-    // File and rank terms apply only to a grid with actual ranks.
-    fn activity(&self, i: usize, piece: i8) -> f32 {
-        let grid = match self.geo {
-            Geometry::Rectangle(grid) | Geometry::Cylinder(grid) => grid,
-            _ => return 0.,
-        };
-        let (x, y) = (i % grid.width, i / grid.width);
-        let center =
-            |x: usize, width: usize| x.min(width - x - 1) as f32 / (width / 2).max(1) as f32;
-        let file = if matches!(self.geo, Geometry::Cylinder(_)) {
-            0.5
-        } else {
-            center(x, grid.width)
-        };
-        let rank = center(y, grid.height);
-        let progress = if piece > 0 { y } else { grid.height - 1 - y } as f32 / grid.height as f32;
-        match piece.abs() {
-            KNIGHT | HORSE => (file + rank) * 0.28,
-            BISHOP => (file + rank) * 0.14,
-            PAWN | SOLDIER => 0.45 * progress + 0.35 * rank * file,
-            _ => 0.,
-        }
-    }
 }
 
 impl Evaluate for Chess {
     fn evaluators(&self) -> Vec<Registration<Self>> {
         vec![
-            Registration::builtin("positional", "Positional", |_| Box::new(Self::positional)),
+            Registration::prepared("positional", "Positional", Activity::new, Self::positional),
             Registration::builtin("material", "Material only", |_| {
                 Box::new(Self::material_only)
             }),
@@ -103,7 +82,13 @@ impl Chess {
         }
     }
 
-    fn positional(&self, p: &Position<State>, prefix: &[usize], actions: &[usize]) -> Evaluation {
+    fn positional(
+        &self,
+        activity: &Activity,
+        p: &Position<State>,
+        prefix: &[usize],
+        actions: &[usize],
+    ) -> Result<Evaluation> {
         let s = &p.state;
         let board = &s.board;
         let mut lead = board
@@ -111,52 +96,15 @@ impl Chess {
             .iter()
             .enumerate()
             .filter(|(_, piece)| **piece != 0)
-            .map(|(i, &piece)| piece.signum() as f32 * (material(piece) + self.activity(i, piece)))
+            .map(|(i, &piece)| piece.signum() as f32 * (material(piece) + activity.bonus(i, piece)))
             .sum::<f32>();
         if s.in_check {
             lead -= board.side as f32 * 0.5;
         }
+        lead += coverage::score(self, board)?;
+        let (mut prior, best_gain) = self.move_priors(activity, s, prefix);
         let claim = self.info.finish() - 1;
-        let mut prior = vec![0f32; self.info.finish() + 1];
-        let mut threat = 0f32;
-        // Score the exact actions produced by the rules, including a rook
-        // selection for castling and a separate choice of promotion.
-        for &m in &s.moves {
-            let source = m.from.index();
-            let piece = board.cells[source];
-            let target = board.cells[m.to.index()];
-            let capture = if target.signum() == -board.side {
-                material(target)
-            } else if piece.abs() == PAWN && board.ep == Some(m.to) {
-                1.
-            } else {
-                0.
-            };
-            let gain = capture + m.promote.map_or(0., |k| material(k) - 1.);
-            // Estimate immediate threats, discounting possible recaptures.
-            threat = threat.max(gain - 0.6 * material(piece));
-            let next = if prefix.is_empty() {
-                Some(source)
-            } else if prefix[0] == source {
-                let selections = self.selections(m, false);
-                selections
-                    .strip_prefix(prefix)
-                    .and_then(|path| path.first())
-                    .copied()
-            } else {
-                None
-            };
-            if let Some(action) = next {
-                let activity = self.activity(m.to.index(), piece) - self.activity(source, piece);
-                let castle = if m.castle.is_some() { 1. } else { 0. };
-                let preference = libm::logf(1. + gain) * 1.35 + activity * 2.8 + castle;
-                // Sum policy mass over *complete* legal moves with this
-                // prefix. Otherwise a queen with twenty destinations gets
-                // as little exploration as a pawn with only one.
-                prior[action] += libm::expf(preference);
-            }
-        }
-        lead += board.side as f32 * threat * 0.55;
+        lead += board.side as f32 * best_gain;
         prior[claim] = if s.can_win[seat(board.side)] && lead * board.side as f32 > 0. {
             libm::expf(-2.)
         } else {
@@ -172,6 +120,65 @@ impl Chess {
                 }
             })
             .collect();
-        Evaluation::duel(lead / 5., logits)
+        Ok(Evaluation::duel(lead / 5., logits))
     }
+
+    fn move_priors(&self, activity: &Activity, s: &State, prefix: &[usize]) -> (Vec<f32>, f32) {
+        let board = &s.board;
+        let mut prior = vec![0f32; self.info.finish() + 1];
+        let mut best_gain = 0f32;
+        // Score the exact actions produced by the rules, including a rook
+        // selection for castling and a separate choice of promotion.
+        for &m in &s.moves {
+            let source = m.from.index();
+            let piece = board.cells[source];
+            let target = board.cells[m.to.index()];
+            let capture = if target.signum() == -board.side {
+                material(target)
+            } else if piece.abs() == PAWN && board.ep == Some(m.to) {
+                1.
+            } else {
+                0.
+            };
+            let gain = capture + m.promote.map_or(0., |k| material(k) - 1.);
+            // Count the immediate material gain. MCTS evaluates legal recaptures
+            // when it explores the opponent's replies.
+            best_gain = best_gain.max(gain);
+            let next = if prefix.is_empty() {
+                Some(source)
+            } else if prefix[0] == source {
+                let selections = self.selections(m, false);
+                selections
+                    .strip_prefix(prefix)
+                    .and_then(|path| path.first())
+                    .copied()
+            } else {
+                None
+            };
+            if let Some(action) = next {
+                let change = activity.bonus(m.to.index(), piece) - activity.bonus(source, piece);
+                let castle = if m.castle.is_some() { 1. } else { 0. };
+                let preference = libm::logf(1. + gain) * 1.35 + change * 2.8 + castle;
+                // Sum policy mass over *complete* legal moves with this
+                // prefix. Otherwise a queen with twenty destinations gets
+                // as little exploration as a pawn with only one.
+                prior[action] += libm::expf(preference);
+            }
+        }
+        (prior, best_gain)
+    }
+}
+
+#[test]
+fn positional_counts_the_capture_and_recapture_on_their_own_turns() -> Result<()> {
+    let game = Chess::new(json!({"fen": "3r4/7k/8/3r4/3Q4/8/8/6K1 w - - 0 1"}))?;
+    let activity = Activity::new(&game);
+    let mut position = game.initial()?;
+    for (san, gain) in [("Qxd5", 5.), ("Rxd5", 9.)] {
+        let (_, best_gain) = game.move_priors(&activity, &position.state, &[]);
+        assert_eq!(best_gain, gain);
+        let choice = game.validate(&position, &game.notation(&position, san)?)?;
+        position = game.play(&position, &choice)?;
+    }
+    Ok(())
 }

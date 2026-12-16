@@ -1,4 +1,5 @@
 import type { ActionView, Move } from "../core/move.js";
+import type { RandomSelfPlay } from "../match/self-play.js";
 import { AiPanel } from "./ai-panel.js";
 import { BoardSurface } from "./board/surface.js";
 import { GameViews, type GameView, type Destination } from "./game-view.js";
@@ -13,7 +14,10 @@ import { PlayroomView } from "./playroom-view.js";
 const hideAction: ActionView = { vertices: [], options: [], finish: 0, canFinish: false, finishLabel: "Finish" };
 
 export class Playroom {
-  private readonly ai = new AiPanel(() => this.render(), (move, variation) => this.commit(move, variation), text => this.feedback(text));
+  private readonly ai = new AiPanel(() => this.render(), async (move, variation) => {
+    if (this.selfPlay) this.stepSelfPlay(this.selfPlay, move);
+    else await this.commit(move, variation);
+  }, text => this.feedback(text));
   private readonly chat = new ChatPanel(message => this.feedback(message));
   private readonly board = new BoardSurface(element("board"), id => { void this.select(id); });
   private readonly view = new PlayroomView(
@@ -25,6 +29,7 @@ export class Playroom {
   private readonly views = new GameViews();
   private active?: GameView;
   private draft: number[] = [];
+  private selfPlay?: RandomSelfPlay;
   private selfPlayFrame?: number;
   private readonly pending = new Set<MatchAccess>();
 
@@ -73,7 +78,7 @@ export class Playroom {
   get match() { return this.active?.match; }
   get node() { return this.place.viewed; }
   private get busy(): boolean { return Boolean(this.match && this.pending.has(this.match)); }
-  private get playing(): boolean { return this.selfPlayFrame !== undefined; }
+  private get playing(): boolean { return this.selfPlay !== undefined; }
   private get controls() { return playControls(this.place.match, this.node, this.busy || this.playing); }
   get canCopy() { return this.controls.canCopy; }
   private get place(): GameView {
@@ -150,28 +155,43 @@ export class Playroom {
     const run = match.startSelfPlay(this.node);
     if (this.ai.running) this.ai.stop();
     this.draft = [];
-    const tick = () => {
-      try {
-        const more = run.advance();
-        this.place.choose(run.node);
-        this.place.sync();
-        if (!more) return this.update();
-        this.view.renderProgress(match, this.node);
-        this.selfPlayFrame = requestAnimationFrame(tick);
-      } catch (error) {
-        this.place.choose(run.node);
-        this.update();
-        this.feedback((error as Error).message);
-      }
-    };
-    this.selfPlayFrame = requestAnimationFrame(tick);
+    this.selfPlay = run;
+    this.scheduleSelfPlay(run);
     this.render();
   }
 
+  private scheduleSelfPlay(run: RandomSelfPlay): void {
+    this.selfPlayFrame = requestAnimationFrame(() => {
+      this.selfPlayFrame = undefined;
+      this.stepSelfPlay(run);
+    });
+  }
+
+  private stepSelfPlay(run: RandomSelfPlay, reply?: Move): void {
+    if (this.selfPlay !== run) return;
+    try {
+      const turn = reply ? run.acceptAI(reply) : run.advance();
+      this.place.choose(run.node);
+      this.place.sync();
+      if (turn === "done") return this.update();
+      if (turn === "human") this.scheduleSelfPlay(run);
+      // The AI panel already refreshes after submitting a reply. A human batch
+      // needs a full refresh only when handing control to the assigned engine.
+      if (reply) return;
+      if (turn === "ai") this.render();
+      else this.view.renderProgress(this.place.match, run.node);
+    } catch (error) {
+      if (reply) throw error;
+      this.place.choose(run.node);
+      this.update();
+      this.feedback((error as Error).message);
+    }
+  }
+
   private stopSelfPlay(): void {
-    if (this.selfPlayFrame === undefined) return;
-    cancelAnimationFrame(this.selfPlayFrame);
+    if (this.selfPlayFrame !== undefined) cancelAnimationFrame(this.selfPlayFrame);
     this.selfPlayFrame = undefined;
+    this.selfPlay = undefined;
   }
 
   cancel(): void {
@@ -302,7 +322,7 @@ export class Playroom {
     this.updateChat();
     this.ai.sync({
       match: this.match, node: this.node, draft: this.draft,
-      blocked: this.busy || this.playing, canPlay: this.canDecide(),
+      blocked: this.busy, selfPlay: this.selfPlay?.mode, canPlay: this.canDecide(),
     });
     this.view.render({
       controls: this.controls,

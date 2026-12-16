@@ -19,29 +19,43 @@ export async function selfPlay(page) {
   await page.boardBounds();
   assert.equal(await evaluate(ply), "Ply 0");
 
-  // Pausing an AI does not turn its seat into a human seat.
+  // A paused AI holds the run at its turn. Resuming it should finish the game
+  // without a second command, including two more random human turns.
   await click("#new-game");
-  await page.setupFields({ "setup-game": "chess" });
-  await waitFor('document.querySelector("#setup-seat-1-evaluator option[value=random]")');
-  await page.setupFields({ "setup-seat-1": "ai", "setup-seat-1-evaluator": "random" });
+  await page.setupFields({ "setup-game": "go", "go-cleg-source": "rectB(5, 5);", "go-plies": "6" });
+  await waitFor('document.querySelector("#setup-seat-1-evaluator option[value=random-no-eye-fill]")');
+  await page.setupFields({ "setup-seat-1": "ai", "setup-seat-1-evaluator": "random-no-eye-fill" });
   await page.submitSetup();
   await waitFor('!document.getElementById("setup-dialog").open');
   await page.activate("#pause-ai");
   await evaluate(toggle);
   await page.boardBounds();
-  assert.ok(await evaluate(`${stopped} && ${ply} === "Ply 1"`), "stop before the paused AI's turn");
-  await evaluate(toggle);
-  assert.ok(await evaluate(`${stopped} && document.getElementById("command-output").textContent.includes("human")`));
+  assert.ok(await evaluate(`!${stopped} && ${ply} === "Ply 1"`), "wait for the paused AI");
   await page.activate("#pause-ai");
-  await waitFor(`${ply} === "Ply 2"`);
-  await evaluate(toggle);
-  await waitFor(`${stopped} && ${ply} === "Ply 4"`); // The assigned AI still replies normally.
+  await waitFor(`${stopped} && ${ply} === "Ply 6"`);
   await click("#previous-node");
   await evaluate(toggle);
-  assert.ok(await evaluate(`${stopped} && ${ply} === "Ply 3"`), "review uses the viewed seat");
+  assert.ok(await evaluate(`${stopped} && ${ply} === "Ply 5" && document.getElementById("command-output").textContent.includes("human")`));
+  await click("#first-node");
+  await evaluate(toggle);
+  await waitFor(`${stopped} && ${ply} === "Ply 6"`);
+  await click("#live-node");
+  assert.equal(await evaluate(viewedNode), "6");
+
+  // Stop after the first random batch hands off to the worker, before it can reply.
+  await click("#first-node");
+  await evaluate(`new Promise(resolve => {
+    ${toggle}
+    requestAnimationFrame(() => {
+      document.getElementById("stop-self-play").click();
+      resolve();
+    });
+  })`);
+  await page.boardBounds();
+  assert.ok(await evaluate(`${stopped} && ${ply} === "Ply 1" && document.getElementById("pause-ai").textContent === "Resume AI"`));
 
   // Stop a real run between frames. The history should catch up with the board.
-  await startGame("go", { "go-cleg-source": "rectB(19, 19);" });
+  await startGame("go", { "go-cleg-source": "rectB(19, 19);", "go-plies": "" });
   const [running, before, after, paused] = await evaluate(`new Promise(resolve => {
     ${toggle}
     requestAnimationFrame(() => {
