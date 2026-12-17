@@ -106,7 +106,7 @@ I then evaluated the **fifth** network on 5,879 observations from those CPU reco
 
 ## Convolutional Go
 
-The [reference study](../AI_Plan.md#convolutional-go-models) describes Goes. The runs below used Boards’ Rust search and [PyTorch CNN](convolution.py) on a laptop RTX 4060, with three game workers, four games per worker, a maximum inference batch of 12 and one numerical thread per Python process. Optimization and neural self-play used CUDA. Promotion used the exported ONNX networks on CPU. All measurements are for these particular runs.
+The [reference study](Readme.md#goes-cnn-measurements) describes Goes. The runs below used Boards’ Rust search and [PyTorch CNN](convolution.py) on a laptop RTX 4060, with three game workers, four games per worker, a maximum inference batch of 12 and one numerical thread per Python process. Optimization and neural self-play used CUDA. Promotion used the exported ONNX networks on CPU. All measurements are for these particular runs.
 
 ### Rectangles
 

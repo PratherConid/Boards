@@ -95,12 +95,17 @@ Go and Othello can play with a self-contained `.onnx` file exported by [Boards t
 
 - Browser inference uses WebAssembly by default. To try WebGPU, open Boards with `?inference=webgpu` at the end of its URL. It falls back to WebAssembly on unsupported devices. See [browser timings](training/Experiments.md#browser-inference).
 - In **New game → Players** or **AI → Local AI settings**, select one or more files together. For online review use **AI → Browser model for analysis**. Local files stay in the tab. Selecting files replaces the previous selection. The app omits them from saved games and requests to the server.
-- For **Go**, use the model's Cleg program and rule settings. Different random draws can have different vertex and edge counts. For a [convolutional model](training/Readme.md#convolutional-go), the actual embedding must also fit the model's 2D or 3D grid with one distinct cell per vertex. The file picker explains failed fits. The [small training example](training/go.json) uses `rectB(randInt(5, 7), randInt(5, 7));` and standard Go rules. A fixed 5×5 board needs its own entry in the model. The **Othello** encoder accepts different board dimensions.
+- For **Go**, match the Cleg program and rules, including komi and placement limits. A model can accept several programs. For example, a [random rectangle recipe](training/go.json) can produce a 5×5 board, but the fixed `rectB(5,5);` program needs its own entry. Changes in whitespace, stone paint or seed preserve the match. **Othello** models accept different board dimensions.
+- A **Go graph network** uses the exact edges and supports varying vertex and edge counts. A **Go CNN** also needs each vertex to fit a distinct cell in its saved 2D or 3D grid. A new draw can fail that check. The file picker explains the mismatch. See [grid sizing](training/Readme.md#size-a-grid).
 - The browser and terminal automatically choose a sole compatible network. If several match, choose **Neural network** and a checkpoint. Automatic selection otherwise uses the first built-in evaluator. The short code beside a model name identifies its contents.
 - For **server and terminal** play, put files under `models/go/` or `models/othello/` at the repository root and restart the process. Git ignores these directories. `BOARDS_MODEL_DIR` changes the directory scanned for installed models. In the terminal, use `model list`, `model neural=trial`, `model path.onnx` or `model default`.
 - **Online seats** select a server model by its full content ID. A restart with that file missing or changed shows the temporary built-in evaluator. The server retains the requested ID and records turns played by the substitute. Restoring the original file restores the selection on restart.
 
-See the [training guide](training/Readme.md) for self-play, replay, training, deployment and paired matches.
+To check which programs an export accepts, [inspect the ONNX file](training/Readme.md#run-the-native-tools-directly). The list can include programs added for evaluation. For evidence of playing strength, check [results by board family](training/Experiments.md#independent-games).
+
+### Training an AI
+
+Start with the [training guide](training/Readme.md#first-run) to train a Go graph network, a [2D or 3D Go CNN](training/Readme.md#convolutional-go) or an Othello network. The [native runner](training/Readme.md#run-the-native-tools-directly) supports self-play and replay for all nine games and can start from a saved variation. The interactive `s` command below plays moves in the current game and does not train a model.
 
 ### Random self-play
 

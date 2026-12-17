@@ -400,7 +400,11 @@ Boards separates model availability from seat assignment. The [local file picker
 
 [Node hosts](src/ai/node-models.ts) scan `models/<game>/<name>.onnx` at startup. A shared [Rust reader](src/ai/onnx.rs) checks metadata, dynamic input and output shapes and tensor types, then hashes the complete file with SHA-256. The file name is a display alias. The [game registry](src/ai/registry.rs) supplies a matching key based on the normalized game configuration, rules revision, encoder and channel layout. For [Go](src/games/go/neural.rs) this includes Cleg tokens and expanded rules. It ignores paint, seed and the dimensions and connectivity drawn from that program. Games without source use ordered adjacency. Othello accepts every supported rectangle.
 
-A model can also require a grid. For a matching Go program, [one Rust implementation](src/ai/grid.rs) checks the resolved embedding in native hosts and WASM. The picker receives the grid descriptor in public metadata. The evaluator independently prepares the same map when it binds to a game. Two opponents can share the Go encoder and use different grids or network architectures. Each binding owns its own immutable topology. The [tensor contract](AI_Plan.md#the-inference-contract) keeps vertices and selection prefixes in game order for both graph and convolutional networks.
+Three checks serve different purposes. [Resuming a run](training/Readme.md#continue-initialize-or-reuse-data) checks the saved settings, versions and state. Selecting a model requires a match with **any** accepted configuration. Reusing a search requires the actual game, model, branch and draft. Sharing a configuration key across seeds only answers the second question.
+
+[Go matching](src/games/go/neural.rs) expands defaults, keeps turn and option order, and sorts unordered ownership, protected and friendly sets. It includes the starting stones, seat and color counts, pass, suicide, ko, scoring, komi and exact numerical placement and ply limits. An empty starting position matches independently of its size. Goes’ [weak equality](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/src/game/game_config.cpp#L11-L60) ignores numerical budget differences. A [budget test](training/Readme.md#reference-checks) showed why Boards keeps them. Formatting changes preserve Cleg tokens. Replacing `9` with `3*3` changes them even when the resulting graph is identical.
+
+A model can also require a grid. For a matching Go program, [one Rust implementation](src/ai/grid.rs) checks the resolved embedding in native hosts and WASM. The picker receives the grid descriptor in public metadata. The evaluator independently prepares the same map when it binds to a game. Two opponents can share the Go encoder and use different grids or network architectures. Each binding owns its own immutable topology. The [tensor contract](#the-inference-contract) keeps vertices and selection prefixes in game order for both graph and convolutional networks.
 
 `GET /api/ai` reports the server instance ID and a [public projection](src/ai/evaluators.ts) of the available files. Clients choose IDs, and the server looks up private bytes in memory. An explicit choice wins. With a single compatible model, automatic selection chooses it. Otherwise the built-in default remains active. The [room](src/server/room.ts) preserves an unavailable requested ID, shows the temporary built-in evaluator and records each fallback turn. Git ignores local models. Weights stay out of game configurations, public assets, game records and compiled binaries.
 
@@ -461,9 +465,72 @@ A [neural registration](src/games/othello/ai/mod.rs) pairs a [codec](src/ai/scor
 
 - [Interactive play](src/ai/analysis.rs) returns a report or a ticket and the next input. The host resumes with that ticket or cancels the search. [ONNX Runtime](src/ai/inference.ts) loads lazily in the caller's execution context. Browser workers default to WebAssembly for [single-position latency](training/Experiments.md#browser-inference). The page can request WebGPU with `?inference=webgpu`. The worker falls back to WebAssembly on failure. The terminal and Node workers use the CPU. A worker keeps its current model across turns. A remote review starts an independent search tree.
 - [Self-play workers](src/ai/runner/worker.rs) advance independent games until a search needs a prediction. The [bounded queue](src/ai/batch.rs) merges identical in-flight inputs, packs mixed-size graphs and routes replies by worker and slot. The [binary pipe](src/ai/runner/python.rs) carries flat tensors once per batch to a [resident Python worker](training/serve.py). PyTorch runs one forward pass for the entire batch. CPU and CUDA use the [same modules](training/networks.py) as training.
-- [Training iterations](training/train.py) freezes the teacher, schedules indexed games and verifies complete trajectories in Rust. A [replay](src/ai/runner/replay.rs) uses the saved board and actual events. An optional [audit](src/ai/runner/regenerate.rs) checks generator drift separately. The trainer samples decisions from a bounded data window. It checks the portable export against the PyTorch model, tests promotion on reversed pairs and commits a manifest before updating the latest pointer. A rejected candidate leaves the incumbent available.
+- The [trainer](training/train.py) fixes one teacher for an iteration, verifies each indexed game in Rust and samples decisions from a bounded window. It checks exported predictions against PyTorch, evaluates the ONNX candidate in reversed pairs and commits a manifest before updating the latest pointer. A failed comparison leaves the incumbent in place. See [run files and recovery](training/Readme.md#run-files-and-recovery).
 
-See [AI design and limitations](AI_Plan.md), the [training guide](training/Readme.md) and [open experiments](Issues.md#ai-search-and-training).
+### The inference contract
+
+A [game registration](src/ai/registry.rs) owns its encoder and decoder. Rust describes the game ID, rules revision, encoder version, ordered input and output channels, accepted `gameConfigs` and optional `grid` in [`boards-model-v1`](src/ai/model.rs). Python adds the versioned `network` description and builds the layers. The [exporter](training/portable.py) writes the specification to the ONNX `boards` metadata entry. The game must change its rules revision when rule semantics change and version its encoder when channel meaning or order changes, even if tensor shapes stay the same.
+
+[Boards](src/ai/batch.rs), [Goes](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/src/mcts/nn_server.cpp#L24-L81) and [KataGo](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/neuralnet/nneval.cpp#L791-L944) batch independent evaluations. Boards keeps one sequential traversal per game and groups requests by inference service. A service fixes the model and device. Its queue limits pending work, packed bytes, batch size and wait time. The [Rust packer](src/ai/tensors.rs) and [Python training packer](training/batches.py) use the same tensor layout.
+
+The [native pipe](src/ai/runner/python.rs) starts with a length-prefixed JSON reply identifying the protocol, model digest, specification, runtime and device. A batch request starts with three little-endian 64-bit counts for boards B, real vertices N and directed edges E. The [worker](training/serve.py) reads the following contiguous arrays in order. Replies start with a byte length. The browser and Node hosts use the same named tensors for one observation at a time.
+
+| Payload | Arrays in wire order |
+| --- | --- |
+| Graph indices, int64 | `sources[E]`, `targets[E]`, `graph[N]` |
+| Graph features, float32 | `nodes[N,V]`, `context[B,G]`, `degree[N,1]`, `sizes[B,1]` |
+| CNN indices, int64, E = 0 | `slots[N]` |
+| CNN features, float32 | `nodes[N,V]`, `context[B,G]`, `geometry[B,S,1+p^d]` |
+| Reply, float32 | `sites[N]`, `extras[B,A]`, `values[B,U]` |
+
+The layout defines V vertex features, G global features, A extra action slots and U utility channels. Graphs form disjoint components. Edge endpoints include the component's vertex offset and `graph` maps each vertex to its sample. Zero edges, isolated vertices and zero global features are valid. For a CNN, S is the product of the d side lengths and p is `connPx`. Each slot includes the board offset `b × S`. Rust validates output lengths, finite logits and bounded utilities before caching. [Export checks](training/Experiments.md#export-checks) document the two-step float32 tolerance at ±1.
+
+### Go observations and history
+
+Both Go networks use [`go-graph-v1`](src/games/go/neural.rs). The encoder retains the game's vertex order throughout. It builds three kinds of features.
+
+| Lifetime | Encoded information |
+| --- | --- |
+| Setup | [Rule channels](src/games/go/neural/rules.rs) for passing, suicide, ko, scoring, komi, ownership, turn order, offered, protected and friendly colors and finite limits. Each model binding supplies its graph or grid. |
+| Position | Per-color occupancy now and up to two plies earlier, legal placements by color, log group size and liberty count, board size, history availability, turn, actor, pass state, captures, resignations and remaining budgets. Finite counters use a remaining fraction and a log limit, with extra 18-bit parts for large counters. |
+| Selection | The selected site and whether the player is choosing a color. The draft changes the legal next actions without advancing occupancy history. |
+
+For two colors on 5×5, vertices are 0–24, color slots are 25–26 and Finish is 27. At the empty draft Finish means pass when allowed. If several colors are legal at site 18, the probability of stone 2 there is `P(18) × P(26 | 18)`. Rust masks each prediction to the actual legal action list. A forced step needs no policy target. See [serialized actions](#serialized-actions).
+
+Two previous boards cannot encode superko. On the line A–B–C–D–E, start empty with Black first, alternating turns, forced passes only, situational superko, no suicide, zero komi, area scoring and a nine-ply limit. These branches agree at ply seven on the current and two previous boards, actor, captures, passes and legal choices.
+
+| First seven plies | Next legal choices for White | After White plays C | Result at ply 9 |
+| --- | --- | --- | --- |
+| `A E C B D E D` | A or C | Black must play A | Black wins 5–0 |
+| `A E D B C E D` | A or C | Black must pass | White wins 3–2 |
+
+In the second branch, playing A would repeat ply three. The [Go engine](#generalized-go-positions) keeps exact branch history even when a neural input happens to match. Prediction reuse never establishes state equivalence.
+
+### Neural networks
+
+- The [residual graph network](training/networks.py) concatenates vertex features and per-board context. Each block combines the vertex state, mean neighbor message, degree and current board mean. An isolated vertex gets a zero neighbor message. Two linear layers with a ReLU and layer normalization produce a residual update. The network applies ReLU after addition. A per-vertex head scores sites. Mean pooling supplies the extra action and value heads.
+- The [residual CNN](training/convolution.py) shares one implementation for 2D and 3D. [Rust](src/ai/grid.rs) translates and rounds the original embedding using the [configured scale](training/Readme.md#size-a-grid). Axis zero is contiguous. For example, a 3D cell has index `x + W × (y + H × z)`. Channel zero marks real vertices. The [edge rasterizer](src/ai/grid/raster.rs) samples along each segment's longest axis, interpolates across adjacent subpixels and combines overlapping weights by maximum.
+- The CNN scatters features by slot, broadcasts context to real vertices and concatenates geometry. A pointwise convolution and ReLU feed size-preserving blocks computing `ReLU(h + Conv2(ReLU(Conv1(h))))`. Holes can carry signals through the convolutions. Only real vertices enter attention pooling for extra actions and mean and maximum pooling for seat utilities. Gathering by the same slots returns site and ownership rows to vertex order. Both Go networks use tanh for values and omit the auxiliary ownership head from [inference](training/networks.py).
+- [Othello](src/games/othello/ai/neural.rs) encodes relative occupancy, mobility, edges and corners, adjacent discs, phase and flips. The pointwise model shares a hidden layer across sites, scores sites individually and divides the sum of value contributions by the square root of board size. The decoder converts the actor's scalar to opposing seat values. A forced pass bypasses the network.
+
+### Self-play records and replay
+
+A [source](src/ai/runner/recipes.rs) supplies a fixed configuration, a [generated setup](src/engine/generated.rs) or the path to a node in a recorded game. The [scheduler](src/ai/runner/schedule.rs) assigns source quotas by task index. [Versioned streams](src/ai/runner/streams.rs) derive samples from the run seed, split, task or pair index, stream label and draw index. The board and secondary setup seeds are separate 32-bit draws. Opening and actual chance draws are independent of search, exploration, budget choice and move sampling. Paired games share a setup and opening and swap seats. Search proceeds independently in each game.
+
+Each [`boards-selfplay-v1` record](src/ai/runner/record.rs) contains a single played path.
+
+| Unit | Stored information |
+| --- | --- |
+| Game | Run, split, index, seed, stream, rules and action versions, recipe identity, resolved configuration and SHA-256 digest, recorded starting length, teachers, search plan, result, utilities and optional terminal labels. Generated boards also identify their program, seed and asset digests. |
+| Event | Structured move, ordered selections through Finish, actor, rule ply, decision type and, where applicable, inherited and new visits and the sampled distribution over complete moves. Chance events carry the actual outcome. |
+| [Conditional policy example](src/ai/runner/targets.rs) | Parent event index, rule ply, actor, draft prefix, selected next action, every legal ID including unvisited choices, raw and adjusted visit counts and weight. |
+
+[Rust replay](src/ai/runner/replay.rs) starts from the resolved configuration without loading a teacher or calling Cleg. The optional [audit](src/ai/runner/regenerate.rs) regenerates the source separately to detect drift. The [verifier](src/ai/runner/verify.rs) checks the ordered path against the structured move, validates each example in its parent position, checks masks and visit counts and verifies terminal supervision. A terminal start can yield zero examples. A runner event limit aborts the job without manufacturing a game result.
+
+- **Order matters.** Dots and Boxes stores an edge with sorted endpoints. The selected path can be 7 then 6 even when the move stores [6, 7]. Reconstructing selections from the move would change the conditional targets.
+- **A ply can span events.** Quantum Go can resolve several groups in one ply. A retryable placement can also advance the rule ply while the UI still displays the previous completed ply. Examples refer to the parent event index and the verifier checks the rule ply there. A chance outcome never creates a player target.
+
+See [training and deployment](training/Readme.md), [measurements](training/Experiments.md) and [open experiments](Issues.md#ai-search-and-training).
 
 ## Contract checks
 
