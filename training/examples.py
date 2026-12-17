@@ -6,11 +6,26 @@ from itertools import groupby
 import numpy as np
 
 
+def vertex_count(topology):
+    return len(topology["slots"] if "slots" in topology else topology["degree"])
+
+
 def pack_game(record: dict, decoded: dict) -> bytes:
     """Called only on Rust-verified rows in the original event order."""
     layout = decoded["contract"]["layout"]
     graph = decoded["topology"]
-    vertices = len(graph["degree"])
+    vertices = vertex_count(graph)
+    if "slots" in graph:
+        topology = dict(
+            slots=np.array(graph["slots"], np.int64),
+            geometry=np.array(graph["geometry"], np.float32).reshape(graph["cells"], -1),
+        )
+    else:
+        topology = dict(
+            sources=np.array(graph["sources"], np.int64),
+            targets=np.array(graph["targets"], np.int64),
+            degree=np.array(graph["degree"], np.float32),
+        )
     rows = record["examples"]
     features = decoded["features"]
     if len(rows) != len(features) or record["setupDigest"] != decoded["setupDigest"]:
@@ -23,9 +38,7 @@ def pack_game(record: dict, decoded: dict) -> bytes:
         data,
         nodes=np.array([f["nodes"] for f in features], np.float32).reshape(len(rows), vertices, -1),
         context=np.array([f["context"] for f in features], np.float32),
-        sources=np.array(graph["sources"], np.int64),
-        targets=np.array(graph["targets"], np.int64),
-        degree=np.array(graph["degree"], np.float32),
+        **topology,
         values=np.array(values, np.float32),
         owner=np.array(record["ownership"] or [-1] * vertices, np.int64),
         weight=np.array([r["weight"] for r in rows], np.float32),
@@ -65,7 +78,8 @@ class Example:
         self.actions = actions
         self.probabilities = probabilities
         self.family = family
-        self.size = len(game.rows["degree"])
+        self.size = vertex_count(game.rows)
+        self.is_grid = "slots" in game.rows
 
     def row(self, key):
         return self.game.rows[key][self.index]

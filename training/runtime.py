@@ -4,8 +4,20 @@ import os
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-INPUTS = ("nodes", "context", "sources", "targets", "degree", "graph", "sizes")
 OUTPUTS = ("sites", "extras", "values")
+
+
+def input_names(spec):
+    if "grid" in spec:
+        return ("nodes", "context", "slots", "geometry")
+    return ("nodes", "context", "sources", "targets", "degree", "graph", "sizes")
+
+
+def grid_shape(grid):
+    """The two fixed trailing dimensions of the geometry tensor."""
+    from math import prod
+    sides = grid["sideLens"]
+    return prod(sides), 1 + grid["connPx"] ** len(sides)
 
 
 def inside(path: Path) -> Path:

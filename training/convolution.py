@@ -1,0 +1,63 @@
+"""Residual Go CNN. Rust supplies the vertex-to-cell map for each board."""
+
+import torch
+from torch import nn
+
+from runtime import grid_shape
+
+
+class Residual(nn.Module):
+    def __init__(self, conv, width, kernel):
+        super().__init__()
+        self.update = nn.Sequential(
+            conv(width, width, kernel, padding=kernel // 2),
+            nn.ReLU(),
+            conv(width, width, kernel, padding=kernel // 2),
+        )
+
+    def forward(self, x):
+        return (x + self.update(x)).relu()
+
+
+class GridNetwork(nn.Module):
+    def __init__(self, spec: dict):
+        super().__init__()
+        cfg, layout, grid = spec["network"], spec["layout"], spec["grid"]
+        # Axis zero is contiguous in Rust and the last spatial axis in PyTorch.
+        self.spatial = tuple(reversed(grid["sideLens"]))
+        self.cells, geometry = grid_shape(grid)
+        conv = nn.Conv2d if len(self.spatial) == 2 else nn.Conv3d
+        width = cfg["width"]
+        channels = len(layout["vertex"]) + len(layout["global"]) + geometry
+        self.stem = conv(channels, width, 1)
+        self.blocks = nn.Sequential(*(
+            Residual(conv, width, cfg["kernelSize"]) for _ in range(cfg["layers"])
+        ))
+        self.policy = nn.Linear(width, 1)
+        self.attention = nn.Linear(width, 1)
+        self.extras = nn.Linear(width, len(layout["extras"]))
+        self.values = nn.Sequential(nn.Linear(2 * width, width), nn.ReLU(),
+                                    nn.Linear(width, len(layout["values"])), nn.Tanh())
+        self.ownership = nn.Linear(width, len(layout["ownership"])) if cfg["auxiliary"] else None
+
+    def forward(self, nodes, context, slots, geometry, auxiliary=True):
+        batch = context.shape[0]
+        valid = geometry[:, :, :1]
+        # Slots already include the per-board offset. The same map gathers
+        # output rows back into game order, including non-row-major Cleg IDs.
+        x = nodes.new_zeros((batch * self.cells, nodes.shape[1])).index_copy(0, slots, nodes)
+        x = torch.cat((x.reshape(batch, self.cells, -1), valid * context[:, None, :], geometry), dim=2)
+        x = x.transpose(1, 2).reshape(batch, x.shape[2], *self.spatial)
+        h = self.blocks(self.stem(x).relu()).flatten(2).transpose(1, 2)
+        vertices = h.flatten(0, 1).index_select(0, slots)
+
+        # Holes transmit information inside the residual stack. Only real
+        # vertices contribute to attention, pooling and supervision.
+        holes = valid == 0
+        weights = self.attention(h).masked_fill(holes, -torch.inf).softmax(dim=1)
+        extras = self.extras((weights * h).sum(dim=1))
+        mean = (h * valid).sum(dim=1) / valid.sum(dim=1)
+        maximum = h.masked_fill(holes, -torch.inf).amax(dim=1)
+        values = self.values(torch.cat((mean, maximum), dim=1))
+        labels = self.ownership(vertices) if auxiliary and self.ownership is not None else None
+        return self.policy(vertices).flatten(), extras, values, labels

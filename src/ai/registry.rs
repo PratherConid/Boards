@@ -3,6 +3,7 @@ use super::{
     model::Contract,
     scorer::{Codec, Scorer},
     task::Port,
+    tensors::Topology,
     Evaluate, Evaluation, Evaluator,
 };
 use crate::{
@@ -21,6 +22,9 @@ pub enum Strategy<G: Game> {
     Search(Scorer<G>),
     Direct(Pick<G>),
 }
+
+/// One model bound to one game. Each search gets its own port and player.
+pub type Binding<G> = Box<dyn Fn(&G, Port, usize) -> Strategy<G>>;
 
 type Build<G> = dyn Fn(&G) -> Box<dyn Evaluator<G>>;
 type Score<G, T> = fn(&G, &T, &State<G>, &[usize], &[usize]) -> Result<Evaluation>;
@@ -42,7 +46,7 @@ pub struct Registration<G: Game> {
 }
 
 enum Factory<G: Game> {
-    Builtin(Box<Build<G>>),
+    Builtin(Rc<Build<G>>),
     Direct(Pick<G>),
     Network(Rc<Codec<G>>),
 }
@@ -78,7 +82,7 @@ impl<G: Evaluate> Registration<G> {
                 encoder: None,
                 key: None,
             },
-            factory: Factory::Builtin(Box::new(build)),
+            factory: Factory::Builtin(Rc::new(build)),
         }
     }
 
@@ -130,24 +134,33 @@ impl<G: Evaluate> Registration<G> {
         }
     }
 
-    pub fn check(&self, model: Option<&Contract>) -> Result<()> {
-        match (self.codec(), model) {
-            (Some(codec), Some(model)) => codec.check(model),
-            (Some(_), None) => Err("Load a neural model before searching.".into()),
-            (None, Some(_)) => Err("This evaluator does not accept a checkpoint.".into()),
-            (None, None) => Ok(()),
-        }
-    }
-
-    pub fn bind(&self, game: &G, port: Port, player: usize) -> Strategy<G> {
-        match &self.factory {
-            Factory::Builtin(build) => Strategy::Search(Scorer::Builtin(build(game))),
-            Factory::Direct(pick) => Strategy::Direct(*pick),
-            Factory::Network(codec) => Strategy::Search(Scorer::Neural {
-                codec: Rc::clone(codec),
-                port,
-                player,
-            }),
+    pub fn prepare(&self, game: &G, model: Option<&Contract>) -> Result<Binding<G>> {
+        match (&self.factory, model) {
+            (Factory::Network(codec), Some(model)) => {
+                codec.check(model)?;
+                let topology = Topology::new(&game.info().board, model.grid.as_ref())?;
+                let codec = Rc::clone(codec);
+                Ok(Box::new(move |_, port, player| {
+                    Strategy::Search(Scorer::Neural {
+                        codec: Rc::clone(&codec),
+                        topology: topology.clone(),
+                        port,
+                        player,
+                    })
+                }))
+            }
+            (Factory::Network(_), None) => Err("Load a neural model before searching.".into()),
+            (_, Some(_)) => Err("This evaluator does not accept a checkpoint.".into()),
+            (Factory::Builtin(build), None) => {
+                let build = Rc::clone(build);
+                Ok(Box::new(move |game, _, _| {
+                    Strategy::Search(Scorer::Builtin(build(game)))
+                }))
+            }
+            (Factory::Direct(pick), None) => {
+                let pick = *pick;
+                Ok(Box::new(move |_, _, _| Strategy::Direct(pick)))
+            }
         }
     }
 }

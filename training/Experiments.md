@@ -104,7 +104,156 @@ I then evaluated the **fifth** network on 5,879 observations from those CPU reco
 | PyTorch CPU | 8.59e−6 | 1.20e−6 | 1.36e−6 |
 | PyTorch CUDA | 1.01e−5 | 1.91e−6 | 1.32e−6 |
 
+## Convolutional Go
+
+The [reference study](../AI_Plan.md#convolutional-go-models) describes Goes. The runs below used Boards’ Rust search and [PyTorch CNN](convolution.py) on a laptop RTX 4060, with three game workers, four games per worker, a maximum inference batch of 12 and one numerical thread per Python process. Optimization and neural self-play used CUDA. Promotion used the exported ONNX networks on CPU. All measurements are for these particular runs.
+
+### Rectangles
+
+I used [the starter CNN](go-cnn-run.json) with unit scale, a 9×9 grid, four residual blocks of width 32, kernel side 3 and no edge channels. I reused the graph experiment's seed `431027`, two-to-one mixture of [5–7 rectangles](go.json) and [9×9](go-9x9.json), and 252 games per generation. Accepted alternatives were fixed 5×5, 7×7 and 8×8 rectangles. Each search used 160 visits or 24 with probability 0.25. Each generation used up to 1,200 steps of 32 decisions with a cap of three samples per fresh training row. The window held 756 games. AdamW started at 0.0005 with decay 0.92 per generation, weight averaging decay 0.985 and ownership weight 0.2.
+
+| Generation | ONNX prefix | Plies | Targets | Neural evaluations | Average batch | Self-play seconds | Optimizer samples | Training seconds |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | `3af3efed` | 20,331 | 15,162 | Built-in teacher | — | 7.7 | 38,400 | 9.3 |
+| 2 | `a3d901a8` | 18,571 | 13,828 | 2,259,228 | 10.39 | 409.3 | 35,181 | 8.9 |
+| 3 | `dc2c087a` | 17,571 | 13,078 | 2,101,860 | 10.54 | 377.5 | 32,940 | 8.2 |
+| 4 | `23db7477` | 17,718 | 13,123 | 2,104,625 | 10.72 | 368.7 | 33,384 | 8.5 |
+| 5 | `212a31e6` | 17,288 | 12,802 | 2,028,282 | 10.56 | 371.7 | 32,166 | 8.2 |
+
+The trainer verified 1,260 games with 91,479 plies and 67,993 policy targets. The four neural generations evaluated 8,493,995 positions in 805,264 forwards and hit the prediction cache 124,890 times. This averaged 5,562 evaluations per second of self-play, excluding process startup, verification, optimization, export and promotion. The earlier graph experiment used a different model size, device, concurrency and promotion budget. These tables alone cannot isolate the effect of changing architectures.
+
+Promotion used 12 reversed pairs per opponent at 32 visits and a shared four-ply opening. The required scores were 53% against Score and atari, 55% against Random no-eye-fill and 50% against the incumbent. All five candidates passed. These counts are wins out of 24 with no draws, using the same openings for model selection each generation.
+
+| Generation | Score and atari | Random no-eye-fill | Incumbent |
+| ---: | ---: | ---: | ---: |
+| 1 | 14 | 22 | — |
+| 2 | 20 | 23 | 21 |
+| 3 | 20 | 24 | 14 |
+| 4 | 19 | 24 | 14 |
+| 5 | 19 | 24 | 19 |
+
+### Floating-point lattices and spatial graphs
+
+These runs used four blocks of width 24, kernel side 3 and `connPx = 2`. Each of three training programs supplied a third of the games. The optimizer used up to 800 batches of 24 decisions, averaging decay 0.98 and a three-generation window. Cheap search used 12 visits with probability 0.25. Other training settings followed the rectangular run. Promotion used nine pairs at 16 visits per opponent with thresholds 50% against Score and atari, 55% against Random no-eye-fill and 50% against the incumbent.
+
+| | Spatial graphs | Floating-point lattices |
+| --- | ---: | ---: |
+| Seed | 135791 | 983271 |
+| Box, scale, edge channels | 8×4×4, 1, 8 | 33×33, 2, 4 |
+| Full visits | 96 | 64 |
+| Games × generations | 144 × 8 | 96 × 4 |
+| Plies / policy targets | 96,082 / 71,233 | 72,366 / 54,026 |
+| Generations promoted | 7, 8 | 3, 4 |
+| Final ONNX prefix | `b07a440c` | `d825b76c` |
+| Final wins vs Score and atari / Random no-eye-fill / incumbent, each out of 18 | 9 / 16 / 16 | 11 / 18 / 10 |
+| Neural evaluations / forwards | 860,139 / 80,845 | 902,344 / 85,969 |
+| Mean batch / evaluations per second | 10.64 / 5,828 | 10.50 / 5,443 |
+
+- **Spatial graphs** used [the 8×8 cylinder](../public/board_presets/cylinder_8_8.cleg), `cublatB(randInt(3,6), randInt(3,4), randInt(2,4));` and [random links between layers](../public/board_presets/randConnBishopOrtho_rect_13_13_0.1.cleg) with the final call changed to `randConnBishopOrthoRectB(6, 4, 0.1);`. These exercise fixed coordinates, changing board sizes and changing edge sets respectively. The run resumed from generation three.
+- **Floating-point lattices** used [trihex_5](../public/board_presets/trihex_5.cleg), [twsq_7_7_2](../public/board_presets/twsq_7_7_2.cleg) and `triB(9);`. All use the original Cleg coordinates. The first two programs need more than unit scale to separate the vertices.
+
+Only the last generation of each run used a neural teacher. Until a candidate passed every comparison, Score and atari continued to generate games. These short runs primarily test the data path, especially the mapping back to legal actions on sparse grids.
+
+### Independent games
+
+I fixed the exported models before choosing new openings with seed `218174`. Each pair shared a draw and four opening plies, then swapped seats. The runner verified each record by replay. Entries give CNN wins, with no draws. The final column uses the standard error across pairs.
+
+| Rectangular CNN (`212a31e6`) against | Budget per move | 9×9 | 8×8 | Combined score ± paired SE |
+| --- | ---: | ---: | ---: | ---: |
+| Score and atari | 48 visits | 46/64 | 60/64 | 82.8% ± 3.6% |
+| Graph model (`1c3a4a11`) | 48 visits | 1/64 | 9/64 | 7.8% ± 2.5% |
+| Same graph model | 50 ms | 2/64 | 3/64 | 3.9% ± 1.7% |
+
+Both models trained on 9×9 and accepted 8×8 as an alternative. The time comparison ran one game at a time with one ONNX Runtime CPU thread per model. The CNN completed a median 189 new visits per decision against 62 for the graph model. Median times were 50.28 and 50.47 ms. Despite its speed, the small CNN lost decisively to the graph model under both budgets. The networks differ in width, depth, training schedule and self-play data. For these boards and checkpoints, use the graph model for playing strength.
+
+I also tested the spatial and lattice models against Score and atari at 32 visits per side, using 12 fresh pairs for each of their training programs. The spatial model scored 45/72 (62.5% ± 6.1%). The lattice model scored 36/72 (50.0% ± 7.2%). The aggregate result hides a complete failure on the largest board.
+
+| Spatial family | Wins | Lattice family | Wins |
+| --- | ---: | --- | ---: |
+| Cylinder 8×8 | 16/24 | Trihex, side 5 | 17/24 |
+| Random cuboid | 16/24 | `twsq_7_7_2` | 0/24 |
+| Random links between layers | 13/24 | Triangle, side 9 | 19/24 |
+
+All 144 games reached the normal pass ending. Successful embedding and replay make a model usable on a board. They say little about its playing strength. For a deployment spanning several boards, check each important family separately before relying on a pooled promotion score.
+
+### Frozen-data comparison
+
+I replayed generation one's 252 rectangular games under both architectures. All runs preserved the 1,951 validation positions and produced an identical trace of 38,400 sampled training decisions. Each row used 1,200 steps and the same initialization seed. The table reports validation losses after exponential weight averaging.
+
+| Architecture | Layers × width | Learning rate | Policy | Value MSE | Ownership |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| CNN | 4 × 32 | 0.0005 | 2.8949 | 0.8399 | 0.8909 |
+| CNN | 4 × 32 | 0.001 | 2.8813 | 0.9692 | 0.8738 |
+| CNN | 4 × 32 | 0.002 | 2.8892 | 0.8430 | 0.8755 |
+| CNN | 9 × 64 | 0.00025 | 2.8760 | 0.8331 | 0.8639 |
+| CNN | 9 × 64 | 0.0005 | 2.8689 | 0.9817 | 0.8595 |
+| Graph | 6 × 64 | 0.0005 | 2.7941 | 0.5744 | 0.8452 |
+| Graph | 6 × 64 | 0.002 | 2.7978 | 0.5820 | 0.8391 |
+
+The shared data still favored the graph network on both policy and value. Merely increasing CNN capacity or learning rate did not close the gap. This comparison covers one seed and a short training schedule.
+
+### Training on reoriented grids
+
+In a pilot on the same frozen samples, choosing one of eight square orientations per batch reduced the small CNN's value MSE from 0.8399 to 0.5889. Policy loss went from 2.8949 to 2.8770 and ownership loss from 0.8909 to 0.8784. That test kept the learning rate at 0.0005. Choosing a different orientation for each example gave similar results (value MSE 0.5978). The implementation uses one orientation per batch, keeping all the selection prefixes for one decision together.
+
+I repeated the five-generation rectangular experiment with [grid augmentation](Readme.md#training-orientations) and a starting learning rate of 0.001, both enabled in the starter. Other settings matched the first run. Generation one used the same teacher, games and split. Later generations learned from their own promoted models. Changes in playing strength can therefore reflect both settings and the different trajectories.
+
+| Generation | ONNX prefix | Policy loss | Value MSE | Wins vs Score and atari | Wins vs Random no-eye-fill | Wins vs incumbent |
+| ---: | --- | ---: | ---: | ---: | ---: | ---: |
+| 1 | `2a5b50db` | 2.856 | 0.617 | 21 | 21 | — |
+| 2 | `5956aa29` | 2.781 | 0.641 | 23 | 24 | 21 |
+| 3 | `1a0e5086` | 2.687 | 0.630 | 23 | 24 | 20 |
+| 4 | `1e85b76b` | 2.480 | 0.579 | 24 | 24 | 17 |
+| 5 | `31fbc43c` | 2.387 | 0.553 | 24 | 24 | 18 |
+
+Losses use each generation's validation window. Promotion columns give wins out of 24. The trainer verified 1,260 games, 91,578 plies and 68,272 policy targets. Neural self-play evaluated 8,482,521 positions in 804,886 forwards, averaging 10.54 positions per batch and 5,535 evaluations per second.
+
+I tested the promoted `31fbc43c` export with seed `871039` on fresh four-ply openings, again swapping seats within pairs. At 48 visits the CNN won every game against the first CNN. It came close to the graph model on 8×8 and still trailed it on 9×9. A perfect observed score has zero sample standard error and does not guarantee more wins.
+
+| Opponent | Budget per move | 9×9 | 8×8 | Combined score ± paired SE |
+| --- | ---: | ---: | ---: | ---: |
+| First CNN (`212a31e6`) | 48 visits | 64/64 | 64/64 | 100% ± 0% |
+| Score and atari | 48 visits | 63/64 | 64/64 | 99.2% ± 0.8% |
+| Graph model (`1c3a4a11`) | 48 visits | 23/64 | 33/64 | 43.8% ± 4.4% |
+| Same graph model | 50 ms | 17/32 | 23/32 | 62.5% ± 6.4% |
+
+The time comparison used the first 32 pairs and one game at a time on CPU. The CNN completed a median 191 new visits per move in 50.29 ms and the graph model completed 64 in 50.47 ms. The CNN scored 78.1% in the first seat and 46.9% in the second. This result suggests an advantage for fast play on this hardware. More pairs and different devices are needed to characterize it.
+
+### CNN batch throughput
+
+I held concurrency at 12 games, varied the maximum inference batch between 1 and 12 and used the same PyTorch 2.14.1 CUDA build for CPU and GPU. Each run used seed `1891`, 24 games and 16 visits per move, except 19×19 which used 12 games and eight visits. Each pair of runs used the same checkpoint. Rates count actual neural evaluations per second of self-play including search, transport and writing records. Every game passed replay.
+
+| Board and model | Device | Batch cap 1 | Batch cap 12 | Mean batch at 12 | Speedup | Identical records by index |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| 9×9, 4 × 32 | CPU | 1,522 | 4,824 | 7.88 | 3.17× | 24/24 |
+| 9×9, 4 × 32 | RTX 4060 | 569 | 4,521 | 8.62 | 7.95× | 24/24 |
+| 9×9, 9 × 64 | RTX 4060 | 399 | 3,196 | 9.08 | 8.02× | 6/24 |
+| Spatial mixture, 4 × 24 | RTX 4060 | 587 | 3,642 | 6.97 | 6.20× | 24/24 |
+| 19×19, 19 × 64 | RTX 4060 | 239 | 1,512 | 8.10 | 6.32× | 0/12 |
+
+The 9 × 64 model used the frozen first-generation games. The 19 × 64 model received just 20 training steps for an execution test. The smaller networks used the final promoted models. Batching helped every case. The small 9×9 model was slightly faster on CPU in these runs. Changing batch size can change floating-point reductions, visits and subsequent moves. Identical seeds alone do not reproduce a trajectory across batch settings.
+
+### Export checks
+
+I compared ONNX Runtime CPU outputs on recorded validation examples against PyTorch on CPU and CUDA. I used 672 positions per network in batches of 1, 2, 6 and 12, plus all 67 validation examples of a three-seat model. The table reports maximum absolute differences over those six networks. PyTorch CPU passed the exporter's numerical checks throughout.
+
+| PyTorch backend | Site logit | Extra logit | Seat utility |
+| --- | ---: | ---: | ---: |
+| CPU | 4.77e−6 | 2.15e−6 | 3.18e−6 |
+| CUDA with IEEE float32 convolution | 4.77e−6 | 1.91e−6 | 3.10e−6 |
+| CUDA with TF32 convolution | 0.00388 | 0.00118 | 0.00429 |
+
+The laptop's default cuDNN convolution used TF32. For the precision check I selected `torch.backends.cudnn.conv.fp32_precision = "ieee"` in the comparison process. The throughput runs used the default. The CPU export tolerance is too tight for comparing TF32 to ONNX CPU.
+
+I exercised the rectangular, spatial and lattice exports in the terminal, server and browser. All three played and analyzed moves in Edge with WebAssembly and with the opt-in WebGPU backend. The latter submitted work to the NVIDIA adapter. Some operators can still run on CPU. Both native hosts rejected the same games after a komi change.
+
+I also trained a three-seat CNN on a 4×4 board with half-integer coordinates, three stone colors, two available colors per turn and finite placement budgets. Each of PyTorch and ONNX completed 16 verified self-play games with 901 target rows, including 208 conditional color decisions. Paired promotion still requires two seats.
+
+An earlier trial failed during promotion when ONNX Runtime returned −1.0000001 for a saturated utility. A sweep of 4,000,001 float32 inputs in [−20, 20] found overshoots up to two representable steps beyond ±1. The [Rust prediction boundary](../src/ai/tensors.rs) clamps only that much and rejects nonfinite or larger violations. The failing pair passed after the fix. The measurements above come from a fresh run with that check.
+
 ## Reproducing a training run
+
+I ran the [CNN starter](go-cnn-run.json) on CPU for two generations both continuously and with a restart after generation one. Fresh and resumed runs now read the same serialized configuration to keep model metadata in a stable order. All 64 records matched by index after excluding the unique run ID. Both generations had identical validation metrics and byte-identical PyTorch and ONNX exports. The raw sampling trace includes record digests, which include the run ID. Compare traces directly when retraining from the same snapshot.
 
 I ran the [Go starter configuration](go-run.json) as documented, resumed it for a second generation, and trained a separate learner from the first generation’s dataset snapshot using `--retrain`. The offline run scheduled no self-play. On the same CPU and software versions, the game index, split assignments, sampling trace and validation metrics matched the original first generation. Both `candidate.pt` and `candidate.onnx` were byte-for-byte identical. A separate Othello configuration rejected a Go snapshot at the first record and scheduled no replacement games. Reproduction across devices or library versions is a different question.
 

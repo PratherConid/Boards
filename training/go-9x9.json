@@ -1,0 +1,37 @@
+{
+  "kind": "generated",
+  "game": "go",
+  "board": {
+    "kind": "cleg",
+    "source": "rectB(9, 9);",
+    "sampling": "fixed",
+    "seed": 0
+  },
+  "rules": {
+    "seatCount": 2,
+    "stones": [
+      "#282929",
+      "#f9f5e8"
+    ],
+    "turns": [
+      {
+        "player": 0,
+        "stones": [
+          1
+        ]
+      },
+      {
+        "player": 1,
+        "stones": [
+          2
+        ]
+      }
+    ],
+    "komi": [
+      0,
+      7.5
+    ],
+    "koRule": "situational",
+    "scoreRule": "area"
+  }
+}

@@ -102,18 +102,35 @@ impl Python {
         model: &Model,
         inputs: &[Arc<Input>],
     ) -> Result<Vec<Arc<Prediction>>> {
-        let batch = Batch::pack(inputs.iter().map(AsRef::as_ref));
+        use crate::ai::tensors::Structure;
+        let batch = Batch::pack(inputs.iter().map(AsRef::as_ref))?;
         let b = inputs.len();
-        let n = batch.degree.len();
+        let n = inputs.iter().map(|x| x.vertices()).sum::<usize>();
+        let (edges, indices, floats) = match batch.structure {
+            Structure::Graph {
+                sources,
+                targets,
+                graph,
+                degree,
+                sizes,
+            } => (
+                sources.len(),
+                vec![sources, targets, graph],
+                vec![batch.nodes, batch.context, degree, sizes],
+            ),
+            Structure::Grid {
+                slots, geometry, ..
+            } => (0, vec![slots], vec![batch.nodes, batch.context, geometry]),
+        };
         self.buffer.clear();
-        for length in [b, n, batch.sources.len()] {
+        for length in [b, n, edges] {
             self.buffer.extend((length as u64).to_le_bytes());
         }
-        for array in [batch.sources, batch.targets, batch.graph] {
+        for array in indices {
             self.buffer
                 .extend(array.into_iter().flat_map(i64::to_le_bytes));
         }
-        for array in [batch.nodes, batch.context, batch.degree, batch.sizes] {
+        for array in floats {
             self.buffer
                 .extend(array.into_iter().flat_map(f32::to_le_bytes));
         }
@@ -150,7 +167,7 @@ impl Python {
                     extras: slice(n + i * extras, extras),
                     values: slice(n + b * extras + i * values, values),
                 };
-                prediction.validate(layout, input.vertices())?;
+                let prediction = prediction.checked(layout, input.vertices())?;
                 offset += input.vertices();
                 Ok(Arc::new(prediction))
             })

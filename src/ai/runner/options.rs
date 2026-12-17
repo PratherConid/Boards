@@ -1,12 +1,13 @@
 use super::schedule::Pool;
-use crate::{graph::Grid, Result};
+use crate::{ai::grid::GridSpec, graph::Grid, Result};
 use serde_json::{json, Value};
 
 pub const HELP: &str =
     "boards-ai selfplay --output PATH [--model ID|PATH] [--cheap-probability P] [--cheap-visits N]
 boards-ai match --against ID|PATH [--model ID|PATH] [--opening N] [--ms N]
 boards-ai replay [--input games.jsonl] [--features | --extract INDEX saved.json] [--encoder ID | --learner run.json] [--audit FILE]
-boards-ai describe [--config FILE] [--encoder ID]
+boards-ai describe [--config FILE] [--encoder ID] [--grid JSON]
+boards-ai grid FILE.cleg [--embed-scale N] [--samples N]
 boards-ai inspect MODEL.onnx
 Common options: --games 16 --workers 2 --visits 64 --seed 1 --max-events 10000
 Use --start-index N or --indices 0,2,4 for task scheduling. Use --branch N with saved records.
@@ -42,6 +43,7 @@ pub struct Options {
     pub opening: usize,
     pub ms: Option<u64>,
     pub encoder: Option<String>,
+    pub grid: Option<GridSpec>,
     pub python: String,
     pub device: String,
     pub slots: usize,
@@ -103,6 +105,7 @@ impl Options {
             opening: if paired { 4 } else { 0 },
             ms: None,
             encoder: None,
+            grid: None,
             python: "python".into(),
             device: "cpu".into(),
             slots: 1,
@@ -120,7 +123,7 @@ impl Options {
             if mode == Mode::Describe
                 && !matches!(
                     key.as_str(),
-                    "--config" | "--sizes" | "--branch" | "--encoder"
+                    "--config" | "--sizes" | "--branch" | "--encoder" | "--grid"
                 )
             {
                 return Err(format!(
@@ -165,6 +168,12 @@ impl Options {
                 }
                 "--cheap-probability" if training => o.cheap_probability = number(&value)?,
                 "--encoder" => o.encoder = Some(value),
+                "--grid" if !paired => {
+                    o.grid = Some(
+                        serde_json::from_str(&value)
+                            .map_err(|e| format!("Invalid CNN grid: {e}"))?,
+                    )
+                }
                 "--python" => o.python = value,
                 "--device" if matches!(value.as_str(), "cpu" | "cuda") => o.device = value,
                 "--games-per-worker" => o.slots = number(&value)?,

@@ -4,15 +4,21 @@ import type { Checkpoint } from "./evaluators.js";
 
 export type InferenceBackend = "wasm" | "webgpu";
 
-export interface Observation {
-  nodes: number[];
-  context: number[];
+interface GraphData {
   sources: number[];
   targets: number[];
   degree: number[];
   graph: number[];
   sizes: number[];
 }
+
+interface GridData {
+  slots: number[];
+  geometry: number[];
+  cells: number;
+}
+
+export type Observation = { nodes: number[]; context: number[] } & (GraphData | GridData);
 
 type Runtime = typeof import("onnxruntime-web");
 
@@ -29,12 +35,22 @@ async function runtime(gpu: boolean): Promise<Runtime> {
 }
 
 function feeds(ort: Runtime, input: Observation): Record<string, Tensor> {
-  const vertices = input.degree.length;
-  const boards = input.sizes.length;
   const matrix = (data: number[], rows: number) =>
     new ort.Tensor("float32", Float32Array.from(data), [rows, data.length / rows]);
   const indices = (data: number[]) =>
     new ort.Tensor("int64", BigInt64Array.from(data, BigInt), [data.length]);
+  if ("slots" in input) {
+    // Interactive analysis yields one observation at a time.
+    return {
+      nodes: matrix(input.nodes, input.slots.length),
+      context: matrix(input.context, 1),
+      slots: indices(input.slots),
+      geometry: new ort.Tensor("float32", Float32Array.from(input.geometry),
+        [1, input.cells, input.geometry.length / input.cells]),
+    };
+  }
+  const vertices = input.degree.length;
+  const boards = input.sizes.length;
   return {
     nodes: matrix(input.nodes, vertices),
     context: matrix(input.context, boards),

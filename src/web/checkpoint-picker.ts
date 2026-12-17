@@ -1,5 +1,5 @@
 import { readCheckpoint } from "../ai/checkpoint.js";
-import { checkpointLabel, type Checkpoint } from "../ai/evaluators.js";
+import { checkpointLabel, incompatibility, type Checkpoint } from "../ai/evaluators.js";
 import type { OpenGame } from "../games/catalog.js";
 import { button, label } from "./dom.js";
 
@@ -27,8 +27,8 @@ export function checkpointPicker(prefix: string, game: OpenGame["info"], current
   let shown = current;
   function describe() {
     status.textContent = shown.map(file => {
-      const fits = game.evaluators.some(e => e.key && file.keys.includes(e.key));
-      return checkpointLabel(file) + (fits ? "" : " (doesn’t match these rules or board program)");
+      const issue = incompatibility(game, file);
+      return checkpointLabel(file) + (issue ? ` (${issue})` : "");
     }).join(", ") || "Choose one or more ONNX files. They stay in this tab.";
   }
   function show(files: readonly Checkpoint[]) {

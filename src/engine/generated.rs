@@ -2,6 +2,7 @@
 //! produces a complete config. Only the config is needed for later replay.
 use crate::{
     cleg::{self, Fonts, Output},
+    graph::Graph,
     Result,
 };
 use serde::Deserialize;
@@ -55,7 +56,10 @@ pub fn resolve(input: &Value, board_seed: u32, setup_seed: u32) -> Result<(Value
     {
         return Err("Generated rules cannot supply a second board or game.".into());
     }
-    rules.insert("board".into(), graph);
+    rules.insert(
+        "board".into(),
+        json!({"vertices":graph.vertices, "edges":graph.edges}),
+    );
     match game.as_str() {
         "go" => {
             rules.insert("cleg".into(), program);
@@ -70,14 +74,12 @@ pub fn resolve(input: &Value, board_seed: u32, setup_seed: u32) -> Result<(Value
     Ok((Value::Object(rules), origin))
 }
 
-fn generate(source: &str, seed: u32) -> Result<(Value, Value)> {
+pub fn generate(source: &str, seed: u32) -> Result<(Graph, Value)> {
     let mut fonts = Fonts::default();
     let mut assets = json!({});
     loop {
         match cleg::compile(source, Some(seed), &mut fonts)? {
-            Output::Graph(g) => {
-                return Ok((json!({"vertices":g.vertices, "edges":g.edges}), assets))
-            }
+            Output::Graph(g) => return Ok((g, assets)),
             Output::Font(name) => {
                 if !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
                     || assets.get(&name).is_some()

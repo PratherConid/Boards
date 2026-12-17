@@ -8,7 +8,7 @@ import struct
 import sys
 from pathlib import Path
 
-from runtime import INPUTS, OUTPUTS, configure, configure_torch
+from runtime import OUTPUTS, configure, configure_torch, grid_shape, input_names
 
 configure()
 
@@ -51,15 +51,22 @@ class Portable:
         self.spec = json.loads(self.session.get_modelmeta().custom_metadata_map["boards"])
 
     def forward(self, inputs):
-        table = dict(zip(INPUTS, inputs, strict=True))
+        table = dict(zip(input_names(self.spec), inputs, strict=True))
         return self.session.run(list(OUTPUTS), {key: table[key] for key in self.keys})
 
 
-def read_batch(stream, layout, boards, vertices, edges):
+def read_batch(stream, spec, boards, vertices, edges):
     # A single read per payload. Every tensor is little-endian and contiguous.
-    v = len(layout["vertex"])
-    g = len(layout["global"])
-    n_floats = vertices * (v + 1) + boards * (g + 1)
+    v = len(spec["layout"]["vertex"])
+    g = len(spec["layout"]["global"])
+    n_floats = vertices * v + boards * g
+    if "grid" in spec:
+        if edges:
+            raise ValueError("A grid batch cannot contain explicit edges")
+        cells, channels = grid_shape(spec["grid"])
+        n_floats += boards * cells * channels
+    else:
+        n_floats += vertices + boards
     n_bytes = 4 * n_floats + 8 * (2 * edges + vertices)
     data = bytearray(n_bytes)
     if stream.readinto(data) != n_bytes:
@@ -74,12 +81,15 @@ def read_batch(stream, layout, boards, vertices, edges):
 
     sources = take("<i8", edges)
     targets = take("<i8", edges)
-    graph = take("<i8", vertices)
+    indices = take("<i8", vertices)
     nodes = take("<f4", vertices * v).reshape(vertices, v)
     context = take("<f4", boards * g).reshape(boards, g)
+    if "grid" in spec:
+        geometry = take("<f4", boards * cells * channels).reshape(boards, cells, channels)
+        return nodes, context, indices, geometry
     degree = take("<f4", vertices).reshape(vertices, 1)
     sizes = take("<f4", boards).reshape(boards, 1)
-    return nodes, context, sources, targets, degree, graph, sizes
+    return nodes, context, sources, targets, degree, indices, sizes
 
 
 def write(stream, data):
@@ -105,7 +115,7 @@ def serve(path: Path, device: str):
     layout = runtime.spec["layout"]
     while header := source.read(24):
         count, vertices, edges = struct.unpack("<QQQ", header)
-        batch = read_batch(source, layout, count, vertices, edges)
+        batch = read_batch(source, runtime.spec, count, vertices, edges)
         output = runtime.forward(batch)
         shapes = ((vertices,), (count, len(layout["extras"])), (count, len(layout["values"])))
         for array, shape in zip(output, shapes, strict=True):

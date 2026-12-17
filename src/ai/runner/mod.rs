@@ -1,6 +1,7 @@
 //! Self-play and paired evaluation. Each worker owns its rules,
 //! sampler and trees. The queue carries encoded vertices only.
 mod branch;
+mod grid;
 mod options;
 mod play;
 mod python;
@@ -32,15 +33,20 @@ use std::{
     time::Instant,
 };
 
-struct Describe<'a>(Option<&'a str>);
+struct Describe<'a>(&'a Options);
 impl GameOperation for Describe<'_> {
     type Output = Contract;
     fn apply<G: Evaluate>(self, game: G) -> Result<Contract> {
         let registry = Registry::new(&game)?;
         let codec = registry
-            .training_encoder(self.0)?
+            .training_encoder(self.0.encoder.as_deref())?
             .ok_or("No encoder for this game.")?;
-        Ok(codec.contract.clone())
+        let mut spec = codec.contract.clone();
+        if let Some(grid) = &self.0.grid {
+            spec.check_grid(&game.info().board, grid)?;
+            spec.grid = Some(grid.clone());
+        }
+        Ok(spec)
     }
 }
 
@@ -48,7 +54,7 @@ fn describe(o: &Options) -> Result<()> {
     let mut contract: Option<Contract> = None;
     for (source, input) in o.pool.items.iter().enumerate() {
         let setup = recipes::Setup::resolve(input, source, [0; 2], o.branch)?;
-        let next = with_game(setup.config, Describe(o.encoder.as_deref()))?;
+        let next = with_game(setup.config, Describe(o))?;
         if let Some(current) = &mut contract {
             if current.game != next.game
                 || current.rules_revision != next.rules_revision
@@ -203,6 +209,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             println!("{}", super::onnx::inspect(&bytes)?);
             Ok(())
         }
+        Some("grid") => grid::run(args),
         Some("replay") => replay_cli::run(args),
         Some("describe") => describe(&Options::parse(Mode::Describe, args)?),
         Some("selfplay") => generate(&Options::parse(Mode::Selfplay, args)?),

@@ -26,8 +26,9 @@ fn prepared_evaluator_initializes_once_per_registration() {
             |_, _, _, _, actions| Ok(Evaluation::uniform(vec![0., 0.], actions)),
         );
         assert_eq!(count.get(), expected - 1);
+        let bind = entry.prepare(&game, None).unwrap();
         for _ in 0..2 {
-            entry.bind(&game, Port::default(), 0);
+            bind(&game, Port::default(), 0);
             assert_eq!(count.get(), expected);
         }
     }
@@ -127,10 +128,11 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
             let mut tree = Search::default();
             let registry = Registry::new(&game).unwrap();
 
-            let Strategy::Search(mut evaluator) = registry
-                .get(registry.default_id())
-                .unwrap()
-                .bind(&game, port, 0)
+            let Strategy::Search(mut evaluator) =
+                registry
+                    .get(registry.default_id())
+                    .unwrap()
+                    .prepare(&game, None)?(&game, port, 0)
             else {
                 unreachable!()
             };
@@ -169,4 +171,27 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
         .unwrap()
     };
     assert_eq!(search(true), search(false));
+}
+
+#[test]
+fn saturated_onnx_utilities_allow_only_roundoff() {
+    let layout = super::Layout {
+        vertex: vec![],
+        global: vec![],
+        extras: vec![],
+        values: vec!["a".into(), "b".into()],
+        ownership: vec![],
+    };
+    let check = |x: f32| {
+        super::Prediction {
+            sites: vec![0.],
+            extras: vec![],
+            values: vec![x, -x],
+        }
+        .checked(&layout, 1)
+    };
+    assert_eq!(check(1. + 2. * f32::EPSILON).unwrap().values, [1., -1.]);
+    for x in [1. + 3. * f32::EPSILON, f32::NAN, f32::INFINITY] {
+        assert!(check(x).is_err());
+    }
 }

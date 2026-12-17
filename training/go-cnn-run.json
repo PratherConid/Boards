@@ -1,0 +1,54 @@
+{
+  "seed": 2301,
+  "sources": [
+    {
+      "recipe": "go.json",
+      "weight": 2
+    },
+    {
+      "recipe": "go-9x9.json"
+    }
+  ],
+  "encoder": "go-graph-v1",
+  "grid": {
+    "sideLens": [
+      9,
+      9
+    ],
+    "embedScale": 1,
+    "connPx": 0
+  },
+  "network": {
+    "kind": "residual-cnn-v1",
+    "width": 32,
+    "layers": 4,
+    "kernelSize": 3
+  },
+  "search": {
+    "teacher": "score-atari",
+    "games": 32,
+    "visits": 48,
+    "cheapProbability": 0.25,
+    "cheapVisits": 8
+  },
+  "training": {
+    "steps": 150,
+    "batch": 16,
+    "windowGames": 128,
+    "samplesPerFresh": 3,
+    "ownership": 0.2,
+    "splitBy": "game",
+    "learningRate": 0.001,
+    "augmentGrid": true
+  },
+  "evaluation": {
+    "pairs": 8,
+    "visits": 24,
+    "opening": 3,
+    "opponents": {
+      "score-atari": 0.55,
+      "random-no-eye-fill": 0.55
+    },
+    "incumbent": 0.55
+  }
+}

@@ -4,7 +4,7 @@ from pathlib import Path
 
 from artifacts import checked, file_digest, save_json, staging
 from dataset import import_shard, partition, summarize
-from settings import compare, load
+from settings import compare, grid_args, load
 
 
 def complete_lines(partial: Path, recovered: Path):
@@ -117,7 +117,7 @@ def collect(folder, work, runtime, run, generation, teacher, prior):
                 "--config", folder / "recipes.json", "--encoder", cfg["encoder"],
                 "--model", model, "--visits", search["visits"], "--opening", search["opening"],
                 "--cheap-visits", search["cheapVisits"], "--cheap-probability", search["cheapProbability"],
-                "--max-events", search["maxEvents"], *tasks,
+                "--max-events", search["maxEvents"], *grid_args(cfg), *tasks,
             )
             save_json(path.with_suffix(".stats"), stats)
             reports.append(stats)

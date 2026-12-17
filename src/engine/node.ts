@@ -10,3 +10,4 @@ export const BoardBuilder: new () => Binding & {
   registerFont(name: string, bytes: Uint8Array): void;
 } = addon.BoardBuilder;
 export const inspectModel: (bytes: Uint8Array) => string = addon.inspectModel;
+export const checkEmbedding: (grid: string, positions: string) => string | null = addon.checkEmbedding;

@@ -25,6 +25,53 @@ The [small Go run](go-run.json) starts with Score and atari and plays 32 games a
 
 A generation can finish successfully without earning promotion. See `g-000001/matches.json` for the scores and `g-000001/manifest.json` for the candidate and incumbent. The candidate can be opened in the browser under **AI → Local AI settings**. Use standard Go rules with the default 9×9 preset or the program `rectB(randInt(5, 7), randInt(5, 7));`.
 
+## Convolutional Go
+
+Use the [CNN starter](go-cnn-run.json) for 2D and 3D boards whose embedding is useful for play. It shares the [graph starter](go-run.json)'s Go observation, training sources and action format. The standard 9×9 preset and rectangles drawn from [go.json](go.json) both fit in a 9×9 box at unit scale. The example uses four residual blocks of width 32. See the [design and Goes measurements](../AI_Plan.md#convolutional-go-models).
+
+```powershell
+$cnn = ".\checkpoints\go\cnn"
+& $python -B training/train.py --config training/go-cnn-run.json --run $cnn
+```
+
+Open `g-000001/candidate.onnx` from that run under **New game → Players → Browser checkpoints**. Choose standard Go on 9×9. Assign an AI seat and select **Neural network**. Deployment is identical for graph and convolutional models. The full [play instructions](../Readme.md#using-a-neural-model) also cover the server and terminal.
+
+### Size a grid
+
+The trainer needs a fixed box and an explicit network kind. To estimate the box from your Cleg program, use the [native runner](../src/ai/runner/grid.rs). It prints a JSON object suitable for the `grid` field. The first command below returns `{"connPx":0,"embedScale":2.0,"sideLens":[21,18]}`. The second takes per-axis maxima across seeds 0 through 127.
+
+```powershell
+& $runner grid public/board_presets/trihex_5.cleg --embed-scale 2
+& $runner grid public/board_presets/rect_7_7_to_13_13.cleg --samples 128
+```
+
+- `sideLens` gives width, height and optionally depth, in the order of the original Cleg axes. Two entries select Conv2d. Three select Conv3d. For each coordinate, subtract the board minimum along that axis, multiply by `embedScale` (default 1) and round to the nearest integer, with ties rounded up. The camera and the view matrix have no effect.
+- If two sites share a cell, try a larger scale and recalculate the box. Coincident sites cannot be separated this way. Allow room for every supported draw and alternative program. A sample can miss a larger or more crowded board. The runner checks each resolved game and reports failures. It never drops a vertex or replaces a failed draw.
+- `connPx` defaults to 0. A positive integer p adds p² or p³ channels that draw connections at subpixel resolution, including across holes. Try 2 or 3 for graphs whose edges change between draws. Overlapping lines can lose information.
+- Computation grows with the volume of the box. The static geometry buffer alone takes `4 × volume × (1 + p^dimension)` bytes per board and is limited to 256 MiB. Weights, activations and batched copies have separate costs. Reduce the volume, width, depth or batch size for large inputs. The graph network also handles sparse, higher-dimensional and coincident embeddings and sees the exact adjacency.
+
+### Training orientations
+
+Set `training.augmentGrid` to `true` to sample one orientation per optimizer batch. The CNN starter enables it. Omitting it leaves orientations unchanged. The sampled transformation can reflect any axis and exchange axes of equal length. A square allows eight orientations, a cube 48. The validity plane, vertex slots and edge subpixels move together. Original vertex IDs and training targets stay in game order. The run seed and global optimizer step determine the orientation, so resuming preserves the sequence. Validation and deployed models always use the original orientation.
+
+### Train a 3D example
+
+This example uses 24 vertices on a 3×4×2 board. Scale 2 gives a 5×7×3 grid. The eight edge channels use two subpixels along each axis. The output file can be used with the same Cleg program, `cublatB(3, 4, 2);`, and standard Go rules.
+
+```powershell
+New-Item -ItemType Directory -Force -Path checkpoints | Out-Null
+$cfg = Get-Content training/go-cnn-run.json -Raw | ConvertFrom-Json
+$game = Get-Content training/go.json -Raw | ConvertFrom-Json
+$game.board.source = "cublatB(3, 4, 2);"
+$cfg.sources = @(@{ recipe = $game })
+$cfg.grid = @{ sideLens = @(5, 7, 3); embedScale = 2; connPx = 2 }
+$path = Join-Path $PWD 'checkpoints/cube.json'
+[IO.File]::WriteAllText($path, ($cfg | ConvertTo-Json -Depth 20), [Text.UTF8Encoding]::new($false))
+& $python -B training/train.py --config $path --run checkpoints/cube
+```
+
+To compare architectures on identical data, use `--retrain` with a dataset snapshot from the other architecture and compatible game settings. Replay computes the new model's geometry from saved positions. The checkpoint includes the full grid descriptor.
+
 ## Continue, initialize or reuse data
 
 ```powershell
@@ -40,20 +87,21 @@ A generation can finish successfully without earning promotion. See `g-000001/ma
 
 - **Resume** checks the pinned run configuration, program and runner digests, library versions, device and generation checksums. Pass the original `--config` to compare it field by field. Omitting it uses the frozen settings. Worker count, concurrent games, batch size and the target generation can change. Resume restores the live and averaged weights, optimizer, scheduler, sampler, random states and counters.
 - **Recovery** starts from the last committed generation. For the next generation, it rechecks complete lines from interrupted attempts against the teacher, plan, indexed recipe and replay. A truncated final line is ignored. Only missing indices are scheduled. Invalid complete games stop the generation and leave the offending shard and a diagnostic in `rejected.json`. Keep one writer per run directory.
-- **Warm start** imports a `candidate.pt` with matching game, rules revision, encoder, layout and network. The new run selects its own recipes and opening teacher. Use resume to continue an existing self-play lineage.
+- **Warm start** imports a `candidate.pt` with matching game, rules revision, encoder, layout, network and grid settings. The new run selects its own recipes and opening teacher. Use resume to continue an existing self-play lineage.
 - **Retrain** accepts one or more raw JSONL files or dataset snapshots. Keep snapshots with their run's `data/games/` directory. The runner rebuilds observations and checks them against the learner. Snapshots retain their training and validation assignments. Conflicting assignments for the same group are rejected. Use raw JSONL to request a new split. The offline learner uses all supplied games, even when the self-play window is smaller. An empty, incompatible, duplicate or damaged source fails. Retraining has a single generation and never starts self-play. Set `evaluation` to `null` to skip promotion matches too.
 
 ## Configure a run
 
-Start from [go-run.json](go-run.json) or [othello-run.json](othello-run.json). Paths to recipes are relative to the settings file. The expanded settings and model specification are saved in `run.json`. Each source can contain a fixed Boards configuration, a saved game with a selected head or a generation recipe. A program, the board produced by running it and a model's supported programs have different roles.
+Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [othello-run.json](othello-run.json). Paths to recipes are relative to the settings file. The expanded settings and model specification are saved in `run.json`. Each source can contain a fixed Boards configuration, a saved game with a selected head or a generation recipe. A program, the board produced by running it and a model's supported programs have different roles.
 
 | Field | Effect |
 | --- | --- |
 | `seed` | Unsigned 64-bit seed. Task index, split and stream name determine each random stream independently of scheduling. |
 | `sources` | Each entry has a `recipe` object or filename and an optional positive integer `weight`. Weights define a repeating schedule. Weights 2 and 1 give the first source two games and the second one game per cycle. |
 | `alternatives` | Additional recipe objects or filenames explicitly accepted by the model. These supply no training games. |
-| `encoder` | Registered Rust encoder. Go uses `go-graph-v1`, Othello uses `othello-v1`. All sources and alternatives must have compatible ordered channel layouts. |
-| `network` | `residual-graph-v1` takes `width` and `layers`. `pointwise-v1` takes `width` and requires a single value and a single extra action. |
+| `encoder` | Registered Rust encoder. Both Go networks use `go-graph-v1`, which encodes observations in vertex order. Othello uses `othello-v1`. All sources and alternatives must have compatible ordered channel layouts. |
+| `network` | `residual-graph-v1` takes `width` and `layers`. `residual-cnn-v1` defaults to `width` 64, `layers` equal to the longest side and `kernelSize` 3 (odd and at least 3). `pointwise-v1` takes `width` and requires a single value and a single extra action. |
+| `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
 | `search` | Start with a registered search `teacher`. Set `games`, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. A promoted network teaches subsequent generations. |
 | `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. `windowGames` bounds the replay window. `samplesPerFresh` limits optimizer rows per new training row in that window. |
 | `evaluation` | Set `pairs`, `visits`, optional `ms` for a second comparison, `opening`, a map of `opponents` to thresholds and the `incumbent` threshold. Set the entire section to `null` for training without automatic promotion, including multiplayer Go. |

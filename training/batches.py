@@ -18,19 +18,25 @@ class Batch:
         def concat(key):
             return tensor(np.concatenate([x.shared(key) for x in rows]))
 
-        def index(key):
-            return tensor(np.concatenate([x.shared(key) + base for x, base in zip(rows, bases)]))
+        def index(key, offsets):
+            return tensor(np.concatenate([x.shared(key) + base for x, base in zip(rows, offsets)]))
 
         sizes = np.array([x.size for x in rows], dtype=np.int64)
         bases = np.cumsum(sizes) - sizes
         self.count = len(rows)
         self.sizes = tensor(sizes.astype(np.float32))
         self.graph = tensor(np.repeat(np.arange(self.count, dtype=np.int64), sizes))
-        self.inputs = (
-            tensor(np.concatenate([x.row("nodes") for x in rows])),
-            stack("context"), index("sources"), index("targets"),
-            concat("degree")[:, None], self.graph, self.sizes[:, None],
-        )
+        nodes = tensor(np.concatenate([x.row("nodes") for x in rows]))
+        context = stack("context")
+        if rows[0].is_grid:
+            geometry = tensor(np.stack([x.shared("geometry") for x in rows]))
+            slots = index("slots", np.arange(self.count, dtype=np.int64) * geometry.shape[1])
+            self.inputs = nodes, context, slots, geometry
+        else:
+            self.inputs = (
+                nodes, context, index("sources", bases), index("targets", bases),
+                concat("degree")[:, None], self.graph, self.sizes[:, None],
+            )
         # Flat policy output is [all vertices | all per-board extra slots].
         self.legal = tensor(np.concatenate([
             np.where(row.actions < row.size, bases[i] + row.actions,

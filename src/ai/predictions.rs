@@ -14,9 +14,7 @@ pub struct Cache {
 
 fn cost(input: &Input, value: &Prediction) -> usize {
     // Count shared topology each time for a conservative bound on payload.
-    let graph = &input.topology;
-    256 + 16 * graph.sources.len()
-        + 8 * graph.degree.len()
+    256 + input.topology.bytes()
         + 4 * (input.features.nodes.len()
             + input.features.context.len()
             + value.sites.len()

@@ -222,7 +222,7 @@ mod tests {
                 nodes: vec![0.; n],
                 context: vec![],
             },
-            topology: Arc::new(Topology {
+            topology: Arc::new(Topology::Graph {
                 sources: vec![],
                 targets: vec![],
                 degree: vec![0; n],

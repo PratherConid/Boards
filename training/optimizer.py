@@ -14,6 +14,7 @@ from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 from artifacts import encoded
 from batches import Batch
 from networks import Inference, create_model
+from orientation import augment
 
 
 class Trainer:
@@ -23,6 +24,7 @@ class Trainer:
         self.device = device
         self.extras = len(self.spec["layout"]["extras"])
         self.rng = random.Random(run["seed"])
+        self.seed = run["seed"]
         torch.manual_seed(run["seed"])
         self.model = create_model(self.spec).to(device)
         if initial:
@@ -86,6 +88,8 @@ class Trainer:
             if not rows:
                 break
             batch = Batch(rows, self.extras, self.device)
+            if cfg["augmentGrid"]:
+                batch.inputs = augment(batch.inputs, self.spec["grid"], self.seed, self.steps + len(losses))
             self.optimizer.zero_grad(set_to_none=True)
             output = self.model(*batch.inputs)
             loss = batch.objective(output, cfg["ownership"], teacher)

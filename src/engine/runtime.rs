@@ -174,7 +174,7 @@ impl<G: Evaluate> Runtime for Store<G> {
                 return Ok(game.inspect(p, &actions(&ids)?).view(game.info()))
             }
             Request::Evaluator { id, checkpoint } => {
-                self.analysis.select(&id, checkpoint)?;
+                self.analysis.select(game, &id, checkpoint)?;
                 return Ok(Value::Null);
             }
             Request::Analyze { settings } => {

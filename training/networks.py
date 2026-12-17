@@ -1,7 +1,9 @@
-"""The training and self-play networks. Each input batch is a disjoint union of boards."""
+"""The training and self-play networks."""
 
 import torch
 from torch import Tensor, nn
+
+from convolution import GridNetwork
 
 
 def sum_rows(rows: Tensor, index: Tensor, like: Tensor) -> Tensor:
@@ -73,6 +75,8 @@ class GraphNetwork(nn.Module):
 def create_model(spec: dict) -> nn.Module:
     layout, network = spec["layout"], spec["network"]
     width = network["width"]
+    if network["kind"] == "residual-cnn-v1":
+        return GridNetwork(spec)
     if network["kind"] == "pointwise-v1":
         if len(layout["extras"]) != 1 or len(layout["values"]) != 1:
             raise ValueError("Pointwise needs one Finish slot and one value")
@@ -87,5 +91,5 @@ class Inference(nn.Module):
         super().__init__()
         self.model = model
 
-    def forward(self, nodes, context, sources, targets, degree, graph, sizes):
-        return self.model(nodes, context, sources, targets, degree, graph, sizes, auxiliary=False)[:3]
+    def forward(self, *inputs):
+        return self.model(*inputs, auxiliary=False)[:3]

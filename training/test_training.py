@@ -1,6 +1,7 @@
 """Integration tests against a release boards-ai runner and temporary local data."""
 
 import copy
+import json
 import tempfile
 import unittest
 from itertools import islice
@@ -19,7 +20,8 @@ from dataset import Dataset, partition
 from native import Runtime, default_runner, verified
 from networks import GraphNetwork, create_model
 from optimizer import Trainer
-from portable import export, sample
+from orientation import reorient
+from portable import export, probe, sample
 from run_state import initialize, resume
 from settings import load
 
@@ -48,10 +50,68 @@ class Training(unittest.TestCase):
         for actual, expected in zip(changed[:3], (sites[order], extras, values), strict=True):
             torch.testing.assert_close(actual, expected)
 
+    def test_grid_slots_preserve_vertices_and_isolate_boards(self):
+        recipe = load(ROOT / "training/go-cnn-run.json")
+        layout = {"vertex": ["x", "y"], "global": ["turn"], "extras": ["stone", "finish"],
+                  "values": ["a", "b"], "ownership": ["empty", "a", "b"]}
+        for sides in ([5, 3], [4, 2, 3]):
+            with self.subTest(sides=sides):
+                spec = {"grid": dict(recipe["grid"], sideLens=sides, connPx=2),
+                        "network": dict(recipe["network"], auxiliary=True, width=8), "layout": layout}
+                model = create_model(spec)
+                x, context, slots, geometry = probe(spec, (1, 4))
+                sites, extras, values, owners = model(x, context, slots, geometry)
+                # Reverse the vertex IDs of just the second board.
+                part = model(x[1:].flip(0), context[1:], slots[1:].flip(0) - model.cells, geometry[1:])
+                expected = sites[1:].flip(0), extras[1:], values[1:], owners[1:].flip(0)
+                for actual, alone in zip(part, expected, strict=True):
+                    torch.testing.assert_close(actual, alone)
+                self.assertEqual(tuple(owners.shape), (5, 3))
+
+    def test_grid_orientation_moves_sites_and_edge_pixels_together(self):
+        geometry = torch.zeros(2, 8, 9)
+        slots = torch.tensor([0, 3, 9])
+        geometry.view(16, 9)[slots, 0] = 1
+        geometry[0, 3, 2] = 0.75
+        # Transform both cells and subpixels by (z, y, x) -> (1-y, x, z).
+        inputs = None, None, slots, geometry
+        _, _, moved, image = reorient(inputs, (2, 2, 2), 2, (1, 2, 0), (0,))
+        self.assertEqual(moved.tolist(), [4, 2, 14])
+        self.assertEqual(image[0, 2, 7], 0.75)
+        self.assertEqual(image.view(16, 9)[moved, 0].sum(), 3)
+
+    def test_cnn_replays_real_3d_geometry_and_exports(self):
+        runtime = Runtime(default_runner(), 1, 2, 4, "cpu")
+        config = load(ROOT / "training/go-cnn-run.json")
+        recipe = load(ROOT / "training/go.json")
+        recipe["board"]["source"] = "cublatB(3, 2, 2);"
+        config.update(sources=[{"recipe": recipe}], grid={"sideLens": [5, 3, 3], "embedScale": 2,
+                                                         "connPx": 2}, evaluation=None)
+        config["search"].update(games=6, visits=4, cheapVisits=1)
+        with tempfile.TemporaryDirectory(dir=inside(ROOT / "checkpoints")) as name:
+            folder = Path(name)
+            save_json(folder / "config.json", config)
+            run = initialize(folder / "run", runtime, folder / "config.json", None, [])
+            teacher = {"id": "score-atari", "model": None}
+            games, _ = collect(folder / "run", folder / "run/g-000001", runtime, run, 1, teacher, None)
+            window, _ = snapshot(folder / "run/g-000001", games, {}, run["settings"])
+            data = Dataset(folder / "run/data", window, run["settings"]["training"])
+            batch = Batch(list(islice(data.validation(), 2)), len(run["spec"]["layout"]["extras"]), "cpu")
+            nodes, _, slots, geometry = batch.inputs
+            self.assertEqual(nodes.shape[0], 24)
+            self.assertEqual(tuple(geometry.shape), (2, 45, 9))
+            self.assertEqual(geometry[:, :, 0].sum(), 24)
+            self.assertTrue(geometry[:, :, 1:].any())
+            torch.testing.assert_close(slots[:12] + 45, slots[12:])
+            model = create_model(run["spec"])
+            batch.objective(model(*batch.inputs), 0.2).backward()
+            export(folder / "cnn.onnx", model, run["spec"], batch.inputs)
+
     def test_recovery_masks_optimizer_and_real_export(self):
         runtime = Runtime(default_runner(), 1, 2, 4, "cpu")
         config = load(ROOT / "training/go-run.json")
-        config["sources"][0]["recipe"] = load(ROOT / "training/go.json")
+        for row in config["sources"]:
+            row["recipe"] = load(ROOT / "training" / row["recipe"])
         config["search"].update(games=6, visits=8, cheapProbability=0)
         config["training"].update(steps=2, batch=4)
         config["evaluation"] = None
@@ -70,6 +130,8 @@ class Training(unittest.TestCase):
             shard.write_bytes(lines[3] + lines[1] + lines[0][:10])
             shard.with_suffix(".stats").unlink()
             resumed = resume(folder, Runtime(default_runner(), 2, 1, 4, "cpu"), source)
+            # Serialization order is significant for the exported checkpoint ID.
+            self.assertEqual(json.dumps(run["spec"]), json.dumps(resumed["spec"]))
             repaired, stats = collect(folder, work, runtime, resumed, 1, teacher, None)
             self.assertEqual(stats[0]["games"], 4)
             self.assertEqual(games, repaired)

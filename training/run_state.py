@@ -25,6 +25,7 @@ def initialize(folder: Path, runtime, config: Path, warm: Path | None, retrain: 
         initial = load_torch(warm, parent)
         for field in ("game", "rulesRevision", "encoder", "layout", "network"):
             compare(initial["spec"][field], spec[field], field)
+        compare(initial["spec"].get("grid"), spec.get("grid"), "grid")
         write(folder / "warm.pt", checked(warm, parent))
     run = {
         "format": "boards-run-v1", "id": uuid.uuid4().hex, "settings": cfg,
@@ -36,7 +37,9 @@ def initialize(folder: Path, runtime, config: Path, warm: Path | None, retrain: 
     save_json(folder / "latest.json", {
         "generation": 0, "runDigest": digest(encoded(run)), "manifest": None,
     })
-    return run
+    # Persistence canonicalizes dictionary order. Use the same representation
+    # on fresh and resumed runs so equal weights also get the same file IDs.
+    return load(folder / "run.json")
 
 
 def resume(folder: Path, runtime, config: Path | None):

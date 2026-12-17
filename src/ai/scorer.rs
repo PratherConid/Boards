@@ -8,7 +8,7 @@ use crate::{
     game::{Game, Position},
     Result,
 };
-use std::{cell::OnceCell, rc::Rc, sync::Arc};
+use std::{rc::Rc, sync::Arc};
 
 type State<G> = Position<<G as Game>::State>;
 type Encode<G> = dyn Fn(&G, &State<G>, &[usize]) -> Result<Features>;
@@ -20,7 +20,6 @@ pub struct Codec<G: Game> {
     pub key: String,
     encode: Box<Encode<G>>,
     decode: Decode<G>,
-    topology: OnceCell<Arc<Topology>>,
 }
 
 impl<G: Game> Codec<G> {
@@ -35,19 +34,13 @@ impl<G: Game> Codec<G> {
             key,
             encode: Box::new(encode),
             decode,
-            topology: OnceCell::new(),
         }
     }
 
-    pub fn input(&self, game: &G, position: &State<G>, prefix: &[usize]) -> Result<Input> {
-        let graph = self
-            .topology
-            .get_or_init(|| Topology::new(&game.info().board));
-        Input::new(
-            graph,
-            (self.encode)(game, position, prefix)?,
-            &self.contract.layout,
-        )
+    pub fn features(&self, game: &G, position: &State<G>, prefix: &[usize]) -> Result<Features> {
+        let features = (self.encode)(game, position, prefix)?;
+        features.validate(game.info().board.len(), &self.contract.layout)?;
+        Ok(features)
     }
 
     pub fn check(&self, model: &Contract) -> Result<()> {
@@ -65,6 +58,7 @@ pub enum Scorer<G: Game> {
     Builtin(Box<dyn Evaluator<G>>),
     Neural {
         codec: Rc<Codec<G>>,
+        topology: Arc<Topology>,
         port: Port,
         player: usize,
     },
@@ -86,12 +80,15 @@ impl<G: Game> Scorer<G> {
             Self::Builtin(eval) => eval.evaluate(game, position, prefix, actions)?,
             Self::Neural {
                 codec,
+                topology,
                 port,
                 player,
             } => {
-                let input = codec.input(game, position, prefix)?;
+                let input = Input {
+                    topology: Arc::clone(topology),
+                    features: codec.features(game, position, prefix)?,
+                };
                 let raw = port.predict(*player, input).await;
-                raw.validate(&codec.contract.layout, game.info().board.len())?;
                 (codec.decode)(game, position, actions, &raw)?
             }
         };

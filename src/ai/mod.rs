@@ -5,6 +5,7 @@ mod analysis;
 mod batch;
 mod budget;
 mod evaluation;
+pub(crate) mod grid;
 mod model;
 pub(crate) mod onnx;
 mod predictions;

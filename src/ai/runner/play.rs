@@ -74,6 +74,18 @@ impl Run<'_> {
         let training = o.against.is_none();
         let registry = Registry::new(&game)?;
         let encoder = registry.training_encoder(o.encoder.as_deref())?;
+        // Binding the teacher below validates its grid. A built-in teacher
+        // or one using a different grid still needs the learner's fit check.
+        let teacher_grid = players[0]
+            .model
+            .as_ref()
+            .and_then(|m| m.contract.grid.as_ref());
+        if let Some(grid) = o.grid.as_ref().filter(|g| Some(*g) != teacher_grid) {
+            encoder
+                .ok_or("A CNN needs a neural encoder.")?
+                .contract
+                .check_grid(&game.info().board, grid)?;
+        }
         let mut record = Record::new(
             o,
             index,
@@ -85,8 +97,8 @@ impl Run<'_> {
         let bind = |k: usize| {
             let player = &players[k];
             let entry = registry.get(player.id)?;
-            entry.check(player.model.as_ref().map(|m| &m.contract))?;
-            Ok::<_, String>(entry.bind(&game, port.clone(), k))
+            let start = entry.prepare(&game, player.model.as_ref().map(|m| &m.contract))?;
+            Ok::<_, String>(start(&game, port.clone(), k))
         };
         let mut strategies = [bind(0)?, bind(1)?];
         if !training && game.info().seats.len() != 2 {

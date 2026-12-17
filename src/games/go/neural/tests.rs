@@ -41,19 +41,16 @@ fn drafts_do_not_shift_history_and_passes_do() {
     let game = Go::new(settings).unwrap();
     let codec = game.codec();
     let p = game.initial().unwrap();
-    let x = codec.input(&game, &p, &[3]).unwrap();
-    assert_eq!(x.features.context[3..6], [1., 0., 0.]);
-    assert_eq!(
-        x.features.nodes[3 * codec.contract.layout.vertex.len() + 2],
-        1.
-    );
+    let x = codec.features(&game, &p, &[3]).unwrap();
+    assert_eq!(x.context[3..6], [1., 0., 0.]);
+    assert_eq!(x.nodes[3 * codec.contract.layout.vertex.len() + 2], 1.);
     let first = game.decode(&p, &[3, 16, 18]).unwrap();
     let p = game.play(&p, &first).unwrap();
-    let x = codec.input(&game, &p, &[]).unwrap();
-    assert_eq!(x.features.context[3..6], [0., 1., 0.]);
+    let x = codec.features(&game, &p, &[]).unwrap();
+    assert_eq!(x.context[3..6], [0., 1., 0.]);
     let p = game.play(&p, &Choice::pass()).unwrap();
-    let x = codec.input(&game, &p, &[]).unwrap();
-    assert_eq!(x.features.context[3..6], [0., 1., 1.]);
-    let row = &x.features.nodes[3 * codec.contract.layout.vertex.len()..];
+    let x = codec.features(&game, &p, &[]).unwrap();
+    assert_eq!(x.context[3..6], [0., 1., 1.]);
+    let row = &x.nodes[3 * codec.contract.layout.vertex.len()..];
     assert_eq!(row[3..9], [1., 0., 1., 0., 0., 0.]);
 }

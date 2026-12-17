@@ -37,7 +37,7 @@ export function engineFields(prefix: string, game: OpenGame["info"], browserFile
   fields.append(note);
 
   const remote = () => host.value === "server";
-  const entries = () => availableEvaluators(game.evaluators, remote() ? serverInfo()?.checkpoints[game.id] : browserFiles);
+  const entries = () => availableEvaluators(game, remote() ? serverInfo()?.checkpoints[game.id] : browserFiles);
   const limit = () => remote() ? onlineVisitLimit : localVisitLimit;
   const selections = new Map<string, Selection>();
   if (initial) selections.set(initial.host, initial);

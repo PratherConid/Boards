@@ -67,11 +67,11 @@ struct Dimension {
 const FLOAT: i32 = 1;
 const INT64: i32 = 7;
 
-fn check(ports: &[Port], expected: &[(&str, i32, Option<usize>)]) -> Result<()> {
+fn check(ports: &[Port], expected: &[(&str, i32, &[usize])]) -> Result<()> {
     if ports.len() != expected.len() {
         return Err("Unexpected ONNX input or output count.".into());
     }
-    for &(name, element, width) in expected {
+    for &(name, element, dims) in expected {
         let tensor = ports
             .iter()
             .find(|p| p.name == name)
@@ -80,9 +80,12 @@ fn check(ports: &[Port], expected: &[(&str, i32, Option<usize>)]) -> Result<()> 
             .and_then(|t| t.shape.as_ref())
             .ok_or_else(|| format!("Missing or invalid ONNX tensor '{name}'."))?;
         let shape = &tensor.dimensions;
-        if shape.len() != 1 + usize::from(width.is_some())
+        if shape.len() != 1 + dims.len()
             || shape[0].size.is_some()
-            || shape.get(1).and_then(|d| d.size) != width.map(|n| n as i64)
+            || shape[1..]
+                .iter()
+                .zip(dims)
+                .any(|(d, &size)| d.size != Some(size as i64))
         {
             return Err(format!("Incompatible ONNX shape for '{name}'."));
         }
@@ -107,28 +110,40 @@ pub fn inspect(bytes: &[u8]) -> Result<Value> {
         serde_json::from_str(&header.value).map_err(|_| "Invalid Boards metadata.")?;
     let contract = Contract::read(spec.clone())?;
     let layout = &contract.layout;
-    check(
-        &graph.inputs,
-        &[
-            ("nodes", FLOAT, Some(layout.vertex.len())),
-            ("context", FLOAT, Some(layout.global.len())),
-            ("sources", INT64, None),
-            ("targets", INT64, None),
-            ("degree", FLOAT, Some(1)),
-            ("graph", INT64, None),
-            ("sizes", FLOAT, Some(1)),
-        ],
-    )?;
+    let width = [layout.vertex.len()];
+    let globals = [layout.global.len()];
+    let mut inputs: Vec<(&str, i32, &[usize])> =
+        vec![("nodes", FLOAT, &width), ("context", FLOAT, &globals)];
+    let geometry;
+    if let Some(grid) = &contract.grid {
+        let shape = grid.shape()?;
+        geometry = [shape.cells, shape.channels];
+        inputs.push(("slots", INT64, &[]));
+        inputs.push(("geometry", FLOAT, &geometry));
+    } else {
+        inputs.extend_from_slice(&[
+            ("sources", INT64, &[]),
+            ("targets", INT64, &[]),
+            ("degree", FLOAT, &[1]),
+            ("graph", INT64, &[]),
+            ("sizes", FLOAT, &[1]),
+        ]);
+    }
+    check(&graph.inputs, &inputs)?;
     check(
         &graph.outputs,
         &[
-            ("sites", FLOAT, None),
-            ("extras", FLOAT, Some(layout.extras.len())),
-            ("values", FLOAT, Some(layout.values.len())),
+            ("sites", FLOAT, &[]),
+            ("extras", FLOAT, &[layout.extras.len()]),
+            ("values", FLOAT, &[layout.values.len()]),
         ],
     )?;
-    Ok(json!({
+    let mut info = json!({
         "id":format!("{:x}",Sha256::digest(bytes)), "game":contract.game,
         "keys":contract.keys(), "encoder":contract.encoder, "spec":spec,
-    }))
+    });
+    if let Some(grid) = contract.grid {
+        info["grid"] = json!(grid);
+    }
+    Ok(info)
 }

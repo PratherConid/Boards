@@ -58,6 +58,8 @@ def check(cfg: dict):
         raise ValueError("Expected an unsigned 64-bit run seed")
     if type(train["surprise"]) is not bool or type(train["rawVisits"]) is not bool:
         raise ValueError("Expected booleans for surprise and rawVisits")
+    if type(train["augmentGrid"]) is not bool or (train["augmentGrid"] and "grid" not in cfg):
+        raise ValueError("augmentGrid must be a boolean and can only be enabled for CNNs")
     if not isinstance(search["teacher"], str) or not search["teacher"]:
         raise ValueError("Choose a registered search teacher")
     if gate is None:
@@ -75,7 +77,7 @@ def check(cfg: dict):
 
 def expand(path: Path):
     cfg = fields(load(path), ("seed", "sources", "encoder", "network", "search", "training", "evaluation"),
-                 alternatives=[])
+                 alternatives=[], grid=None)
     if not cfg["sources"]:
         raise ValueError("A training run needs at least one source")
 
@@ -91,7 +93,7 @@ def expand(path: Path):
     cfg["training"] = fields(
         cfg["training"], ("steps", "batch", "windowGames", "samplesPerFresh"),
         learningRate=0.002, decay=1.0, averageDecay=0.98, ownership=0.0, surprise=False,
-        validation=0.15, splitBy="game", familyWeights={}, cacheMiB=256, rawVisits=False,
+        validation=0.15, splitBy="game", familyWeights={}, cacheMiB=256, rawVisits=False, augmentGrid=False,
     )
     cfg["search"] = fields(cfg["search"], ("teacher", "games", "visits"), opening=0, maxEvents=10000,
                            cheapProbability=0.0, cheapVisits=1)
@@ -102,7 +104,27 @@ def expand(path: Path):
         if section and (type(section["opening"]) is not int or section["opening"] < 0):
             raise ValueError("Opening must be a nonnegative integer")
     network = cfg["network"]
-    if network["kind"] == "residual-graph-v1":
+    grid = cfg.pop("grid")
+    if network["kind"] == "residual-cnn-v1":
+        cfg["grid"] = fields(grid, ("sideLens",), embedScale=1.0, connPx=0)
+        sides = cfg["grid"]["sideLens"]
+        if not isinstance(sides, list) or len(sides) not in (2, 3):
+            raise ValueError("A CNN needs two or three grid side lengths")
+        for side in sides:
+            positive(side=side)
+        scale, px = cfg["grid"]["embedScale"], cfg["grid"]["connPx"]
+        if type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0:
+            raise ValueError("Expected a finite positive embedScale")
+        if type(px) is not int or px < 0:
+            raise ValueError("Expected a nonnegative integer for connPx")
+        net = fields(network, ("kind",), width=64, layers=max(sides), kernelSize=3)
+        positive(layers=net["layers"], kernelSize=net["kernelSize"])
+        if net["kernelSize"] < 3 or net["kernelSize"] % 2 == 0:
+            raise ValueError("Expected an odd kernelSize of at least 3")
+        cfg["network"] = dict(net, auxiliary=cfg["training"]["ownership"] > 0)
+    elif grid is not None:
+        raise ValueError("Only a CNN uses a grid")
+    elif network["kind"] == "residual-graph-v1":
         cfg["network"] = fields(network, ("kind", "width", "layers"))
         positive(layers=network["layers"])
         cfg["network"]["auxiliary"] = cfg["training"]["ownership"] > 0
@@ -114,11 +136,15 @@ def expand(path: Path):
     return cfg
 
 
+def grid_args(cfg):
+    return ["--grid", json.dumps(cfg["grid"], allow_nan=False)] if "grid" in cfg else []
+
+
 def specification(cfg, folder, runner):
     all_sources = cfg["sources"] + [{"recipe": r} for r in cfg["alternatives"]]
     path = folder / "model-configs.json"
     save_json(path, {"sources": all_sources})
-    spec = invoke(runner, "describe", "--config", path, "--encoder", cfg["encoder"])
+    spec = invoke(runner, "describe", "--config", path, "--encoder", cfg["encoder"], *grid_args(cfg))
     spec["network"] = cfg["network"]
     if cfg["evaluation"] and len(spec["layout"]["values"]) > 2:
         raise ValueError("Paired matches need two seats. Set evaluation to null for training only.")

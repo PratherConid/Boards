@@ -65,6 +65,11 @@ impl GameOperation for Replay<'_> {
         let codec = registry.training_encoder(encoder.or(r.encoder.as_deref()))?;
         if let Some(spec) = self.learner {
             codec.ok_or("Missing training encoder.")?.check(spec)?;
+            if self.output != Output::Features {
+                if let Some(grid) = &spec.grid {
+                    grid.check(&game.info().board)?;
+                }
+            }
         }
         if self.output == Output::Features && codec.is_none() {
             return Err("No encoder for these training examples.".into());
@@ -79,7 +84,7 @@ impl GameOperation for Replay<'_> {
                 .map_err(|e| format!("Event {node}: {e}"))?;
             if let Some(codec) = codec.filter(|_| self.output == Output::Features) {
                 for row in &r.examples[start..audit.offset] {
-                    rows.push(codec.input(&game, &p, &Id::offsets(&row.draft))?.features);
+                    rows.push(codec.features(&game, &p, &Id::offsets(&row.draft))?);
                 }
             }
             if self.output == Output::Snapshot {
@@ -104,7 +109,8 @@ impl GameOperation for Replay<'_> {
             json!({"index":r.index,"samples":r.samples(),"setupDigest":r.setup_digest});
         if self.output == Output::Features {
             let board = &game.info().board;
-            summary["topology"] = json!(&*Topology::new(board));
+            let grid = self.learner.and_then(|spec| spec.grid.as_ref());
+            summary["topology"] = json!(&*Topology::new(board, grid)?);
             summary["topologyGroup"] = json!(super::topology::group(board));
             summary["contract"] = json!(codec.map(|c| &c.contract));
             summary["features"] = json!(rows);

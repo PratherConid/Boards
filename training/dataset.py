@@ -4,7 +4,7 @@ from collections import Counter, OrderedDict, defaultdict
 from pathlib import Path
 
 from artifacts import checked, digest, encoded, immutable
-from examples import Game, pack_game
+from examples import Game, pack_game, vertex_count
 from native import verified
 
 
@@ -25,7 +25,7 @@ def import_shard(runner, path, root, learner, strategy, audit=None):
         yield {
             "key": [game["run"], game["split"], game["index"]],
             "raw": immutable(root / "games", ".jsonl", raw),
-            "features": cache, "size": len(decoded["topology"]["degree"]),
+            "features": cache, "size": vertex_count(decoded["topology"]),
             "rows": len(game["examples"]), "bytes": len(raw),
             "family": game["origin"]["source"], "setup": game["setupDigest"],
             "topology": decoded["topologyGroup"], "seed": game["seed"], "plan": game["plan"],

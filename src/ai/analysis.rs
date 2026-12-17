@@ -2,6 +2,7 @@
 //! traversal. Only a successfully completed search becomes reusable.
 use super::{
     predictions::Cache,
+    registry::Binding,
     task::{Request, Step, Task},
     tensors::Batch,
     Budget, Contract, Evaluate, Prediction, Registry, Search, Strategy,
@@ -40,6 +41,7 @@ pub struct Analysis<G: Evaluate> {
     pub tree: Search,
     pub registry: Registry<G>,
     evaluator: &'static str,
+    bind: Binding<G>,
     cache: Cache,
     pending: Option<Pending>,
 }
@@ -49,6 +51,7 @@ impl<G: Evaluate> Analysis<G> {
         let registry = Registry::new(game)?;
         Ok(Self {
             evaluator: registry.default_id(),
+            bind: registry.get(registry.default_id())?.prepare(game, None)?,
             registry,
             tree: Search::default(),
             cache: Cache::new(0),
@@ -56,10 +59,10 @@ impl<G: Evaluate> Analysis<G> {
         })
     }
 
-    pub fn select(&mut self, id: &str, spec: Option<Value>) -> Result<()> {
+    pub fn select(&mut self, game: &G, id: &str, spec: Option<Value>) -> Result<()> {
         let entry = self.registry.get(id)?;
         let contract = spec.map(Contract::read).transpose()?;
-        entry.check(contract.as_ref())?;
+        self.bind = entry.prepare(game, contract.as_ref())?;
         self.evaluator = entry.info.id;
         self.cache = Cache::new(16 << 20);
         self.tree.clear();
@@ -84,7 +87,6 @@ impl<G: Evaluate> Analysis<G> {
     ) -> Result<Value> {
         let prefix = Id::checked_offsets(&settings.actions, game.info().finish() + 1)
             .ok_or("Invalid action ID.")?;
-        let entry = self.registry.get(self.evaluator)?;
         let mut tree = std::mem::take(&mut self.tree);
         if settings.reset {
             tree.clear();
@@ -92,7 +94,7 @@ impl<G: Evaluate> Analysis<G> {
         // Binding owns the prepared evaluator. No references to the registry
         // or the host session can escape into the suspended future.
         let job = Job::new(|port| {
-            let strategy = entry.bind(&game, port, 0);
+            let strategy = (self.bind)(&game, port, 0);
             async move {
                 let p = &line[id.index()];
                 let mut rng = Sampler(settings.seed.into());
@@ -132,7 +134,7 @@ impl<G: Evaluate> Analysis<G> {
             .get(self.evaluator)?
             .codec()
             .ok_or("No neural evaluator.")?;
-        prediction.validate(&codec.contract.layout, request.input.vertices())?;
+        let prediction = prediction.checked(&codec.contract.layout, request.input.vertices())?;
         let value = Arc::new(prediction);
         self.cache
             .insert(Arc::clone(&request.input), Arc::clone(&value));
@@ -152,7 +154,7 @@ impl<G: Evaluate> Analysis<G> {
                     if let Some(value) = self.cache.get(&request.input) {
                         request.answer(value);
                     } else {
-                        let input = Batch::pack([request.input.as_ref()]);
+                        let input = Batch::pack([request.input.as_ref()])?;
                         self.pending = Some(Pending {
                             task,
                             request,

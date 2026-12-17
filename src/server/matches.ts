@@ -48,7 +48,7 @@ export class Matches {
   }
 
   private evaluators(session: MatchSession) {
-    return availableEvaluators(session.game.info.evaluators, this.models.get(session.config.game));
+    return availableEvaluators(session.game.info, this.models.get(session.config.game));
   }
 
   private room(id: string, session: MatchSession, data: RoomData) {

@@ -1,5 +1,6 @@
 //! The model contract is shared by the offline runner and interactive hosts.
 //! A game supplies its normalized configuration and ordered feature names.
+use super::grid::GridSpec;
 use crate::{game::Info, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -24,6 +25,8 @@ pub struct Contract {
     pub encoder: String,
     pub layout: Layout,
     pub game_configs: Vec<Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub grid: Option<GridSpec>,
 }
 
 impl Contract {
@@ -35,14 +38,16 @@ impl Contract {
             encoder: encoder.into(),
             layout,
             game_configs: vec![config],
+            grid: None,
         }
     }
 
     pub fn read(mut spec: Value) -> Result<Self> {
         let network = spec.as_object_mut().and_then(|s| s.remove("network"));
-        if network.as_ref().and_then(|n| n["kind"].as_str()).is_none() {
-            return Err("Missing network description.".into());
-        }
+        let kind = network
+            .as_ref()
+            .and_then(|n| n["kind"].as_str())
+            .ok_or("Missing network description.")?;
         let contract: Self = serde_json::from_value(spec)
             .map_err(|e| format!("Invalid model specification: {e}"))?;
         if contract.format != "boards-model-v1"
@@ -56,7 +61,24 @@ impl Contract {
         {
             return Err("Unknown or incomplete model specification.".into());
         }
+        if (kind == "residual-cnn-v1") != contract.grid.is_some() {
+            return Err("A grid is required exclusively for a CNN model.".into());
+        }
+        if let Some(grid) = &contract.grid {
+            if contract.game != "go" {
+                return Err("CNN inputs currently support Go only.".into());
+            }
+            grid.shape()?;
+        }
         Ok(contract)
+    }
+
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    pub fn check_grid(&self, board: &crate::graph::Graph, grid: &GridSpec) -> Result<()> {
+        if self.game != "go" {
+            return Err("CNN inputs currently support Go only.".into());
+        }
+        grid.check(board)
     }
 
     /// Use the same equality check even when a server advertises only

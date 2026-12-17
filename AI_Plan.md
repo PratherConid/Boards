@@ -1,20 +1,20 @@
 # Neural evaluation and self-play for Boards
 
-**Implemented** — Rust search and replay across the nine games, batched PyTorch self-play and training for generalized Go and Othello, and ONNX deployment in the browser, terminal and server. See the [training guide](training/Readme.md) to run it and [experiments](training/Experiments.md) for measured results. The [baseline](#where-boards-stands) documents the limitations of the earlier engine.
+**Implemented** — Rust search and replay across the nine games, batched PyTorch self-play and training for generalized Go (graph and convolutional networks) and Othello, and ONNX deployment in the browser, terminal and server. See the [training guide](training/Readme.md) to run it and [experiments](training/Experiments.md) for measured results. The [baseline](#where-boards-stands) documents the limitations of the earlier engine.
 
 A player choosing a neural evaluator should be able to tell **which model will play, why it fits this game, and what it was trained on**. A trainer should be able to replay a recorded game without running the board generator or the original model again.
 
-[Goes findings](#findings-from-goes) · [Earlier engine](#where-boards-stands) · [Interfaces](#module-boundaries) · [Random setups](#sampling-a-game) · [Storage](#model-configuration-and-storage) · [Model selection](#can-this-model-play-this-game) · [Go network](#the-first-go-network) · [Training](#a-training-generation) · [Other games](#extending-to-other-games) · [Verification](#verification-and-remaining-work)
+[CNN study and design](#convolutional-go-models) · [Goes findings](#findings-from-goes) · [Earlier engine](#where-boards-stands) · [Interfaces](#module-boundaries) · [Random setups](#sampling-a-game) · [Storage](#model-configuration-and-storage) · [Model selection](#can-this-model-play-this-game) · [Go network](#the-first-go-network) · [Training](#a-training-generation) · [Other games](#extending-to-other-games) · [Verification](#verification-and-remaining-work)
 
 ## Decisions
 
 1. Separate **the recipe for sampling games**, **the resolved game that was played**, **the model's input and output contract**, and **the state of a training run**. They have different lifetimes and different equality tests.
 2. Sample the setup once per scheduled game, independent of worker assignment. Share that setup across both games of a comparison pair. Draw and record actual chance outcomes as play progresses.
-3. Match models by game configuration using a game-specific Rust comparison like Goes’ `weak_equal`. For Cleg boards compare the normalized program and rules. Ignore the seed and the generated graph.
+3. Match models by game configuration using a game-specific Rust comparison like Goes’ `weak_equal`. For Cleg boards compare the normalized program and rules. Ignore the seed and the generated graph in this comparison. A CNN additionally checks whether the sampled embedding fits its saved grid.
 4. Rust owns rules, feature extraction, search, prediction caching and batch scheduling. Python defines each network once in PyTorch. Self-play uses that same module in evaluation mode. Export its inference graph to ONNX for local browser, terminal and server play.
 5. Prove the complete training loop on two-seat Go and varied graph sizes first. Generalize the data contracts from day one. Add capabilities to individual models as they are trained and tested.
 
-A model trained on `rectB(randInt(7, 13), randInt(7, 13));` matches every seed of that program under the same rules. A fixed `rectB(9, 9);` preset can use it too if the exporter lists that program as an alternative.
+A graph model trained on `rectB(randInt(7, 13), randInt(7, 13));` matches every seed of that program under the same rules. A fixed `rectB(9, 9);` preset can use it too if the exporter lists that program as an alternative.
 
 ## Search and inference boundary
 
@@ -35,6 +35,75 @@ Rust game + search
 - Each network has a typed tensor contract. The graph contract packs variable-size boards into disjoint components with offset edges and a graph index per vertex. Reductions are per component. All games using this contract share the packing code. Network layers, activation functions and pooling semantics are defined in PyTorch. The model returns scores for sites and extra actions plus seat values. Rust applies the game-specific mapping and exact mask.
 - Exchange packed tensors with the resident Python process once per batch. Keep board reconstruction, legal move generation, search and recording in Rust. The training controller also owns optimization, export, validation and generation recovery.
 - Use the [PyTorch ONNX exporter](https://docs.pytorch.org/docs/stable/onnx_export.html) with variable vertex, edge and sample counts. Use [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/ep-webgpu.html) in the browser worker. Default to WebAssembly for [single-position search](training/Experiments.md#browser-inference). Offer WebGPU as an opt-in with CPU fallback. Keep local weights private and load the runtime only for neural play. Compare live PyTorch and deployed models on the same observations, including disconnected graphs, isolated vertices and mixed sizes.
+
+## Convolutional Go models
+
+### What Goes computes
+
+I traced the training, search and serving paths at [Goes revision `d6cc22a`](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/Readme.md). This study uses the two plain residual CNNs. [UNet2D](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/model/unet2d.cpp#L42-L157) is another architecture with power-of-two padding, downsampling, skip connections and channel normalization.
+
+1. [Choose the input box](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L282-L350). Automatic selection uses the embedding dimension. Two and three axes get the corresponding CNN. Other dimensions get the GNN. Forced-pass-only games require a history-aware Transformer in Goes. A reference draw supplies default bounds. The trainer can override them with `--side-lens`, `--embed-scale` and `--n-bound`. The [saved descriptor](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/model/model_config.cpp#L6-L60) fixes the feature layout, shape and scale for [serving](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/server.cpp#L309-L335) and [resume](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L481-L510).
+2. [Map each vertex to a slot](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/model/features.cpp#L19-L92). Goes [rounds nonnegative coordinates](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/game/board_config.cpp#L45-L65) with `floor(x * scale + 0.5)`, checks the declared box, rejects collisions and indexes the first axis fastest. In 3D, `s = x + W * (y + H * z)`. Replay stores [per-vertex rows](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/training/replay_buffer.cpp#L57-L82) and scatters when sampling. Padding a board for every recorded decision would waste space.
+3. [Build channels](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/model/input_descr.cpp#L14-L65) for occupancy, legal placements by color, liberties, group size, turn, passes, finite placement budgets and optional earlier boards. The node bound determines some feature scales and widths. An extra validity channel distinguishes an empty intersection from a hole. [Optional edge imagery](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/model/features.cpp#L133-L220) draws segments between cell centers on a finer lattice. Sample along the longest axis, interpolate onto neighboring pixels, combine by maximum and fold each cell's subpixels into `connPx^dimension` channels. Lines can cross holes.
+4. [CNN2D](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/model/cnn2d.cpp#L6-L80) and [CNN3D](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/model/cnn3d.cpp#L6-L72) reshape channels to `[B,C,H,W]` or `[B,C,D,H,W]`. A pointwise convolution and ReLU feed one residual block per cell along the longest side. Each block computes `relu(h + conv2(relu(conv1(h))))`. Both biased convolutions preserve spatial size, with default kernel side 3 and width 64. No normalization or downsampling occurs in these stacks. Holes participate in the convolutions. With S cells, L blocks and width F, the leading multiply count per position is about `2 L S F² k^dimension`. Doubling the resolution can increase both S and L.
+5. [Heads](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/model/heads.cpp#L4-L57) score stone-major placements and pool a pass field by attention. The legal mask excludes invalid placements. Mean and maximum features feed pairwise win/draw/loss predictions. Ownership distinguishes neutral, occupied and territory by color. [Training](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L523-L555) also supervises point totals. [Search](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/mcts/mcts.cpp#L257-L293) gathers predictions back into vertex order.
+
+### Checks on the reference implementation
+
+- **Padding matters.** I ran the native CPU CNN with one 5×5 board on 9×5 and 9×9 canvases, nine blocks, width 16, identical initialized weights and three constant vertex channels. Illegal policy mass stayed zero. Pass probability changed from 0.017994 to 0.017688 and the first rank probability from 0.470072 to 0.466888. Both pooling heads see padding. On the same canvas, adding a second position to the batch changed the first policy by less than 6×10⁻⁹.
+- **Edge pixels are lossy.** For three collinear sites, edges {01,12} and {02,12} gave identical images at subpixel sides 1, 2 and 3. Conversely, 128 seeds of Boards’ `randConnBishopOrtho_rect_13_13_0.1` had the same coordinates and 128 different edge sets. Use edge channels when connections vary. Keep the GNN available when exact connectivity matters.
+- **Seeds and concurrency matter.** The [self-play workers](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/training/self_play.cpp#L180-L271) keep their boards as games finish. My variable rectangle run produced 385 games on 64 seeds, with 2–13 games per seed and 24 distinct vertex counts. Boards draws per scheduled game and shares a draw for a paired match. [The inference thread](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/mcts/nn_server.cpp#L24-L81) drains pending requests immediately. Raising a batch limit alone can have little effect.
+
+I ran the Goes trainer on one RTX 5090 with a single inference thread, width 64, kernel side 3, 16 full visits, cheap-search probability zero and a two-plies-per-vertex cap. Rates divide total neural positions by the [reported self-play seconds](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L870-L911) over iterations two and three, including trajectory writing and excluding optimization and the initial uniform iteration. Each iteration targeted twice the number of active games. Different runs had fresh weights and games. These are throughput observations, with no strength comparison.
+
+| Board | Grid | Active games | Batch cap | Mean batch | Neural positions/s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 9×9 | 9×9 | 64 | 1 | 1.00 | 1,021 |
+| 9×9 | 9×9 | 64 | 8 | 8.00 | 7,069 |
+| 9×9 | 9×9 | 64 | 32 | 31.45 | 19,014 |
+| 9×9 | 9×9 | 64 | 64 | 31.56 | 19,385 |
+| 9×9 | 9×9 | 128 | 64 | 63.82 | 31,017 |
+| 9×9, scale 2 | 17×17 | 64 | 32 | 31.71 | 15,003 |
+| Random sides 7–13 | 13×13 | 64 | 32 | 31.31 | 17,177 |
+| Two layers | 13×13×2 | 64 | 32 | 28.66 | 7,793 |
+| Two layers, 27 edge channels | 13×13×2 | 64 | 32 | 28.67 | 7,743 |
+| 19×19 | 19×19 | 64 | 32 | 27.15 | 9,892 |
+| 19×19 | 19×19 | 128 | 64 | 57.44 | 13,777 |
+| `trihexB(5)`, scale 1 | 11×11 | 64 | 32 | 31.39 | 18,171 |
+| `trihexB(5)`, scale 2 | 21×21 | 64 | 32 | 31.80 | 12,291 |
+
+### The coordinate choice for Boards
+
+[Goes’ C++ triangular lattice](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/game/board_config.cpp#L1506-L1538) replaces the [display coordinates](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/shared/boardConfig.ts#L1856-L1878) with integer axial coordinates. Boards already has a [single floating-point embedding](src/core/cleg/boards/lattices.rs#L26-L50). Read each vertex's original `position` from the resolved graph, before camera transforms. Keep board construction, rendering, IDs and adjacency unchanged.
+
+For each axis subtract that axis's minimum across the board, multiply by a finite positive `embedScale`, then round to the nearest integer, with halves rounded up. Translate **before** rounding. The required side length is one plus the maximum resulting coordinate. Anchor the minimum at zero even for a positive origin. Use the model's full side lengths for strides. This also defines which side receives padding. Do this in one Rust routine for native and WASM. Python receives slot indices.
+
+I compiled all 71 Boards Cleg presets at seed zero. Of 28 two-dimensional and 38 three-dimensional embeddings, 40 had distinct slots at scale 1 and all 66 did at scale 2. The five four-dimensional presets remain graph inputs. Scale 2 used a median 4.26 cells per vertex in 2D and 19.55 in 3D, reaching 156 in the sparsest 3D case. These samples give useful starting points, without guaranteeing that a new program or seed will fit.
+
+| Preset | Vertices | Excess vertices sharing cells at scale 1 | Smallest box at scale 2 |
+| --- | ---: | ---: | --- |
+| `rect_9_9` | 81 | 0 | 17×17 |
+| `trihex_5` | 91 | 9 | 21×18 |
+| `twsq_7_7_2` | 196 | 16 | 33×33 |
+
+### Implementation plan
+
+The [training guide](training/Readme.md#convolutional-go) and [starter configuration](training/go-cnn-run.json) exercise this design.
+
+- Use an explicit grid descriptor alongside the network in the saved specification. `sideLens` is ordered [width, height] or [width, height, depth]. Default `embedScale` to 1 and `connPx` to 0. Keep the existing Go encoder and game-configuration keys. Validate the concrete embedding separately for each model. Reject wrong dimensions, overflow, out-of-box coordinates and collisions. Report the offending vertices and distinguish exact overlaps, which increasing the scale cannot fix. Avoid silent clipping, reseeding and architecture changes.
+- Build static geometry once per game and model. Keep per-decision features, training targets and action IDs in vertex order. Include the slot mapping and relevant connections in prediction reuse. Keep recorded trajectories independent of the network so they can train a graph model or a grid model.
+- Implement `residual-cnn-v1` in PyTorch with one trunk parameterized by dimensionality. Default to width 64, kernel side 3 and as many blocks as the longest side. Allow a shorter stack for sparse or large boxes. Batch independent games in one forward pass. Carry validity and optional subpixel edges through the input. Broadcast global context at real sites. Preserve the ability to transmit information through holes.
+- Gather site and ownership outputs in original vertex order. Restrict attention for extra actions and mean/max value pooling to real vertices. Padding may still influence neighboring features through the convolutions. Retain Boards’ selection prefixes, conditional color choice, Finish action, exact Rust legality mask and per-seat utilities. Use the existing policy, utility and optional ownership losses, optimizer, replay and promotion path.
+- Offer [training-time grid reorientation](training/orientation.py). The [Goes trainer](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L82) reuses each input as recorded. In Boards, generalized Go depends on adjacency and has no forward direction. We can reflect the lattice and permute equal-length axes without changing the game. Apply the same transformation inside each cell to its edge pixels. Reindex slots so vertex rows, legal decisions and ownership targets retain their meaning. This is useful even when the graph itself has no symmetries. Leave the original coordinates, validation, export and search untouched.
+- Verify isolated and batched evaluation, non-square and non-cubic shapes, translated and sparse embeddings, failed fits, paired models and recovery. Compare PyTorch with dynamic ONNX deployment on actual observations. Measure end-to-end GPU self-play separately from training speed.
+
+### Checks on Boards
+
+The [Rust mapper](src/ai/grid.rs) owns sizing, collisions, fit and slot assignment. Across the 71 presets, a separate calculation from WebAssembly-generated vertices agreed with the native sizing command, including 128 draws each for 19 randomized presets. I also compared the edge channels of eight small 2D and 3D examples with the reference C++ implementation at subpixel sides 1 through 4. The resulting float32 images matched exactly.
+
+The [grid tests](src/ai/grid/tests.rs) check translations, cell order, holes, overflow and cache identity. [Training tests](training/test_training.py) cover mixed boards, reorientation, sparse 3D replay, optimization and dynamic ONNX export. See [the CNN experiments](training/Experiments.md#convolutional-go) for the effects of model size, orientation, batching and training on different board families. A separate before-and-after run of the existing graph model reproduced all 72 records by index, including 7,116 plies and 7,080 training targets.
+
+On identical first-generation examples, grid reorientation reduced the held-out mean squared error for seat utilities from 0.840 to 0.589. I enabled it in the starter. After five generations, a run with reorientation and a higher initial learning rate scored 56/128 at equal visits and 40/64 at 50 ms per move against the existing graph model on 8×8 and 9×9. Both used CPU ONNX inference. These results depend on the search budget, family and hardware. In particular, the separate lattice model fit every board in its training mixture but lost all 24 fresh games on `twsq_7_7_2` against Score and atari. Check playing strength by family separately from the compatibility test.
 
 ## Findings from Goes
 
@@ -251,7 +320,7 @@ Save the **expanded** specification with the model. Give the contract a version 
 
 The [contract](src/ai/model.rs) has a format tag (`boards-model-v1`), game ID, `rulesRevision`, encoder ID, channel layout and accepted `gameConfigs`. The exporter adds a network descriptor with a versioned kind, width and any layer and auxiliary settings. The versioned encoder defines channel semantics. Run `boards-ai describe --config training/go.json` for the expanded Go contract. The deployment export stores this JSON in the `boards` metadata entry of a self-contained ONNX file.
 
-The [binary pipe](src/ai/runner/python.rs) carries one batch at a time. The worker sends a length-prefixed JSON header with the contract, digest, device, runtime and protocol version. Each request starts with three little-endian 64-bit counts for boards B, vertices N and directed edges E. Each reply starts with the byte length. The [worker](training/serve.py) exposes the following packed arrays.
+The [binary pipe](src/ai/runner/python.rs) carries one batch at a time. The worker sends a length-prefixed JSON header with the contract, digest, device, runtime and protocol version. Each request starts with three little-endian 64-bit counts for boards B, vertices N and directed edges E. Each reply starts with the byte length. The [worker](training/serve.py) exposes the following packed arrays for graph models.
 
 | Tensor | Type and shape | Meaning |
 | --- | --- | --- |
@@ -262,7 +331,16 @@ The [binary pipe](src/ai/runner/python.rs) carries one batch at a time. The work
 | `sites`, `extras` | float32 [N], [B, extra slots] | Raw logits for sites, options and Finish |
 | `values` | float32 [B, value channels] | Predicted terminal utility in [−1, 1] |
 
-Zero edges and zero global channels are valid. Every board has at least one vertex. The [training packer](training/batches.py) and [native packer](src/ai/tensors.rs) implement the same tensor contract. Ownership is a training-only output. The exported [inference wrapper](training/networks.py) omits it.
+The [CNN](training/convolution.py) uses the same `nodes`, `context` and outputs. It replaces the five graph structure tensors with two inputs. S is the product of `grid.sideLens`, and d is its length. In the binary request E is zero, then the body holds slots, nodes, context and geometry, in that order.
+
+| Tensor | Type and shape | Meaning |
+| --- | --- | --- |
+| `slots` | int64 [N] | For each vertex, its cell index plus the board index times S. Used for both scatter and gather. |
+| `geometry` | float32 [B, S, 1 + connPxᵈ] | Channel zero indicates a real vertex. Optional edge channels use first-axis-fastest subpixel order. |
+
+The static [grid map](src/ai/grid.rs) and [edge image](src/ai/grid/raster.rs) live with the game/model binding. Replays build them for the learner, which can differ from either player. A batch carries B copies of the relevant static arrays. The prediction cache compares the actual slot order and image alongside the ordinary feature data. The single-position browser and server API serializes these same arrays, with the cell count for reshaping. Both inference paths use the same trained convolutions.
+
+Zero edges and zero global channels are valid for graph inputs. Every board has at least one vertex. The [training packer](training/batches.py) and [native packer](src/ai/tensors.rs) implement the same tensor contract. Ownership is a training-only output. The exported [inference wrapper](training/networks.py) omits it.
 
 ### Artifacts and lifetimes
 
@@ -302,7 +380,7 @@ Each game chooses which fields matter. Chess can compare the board program, open
 
 ### Loading and running a model
 
-The [metadata reader](src/ai/onnx.rs) checks interface names, types and dynamic dimensions. `boards-ai inspect MODEL.onnx` prints the [accepted configurations](training/Readme.md#run-the-native-tools-directly) and model identity. Training checks that this reader returns the same specification before starting promotion matches. ONNX Runtime loads the actual operators and parameters on first use. The sparse Go network builds variable-length buffers and has **no fixed vertex or edge count**. A fixed-grid encoder would enforce its own slot capacity here, as [Goes does](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/src/model/features.cpp#L29-L72). Report a failure to prepare inputs for that sample separately from a configuration mismatch. Keep evaluation statistics in training reports.
+The [metadata reader](src/ai/onnx.rs) checks interface names, types and dynamic dimensions. `boards-ai inspect MODEL.onnx` prints the [accepted configurations](training/Readme.md#run-the-native-tools-directly) and model identity. Training checks that this reader returns the same specification before starting promotion matches. ONNX Runtime loads the actual operators and parameters on first use. The sparse Go network builds variable-length buffers and has **no fixed vertex or edge count**. A [convolutional model](#convolutional-go-models) also requires an injective mapping into its saved grid. Report a failure to prepare inputs for that sample separately from a configuration mismatch. Keep evaluation statistics in training reports.
 
 ### Discovery and selection
 
@@ -456,4 +534,4 @@ Stochastic perfect-information games fit this design. Represent a chance node wi
 | Training | [Integration tests](training/test_training.py) check mixed sizes, isolated vertices, permutation equivariance, masking, interrupted collection, deterministic optimizer restore, real export and failure on missing training data. A three-seat Go CUDA run exercised multiple colors, placement budgets and conditional targets. Its exported network completed 12 PyTorch and 12 ONNX self-play replays. |
 | Measurements | [Experiments](training/Experiments.md) covers batch sizes, numerical agreement, the Go training protocol and comparisons. Keep combined AI parallelism on this laptop [below 16](Architecture.md#contract-checks). |
 
-Neural codecs currently cover Go and Othello. The other seven games can generate and replay searched trajectories. New neural support needs a game-owned encoder and decoder. A new network family also needs a PyTorch module and export tests. Automatic promotion currently uses two-seat comparisons. Topology splits recognize transposed rectangles and otherwise use ordered adjacency. Longer histories, model-specific symmetry augmentation and parallel tree search remain separate experiments. Graph search stays deferred.
+Neural codecs currently cover Go and Othello. The other seven games can generate and replay searched trajectories. New neural support needs a game-owned encoder and decoder. A new network family also needs a PyTorch module and export tests. Automatic promotion currently uses two-seat comparisons. Topology splits recognize transposed rectangles and otherwise use ordered adjacency. Longer histories, symmetry augmentation beyond Go grid orientations and parallel tree search remain separate experiments. Graph search stays deferred.
