@@ -1,173 +1,96 @@
-//! A small, variable-size CPU policy/value network. The same Rust code runs
-//! in training games, native agents and WebAssembly. Python only exports weights.
-use crate::Result;
+//! The model contract is shared by the offline runner and interactive hosts.
+//! A game supplies its normalized configuration and ordered feature names.
+use crate::{game::Info, Result};
 use serde::{Deserialize, Serialize};
-use std::{
-    collections::{HashMap, VecDeque},
-    sync::Arc,
-};
+use serde_json::{json, Value};
+use sha2::{Digest, Sha256};
 
-pub type Features = [i8; 16];
-pub type Input = Vec<Features>;
-
-/// The game defines the feature contract. Hosts supply weights at runtime.
-#[derive(Clone, Copy)]
-pub struct ModelSpec {
-    pub encoder: &'static str,
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct Layout {
+    pub vertex: Vec<String>,
+    pub global: Vec<String>,
+    pub extras: Vec<String>,
+    pub values: Vec<String>,
+    pub ownership: Vec<String>,
 }
 
-#[derive(Deserialize, Clone)]
-#[serde(deny_unknown_fields, rename_all = "camelCase")]
-pub struct Model {
+#[derive(Serialize, Deserialize, Clone)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Contract {
     format: String,
-    encoder: String,
-    hidden: Vec<[f32; 16]>,
-    bias: Vec<f32>,
-    policy: Vec<f32>,
-    value: Vec<f32>,
-    value_bias: f32,
+    pub game: String,
+    pub rules_revision: usize,
+    pub encoder: String,
+    pub layout: Layout,
+    pub game_configs: Vec<Value>,
 }
 
-impl ModelSpec {
-    pub fn load(self, data: serde_json::Value) -> Result<Model> {
-        let encoder = self.encoder;
-        let net: Model = serde_json::from_value(data).map_err(|e| format!("Invalid model: {e}"))?;
-        if net.format != "boards-pointwise-v1" || net.encoder != encoder {
-            return Err(format!(
-                "Expected a boards-pointwise-v1 model for {encoder}."
-            ));
-        }
-        let h = net.hidden.len();
-        if !(1..=256).contains(&h)
-            || [net.bias.len(), net.policy.len(), net.value.len()]
-                .iter()
-                .any(|&n| n != h)
-        {
-            return Err("Inconsistent model dimensions.".into());
-        }
-        if net
-            .hidden
-            .iter()
-            .flatten()
-            .chain(&net.bias)
-            .chain(&net.policy)
-            .chain(&net.value)
-            .chain([&net.value_bias])
-            .any(|w| !w.is_finite() || w.abs() > 1e6)
-        {
-            return Err("Invalid model weights.".into());
-        }
-        Ok(net)
-    }
-}
-
-impl Model {
-    // The hidden layer is pointwise. A feature row always makes the same
-    // contribution, even across board sizes. Pooling stays per board.
-    fn point(&self, row: Features) -> [f32; 2] {
-        let x = row.map(f32::from);
-        let mut policy = 0.;
-        let mut value = 0.;
-        for (k, w) in self.hidden.iter().enumerate() {
-            let activation =
-                (self.bias[k] + x.iter().zip(w).map(|(a, b)| a * b).sum::<f32>()).max(0.);
-            policy += self.policy[k] * activation;
-            value += self.value[k] * activation;
-        }
-        [policy, value]
-    }
-}
-
-pub struct Prediction {
-    pub logits: Vec<f32>,
-    /// From the acting seat's perspective, for two-player zero-sum games.
-    pub value: f32,
-}
-
-#[derive(Default, Serialize, Debug)]
-pub struct Metrics {
-    pub batches: u64,
-    pub evaluated: u64,
-    pub hits: u64,
-}
-
-/// An instance owns one immutable checkpoint. Inputs are compared exactly,
-/// and hits return raw scores before legality, search priors or noise.
-pub struct Inference {
-    model: Model,
-    rows: HashMap<Features, [f32; 2]>,
-    cache: HashMap<Arc<[Features]>, Arc<Prediction>>,
-    order: VecDeque<Arc<[Features]>>,
-    vertices: usize,
-    capacity: usize,
-    pub metrics: Metrics,
-}
-
-impl Inference {
-    pub fn new(model: Model, capacity: usize) -> Self {
+impl Contract {
+    pub fn new(info: &Info, encoder: &str, layout: Layout, config: Value) -> Self {
         Self {
-            model,
-            capacity,
-            vertices: 0,
-            rows: HashMap::new(),
-            cache: HashMap::new(),
-            order: VecDeque::new(),
-            metrics: Metrics::default(),
+            format: "boards-model-v1".into(),
+            game: info.id.into(),
+            rules_revision: info.version,
+            encoder: encoder.into(),
+            layout,
+            game_configs: vec![config],
         }
     }
 
-    fn forward(&mut self, board: &[Features]) -> Arc<Prediction> {
-        let mut logits = Vec::with_capacity(board.len());
-        let mut total = 0.;
-        for &row in board {
-            let [policy, value] = if self.capacity == 0 {
-                self.model.point(row)
-            } else {
-                // Bound the small row cache independently from the board
-                // predictions. Entries belong to this immutable model.
-                if self.rows.len() >= 16_384 {
-                    self.rows.clear();
-                }
-                *self
-                    .rows
-                    .entry(row)
-                    .or_insert_with(|| self.model.point(row))
-            };
-            logits.push(policy);
-            total += value;
+    pub fn read(mut spec: Value) -> Result<Self> {
+        let network = spec.as_object_mut().and_then(|s| s.remove("network"));
+        if network.as_ref().and_then(|n| n["kind"].as_str()).is_none() {
+            return Err("Missing network description.".into());
         }
-        Arc::new(Prediction {
-            logits,
-            value: libm::tanhf(self.model.value_bias + total / (board.len() as f32).sqrt()),
-        })
+        let contract: Self = serde_json::from_value(spec)
+            .map_err(|e| format!("Invalid model specification: {e}"))?;
+        if contract.format != "boards-model-v1"
+            || contract.game.is_empty()
+            || contract.encoder.is_empty()
+            || contract.game_configs.is_empty()
+            || contract.game_configs.iter().any(|c| !c.is_object())
+            || contract.layout.vertex.is_empty()
+            || contract.layout.extras.last().map(String::as_str) != Some("finish")
+            || contract.layout.values.is_empty()
+        {
+            return Err("Unknown or incomplete model specification.".into());
+        }
+        Ok(contract)
     }
 
-    pub fn batch(&mut self, inputs: Vec<Input>) -> Vec<Arc<Prediction>> {
-        let mut evaluated = false;
-        let mut outputs = Vec::with_capacity(inputs.len());
-        for input in inputs {
-            if let Some(output) = self.cache.get(input.as_slice()) {
-                self.metrics.hits += 1;
-                outputs.push(Arc::clone(output));
-                continue;
+    /// Use the same equality check even when a server advertises only
+    /// opaque keys. A model can explicitly include multiple configurations.
+    pub fn keys(&self) -> Vec<String> {
+        self.game_configs
+            .iter()
+            .map(|config| {
+                let mut key = json!([
+                    &self.format,
+                    &self.game,
+                    self.rules_revision,
+                    &self.encoder,
+                    &self.layout,
+                    config,
+                ]);
+                normalize_numbers(&mut key);
+                format!("{:x}", Sha256::digest(key.to_string().as_bytes()))
+            })
+            .collect()
+    }
+}
+
+// JavaScript serializes 7.0 as 7. Hash those representations identically.
+fn normalize_numbers(value: &mut Value) {
+    match value {
+        Value::Array(list) => list.iter_mut().for_each(normalize_numbers),
+        Value::Object(fields) => fields.values_mut().for_each(normalize_numbers),
+        Value::Number(n) if n.is_f64() => {
+            let x = n.as_f64().unwrap();
+            if x.fract() == 0. && x.abs() < 9007199254740992. {
+                *value = json!(x as i64);
             }
-            evaluated = true;
-            self.metrics.evaluated += 1;
-            let value = self.forward(&input);
-            if input.len() <= self.capacity {
-                while self.vertices + input.len() > self.capacity {
-                    let oldest = self.order.pop_front().unwrap();
-                    self.vertices -= oldest.len();
-                    self.cache.remove(&oldest);
-                }
-                self.vertices += input.len();
-                let key: Arc<[Features]> = input.into();
-                self.order.push_back(Arc::clone(&key));
-                self.cache.insert(key, Arc::clone(&value));
-            }
-            outputs.push(value);
         }
-        self.metrics.batches += u64::from(evaluated);
-        outputs
+        _ => (),
     }
 }

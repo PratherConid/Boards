@@ -33,6 +33,10 @@ pub enum Scoring {
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cleg: Option<crate::cleg::Origin>,
+    #[serde(skip)]
+    pub program: Option<Vec<String>>,
     pub seat_count: usize,
     pub stones: Vec<String>,
     pub turns: Vec<Turn>,
@@ -92,6 +96,11 @@ impl Config {
         }
         let mut c: Self =
             serde_json::from_value(raw).map_err(|e| format!("Invalid Go settings. {e}"))?;
+        c.program = c
+            .cleg
+            .as_ref()
+            .map(crate::cleg::Origin::identity)
+            .transpose()?;
         if c.stones.iter().any(|color| {
             color.len() != 7
                 || !color.starts_with('#')

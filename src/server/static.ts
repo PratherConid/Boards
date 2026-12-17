@@ -13,6 +13,7 @@ const types: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
   ".css": "text/css; charset=utf-8",
   ".js": "text/javascript; charset=utf-8",
+  ".mjs": "text/javascript; charset=utf-8",
   ".wasm": "application/wasm",
   ".map": "application/json; charset=utf-8",
   ".ttf": "font/ttf",
@@ -20,7 +21,13 @@ const types: Record<string, string> = {
   ".dl": "text/plain; charset=utf-8",
 };
 const compress = promisify(gzip);
+const inferenceAssets = [
+  "ort.wasm.min.mjs", "ort.webgpu.min.mjs",
+  "ort-wasm-simd-threaded.mjs", "ort-wasm-simd-threaded.wasm",
+  "ort-wasm-simd-threaded.asyncify.mjs", "ort-wasm-simd-threaded.asyncify.wasm",
+];
 const files = new Map([
+  ...inferenceAssets.map(name => [`/build/${name}`, `node_modules/onnxruntime-web/dist/${name}`] as const),
   ["/", "public/index.html"],
   ["/styles.css", "dist/browser/styles.css"],
   ["/styles.css.map", "dist/browser/styles.css.map"],

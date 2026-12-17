@@ -22,6 +22,25 @@ pub struct Claims {
 fn edge<T: Ord + Copy>(a: T, b: T) -> [T; 2] {
     [a.min(b), a.max(b)]
 }
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) fn sample_faces(
+    rules: &mut serde_json::Map<String, Value>,
+    origin: &mut Value,
+    seed: u32,
+) -> Result<()> {
+    let Some(Value::String(selector)) = rules.remove("selector") else {
+        return Err("Provide a Cleg face selector.".into());
+    };
+    if rules.len() != 1 || !rules.contains_key("board") {
+        return Err("Only a selector is needed for a generated Dots board.".into());
+    }
+    let board = Graph::parse(rules["board"].clone())?;
+    let faces = crate::cleg::faces(board, &selector, seed)?;
+    origin["selector"] = json!({"source":selector,"seed":seed});
+    rules.insert("faces".into(), json!(faces));
+    Ok(())
+}
+
 impl Dots {
     pub fn new(mut config: Value) -> Result<Self> {
         let board = Graph::parse(config["board"].take())?;

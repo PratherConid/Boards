@@ -1,3 +1,4 @@
+import type { Checkpoint } from "./evaluators.js";
 import type { OpenGame } from "../games/catalog.js";
 import type { Analysis, EngineReport, EngineSettings } from "./protocol.js";
 
@@ -10,16 +11,18 @@ export interface AnalysisKey {
   settings: EngineSettings;
   host: "browser" | "server" | "terminal";
   /** Local checkpoint object or server instance ID. Never serialize weights. */
-  model?: object | string;
+  model?: Checkpoint | string;
 }
 
-function keyOf({ node, prefix, settings, host }: AnalysisKey) {
-  return JSON.stringify([node, prefix, host, settings.evaluator, settings.checkpointId, settings.visits, settings.temperature]);
+function keyOf({ node, prefix, settings, host, model }: AnalysisKey) {
+  // The content ID already identifies local bytes. Holding the Checkpoint
+  // object in a cache entry would retain every file after removal.
+  const server = typeof model === "string" ? model : undefined;
+  return JSON.stringify([node, prefix, host, server, settings.evaluator, settings.checkpointId, settings.visits, settings.temperature]);
 }
 
 interface Entry {
   report: Analysis;
-  model?: object | string;
   size: number;
 }
 
@@ -30,7 +33,7 @@ export class AnalysisCache {
     const entries = this.games.get(key.game)?.entries;
     const name = keyOf(key);
     const item = entries?.get(name);
-    if (!entries || !item || item.model !== key.model) return;
+    if (!entries || !item) return;
     entries.delete(name);
     entries.set(name, item);
     return item.report;
@@ -48,7 +51,7 @@ export class AnalysisCache {
     const name = keyOf(key);
     cache.size += size - (entries.get(name)?.size ?? 0);
     entries.delete(name);
-    entries.set(name, { report, model: key.model, size });
+    entries.set(name, { report, size });
     // Keep the latest result visible even when a single wide board fills the cache.
     while (entries.size > 128 || (entries.size > 1 && cache.size > 250_000)) {
       const oldest = entries.keys().next().value!;

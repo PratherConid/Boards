@@ -72,7 +72,7 @@ export function installBoardConstructor(host: HTMLElement, options: ConstructorO
       if (cached?.source !== source || cached.seed !== seed) {
         cached = { source, seed, board: buildBoard(source, seed) };
       }
-      return { board: await cached.board, seed };
+      return { board: await cached.board, source, seed };
     },
     title: () => select.selectedOptions[0].text,
   };

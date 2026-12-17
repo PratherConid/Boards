@@ -19,6 +19,7 @@ export interface GoTurn {
 
 export interface GoConfig {
   readonly board: GraphDefinition;
+  readonly cleg?: { readonly source: string; readonly seed: number | null };
   readonly seatCount: number;
   /** Hex colors in stone number order. Stone 1 uses the first entry. */
   readonly stones: readonly string[];
@@ -35,7 +36,7 @@ export interface GoConfig {
   readonly setup?: readonly number[];
 }
 
-export type GoOptions = Omit<GoConfig, "board">;
+export type GoOptions = Omit<GoConfig, "board" | "cleg">;
 
 export interface GoGameConfig {
   readonly game: "go";
@@ -55,13 +56,18 @@ export function standardGoOptions(): GoOptions {
   };
 }
 
-export function standardGo(size = 9, board: GraphDefinition = goRectangle(size, size)): GoConfig {
-  return { ...standardGoOptions(), board };
+export function standardGo(size = 9, board?: GraphDefinition): GoConfig {
+  if (board) return { ...standardGoOptions(), board };
+  return { ...standardGoOptions(), board: goRectangle(size, size), cleg: { source: rectangleSource(size, size), seed: 0 } };
+}
+
+export function rectangleSource(width: number, height: number) {
+  return `rectB(${width}, ${height});`;
 }
 
 export function goRectangle(width: number, height: number): GraphDefinition {
   if (![width, height].every(size => Number.isSafeInteger(size) && size > 0)) {
     throw new Error("Board width and height must be positive integers.");
   }
-  return compileClegBoard(`rectB(${width}, ${height});`);
+  return compileClegBoard(rectangleSource(width, height));
 }

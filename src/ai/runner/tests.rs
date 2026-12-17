@@ -1,5 +1,6 @@
 use super::*;
-use crate::{game::Game, graph::Grid, quantum::Quantum};
+use crate::graph::Grid;
+use serde_json::Value;
 
 #[test]
 fn othello_rejects_unregistered_random_opponent() {
@@ -11,9 +12,9 @@ fn othello_rejects_unregistered_random_opponent() {
 }
 
 #[test]
-fn selfplay_keeps_each_policy_aligned_with_the_recorded_branch() {
+fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     let mut options = Options::parse(
-        true,
+        Mode::Selfplay,
         ["--output", "unused", "--visits", "16", "--seed", "1072"]
             .map(String::from)
             .into_iter(),
@@ -24,46 +25,108 @@ fn selfplay_keeps_each_policy_aligned_with_the_recorded_branch() {
         "resolution":"random", "resolutionOrder":"opponents-first", "resolveSameColor":true,
         "touchAutocollapse":false, "failedPlacement":"restore", "groupSizes":[1,2,3],
     });
-    options.configurations = vec![config.clone()];
+    options.pool = schedule::Pool::default();
+    options.pool.load(config.clone()).unwrap();
     let entries = crate::with_game(config.clone(), Catalog).unwrap();
     let service = Service::new(&options.model, &options, &entries).unwrap();
-    let mut players = [service.player(), service.player()];
-    let record = json!(play::play(&options, 0, &mut players).unwrap());
-    let game = Quantum::new(config).unwrap();
-    let mut p = game.initial().unwrap();
-    let mut rows = record["examples"].as_array().unwrap().iter().peekable();
-    let mut saw_draft = false;
-    let mut saw_chance = false;
-    for (node, event) in record["events"].as_array().unwrap().iter().enumerate() {
-        while let Some(row) = rows.next_if(|r| r["node"] == node) {
-            let draft: Vec<usize> = serde_json::from_value(row["draft"].clone()).unwrap();
-            saw_draft |= !draft.is_empty();
-            let legal = game.inspect(&p, &draft);
-            let mut actions = legal.next;
-            if legal.complete.is_some() {
-                actions.push(game.info().finish());
-            }
-            let mut selected = false;
-            let policy = row["policy"].as_array().unwrap();
-            assert_eq!(actions.len(), policy.len());
-            for (action, target) in actions.into_iter().zip(policy) {
-                assert_eq!(target[0], action);
-                let visits = target[1].as_u64().unwrap();
-                assert!(target[2].as_u64().unwrap() <= visits);
-                selected |= row["selected"] == action && visits > 0;
-            }
-            assert!(selected);
-            assert_eq!(row["actor"], p.actor.index());
-            assert_eq!(row["value"], record["values"][p.actor.index()]);
-        }
-        p = if let Some(outcome) = event["outcome"].as_str() {
-            saw_chance = true;
-            game.resolve(&p, outcome).unwrap()
-        } else {
-            let m = serde_json::from_value(event["move"].clone()).unwrap();
-            game.play(&p, &game.validate(&p, &m).unwrap()).unwrap()
-        };
+    let players = [service.player.clone(), service.player.clone()];
+    let record = play::play(
+        &options,
+        0,
+        options.pool.resolve(&options, 0).unwrap().into(),
+        &players,
+    )
+    .unwrap()
+    .run(|_, _| unreachable!())
+    .unwrap();
+    replay::validate(&record).unwrap();
+    regenerate::check(&options.pool, &record).unwrap();
+    let mut changed = schedule::Pool::default();
+    let mut recipe = config;
+    recipe["resolution"] = json!("owner");
+    changed.load(recipe).unwrap();
+    assert!(regenerate::check(&changed, &record).is_err());
+    let data = json!(record);
+    let rows = data["examples"].as_array().unwrap();
+    let draft = rows
+        .iter()
+        .position(|row| row["draft"].as_array().unwrap().len() == 1)
+        .unwrap();
+    let chance = data["events"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .position(|event| event["kind"] == "chance")
+        .unwrap();
+    let corrupt = |edit: &dyn Fn(&mut Value)| {
+        let mut value = data.clone();
+        edit(&mut value);
+        let record = serde_json::from_value(value).unwrap();
+        assert!(replay::validate(&record).is_err());
+    };
+    corrupt(&|r| r["events"][chance]["outcome"] = json!("unknown"));
+    corrupt(&|r| r["examples"][0]["selected"] = json!(999999));
+    corrupt(&|r| r["values"][0] = json!(0.25));
+    corrupt(&|r| {
+        let rows = r["examples"].as_array_mut().unwrap();
+        let (policy, slot) = rows
+            .iter_mut()
+            .find_map(|row| {
+                let policy = row["policy"].as_array_mut()?;
+                let slot = policy.iter().position(|entry| entry[1] == 0)?;
+                Some((policy, slot))
+            })
+            .unwrap();
+        policy.remove(slot);
+    });
+    corrupt(&|r| {
+        let row = &mut r["examples"][0];
+        row["selected"] = row["policy"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|action| action[0] != row["selected"] && action[1] != 0)
+            .unwrap()[0]
+            .clone();
+    });
+    corrupt(&|r| {
+        let site = r["examples"][draft]["draft"][0].as_u64().unwrap();
+        r["examples"][draft]["draft"][0] = json!((site + 1) % 16);
+    });
+    corrupt(&|r| {
+        r["examples"]
+            .as_array_mut()
+            .unwrap()
+            .insert(0, rows[0].clone())
+    });
+}
+
+#[test]
+fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
+    let mut o = Options::parse(
+        Mode::Match,
+        [
+            "--against",
+            "random-no-eye-fill",
+            "--games",
+            "4",
+            "--start-index",
+            "2",
+        ]
+        .map(String::from)
+        .into_iter(),
+    )
+    .unwrap();
+    o.pool = schedule::Pool::default();
+    o.pool
+        .load(serde_json::from_str(include_str!("../../../training/go.json")).unwrap())
+        .unwrap();
+    let schedule = schedule::Schedule::new(o.pool.resolve(&o, 2).unwrap());
+    for expected in [2, 4] {
+        let (index, first) = schedule.next(&o).unwrap().unwrap();
+        let (other, second) = schedule.next(&o).unwrap().unwrap();
+        assert_eq!((index, other), (expected, expected + 1));
+        assert!(std::sync::Arc::ptr_eq(&first, &second));
+        assert_eq!(o.pool.resolve(&o, expected).unwrap().config, first.config);
     }
-    assert!(rows.next().is_none() && saw_draft && saw_chance);
-    assert_eq!(record["result"], json!(p.result.unwrap()));
 }

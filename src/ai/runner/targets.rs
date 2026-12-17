@@ -1,25 +1,24 @@
 use crate::{
-    ai::{model::Input, Evaluate, Evaluator, Search},
+    ai::{scorer::Scorer, Evaluate, Search},
     game::{Position, Sampler},
     moves::Choice,
     Id, Result,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub(super) struct Example {
     /// Number of recorded events before the decision. Several events can
     /// share a ply, and several examples can share the same position.
-    node: Id,
-    ply: usize,
+    pub node: Id,
+    pub ply: usize,
     pub actor: Id,
-    draft: Vec<Id>,
-    selected: Id,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    features: Option<Input>,
+    pub draft: Vec<Id>,
+    pub selected: Id,
     /// Legal action, raw visits and visits after removing forced exploration.
-    policy: Vec<(Id, u32, u32)>,
-    pub value: f32,
+    pub policy: Vec<(Id, u32, u32)>,
+    pub weight: f32,
 }
 
 impl Search {
@@ -41,20 +40,21 @@ impl Search {
         }
     }
 
-    pub(super) fn examples<G: Evaluate>(
+    pub(super) async fn examples<G: Evaluate>(
         &mut self,
         game: &G,
         position: &Position<G::State>,
         node: Id,
         choice: &Choice,
-        evaluator: &mut dyn Evaluator<G>,
-        encoder: Option<crate::ai::registry::Encode<G>>,
+        evaluator: &mut Scorer<G>,
     ) -> Result<Vec<Example>> {
         let mut rows = Vec::new();
         let mut draft = Vec::new();
         let mut i = 0;
         for selected in choice.offsets().into_iter().chain([game.info().finish()]) {
-            self.nodes[i].materialize(game, position, &draft, evaluator)?;
+            self.nodes[i]
+                .materialize(game, position, &draft, evaluator)
+                .await?;
             let edges = &self.nodes[i].edges;
             let mut next = None;
             let mut best = 0;
@@ -81,15 +81,16 @@ impl Search {
                     actor: position.actor,
                     draft: draft.iter().copied().map(Id::from).collect(),
                     selected: selected.into(),
-                    features: encoder
-                        .map(|encode| encode(game, position, &draft))
-                        .transpose()?,
                     policy,
-                    value: 0.,
+                    weight: 1.,
                 });
             }
             draft.push(selected);
             i = next.ok_or("Missing selected action in search trace.")?;
+        }
+        let count = rows.len();
+        for row in &mut rows {
+            row.weight = 1. / count as f32;
         }
         Ok(rows)
     }

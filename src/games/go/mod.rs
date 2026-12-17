@@ -4,6 +4,7 @@ mod config;
 mod history;
 mod id_set;
 mod movement;
+mod neural;
 mod regions;
 #[cfg(test)]
 mod tests;
@@ -25,6 +26,9 @@ pub struct Go {
 pub struct World {
     board: GoAlgoState,
     history: History,
+    // A short observation window for evaluation. Repetition rules use the
+    // full persistent history above, independently of these shared slices.
+    recent: [Option<std::rc::Rc<[u64]>>; 2],
     placements: Vec<Vec<u64>>,
     totals: Vec<u64>,
     pub(crate) captures: Vec<usize>,
@@ -72,6 +76,7 @@ impl Go {
         let board = GoAlgoState::new(&self.info.board, &self.config.setup);
         World {
             history: self.history.record(&board, 0, None),
+            recent: [None, None],
             board,
             placements: vec![vec![0; n]; m],
             totals: vec![0; m],
@@ -158,6 +163,12 @@ impl Go {
 }
 impl Game for Go {
     type State = State;
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    fn resolved_setup(&self, _: &Value) -> Value {
+        let mut rules = json!(self.config);
+        rules["board"] = self.info.record_board();
+        json!({"game":"go","rules":rules})
+    }
     fn info(&self) -> &Info {
         &self.info
     }

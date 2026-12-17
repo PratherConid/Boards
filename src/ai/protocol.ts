@@ -3,17 +3,23 @@ import type { RecordEvent } from "../core/game-tree.js";
 import type { MoveChoice } from "../core/move.js";
 import type { GameConfig } from "../games/catalog.js";
 import { millisecondsLeft } from "../match/clock.js";
-import { supports, type Selection, type AvailableEvaluator } from "./evaluators.js";
+import { supports, type Selection, type AvailableEvaluator, type Checkpoint } from "./evaluators.js";
 import type { MatchSession } from "../match/session.js";
 
 export const onlineVisitLimit = 512;
 export const localVisitLimit = 100_000;
 
-export type SeatEngines = readonly (EngineSettings | null)[];
+export type SeatEngines = readonly (EngineStatus | null)[];
 
 export interface EngineSettings extends Selection {
   readonly visits: number;
   readonly temperature: number;
+}
+
+/** View-only information about an online seat with a missing model. */
+export interface EngineStatus extends EngineSettings {
+  readonly fallbackFor?: Selection;
+  readonly fallbackTurns?: number;
 }
 
 export interface EngineChoice extends EngineSettings {
@@ -54,7 +60,7 @@ export interface SearchRequest {
   /** Host-local wall clock deadline for a live move. Never part of a saved seat. */
   readonly stopAt?: number;
   /** Supplied by the executing host. Never part of seat settings or a match record. */
-  readonly checkpoint?: object;
+  readonly checkpoint?: Checkpoint;
   readonly includeOwnership?: boolean;
 }
 

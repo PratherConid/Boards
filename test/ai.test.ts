@@ -10,8 +10,8 @@ import { standardGo } from "../src/games/go/config.js";
 import { MatchSession } from "../src/match/session.js";
 
 class AnalysisAgent extends SearchAgent {
-  override search(task: SearchRequest) {
-    const report = super.search(task);
+  override async search(task: SearchRequest) {
+    const report = await super.search(task);
     assert.ok(!("sample" in report), "Expected a search report");
     return report;
   }
@@ -22,7 +22,7 @@ function request(session: MatchSession, visits: number, draft: number[] = [], no
   return { ...requestSearch("test", session, node, settings, draft), seed: 12345 };
 }
 
-test("search stays outside the recorded tree and returns complete legal moves in all games", () => {
+test("search stays outside the recorded tree and returns complete legal moves in all games", async () => {
   const agent = new AnalysisAgent();
   for (const config of [
     { game: "othello", dimensions: { width: 6, height: 8 } }, { game: "go", rules: standardGo(5) },
@@ -32,7 +32,7 @@ test("search stays outside the recorded tree and returns complete legal moves in
     const session = new MatchSession(config, config.game);
     const { game } = session;
     const root = request(session, 12);
-    const report = agent.search({ ...root, includeOwnership: true });
+    const report = await agent.search({ ...root, includeOwnership: true });
     if (config.game === "go") {
       assert.equal(report.ownership?.samples, 12);
       assert.equal(report.ownership.points.length, game.info.board.vertices.length);
@@ -56,60 +56,64 @@ test("search stays outside the recorded tree and returns complete legal moves in
     }
     session.submit(0, report.candidates[0].move);
     assert.equal(currentRoot(root.root, "test", session), false);
-    assert.equal(agent.search(request(session, 4)).values.length, game.info.seats.length);
+    assert.equal((await agent.search(request(session, 4))).values.length, game.info.seats.length);
   }
 });
 
-test("Random draws complete chess moves and honors a selected source", () => {
+test("Random draws complete chess moves and honors a selected source", async () => {
   const game = new MatchSession({ game: "chess" }, "Chess");
   const agent = new SearchAgent();
-  const draw = (prefix: number[], seed: number) => {
+  const draw = async (prefix: number[], seed: number) => {
     const task = request(game, 64, prefix);
-    const report = agent.search({ ...task, seed, settings: { ...task.settings, evaluator: "random" } });
+    const report = await agent.search({ ...task, seed, settings: { ...task.settings, evaluator: "random" } });
     assert.ok("sample" in report);
     assert.deepEqual(engineMove(report), report.sample.move);
     return report.sample.selections;
   };
-  const moves = Array.from({ length: 160 }, (_, seed) => draw([], seed));
+  const moves = [];
+  for (let seed = 0; seed < 160; seed++) moves.push(await draw([], seed));
   assert.equal(new Set(moves.map(m => m.join(","))).size, 20);
   const [source] = moves[0];
-  assert.equal(draw([source], 1)[0], source);
+  assert.equal((await draw([source], 1))[0], source);
 });
 
-test("neural evaluation is repeatable, reuses the played subtree, and rebuilds after rewind", () => {
+test("neural evaluation is repeatable, reuses the played subtree, and rebuilds after rewind", async () => {
   const session = new MatchSession({ game: "othello" }, "Othello");
   const agent = new AnalysisAgent();
   const task = request(session, 64);
   assert.equal(task.settings.evaluator, "position-mobility");
   const search = (evaluator: string) => agent.search({ ...task, settings: { ...task.settings, evaluator } });
-  const mobility = search("mobility");
-  const corners = search("corners");
+  const mobility = await search("mobility");
+  const corners = await search("corners");
   assert.equal(corners.reusedVisits, 0);
   assert.notDeepEqual(corners.values, mobility.values);
-  assert.equal(search("corners").reusedVisits, corners.visits);
+  assert.equal((await search("corners")).reusedVisits, corners.visits);
+  const checkpoint = testCheckpoint();
+  assert.throws(() => testCheckpoint(0.3, "bad-shape", 17), /ONNX shape/);
   const neural = (visits: number) => ({
-    ...request(session, visits), settings: { evaluator: "neural", checkpointId: "test", temperature: 0, visits }, checkpoint: testCheckpoint(),
+    ...request(session, visits), settings: { evaluator: "neural", checkpointId: checkpoint.id, temperature: 0, visits }, checkpoint,
   });
-  assert.throws(() => agent.search({ ...neural(8), checkpoint: undefined }), /checkpoint is unavailable/);
-  const first = agent.search(neural(64));
-  assert.deepEqual(first, new AnalysisAgent().search(neural(64)));
+  await assert.rejects(agent.search({ ...neural(8), checkpoint: undefined }), /model is unavailable/);
+  await assert.rejects(agent.search({ ...neural(8), checkpoint: testCheckpoint(-0.3) }), /model changed/);
+  const first = await agent.search(neural(64));
+  assert.deepEqual(first, await new AnalysisAgent().search(neural(64)));
   const best = first.candidates[0];
   session.submit(0, best.move);
   const next = neural(16);
-  const reply = agent.search(next);
+  const reply = await agent.search(next);
   assert.equal(reply.reusedVisits, best.visits);
   assert.equal(reply.visits, best.visits + 16);
   assert.equal(currentRoot(next.root, "test", session), true);
   session.rewind(1, 0);
   assert.equal(currentRoot(next.root, "test", session), false);
   assert.equal(currentRoot(task.root, "test", session), false);
-  assert.deepEqual(agent.search(neural(64)), first);
-  assert.equal(agent.search(request(session, 4)).reusedVisits, 0);
+  assert.deepEqual(await agent.search(neural(64)), first);
+  assert.equal((await agent.search(request(session, 4))).reusedVisits, 0);
 });
 
-test("move temperature samples by visits and leaves the analysis intact", () => {
+test("move temperature samples by visits and leaves the analysis intact", async () => {
   const session = new MatchSession({ game: "othello" }, "Sampling");
-  const report = new AnalysisAgent().search(request(session, 24));
+  const report = await new AnalysisAgent().search(request(session, 24));
   const [first, second] = report.candidates;
   const choices = { ...report, candidates: [{ ...first, visits: 3 }, { ...second, visits: 1 }] };
   const pick = (temperature: number) => engineMove(choices, temperature, size => Math.floor(0.8 * size));
@@ -122,25 +126,25 @@ test("move temperature samples by visits and leaves the analysis intact", () => 
   for (const text of ["ai 10 0", "em 2.5", "temp -1", "temp Infinity"]) assert.throws(() => parseCommand(text));
 });
 
-test("a verified back-rank mate ranks ahead of popular nonwinning moves", () => {
+test("a verified back-rank mate ranks ahead of popular nonwinning moves", async () => {
   const session = new MatchSession({ game: "chess", fen: "6k1/5ppp/8/8/8/3Q4/6PP/6K1 w - - 0 1" }, "Mate");
   // Use uniform priors so tuning Positional doesn't change which moves the test explores.
   const task = request(session, 96);
-  const [best, ...others] = new AnalysisAgent().search({
+  const [best, ...others] = (await new AnalysisAgent().search({
     ...task, settings: { ...task.settings, evaluator: "material" },
-  }).candidates;
+  })).candidates;
   assert.equal(best.winsNow, true);
   assert.ok(others.some(move => !move.winsNow && move.visits > best.visits));
   session.submit(0, best.move);
   assert.equal(session.game.view(session.head).result?.kind, "checkmate");
 });
 
-test("a Quantum Go draft can finish or continue, and sampled collapses replay on the selected branch", () => {
+test("a Quantum Go draft can finish or continue, and sampled collapses replay on the selected branch", async () => {
   const session = new MatchSession({ game: "quantum-go", board: compileClegBoard("rectB(3, 3);"),
     resolution: "random", touchAutocollapse: false }, "Groups");
   const agent = new AnalysisAgent();
   const task = request(session, 128, [8, 0]);
-  const opening = agent.search(task);
+  const opening = await agent.search(task);
   assert.ok(opening.policy.some(p => p.action === 9 && p.visits));
   assert.ok(opening.candidates.some(c => c.selections.length === 3));
   for (const c of opening.candidates) assert.deepEqual(c.selections.slice(0, 2), [8, 0]);
@@ -148,37 +152,37 @@ test("a Quantum Go draft can finish or continue, and sampled collapses replay on
   session.submit(0, [0, 8, 9]);
   const branch = session.head;
   const contact = request(session, 64, [1, 3, 6]);
-  const one = agent.search(contact);
+  const one = await agent.search(contact);
   assert.equal(one.candidates.length, 1);
   assert.equal(one.line.length, 1, "the next state requires chance resolution");
   session.submit(1, [1, 3, 6, 9]);
   const settled = request(session, 16);
   assert.ok(settled.line.some(e => e.kind === "chance"));
-  assert.ok(agent.search(settled).reusedVisits > 0);
+  assert.ok((await agent.search(settled)).reusedVisits > 0);
   const other = session.variation(branch, [4, 9]);
   const alternative = request(session, 12, [], other);
   assert.equal(alternative.line.length, 2);
-  assert.deepEqual(agent.search(alternative), new AnalysisAgent().search(alternative));
+  assert.deepEqual(await agent.search(alternative), await new AnalysisAgent().search(alternative));
 });
 
-test("an automated retry can always leave a position where every placement fails", () => {
+test("an automated retry can always leave a position where every placement fails", async () => {
   const session = new MatchSession({ game: "quantum-go", board: compileClegBoard("rectB(1,1);"),
     failedPlacement: "retry" }, "Retry");
   const agent = new AnalysisAgent();
   const failed = [0, 1];
   for (let i = 0; i < 3; i++) {
-    assert.equal(agent.search(request(session, 4)).recovery, undefined);
+    assert.equal((await agent.search(request(session, 4))).recovery, undefined);
     session.submit(session.revision, failed);
   }
-  const report = agent.search(request(session, 16));
+  const report = await agent.search(request(session, 16));
   assert.ok(report.policy.some(p => p.action === 0));
-  assert.equal(agent.search(request(session, 4, [0])).recovery, undefined);
+  assert.equal((await agent.search(request(session, 4, [0]))).recovery, undefined);
   assert.deepEqual(engineMove(report), { fields: {} });
   session.submit(session.revision, engineMove(report));
-  assert.equal(agent.search(request(session, 4)).recovery, undefined);
+  assert.equal((await agent.search(request(session, 4))).recovery, undefined);
 });
 
-test("analysis respects superko even when a different history reaches the same board", () => {
+test("analysis respects superko even when a different history reaches the same board", async () => {
   const setup = Array<number>(25).fill(0);
   for (const point of [12, 8, 18, 14]) setup[point] = 1;
   for (const point of [7, 17, 11]) setup[point] = 2;
@@ -194,22 +198,22 @@ test("analysis respects superko even when a different history reaches the same b
   assert.deepEqual(played.game.view(played.head).pieces, fresh.game.view(0).pieces);
   const agent = new AnalysisAgent();
   for (const session of [played, fresh, played]) {
-    const report = agent.search(request(session, 12));
+    const report = await agent.search(request(session, 12));
     assert.equal(report.policy.some(p => p.action === 12), session === fresh);
   }
 });
 
-test("a timed play can stop early while review still gets the requested visits", () => {
+test("a timed play can stop early while review still gets the requested visits", async () => {
   const session = new MatchSession({ game: "checkers" }, "Clock", undefined, { initialMs: 3000, incrementMs: 0 });
   session.startClock(0);
   const review = request(session, 12);
   const move = requestSearch("test", session, 0, review.settings, [], 2999);
   assert.equal(review.stopAt, undefined);
   assert.ok(move.stopAt! <= Date.now());
-  const report = new AnalysisAgent().search(move);
+  const report = await new AnalysisAgent().search(move);
   assert.equal(report.visits, 1);
   assert.ok(session.game.actions(0, report.candidates[0].selections).canFinish);
-  assert.equal(new AnalysisAgent().search(review).visits, 12);
+  assert.equal((await new AnalysisAgent().search(review)).visits, 12);
 });
 
 test("stopping a search drops its late reply even after another job has started", async () => {
@@ -224,7 +228,7 @@ test("stopping a search drops its late reply even after another job has started"
   client.stop();
   const latest = client.search(task);
   callbacks[0]({ root: task.root, error: "obsolete" });
-  const reply = new SearchAgent().respond(task);
+  const reply = await new SearchAgent().respond(task);
   callbacks[1](reply);
   assert.equal(await old, undefined);
   const report = await latest;

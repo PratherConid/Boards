@@ -1,5 +1,5 @@
 import { supports, type AvailableEvaluator } from "../ai/evaluators.js";
-import type { EngineSettings } from "../ai/protocol.js";
+import type { EngineSettings, EngineStatus, SearchRequest } from "../ai/protocol.js";
 import type { MatchCursor, MatchListing, MatchStatus, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
 import type { RandomIndex } from "../core/chance.js";
 import type { MatchSession } from "../match/session.js";
@@ -9,6 +9,7 @@ import { HttpError } from "./errors.js";
 
 export interface Slot {
   readonly engine?: EngineSettings;
+  fallbacks?: readonly { revision: number; node: number; evaluator: string }[];
   user: User | null;
   invitation: User | null;
 }
@@ -137,6 +138,21 @@ export class Room {
     return { evaluator: this.evaluators[0].id, visits: engine.visits, temperature: engine.temperature };
   }
 
+  private engineStatus(slot: Slot, finished: boolean): EngineStatus | undefined {
+    const engine = slot.engine;
+    if (!engine) return;
+    const active = finished ? engine : this.effectiveEngine(engine)!;
+    if (engine !== active) return { ...active, fallbackFor: engine };
+    return slot.fallbacks ? { ...active, fallbackTurns: slot.fallbacks.length } : active;
+  }
+
+  recordEngineMove({ root, settings }: Pick<SearchRequest, "root" | "settings">) {
+    const slot = this.slots[root.actor];
+    if (slot.engine?.evaluator === settings.evaluator && slot.engine.checkpointId === settings.checkpointId) return;
+    const turn = { revision: root.revision, node: this.session.head, evaluator: settings.evaluator };
+    slot.fallbacks = [...slot.fallbacks ?? [], turn];
+  }
+
   get activeEngine() {
     if (this.rewind || this.mode !== "playing") return;
     const seat = this.session.game.actor(this.session.head);
@@ -160,7 +176,7 @@ export class Room {
       seats: this.slots.map((slot, seat) => ({
         label: unresolved ? `Player ${seat + 1}` : this.session.game.info.seats[seat],
         user: slot.user?.name ?? null,
-        ...(slot.engine && { engine: mode === "finished" ? slot.engine : this.effectiveEngine(slot.engine) }),
+        ...(slot.engine && { engine: this.engineStatus(slot, mode === "finished") }),
         reserved: mode === "waiting" && slot.invitation !== null,
         invited: mode === "waiting" && (user?.key === slot.invitation?.key || user?.key === this.owner.key)
           ? slot.invitation?.name ?? null : null,

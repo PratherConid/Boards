@@ -21,6 +21,7 @@ const [, , requested = "chess", ...args] = process.argv;
 let session = requested === "record"
   ? await readGame(args[0]) : new MatchSession(await terminalConfig(requested, ...args), requested);
 const ai = new TerminalAI();
+let activeMove: Promise<void> | undefined;
 let scheduledMove: NodeJS.Immediate | undefined;
 let viewed = session.head;
 let draft: number[] = [];
@@ -73,15 +74,15 @@ function submit(selection: Decision, variation = viewed !== session.head) {
   draft = [];
 }
 
-function playAI(remaining: number, visits: number | undefined, variation: boolean) {
+async function playAI(remaining: number, visits: number | undefined, variation: boolean) {
   scheduledMove = undefined;
   try {
     do {
-      submit(ai.move(session, viewed, draft, visits), variation);
+      submit(await ai.move(session, viewed, draft, visits), variation);
       if (--remaining === 0 || !session.game.isDecision(viewed)) break;
       if (stdin.isTTY) {
         display();
-        scheduledMove = setImmediate(playAI, remaining, visits, variation);
+        scheduledMove = setImmediate(() => { activeMove = playAI(remaining, visits, variation); });
         return;
       }
     } while (remaining);
@@ -95,6 +96,7 @@ display();
 console.log("Type help for commands.");
 for await (const input of reader) {
   try {
+    await activeMove;
     const command = parseCommand(input);
     if (command.kind === "rewind") throw new Error("Rewind is only available in online games.");
     if (scheduledMove && command.kind !== "help" && command.kind !== "board") {
@@ -112,7 +114,7 @@ for await (const input of reader) {
     switch (command.kind) {
       case "quit": reader.close(); break;
       case "help":
-        console.log("play e2 e4 | play Nf3 | play D4 [stone] | pass | finish | cancel | analyze [visits] | ai [visits] [moves] | em [moves] | temp value | model list | model ID[=CHECKPOINT] | model file.json | model default | s (toggle random self-play) | moves | board | back | next | goto id | live | resign | draw | save file | load file | quit");
+        console.log("play e2 e4 | play Nf3 | play D4 [stone] | pass | finish | cancel | analyze [visits] | ai [visits] [moves] | em [moves] | temp value | model list | model ID[=CHECKPOINT] | model file.onnx | model default | s (toggle random self-play) | moves | board | back | next | goto id | live | resign | draw | save file | load file | quit");
         break;
       case "model":
         console.log(command.path === "list" ? ai.list(session) : "Evaluator set to " + await ai.select(command.path, session));
@@ -122,10 +124,10 @@ for await (const input of reader) {
         console.log(`Temperature set to ${ai.temperature}.`);
         break;
       case "ai":
-        playAI(command.count, command.visits, viewed !== head);
+        await playAI(command.count, command.visits, viewed !== head);
         break;
       case "analyze":
-        ai.analyze(session, viewed, draft, command.visits);
+        await ai.analyze(session, viewed, draft, command.visits);
         break;
       case "s": {
         const run = new RandomSelfPlay(session, viewed);
@@ -211,5 +213,6 @@ for await (const input of reader) {
     console.error(error instanceof Error ? error.message : error);
   }
 }
+await activeMove;
 clearImmediate(scheduledMove);
 stopSelfPlay();

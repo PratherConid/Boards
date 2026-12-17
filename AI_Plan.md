@@ -1,20 +1,40 @@
 # Neural evaluation and self-play for Boards
 
-**Status** — Design proposal. Generalized Go is the first application. [Architecture.md](Architecture.md#evaluation-and-training) describes the existing engine. The findings below distinguish the current implementations from the proposed changes.
+**Implemented** — Rust search and replay across the nine games, batched PyTorch self-play and training for generalized Go and Othello, and ONNX deployment in the browser, terminal and server. See the [training guide](training/Readme.md) to run it and [experiments](training/Experiments.md) for measured results. The [baseline](#where-boards-stands) documents the limitations of the earlier engine.
 
 A player choosing a neural evaluator should be able to tell **which model will play, why it fits this game, and what it was trained on**. A trainer should be able to replay a recorded game without running the board generator or the original model again.
 
-[Goes findings](#findings-from-goes) · [Current engine](#where-boards-stands) · [Interfaces](#proposed-module-boundaries) · [Random setups](#sampling-a-game) · [Storage](#model-configuration-and-storage) · [Model selection](#can-this-model-play-this-game) · [Go network](#the-first-go-network) · [Training](#a-training-generation) · [Other games](#extending-to-other-games) · [Milestones](#implementation-order-and-acceptance-checks)
+[Goes findings](#findings-from-goes) · [Earlier engine](#where-boards-stands) · [Interfaces](#module-boundaries) · [Random setups](#sampling-a-game) · [Storage](#model-configuration-and-storage) · [Model selection](#can-this-model-play-this-game) · [Go network](#the-first-go-network) · [Training](#a-training-generation) · [Other games](#extending-to-other-games) · [Verification](#verification-and-remaining-work)
 
 ## Decisions
 
 1. Separate **the recipe for sampling games**, **the resolved game that was played**, **the model's input and output contract**, and **the state of a training run**. They have different lifetimes and different equality tests.
 2. Sample the setup once per scheduled game, independent of worker assignment. Share that setup across both games of a comparison pair. Draw and record actual chance outcomes as play progresses.
 3. Match models by game configuration using a game-specific Rust comparison like Goes’ `weak_equal`. For Cleg boards compare the normalized program and rules. Ignore the seed and the generated graph.
-4. Keep rules, feature extraction, inference and search in Rust. Use Python for training and orchestration between generations. Use the same model selection and validation in the browser, terminal, server, match runner and self-play.
+4. Rust owns rules, feature extraction, search, prediction caching and batch scheduling. Python defines each network once in PyTorch. Self-play uses that same module in evaluation mode. Export its inference graph to ONNX for local browser, terminal and server play.
 5. Prove the complete training loop on two-seat Go and varied graph sizes first. Generalize the data contracts from day one. Add capabilities to individual models as they are trained and tested.
 
 A model trained on `rectB(randInt(7, 13), randInt(7, 13));` matches every seed of that program under the same rules. A fixed `rectB(9, 9);` preset can use it too if the exporter lists that program as an alternative.
+
+## Search and inference boundary
+
+[Goes](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/src/mcts/nn_server.cpp#L24-L81) and [KataGo](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/neuralnet/nneval.cpp#L791-L944) collect independent requests and execute one network forward per batch. Goes shares LibTorch layers with training. KataGo uses specialized native inference backends. Boards uses the same PyTorch module for optimization and native neural self-play. A long-lived Python worker evaluates batches. Rust contains the game and search logic. ONNX Runtime executes the deployment graph.
+
+```text
+Rust game + search
+   ├─ local heuristic or sampled player → answer
+   └─ request observation, suspend this search
+        ├─ self-play → Rust batch scheduler → PyTorch, CPU or CUDA
+        └─ local play → JS worker → ONNX Runtime, WASM or WebGPU
+      resume with raw policy logits and utilities
+```
+
+- A search yields a typed observation on an uncached evaluation. Preserve the traversal, RNG, ordered selection prefix, budget and pending backup while suspended. Complete the pending visit once. Reject stale, malformed or nonfinite replies and release speculative positions on cancellation. Keep the state of each branch local to its search.
+- The same search code drives native and browser play. A built-in evaluator needs no external runtime. One interactive game can have just one outstanding request. Native self-play batches across independent games with one sequential search per tree. A bounded queue and time limit let a partial batch run even when few games remain.
+- Group by model identity and input contract. Cache raw predictions before legality, exploration and root noise. Merge duplicate misses and route every answer back to the corresponding request. Report actual forward calls, examples per call, hits, throughput and waiting time. A loop over one network call per graph does not count as batched execution.
+- Each network has a typed tensor contract. The graph contract packs variable-size boards into disjoint components with offset edges and a graph index per vertex. Reductions are per component. All games using this contract share the packing code. Network layers, activation functions and pooling semantics are defined in PyTorch. The model returns scores for sites and extra actions plus seat values. Rust applies the game-specific mapping and exact mask.
+- Exchange packed tensors with the resident Python process once per batch. Keep board reconstruction, legal move generation, search and recording in Rust. The training controller also owns optimization, export, validation and generation recovery.
+- Use the [PyTorch ONNX exporter](https://docs.pytorch.org/docs/stable/onnx_export.html) with variable vertex, edge and sample counts. Use [ONNX Runtime Web](https://onnxruntime.ai/docs/tutorials/web/ep-webgpu.html) in the browser worker. Default to WebAssembly for [single-position search](training/Experiments.md#browser-inference). Offer WebGPU as an opt-in with CPU fallback. Keep local weights private and load the runtime only for neural play. Compare live PyTorch and deployed models on the same observations, including disconnected graphs, isolated vertices and mixed sizes.
 
 ## Findings from Goes
 
@@ -94,9 +114,11 @@ At ply 7 the board, the previous two boards, turn, captures, pass count and curr
 
 ## Where Boards stands
 
-The existing [Rust search](src/ai/search.rs) and [runner](src/ai/runner/play.rs) already support self-play with a search evaluator, chance events, automatic moves, consecutive turns, tree reuse and optional cheap decisions. [Target generation](src/ai/runner/targets.rs) keeps the legal IDs, raw and adjusted visits and the selected prefix. The game stores final seat utilities. An example currently gets its actor's utility.
+This section describes the starting revision `e199017` and the limitations that motivated this work.
 
-I checked the release runner at Boards revision `48c88e8` with seed 2301 and 16 visits per move. I repeated each batch with one and two workers, sorted by game index and compared the entire parsed records. The records matched and passed the [replay verifier](training/replay.mjs). Counts are for one pass.
+The earlier [Rust search](src/ai/search.rs) and [runner](src/ai/runner/play.rs) already supported self-play with a search evaluator, chance events, automatic moves, consecutive turns, tree reuse and optional cheap decisions. [Target generation](src/ai/runner/targets.rs) keeps the legal IDs, raw and adjusted visits and the selected prefix. The game stores final seat utilities. An example received its actor's utility.
+
+I checked the release runner at Boards revision `48c88e8` with seed 2301 and 16 visits per move. I repeated each batch with one and two workers, sorted by game index and compared the entire parsed records. The records matched and passed the earlier TypeScript verifier. Counts are for one pass.
 
 | Setup | Games | Examples | Examples with a draft | Recorded chance events |
 | --- | ---: | ---: | ---: | ---: |
@@ -117,22 +139,22 @@ I also ran 24 Othello games with the local `othello-v1` model (file SHA-256 pref
 | Recording | [The host](src/games/definition.ts) records resolved settings. The runner copies its input config. My chess sample recorded `{"game":"chess","seed":42}` even though [Rust already resolves the opening](src/games/chess/setup.rs). | Give each game one typed way to export its effective setup, including every generated choice. |
 | Inference | [The pointwise model](src/ai/model.rs) accepts 16 signed bytes per vertex, returns one logit per vertex and a two-player scalar, and caches single rows. [The queue](src/ai/batch.rs) groups requests but the current forward pass still processes boards individually. | Preserve Othello as one implementation. Add graph input, typed heads, explicit action mapping and per-seat decoding. |
 | Discovery | [Installed models](src/ai/node-models.ts) are checked using a default game. [Host filtering](src/ai/evaluators.ts) matches encoder IDs and prefers the first available network. | Validate file structure independently, then check applicability against the actual game in Rust. |
-| Training | [Python training](training/train.py) imports [Othello](training/othello.py) directly. Its `--resume` loads weights into a fresh training process. [Prediction verification](src/ai/runner/mod.rs) uses the default Othello registry. | Select the learner and verification contract from the artifact. Separate warm start from restoring a training run. |
+| Training | [Python training](training/train.py) imports the former Othello-specific trainer directly. Its `--resume` loads weights into a fresh training process. [Prediction verification](src/ai/runner/mod.rs) uses the default Othello registry. | Select the learner and verification contract from the artifact. Separate warm start from restoring a training run. |
 
-## Proposed module boundaries
+## Module boundaries
 
 Keep the existing [game contract](src/engine/game.rs), [per-game registration](src/ai/registry.rs) and [evaluator boundary](src/ai/evaluation.rs). No game ID checks belong in MCTS, batching or the optimizer. A game can keep only its built-in evaluators until it has an encoder.
 
 | Owner | Responsibility |
 | --- | --- |
 | Rust game module under `src/games/<game>/` | Resolve its setup, export the effective rules and opening, describe relevant differences, produce features, map semantic choices to model outputs, decode seat utilities and supply optional training labels. Share setup logic between play, records and training. |
-| Rust shared AI under `src/ai/` | Schedule tasks, validate common contracts, bind checkpoints, search, collect trajectories, execute numerical kernels, batch and cache. Keep the existing pointwise and proposed graph implementations separate. |
-| Python under `training/` | Manage generations, data windows, sampling, optimization, validation, checkpoint recovery and export. Implement trainable layers and losses. Request rules and feature reconstruction from Rust in batches. |
-| TypeScript hosts | Collect setup choices, show which models match, load authorized artifacts and submit game records or analysis requests. Keep game rules and matching in Rust. |
+| Rust shared AI under `src/ai/` | Schedule tasks, validate contracts, bind models, search, record, batch and cache. Suspend search when a prediction is needed. |
+| Python under `training/` | Own trainable modules, batched self-play inference, generations, data sampling, optimization, recovery and ONNX export. |
+| TypeScript hosts | Collect choices, select authorized artifacts and run ONNX inside isolated workers. Keep matching and action semantics in Rust. |
 
 ### Interfaces
 
-These signatures show the information each module needs from its neighbors.
+These are conceptual interfaces. The source defines the concrete types in [registry](src/ai/registry.rs), [scorer](src/ai/scorer.rs), [task](src/ai/task.rs) and [tensors](src/ai/tensors.rs).
 
 ```text
 resolve(recipe, randomStreams)                  → resolvedSetup + provenance
@@ -141,6 +163,7 @@ inspectArtifact(file)                           → manifest + verified weights
 matches(requestConfig, modelConfig)             → boolean
 bind(game, artifact)                            → evaluator + immutable identity
 encode(game, branchPosition, draft)              → observation + action mapping
+advance(search, optionalReply)                   → evaluationRequest | report
 infer(model, batchOfObservations)                → predictions
 decode(prediction, mapping, legalActions, actor)  → Evaluation
 finishTrajectory(events, decisions, outcome)     → replay record + training labels
@@ -148,7 +171,7 @@ finishTrajectory(events, decisions, outcome)     → replay record + training la
 
 Use Rust types inside each game. Serialize only across process, storage and host boundaries. `resolve` uses the existing constructors, Cleg evaluator and game-owned start logic. The result accepted by `open` must also be sufficient to replay the game without a generator. If an existing constructor currently needs a TypeScript preprocessing step, move its rule-relevant part into the shared Rust path before exposing that recipe to training.
 
-The game owns `matches`. A host can list matching models before sampling a board. Keep the source configuration with the game so that `bind` can confirm the same match and prepare the encoder for the particular board. Share immutable topology and static features across seats and branches. Dynamic features come from the queried position. Keep game state on its owning thread and send only immutable input buffers to inference.
+A game defines configuration equality by constructing its normalized model configuration. The [registry](src/ai/registry.rs) exposes a stable matching key with each neural evaluator. The [codec](src/ai/scorer.rs) checks the key again at binding. The browser uses the setup preview's key. The native runner binds each resolved game independently. Topology and static rule inputs are shared throughout the game. Dynamic features come from the queried position.
 
 ## Sampling a game
 
@@ -158,7 +181,7 @@ Represent a source as one of three choices. An existing concrete game config is 
 
 A training job contains a weighted list of sources for one game and one compatible training contract. The scheduler knows weights and task indices. Each game owns its recipe schema. A fixed grid, Cleg program, opening generator, random face selector, user piece program and sampled rule parameter can all be ingredients. Only games that use an ingredient need to understand it.
 
-For example, a proposed Go source could be written as follows. The rule fields use Boards' zero-based seat indices and one-based stone IDs. Omitted fields are expanded by the Go constructor before comparison.
+A Go source can generate different boards from a single program. The rule fields use Boards' zero-based seat indices and one-based stone IDs. Omitted fields are expanded by the Go constructor before comparison.
 
 ```json
 {
@@ -206,7 +229,7 @@ A configured move limit changes the game and its final score. A worker timeout o
 
 The resolved setup includes a game and rules revision, normalized rules, ordered vertex and option tables, topology and any relevant coordinates, opening, effective limits, and game-specific data such as claimable faces or Datalog programs. Use the existing game record where it suffices. Keep the recipe, source text, seed, generator version and referenced asset digests alongside it. A text-based Cleg board, for example, can depend on a font. The resolved graph remains usable even if the font changes.
 
-Persist the concrete setup once and refer to it by digest from games that share it. For a standalone replay, include it or bundle its referenced data. A digest alone cannot reconstruct a game. Re-generating from a recipe is an audit operation. Compare the result with the saved setup and report any drift.
+Each raw record includes one concrete setup and its SHA-256 digest. [Replay](src/ai/runner/replay.rs) needs neither the original generator nor the teacher. A separate [recipe audit](src/ai/runner/regenerate.rs) checks regenerated setup, provenance and starting path. The feature cache stores each game's topology once.
 
 Normalize defaults before computing keys. Preserve meaningful order, including the turn cycle, vertex IDs, option IDs and ordered selections. Sort only sets defined as unordered by the game. Use explicit numeric encodings and preserve 64-bit IDs across host boundaries. Version the serialization and digest algorithm. Use parser-derived program identities where available. Whitespace normalization cannot prove that two different programs implement equivalent rules.
 
@@ -216,7 +239,7 @@ A recipe tells the scheduler what to draw. A resolved setup tells Rust what happ
 
 ### The inference contract
 
-Save the **expanded** specification with the model. Give the contract a version for each independently changing part. Rust owns the feature and action descriptors. Python reads those descriptors when constructing the training batches and copies them unchanged into the export. It owns the trainable layer specification. Both sides implement the same small set of supported numerical operations.
+Save the **expanded** specification with the model. Give the contract a version for each independently changing part. Rust owns the feature and action descriptors. Python reads those descriptors when constructing the training batches and copies them unchanged into the export. PyTorch owns the numerical implementation. Export the same inference path to ONNX. The Rust engine never reconstructs a model from layer weights.
 
 | Field | Required detail |
 | --- | --- |
@@ -226,86 +249,70 @@ Save the **expanded** specification with the model. Give the contract a version 
 | Network | Architecture and version, layer count, widths, aggregation, activation, normalization, tensor names, dtypes and shapes. Distinguish learned table limits from operational memory limits. |
 | Game configurations | Store the configurations the model should match. Start with its training configurations. Include any explicitly accepted alternatives. Keep sampled boards, game counts and evaluation results in the run records. |
 
-This proposed export excerpt uses the Go recipe above. The full export expands rule defaults and includes the feature descriptors, weights and checksums. Here the same rules apply to both board programs. The second program is an explicit alternative, like Goes’ `extra_configs`.
+The [contract](src/ai/model.rs) has a format tag (`boards-model-v1`), game ID, `rulesRevision`, encoder ID, channel layout and accepted `gameConfigs`. The exporter adds a network descriptor with a versioned kind, width and any layer and auxiliary settings. The versioned encoder defines channel semantics. Run `boards-ai describe --config training/go.json` for the expanded Go contract. The deployment export stores this JSON in the `boards` metadata entry of a self-contained ONNX file.
 
-```json
-{
-  "format": "boards-model-v1",
-  "game": "go",
-  "rulesRevision": 3,
-  "encoder": "go-graph-v1",
-  "actions": "vertex-option-finish-v1",
-  "value": "terminal-utility-by-seat-v1",
-  "network": {"kind": "residual-graph-v1", "layers": 6, "width": 64},
-  "gameConfigs": [{
-    "boardPrograms": [
-      "rectB(randInt(7, 13), randInt(7, 13));",
-      "rectB(9, 9);"
-    ],
-    "rules": {
-      "seatCount": 2,
-      "stoneCount": 2,
-      "turns": [{"player": 0, "stones": [1]}, {"player": 1, "stones": [2]}],
-      "stoneOwners": [[0], [1]],
-      "komi": [0, 7.5],
-      "koRule": "situational",
-      "scoreRule": "area"
-    }
-  }]
-}
-```
+The [binary pipe](src/ai/runner/python.rs) carries one batch at a time. The worker sends a length-prefixed JSON header with the contract, digest, device, runtime and protocol version. Each request starts with three little-endian 64-bit counts for boards B, vertices N and directed edges E. Each reply starts with the byte length. The [worker](training/serve.py) exposes the following packed arrays.
 
-`gameConfigs` contains game-specific data. Go uses `stoneCount` because the displayed hex colors have no effect on the rules. Represent an empty start independently of board size. Expanding it into a list of empty sites here would accidentally tie a model to one sample.
+| Tensor | Type and shape | Meaning |
+| --- | --- | --- |
+| `sources`, `targets` | int64 [E] each | Directed endpoints after adding each board's starting vertex offset |
+| `graph` | int64 [N] | Board index per vertex |
+| `nodes`, `context` | float32 [N, vertex channels], [B, global channels] | Vertex and game features in descriptor order |
+| `degree`, `sizes` | float32 [N, 1], [B, 1] | Number of incident edges per vertex and vertices per game |
+| `sites`, `extras` | float32 [N], [B, extra slots] | Raw logits for sites, options and Finish |
+| `values` | float32 [B, value channels] | Predicted terminal utility in [−1, 1] |
+
+Zero edges and zero global channels are valid. Every board has at least one vertex. The [training packer](training/batches.py) and [native packer](src/ai/tensors.rs) implement the same tensor contract. Ownership is a training-only output. The exported [inference wrapper](training/networks.py) omits it.
 
 ### Artifacts and lifetimes
 
-Follow the [repository write boundary](Architecture.md#repository-layout-and-interfaces). Keep training data, scratch files, caches, checkpoints and exports under the repository root and out of Git. Reuse the ignored `checkpoints/` and `models/` directories. A proposed layout is
+Follow the [repository write boundary](Architecture.md#repository-layout-and-interfaces). Keep training data, scratch files, caches, checkpoints and exports under the repository root and out of Git. Reuse the ignored `checkpoints/` and `models/` directories. A run named `trial` uses these paths.
 
 ```text
-checkpoints/<game>/datasets/<dataset-id>/    resolved setups, game shards, indexes
-checkpoints/<game>/runs/<run-id>/run.json    immutable, expanded run specification
-checkpoints/<game>/runs/<run-id>/latest.json pointer to the last complete generation
-checkpoints/<game>/runs/<run-id>/g-000042/   trainer state, task ledger, metrics, candidate
-models/<game>/<name>.json                   promoted, self-contained inference bundle
+checkpoints/<game>/trial/run.json     expanded settings, versions, sources, specification
+checkpoints/<game>/trial/latest.json  pointer to the last complete generation
+checkpoints/<game>/trial/data/        immutable games and derived feature shards
+checkpoints/<game>/trial/g-000042/    dataset, training state, metrics, candidate, comparisons
+models/<game>/<name>.onnx             installed, self-contained inference graph
 ```
 
 - **Dataset.** Address each immutable shard by content. A dataset snapshot lists shards, rules and record versions, split assignments and teacher identities. A growing run references successive snapshots. Raw events and decision targets can outlive a particular feature layout. Encoded tensors are a rebuildable cache keyed by the record and encoder specification.
 - **Run.** Save the expanded recipes and referenced inputs, code and dependency revisions, master seed and stream algorithm, model spec, search and exploration settings, target weighting, replay window, sampling, optimizer, learning schedule, validation suite and parent IDs. A run ID distinguishes even repeated experiments with identical settings.
-- **Generation.** Pin the teacher for every task. Save the completed task IDs, shard digests, data window and sampling cursor, counters, random states, optimizer, schedule, precision state if used, raw weights and running average. Write new files first, flush and verify them, then atomically replace the pointer. After a crash, start from the last committed generation and reuse verified completed tasks for the same teacher and run. Ignore partial shards. Keep everything referenced by a retained snapshot.
-- **Promotion.** Export inference data only. Compute a content ID over a versioned canonical encoding of the contract, matching configurations and weight bytes, excluding the ID itself, human alias and evaluation notes. For example, use SHA-256 with explicit lengths, tensor order and byte order. Link the ID to run, generation and evaluation report. An alias may move to new bytes. An active game or recorded comparison pins the ID. Retain the old bundle while it is needed.
+- **Generation.** Pin the teacher for every task. Save the completed task IDs, shard digests, data window and sampling cursor, counters, random states, optimizer, schedule, precision state if used, raw weights and running average. Write new files first, flush and verify them, then atomically replace the pointer. After a crash, start from the last committed generation and reuse verified completed tasks for the same teacher and run. Reuse complete audited lines and ignore an incomplete tail. Keep everything referenced by a retained snapshot.
+- **Promotion.** The SHA-256 of the complete exported file identifies that deployment. A PyTorch file and its ONNX export have distinct IDs. The [generation manifest](training/run_state.py) links both IDs and the comparison results. File aliases are outside the bytes. An active game or recorded comparison pins the ID. Installation into `models/` is explicit.
 
 **Resume** restores the committed state and requires the same training contract, with a field-level diff on mismatch. Log operational changes such as worker count or a later stopping point. **Warm start** creates a new run using explicitly compatible weights and a fresh optimizer. **Retrain** creates a new run from selected datasets, verifies that their events and targets can be replayed or converted, and re-encodes them with the new contract. Report accepted and rejected counts and reasons before training. Fail on missing or incompatible required data. Never start fresh self-play as a side effect of a failed data lookup.
 
 ## Can this model play this game?
 
-Use one question for model selection. **Does the requested game configuration match any configuration saved with the model?** After checking the game and rules version, the shared registry calls the game's `matches` function for each entry. A match makes the model available. Use this same function for the browser, terminal, server, self-play and matches.
+**Does the requested game configuration match any configuration saved with the model?** Each game supplies its normalized entry. [Rust](src/ai/model.rs) computes a key from the entry, game ID, rules revision, encoder and ordered layout. The same key serves browser and terminal discovery, server assignments, native self-play, comparison matches and training data import.
 
 ### Go matching
 
-- Compare the parsed, normalized Cleg program with the entry's `boardPrograms`. Ignore the seed, generated vertices, edges, coordinates and size. The same program may change all of them on every draw.
+- Compare the parsed, normalized Cleg program with the tokens in the entry's `board.cleg`. Ignore the seed, generated vertices, edges, coordinates and size. The same program may change all of them on every draw.
 - Compare [Go's rules](src/games/go/config.rs) after applying defaults. Include seat and stone counts, ownership, ordered turns and their color restrictions, pass and suicide settings, ko, scoring, komi, limits and starting position. Ignore stone paint and other display settings.
 
 This follows [Goes’ weak equality](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/src/game/game_config.cpp#L11-L60) with one deliberate difference. The first Go model requires equal numerical placement and ply limits. Goes ignores the ply limit and compares only which placement limits are finite. A ply limit can change when scoring happens. In [the budget experiment](#checks-against-the-implementations), a model configured for 3 placements gave identical budget inputs for 2 and 7 remaining. Relax a limit comparison when the encoder and training cover that variation.
 
-For the example export, a 13×7 draw and an 8×9 draw both match. The fixed 9×9 preset also matches because it is listed. A different program such as `rectB(3*3, 9);` needs its own entry even if it produces the same graph. This is the trade-off for keeping matching simple. No graph recognition is needed.
+For a model listing the random 7–13 program and the fixed 9×9 program, a 13×7 draw and an 8×9 draw both match. The fixed 9×9 preset also matches because it is listed. A different program such as `rectB(3*3, 9);` needs its own entry even if it produces the same graph. This is the trade-off for keeping matching simple. No graph recognition is needed.
 
-[Go setup](src/games/go/web/setup.ts) currently retains only the constructed board. Keep the source and seed alongside that board in the game record. Use the source for matching and the concrete board for replay and search. An imported graph without a source cannot automatically match a Cleg program.
+[Go setup](src/games/go/web/setup.ts) stores the source and seed alongside the graph. [The Go encoder](src/games/go/neural.rs) treats an empty starting position independently of graph size. A graph without Cleg source matches by ordered adjacency only. Matching never runs the generator.
 
 Each game chooses which fields matter. Chess can compare the board program, opening generator and move rules while ignoring the shuffle seed. Othello can compare its own settings without knowing anything about Cleg.
 
 ### Loading and running a model
 
-Validate the file, encoder version and weight shapes once when loading it. At game creation, prepare inputs for the sampled board. The proposed sparse Go network builds variable-length buffers and has **no fixed vertex or edge count**. A fixed-grid encoder would enforce its own slot capacity here, as [Goes does](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/src/model/features.cpp#L29-L72). Report a failure to prepare inputs for that sample separately from a configuration mismatch. Keep evaluation statistics in training reports.
+The [metadata reader](src/ai/onnx.rs) checks interface names, types and dynamic dimensions. `boards-ai inspect MODEL.onnx` prints the [accepted configurations](training/Readme.md#run-the-native-tools-directly) and model identity. Training checks that this reader returns the same specification before starting promotion matches. ONNX Runtime loads the actual operators and parameters on first use. The sparse Go network builds variable-length buffers and has **no fixed vertex or edge count**. A fixed-grid encoder would enforce its own slot capacity here, as [Goes does](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/src/model/features.cpp#L29-L72). Report a failure to prepare inputs for that sample separately from a configuration mismatch. Keep evaluation statistics in training reports.
 
 ### Discovery and selection
 
 In Goes the [online game manager](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/server/src/onlineGameManager.ts#L248-L255) draws the board seed at game start. Its [move request](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/server/src/onlineGameManager.ts#L369-L393) carries the configuration, moves, resignation timing and per-seat session, simulations and temperature. The [server](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/server/src/wsServer.ts#L137-L165) asks for moves through a [per-game process](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/server/src/engineManager.ts#L26-L41). A missing checkpoint can surface only when an engine turn arrives.
 
-In Boards, bind every assigned model before starting the game. Keep the [existing server queue](src/server/agents.ts). Each request identifies the game, revision, node, draft, assignment and model ID. Discard a stale reply after navigation, a changed assignment or a new move. Keep per-seat search settings separate from the model contract. Simulations and temperature can change without changing how observations are encoded.
+Boards checks assigned model IDs against the current configuration before play. Keep the [existing server queue](src/server/agents.ts). Each request identifies the game, revision, node, draft, assignment and model ID. Discard a stale reply after navigation, a changed assignment or a new move. Keep per-seat search settings separate from the model contract. Simulations and temperature can change without changing how observations are encoded.
 
-Keep [browser weights in memory](Readme.md#using-an-othello-model). List server models by authorized IDs and safe metadata only. The server resolves its own game, validates the assignment and reads its installed file. Never accept a client-supplied filesystem path or upload weights for an online seat.
+Keep [browser weights in memory](Readme.md#using-a-neural-model). List server models by authorized IDs and safe metadata only. The server resolves its own game, validates the assignment and reads its installed file. Never accept a client-supplied filesystem path or upload weights for an online seat.
 
-Prefer an explicit, compatible ID, then a single configured recommended model for that setup. With no recommendation, choose a sole matching model if available. Otherwise show the choices and use the game's built-in default for automatic selection. Report the effective evaluator. An explicitly requested missing or incompatible model produces a reason and a choice of alternatives. For the current online restart fallback, keep the requested ID, visibly report the temporary built-in and record which evaluator actually played. Never silently substitute an opponent or teacher in a comparison or training run.
+An explicit compatible selection wins. Automatic selection uses the sole matching model or defaults to the first built-in when the choice is ambiguous. The [picker](src/web/checkpoint-picker.ts) shows a mismatch and [engine controls](src/web/engine-fields.ts) require a choice for multiple matching files. After an online server restart, [the room](src/server/room.ts) retains a missing ID, shows the temporary substitute and records which turns used it. Training and matches fail on an unavailable requested model.
 
 ## The first Go network
 
@@ -322,7 +329,7 @@ Use a sparse residual graph neural network as the first candidate. Try six layer
 | Once per draft | Current selection phase, ordered selection or site marker, option meanings, usable slots and the exact next-action mask. A partial choice does not advance the board history. |
 | As rules expand | Encode ownership, protected and friendly relations, turn schedule, resignations, komi, scoring and ko rules, remaining global and seat budgets, and remaining plies wherever they can vary. Separate unlimited from zero and encode bounds without accidental saturation. |
 
-The first model can omit fields proven constant by binding. A short history cannot recover every superko consequence. Keep the full branch state in Rust. Before supporting forced-pass-only training, use the history counterexample above to compare a longer or recurrent history encoder with a fixed window. Record that approximation in the contract.
+[Rule channels](src/games/go/neural/rules.rs) include pass and suicide settings, ko, scoring, log komi, owners and turn relations. Finite counters have a remaining fraction and log limit. Large limits additionally use 18-bit limbs to distinguish the final unit. The two previous occupancies in `go-graph-v1` approximate history, including for forced-pass-only Go. A longer or recurrent observation remains an experiment. Exact legal masks and branch-specific superko stay in Rust.
 
 ### Policy follows the interaction
 
@@ -336,14 +343,14 @@ In a three-color game, Finish becomes 28. In my first three-seat sample the firs
 
 Predict expected [terminal utilities](src/ai/evaluation.rs) in stable seat order, in `[−1, 1]`. A sole winner gets +1, tied leaders get 0, other seats get −1 and an all-draw outcome yields all zeros. The game can supply a smaller equivalent head, as [Othello](src/games/othello/ai/neural.rs) does with a two-seat scalar. Search backs up the vector and chooses for the actual actor. Do not negate after each action or assume a zero sum. A draft, a capture chain and a bonus turn can all keep the same actor.
 
-Try a Go-only auxiliary target with `2 × colorCount + 1` classes per vertex. Distinguish a stone of each color, empty territory of each color and neutral space. Derive it from the [terminal board and region calculation](src/games/go/regions.rs) once per game. The existing combined control map alone loses the stone versus territory distinction. Keep captures, komi and the ownership map available for score analysis. Mask this label for an unfinished board, including early resignation. Never expose final ownership as an input.
+Go supplies an optional auxiliary target with `2 × colorCount + 1` classes per vertex. Distinguish a stone of each color, empty territory of each color and neutral space. Derive it from the [terminal board and region calculation](src/games/go/regions.rs) once per game. The existing combined control map alone loses the stone versus territory distinction. Keep captures, komi and the ownership map available for score analysis. Mask this label for an unfinished board, including early resignation. Never expose final ownership as an input.
 
 Goes [combines pairwise ranking with score margins](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/Readme.md#search-utility). That rewards improving a losing score. Boards' current utility is based on winners. Test score or pairwise heads as separate experiments before changing search preferences, especially for games with shared wins.
 
 ### Inference and reuse
 
-- Pack graphs as concatenated vertex and edge arrays with graph offsets. Offset neighbor indices within the batch. Pool, normalize and mask per sample. Translate logits back through that sample's action map. Keep durable vertex IDs separate from temporary tensor offsets. Bound queues by vertices, edges and bytes as well as request count. Group by model ID, contract and backend. Limit waiting time and support cancellation.
-- Compare Python, native Rust and browser WASM on the same fixtures. Start with a deterministic CPU reference and measure legal logits, seat values and optional heads within declared tolerances. Python is never called during a tree visit.
+- Pack graphs as concatenated vertex and edge arrays with graph offsets. Offset neighbor indices within the batch. Pool, normalize and mask per sample. Translate logits back through that sample's action map. Keep durable vertex IDs separate from temporary tensor offsets. Bound outstanding requests by active game slots and packed batches by request count and bytes, including all vertices and edges. Group by model ID, contract and backend. Limit waiting time and support cancellation.
+- Compare PyTorch and ONNX Runtime through native and browser search on the same fixtures. Start with a deterministic CPU reference and measure legal logits, seat values and optional heads within declared tolerances. Only completed batches cross the Python boundary.
 - Cache **raw inference** by the immutable model and complete encoded input, including static graph identity, history inputs, global features, draft and any masks used by the network. Resolve hash collisions by equality. Apply legality, noise and search adjustments separately. A pointwise row cache does not work when a vertex depends on its neighbors.
 - Reuse **search** only on the actual compatible game path, including chance outcomes, retained effects, selections and evaluator settings. A matching observation can share a prediction while requiring different search trees. Continue to defer graph search.
 
@@ -368,9 +375,9 @@ Use the parent **event index**, since several outcomes can share one ply. Feed t
 
 **One move can have several paths.** [Dots and Boxes](src/games/dots/mod.rs) sorts the endpoints of an edge. [Search](src/ai/report.rs) combines visits for equivalent moves and keeps a representative path. In 12 games on a 3×3 grid with four square faces, 32 visits and seed 2301, 89 of 144 recorded first selections picked the higher endpoint. For example, path `7 → 6` produced edge `[6, 7]`. Reconstructing the selections by reading the saved edge in order would invalidate those correct examples. Train each prefix against the conditional visits on its recorded path. Aggregate equivalent paths when selecting a complete move.
 
-In separate scratch copies [the current verifier](training/replay.mjs) rejected an unknown chance outcome, an illegal selected ID, an incorrect utility and a mask missing unvisited actions. It accepted changing the selected site from 1 to 2 while the move still played 1, substituting another legal draft, and duplicating a row. Keep all seven mutations as a compact regression suite for the new record contract.
+In separate scratch copies the former TypeScript verifier rejected an unknown chance outcome, an illegal selected ID, an incorrect utility and a mask missing unvisited actions. It accepted changing the selected site from 1 to 2 while the move still played 1, substituting another legal draft, and duplicating a row. The [Rust regression test](src/ai/runner/tests.rs) rejects all seven mutations.
 
-I tested the proposed path check in scratch code using the [existing move decoder](src/core/move.ts). I followed recorded selections, filled in steps with just one legal action, then compared the decoded move with the event. Across 120 self-play records covering all nine games in Boards, 21,556 examples formed 20,140 decision paths. All decoded correctly, including 89 Dots and Boxes paths and 134 [Quantum Go paths](src/games/quantum-go/input.rs) whose order differed from re-encoding the move. The check rejected all three altered records accepted above. Saving the complete path explicitly would also cover moves for which some policy rows are omitted.
+I tested the proposed path check in scratch code using the [existing move decoder](src/core/move.ts). I followed recorded selections, filled in steps with just one legal action, then compared the decoded move with the event. Across 120 self-play records covering all nine games in Boards, 21,556 examples formed 20,140 decision paths. All decoded correctly, including 89 Dots and Boxes paths and 134 [Quantum Go paths](src/games/quantum-go/input.rs) whose order differed from re-encoding the move. The check rejected all three altered records accepted above. The [new record](src/ai/runner/record.rs) saves the full path, even when policy rows are omitted.
 
 ### Quantum Go exposes a ply mismatch
 
@@ -382,13 +389,13 @@ I tested three configurations on 5×5 with three seats, sizes 1–3, same-color 
 | Random, retry | All 2,955 examples passed. The 777 chance events included chains of up to five outcomes. None created player policy targets. |
 | Owner chooses, retry | All 32 games had a ply mismatch. It affected exactly the 656 owner-resolution examples out of 3,544. Actors and terminal values agreed. |
 
-The [runner](src/ai/runner/targets.rs) records the [pending placement's internal ply](src/games/quantum-go/mod.rs). The [display](src/games/quantum-go/view.rs) deliberately subtracts one during a pending retryable placement, since the turn may be undone. The [verifier](training/replay.mjs) compares the two. In game 0 at event index 3 the record says ply 3 and the view says 2. Adjusting only those 656 numbers in a scratch copy made the whole batch pass.
+The [runner](src/ai/runner/targets.rs) records the [pending placement's internal ply](src/games/quantum-go/mod.rs). The [display](src/games/quantum-go/view.rs) deliberately subtracts one during a pending retryable placement, since the turn may be undone. The old TypeScript verifier compared the two. In game 0 at event index 3 the record says ply 3 and the view says 2. Adjusting only those 656 numbers in a scratch copy made the whole batch pass.
 
-**Proposed fix.** Make Rust expose the rule position's ply alongside the actor for verification. Join examples by event index. Compare the stored rule ply to that same internal field. Keep the UI's completed-ply display independent. Do not subtract one in the trainer or special-case Quantum Go in shared replay.
+**Implemented fix.** [Rust replay](src/ai/runner/verify.rs) joins examples by parent event index and checks rule ply directly on the position. The display continues to count completed plies independently.
 
 ### Search effort and targets
 
-The [current runner](src/ai/runner/play.rs) budgets visits for a complete move, reuses the chosen subtree, adds training exploration and samples from complete candidates early in play. [Target generation](src/ai/runner/targets.rs) reads the children along the selected path. At the root it subtracts forced exploration from non-leading edges. Cheap decisions play through without examples. A selected action can have positive raw visits and zero adjusted visits.
+The [runner](src/ai/runner/play.rs) budgets visits for a complete move, reuses the chosen subtree, adds training exploration and samples from complete candidates early in play. [Target generation](src/ai/runner/targets.rs) reads the children along the selected path. At the root it subtracts forced exploration from non-leading edges. Cheap decisions play through without examples. A selected action can have positive raw visits and zero adjusted visits.
 
 A 16-visit budget does not give every prefix 16 visits. In the three-seat sample, the median sum of raw child visits was 17 at the root and 3 at the color choice. In Quantum Go it was 16, 2 and 1 at successive depths. Reused visits explain totals above budget. Later selections can have very little evidence. Log the distribution by phase. Test extra search at weakly sampled prefixes or downweight them before increasing the entire move budget.
 
@@ -408,7 +415,7 @@ I generated and replayed **400 Go games** with the current release runner and on
 | [Two linked layers](public/board_presets/randConnBishopOrtho_rect_13_13_0.1.cleg) | 40 | 594 / 148 | 17.15 / 5.98 | 35 / 25 |
 | 19×19 | 1 | 623 / 161 | 19.07 / 6.86 | 33 / 24 |
 
-All 400 games ended by passes. The current [replay checks](training/replay.mjs) passed for all 88,515 examples. Times use the runner's elapsed seconds, excluding the separate replay. The raw JSONL took about 124 MB including configs, events and targets, before any neural feature tables. These are local CPU measurements using a heuristic teacher. They do not establish the speed or strength of a trained network.
+All 400 games ended by passes. The original replay checks passed for all 88,515 examples. Times use the runner's elapsed seconds, excluding the separate replay. The raw JSONL took about 124 MB including configs, events and targets, before any neural feature tables. These are local CPU measurements using a heuristic teacher. They do not establish the speed or strength of a trained network.
 
 The two largest families contributed 48,674 of 70,062 full-search rows, about 69%, from 40% of the games. Cheap search completed more games per second in every family and yielded fewer retained rows per second in every family. More independent games may still help learning. Measure both and compare strength per training hour.
 
@@ -440,12 +447,13 @@ A shared scheduler, record format, numerical backend and model catalog can serve
 
 Stochastic perfect-information games fit this design. Represent a chance node with the game's legal outcome distribution, sample in search, and train on actual played outcomes. A chance draw never creates a player policy row. Hidden information and simultaneous decisions need explicit observation and decision contracts before this architecture can support them safely. Do not train on private state unavailable to the acting seat.
 
-## Implementation order and acceptance checks
+## Verification and remaining work
 
-1. **Extract the contracts using Othello.** Separate file loading, configuration matching and binding. Test that seeds changing the graph size or connectivity leave the model list unchanged, and that switching rules can change it. Let a training job choose its encoder explicitly, independent of its teacher. Replace the hard-coded verification path. Match the existing Othello predictions and fixed-visit games. Test one bad export, one ambiguous selection and one replaced alias.
-2. **Make setup and replay reproducible.** Add fixed and generated Go sources, resolved setup export, task streams and complete selection paths. Run the same indexed tasks with one and two workers. Check interrupted generation recovery, the Quantum Go ply mismatch, chance sequences, equivalent paths and the corrupted-record cases. Verify that training splits survive a restart and reject an empty retraining source.
-3. **Close the Go loop.** Build the sparse encoder, train one small model on searched games, export and reload it in native Rust and browser WASM. Check isolated versus mixed-size batches, graph relabeling, disconnected vertices, masks, terminal utilities and extreme budgets. Produce the next generation with the exported model. Stop and resume across a checkpoint and compare the next scheduled tasks and sampled rows.
-4. **Measure usefulness.** Evaluate familiar and held-out boards, compare a smaller model and the ownership auxiliary loss, and promote an export only after the predeclared comparison. Record failed experiments as well as successful ones. Keep total AI test parallelism on this laptop [below 16](Architecture.md#contract-checks), including nested numerical threads.
-5. **Expand one capability at a time.** Start with multicolor Go, varying placement limits and multiple seats. Exercise chance with Quantum Go and long drafts with another game before committing to broader heads. Keep [parallel tree search, pruning and other experiments](Issues.md#ai-search-and-training) independent of this migration.
+| Area | Evidence |
+| --- | --- |
+| Search and deployment | [Engine tests](test/engine.test.ts) compare native and WebAssembly requests. [Worker tests](test/ai.test.ts) exercise model identity, cancellation and tree reuse. [Online tests](test/ai-online.test.ts) cover missing models, changed file contents and stale replies. [Edge smoke](test/browser/ai.mjs) selects files and changes models. Hardware WebGPU and standalone WebAssembly both played and analyzed generated boards with the same trained Go file. |
+| Setup and records | [Tests](src/ai/runner/tests.rs) cover indexed setup sharing, generation drift and corrupted examples. The end-to-end check audited 64 games and 10,235 rows across nine games. Ten extracted game files loaded through the application. |
+| Training | [Integration tests](training/test_training.py) check mixed sizes, isolated vertices, permutation equivariance, masking, interrupted collection, deterministic optimizer restore, real export and failure on missing training data. A three-seat Go CUDA run exercised multiple colors, placement budgets and conditional targets. Its exported network completed 12 PyTorch and 12 ONNX self-play replays. |
+| Measurements | [Experiments](training/Experiments.md) covers batch sizes, numerical agreement, the Go training protocol and comparisons. Keep combined AI parallelism on this laptop [below 16](Architecture.md#contract-checks). |
 
-The first usable milestone is one reproducible Go training cycle, an independently loadable export that matches its intended game configurations, and a second cycle using that export. Other games should continue to work without any model installed.
+Neural codecs currently cover Go and Othello. The other seven games can generate and replay searched trajectories. New neural support needs a game-owned encoder and decoder. A new network family also needs a PyTorch module and export tests. Automatic promotion currently uses two-seat comparisons. Topology splits recognize transposed rectangles and otherwise use ordered adjacency. Longer histories, model-specific symmetry augmentation and parallel tree search remain separate experiments. Graph search stays deferred.

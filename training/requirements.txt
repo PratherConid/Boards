@@ -1,2 +1,5 @@
-numpy>=1.26
-torch>=2.2
+numpy>=2.0
+torch>=2.9
+onnx>=1.19
+onnxscript>=0.5
+onnxruntime>=1.23

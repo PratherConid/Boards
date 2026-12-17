@@ -22,6 +22,18 @@ use std::rc::Rc;
 use syntax::{Program, Type};
 use value::Value;
 
+#[derive(serde::Serialize, serde::Deserialize)]
+pub struct Origin {
+    pub source: String,
+    pub seed: Option<u32>,
+}
+
+impl Origin {
+    pub fn identity(&self) -> Result<Vec<String>> {
+        syntax::identity(&self.source)
+    }
+}
+
 pub enum Output {
     Graph(Graph),
     Font(String),

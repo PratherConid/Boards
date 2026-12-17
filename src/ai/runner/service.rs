@@ -1,14 +1,13 @@
-use super::Options;
+use super::{
+    python::{Model, Python},
+    Options,
+};
 use crate::{
-    ai::{
-        batch,
-        model::{Inference, Metrics, Model},
-        registry::Descriptor,
-        Backend, Evaluate, Registry,
-    },
+    ai::{batch, registry::Descriptor, Evaluate, Registry},
     GameOperation, Result,
 };
-use std::thread::JoinHandle;
+use serde_json::{json, Value};
+use std::{sync::Arc, time::Duration};
 
 pub(super) struct Catalog;
 impl GameOperation for Catalog {
@@ -19,65 +18,95 @@ impl GameOperation for Catalog {
     }
 }
 
+#[derive(Clone)]
 pub(super) struct Player {
     pub id: &'static str,
-    pub backend: Backend,
+    pub model: Option<Arc<Model>>,
+    pub client: Option<batch::Client>,
 }
 
-pub(super) enum Service {
-    Builtin(&'static str),
-    Shared(&'static str, batch::Client, JoinHandle<Metrics>),
-    Local(&'static str, Model),
-}
-
-pub(super) fn load(
-    path: &str,
-    entries: &[Descriptor],
-    id: Option<&str>,
-) -> Result<(&'static str, Model)> {
-    let data = std::fs::read(path).map_err(|e| format!("Cannot read {path}: {e}"))?;
-    let weights: serde_json::Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
-    let entry = entries
-        .iter()
-        .find(|entry| match id {
-            Some(id) => entry.id == id,
-            None => entry.encoder.is_some() && entry.encoder == weights["encoder"].as_str(),
-        })
-        .ok_or("No matching evaluator for this checkpoint.")?;
-    Ok((entry.id, entry.model()?.load(weights)?))
+pub(super) struct Service {
+    pub player: Player,
+    worker: Option<batch::Worker>,
 }
 
 impl Service {
     pub fn new(name: &str, o: &Options, entries: &[Descriptor]) -> Result<Self> {
-        if name == "default" {
-            return Ok(Self::Builtin(entries[0].id));
-        }
-        if let Some(entry) = entries.iter().find(|entry| entry.id == name) {
+        let entry = if name == "default" {
+            entries.first()
+        } else {
+            entries.iter().find(|e| e.id == name)
+        };
+        if let Some(entry) = entry {
             if entry.encoder.is_some() {
                 return Err(format!("Use {name}=PATH to specify a checkpoint."));
             }
-            return Ok(Self::Builtin(entry.id));
+            return Ok(Self {
+                player: Player {
+                    id: entry.id,
+                    model: None,
+                    client: None,
+                },
+                worker: None,
+            });
         }
         let (id, path) = match name.split_once('=') {
             Some((id, path)) => (Some(id), path),
-            None if name.ends_with(".json") => (None, name),
+            None if name.ends_with(".pt") || name.ends_with(".onnx") => (None, name),
             None => return Err(format!("Unknown evaluator '{name}' for this game.")),
         };
-        let (id, model) = load(path, entries, id)?;
-        if o.batch {
-            let (client, thread) = batch::serve(Inference::new(model, 524288), o.workers);
-            Ok(Self::Shared(id, client, thread))
-        } else {
-            Ok(Self::Local(id, model))
-        }
+        let (mut runtime, model) = Python::start(&o.python, path, &o.device)?;
+        let model = Arc::new(model);
+        let keys = model.contract.keys();
+        let entry = entries
+            .iter()
+            .find(|e| {
+                id.is_none_or(|id| id == e.id)
+                    && e.key.as_ref().is_some_and(|key| keys.contains(key))
+            })
+            .ok_or("No matching evaluator for this model and configuration.")?;
+        let capacity = o.slots * o.workers;
+        let limits = batch::Limits {
+            capacity,
+            batch_size: o.batch_size.min(capacity),
+            wait: Duration::from_micros(o.wait_us),
+            cache_bytes: o.cache_mib << 20,
+            batch_bytes: o.batch_mib << 20,
+        };
+        let backend = Arc::clone(&model);
+        let (client, worker) =
+            batch::serve(limits, move |inputs| runtime.forward(&backend, inputs));
+        Ok(Self {
+            player: Player {
+                id: entry.id,
+                model: Some(model),
+                client: Some(client),
+            },
+            worker: Some(worker),
+        })
     }
 
-    pub fn player(&self) -> Player {
-        let (id, backend) = match self {
-            Self::Shared(id, client, _) => (*id, Backend::Shared(client.clone())),
-            Self::Local(id, model) => (*id, Backend::local(model.clone())),
-            Self::Builtin(id) => (*id, Backend::None),
+    pub fn finish(mut self) -> Result<Option<Value>> {
+        let Some(worker) = self.worker.take() else {
+            return Ok(None);
         };
-        Player { id, backend }
+        self.player.client.take();
+        let stats = worker.join().map_err(|_| "Evaluator failed.")??;
+        let model = self.player.model.as_ref().unwrap();
+        let mut value = json!(stats);
+        value["model"] = json!(model.digest);
+        value["runtime"] = json!(model.runtime);
+        value["device"] = json!(model.device);
+        Ok(Some(value))
+    }
+}
+
+impl Drop for Service {
+    fn drop(&mut self) {
+        // Also close Python when a worker, model selection or file creation failed.
+        if let Some(worker) = self.worker.take() {
+            self.player.client.take();
+            let _ = worker.join();
+        }
     }
 }

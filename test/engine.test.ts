@@ -73,27 +73,28 @@ test("native and WebAssembly bindings agree on Othello branches and invalid requ
   assert.deepEqual(query({ op: "view" }).Ok.scores, [2, 2]);
 });
 
-test("native and WebAssembly agents honor a live clock and load runtime weights", t => {
+test("native and WebAssembly agents honor a live clock and resume suspended neural searches", t => {
   const native = new NativeEngine(), web = new WebEngine();
   const query = bindings(t, native, web);
   const config = { game: "othello", dimensions: { width: 6, height: 8 } };
   const { evaluators } = query({ op: "init", config }).Ok;
   assert.deepEqual(evaluators.map((e: { id: string }) => e.id), ["position-mobility", "mobility", "corners", "neural"]);
   assert.equal(evaluators[3].encoder, "othello-v1");
+  const { spec } = testCheckpoint();
   const select = (id: string, checkpoint?: object) => query({ op: "evaluator", id, checkpoint });
   assert.ok(select("material").Err);
-  assert.ok(select("mobility", testCheckpoint()).Err);
+  assert.ok(select("mobility", spec).Err);
   assert.ok(select("neural").Err);
-  assert.ok(select("neural", { ...testCheckpoint(), encoder: "other" }).Err);
-  assert.equal(select("neural", testCheckpoint()).Ok, null);
-  const run = (engine: InstanceType<typeof NativeEngine>, timeMs?: number) => {
-    const request = { op: "analyze", seed: 23, visits: 48, reset: true, timeMs };
-    return JSON.parse(engine.request(JSON.stringify(request))).Ok;
-  };
-  for (const time of [0, undefined]) {
-    const n = run(native, time), w = run(web, time);
-    assert.equal(n.visits, time === 0 ? 1 : 48);
-    assert.deepEqual(n, w);
+  assert.ok(select("neural", { ...spec, encoder: "other" }).Err);
+  assert.equal(select("neural", spec).Ok, null);
+  const prediction = { sites: Array(48).fill(0), extras: [0], values: [0.25] };
+  for (const timeMs of [0, undefined]) {
+    let result = query({ op: "analyze", seed: 23, visits: 48, reset: true, timeMs }).Ok;
+    while ("evaluation" in result) {
+      assert.equal(result.evaluation.nodes.length, 48 * 16);
+      result = query({ op: "resume", ticket: result.ticket, prediction }).Ok;
+    }
+    assert.equal(result.visits, timeMs === 0 ? 1 : 48);
   }
 });
 

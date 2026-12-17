@@ -123,6 +123,18 @@ pub struct Program {
     pub functions: BTreeMap<String, Function>,
     pub body: Vec<Stmt>,
 }
+/// Keep token boundaries and decoded literals, ignoring whitespace and comments.
+/// Matching an already resolved board never runs the generator.
+pub(super) fn identity(source: &str) -> Result<Vec<String>> {
+    limits::source_limit(source)?;
+    let mut tokens = lexer::tokens(source)?;
+    tokens.pop(); // End of input.
+    if tokens.is_empty() {
+        return Err("Empty Cleg program.".into());
+    }
+    Ok(tokens.into_iter().map(|token| token.text).collect())
+}
+
 pub fn compile(source: &str) -> Result<Program> {
     let program = parser::parse(lexer::tokens(source)?)?;
     check::check(&program)?;

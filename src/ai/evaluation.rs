@@ -74,6 +74,11 @@ pub trait Evaluate: Game + Sized + 'static {
         None
     }
 
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    fn terminal_labels(&self, _p: &Position<Self::State>) -> Option<Vec<usize>> {
+        None
+    }
+
     /// Optional one-based stone color on each vertex, zero for neutral.
     fn ownership(&self, _position: &Position<Self::State>) -> Option<Vec<u64>> {
         None
@@ -90,10 +95,6 @@ pub trait Evaluator<G: Game> {
         prefix: &[usize],
         actions: &[usize],
     ) -> Result<Evaluation>;
-
-    fn adaptive_exploration(&self) -> bool {
-        false
-    }
 }
 
 /// A pure scoring function can be registered directly. A stateful evaluator
@@ -110,19 +111,5 @@ where
         actions: &[usize],
     ) -> Result<Evaluation> {
         Ok(self(game, position, prefix, actions))
-    }
-}
-
-impl<G: Game> dyn Evaluator<G> + '_ {
-    pub fn predict(
-        &mut self,
-        game: &G,
-        position: &Position<G::State>,
-        prefix: &[usize],
-        actions: &[usize],
-    ) -> Result<Evaluation> {
-        let mut output = self.evaluate(game, position, prefix, actions)?;
-        output.normalize(game.info().seats.len(), actions.len())?;
-        Ok(output)
     }
 }

@@ -17,6 +17,8 @@ mod datalog;
 #[path = "../games/dots/mod.rs"]
 mod dots;
 mod game;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+mod generated;
 #[path = "../games/go/mod.rs"]
 mod go;
 #[path = "../games/gomoku/mod.rs"]
@@ -87,4 +89,10 @@ impl Engine {
     pub fn request(&mut self, input: String) -> String {
         serde_json::to_string(&self.session.execute(&input)).expect("serializable engine reply")
     }
+}
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen(js_name=inspectModel))]
+#[cfg_attr(not(target_arch = "wasm32"), napi(js_name = "inspectModel"))]
+pub fn inspect_model(bytes: &[u8]) -> String {
+    serde_json::to_string(&ai::onnx::inspect(bytes)).expect("serializable model metadata")
 }

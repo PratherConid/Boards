@@ -1,6 +1,6 @@
 import type { Checkpoint } from "../../ai/evaluators.js";
 import type { EngineChoice } from "../../ai/protocol.js";
-import type { GameConfig, OpenGame } from "../../games/catalog.js";
+import type { OpenGame } from "../../games/catalog.js";
 import type { SeatPlan } from "../../match/protocol.js";
 import { checkpointPicker } from "../checkpoint-picker.js";
 import type { LocalAI } from "../match-access.js";
@@ -34,7 +34,7 @@ function seatRow(id: string, index: number, game: OpenGame["info"], files: reado
   update();
   row.append(caption, choice, name, engine.fields);
   return {
-    row, setFiles: engine.setFiles,
+    row, setFiles: engine.setFiles, setGame: engine.setGame,
     describe(title: string) {
       caption.textContent = title;
       name.setAttribute("aria-label", "Invite to " + title);
@@ -59,22 +59,28 @@ export class Seats {
   private online = false;
   private picker?: ReturnType<typeof checkpointPicker>;
   private files: readonly Checkpoint[] = [];
+  private game?: string;
   private registry?: string;
 
   reset(): void {
     this.rows = [];
     this.picker = undefined;
     this.files = [];
-    this.registry = undefined;
+    this.game = this.registry = undefined;
     this.container.replaceChildren();
   }
 
-  render(info: OpenGame["info"], config: GameConfig, server?: { random: boolean }, initial?: LocalAI): void {
+  render(info: OpenGame["info"], server?: { random: boolean }, initial?: LocalAI): void {
     const registry = JSON.stringify([info.id, info.evaluators]);
-    if (this.online !== Boolean(server) || registry !== this.registry) this.reset();
-    this.registry = registry;
+    if (this.online !== Boolean(server) || this.game !== info.id) this.reset();
+    this.game = info.id;
+    if (this.registry !== registry) {
+      this.registry = registry;
+      this.picker?.setGame(info);
+      for (const row of this.rows) row.setGame(info);
+    }
     this.online = Boolean(server);
-    if (!server && info.evaluators.some(e => e.encoder) && !this.picker) this.showModels(config, initial?.checkpoints);
+    if (!server && info.evaluators.some(e => e.encoder) && !this.picker) this.showModels(info, initial?.checkpoints);
     const { seats } = info;
     for (const removed of this.rows.splice(seats.length)) removed.row.remove();
     seats.forEach((title, index) => {
@@ -88,8 +94,8 @@ export class Seats {
     });
   }
 
-  showModels(config: GameConfig, current?: readonly Checkpoint[]) {
-    this.picker = checkpointPicker(this.id, config, current, files => {
+  showModels(info: OpenGame["info"], current?: readonly Checkpoint[]) {
+    this.picker = checkpointPicker(this.id, info, current, files => {
       this.files = files;
       for (const row of this.rows) row.setFiles(files);
     });

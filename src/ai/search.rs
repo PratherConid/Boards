@@ -1,6 +1,7 @@
 use super::{
+    scorer::Scorer,
     tree::{Branch, Node},
-    Budget, Evaluate, Evaluator,
+    Budget, Evaluate,
 };
 use crate::{
     game::{Position, Sampler},
@@ -39,13 +40,13 @@ impl Search {
         self.nodes.first().map_or(0, |root| root.visits)
     }
 
-    pub fn start<G: Evaluate>(
+    pub async fn start<G: Evaluate>(
         &mut self,
         game: &G,
         id: Id,
         root: &Position<G::State>,
         prefix: &[usize],
-        evaluator: &mut dyn Evaluator<G>,
+        evaluator: &mut Scorer<G>,
     ) -> Result<()> {
         if self.position != id || self.prefix != prefix {
             self.clear();
@@ -60,20 +61,22 @@ impl Search {
             self.position = id;
             self.prefix = prefix.to_vec();
             self.nodes
-                .push(Node::expand(game, root, prefix, evaluator)?);
+                .push(Node::expand(game, root, prefix, evaluator).await?);
         }
-        self.nodes[0].materialize(game, root, prefix, evaluator)
+        self.nodes[0]
+            .materialize(game, root, prefix, evaluator)
+            .await
     }
 
     /// Bound the number of cached boards between history cleanups. Large
     /// budgets still get all requested visits. Only the scratch data changes.
-    pub fn run<G: Evaluate>(
+    pub async fn run<G: Evaluate>(
         &mut self,
         game: &G,
         root: &Position<G::State>,
         budget: Budget,
         rng: &mut Sampler,
-        evaluator: &mut dyn Evaluator<G>,
+        evaluator: &mut Scorer<G>,
         retained: &[Position<G::State>],
     ) -> Result<()> {
         let window = (262_144 / game.info().board.len().max(1)).max(1) as u32;
@@ -84,10 +87,12 @@ impl Search {
         loop {
             let previous = self.visits() - initial;
             let mut done = false;
-            let result = self.run_batch(game, root, rng, evaluator, |completed| {
-                done = budget.finished(previous + completed);
-                done || completed >= window
-            });
+            let result = self
+                .run_batch(game, root, rng, evaluator, |completed| {
+                    done = budget.finished(previous + completed);
+                    done || completed >= window
+                })
+                .await;
             // Only the recorded line owns long-lived superko identities.
             game.after_rollback(retained);
             result?;
@@ -104,12 +109,12 @@ impl Search {
 
     /// One simulation always reaches at least one complete decision. Prefix
     /// nodes borrow their base board. Only Finish or a rule event advances it.
-    fn run_batch<G: Evaluate>(
+    async fn run_batch<G: Evaluate>(
         &mut self,
         game: &G,
         root: &Position<G::State>,
         rng: &mut Sampler,
-        evaluator: &mut dyn Evaluator<G>,
+        evaluator: &mut Scorer<G>,
         mut finished: impl FnMut(u32) -> bool,
     ) -> Result<()> {
         let mut positions = vec![None; self.nodes.len()];
@@ -166,7 +171,7 @@ impl Search {
                         Rc::clone(parent)
                     };
                     if child == positions.len() {
-                        let new = Node::expand(game, &next, &prefix, evaluator)?;
+                        let new = Node::expand(game, &next, &prefix, evaluator).await?;
                         self.nodes.push(new);
                         self.nodes[i].edges[slot].child = Some(child);
                         positions.push(Some(next));
@@ -175,12 +180,9 @@ impl Search {
                     }
                 }
                 i = child;
-                self.nodes[i].materialize(
-                    game,
-                    positions[i].as_ref().unwrap(),
-                    &prefix,
-                    evaluator,
-                )?;
+                self.nodes[i]
+                    .materialize(game, positions[i].as_ref().unwrap(), &prefix, evaluator)
+                    .await?;
                 let next = &self.nodes[i];
                 // A forced continuation costs no policy evaluation. Bound the
                 // length of forced runs in variants that can retry forever.

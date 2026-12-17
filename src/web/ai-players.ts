@@ -33,8 +33,8 @@ export class AiPlayers {
     this.editor.reset();
     this.error.textContent = "";
     const { checkpoints, players } = match.localAI;
-    if (players) this.editor.render(info, match.session.config, undefined, { checkpoints, players });
-    else if (supportsFiles) this.editor.showModels(match.session.config, checkpoints);
+    if (players) this.editor.render(info, undefined, { checkpoints, players });
+    else if (supportsFiles) this.editor.showModels(info, checkpoints);
     this.describe(match);
   }
 

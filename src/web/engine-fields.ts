@@ -1,4 +1,4 @@
-import { availableEvaluators, preferred, type CheckpointInfo, type Selection } from "../ai/evaluators.js";
+import { availableEvaluators, checkpointLabel, preferred, supports, type CheckpointInfo, type Selection } from "../ai/evaluators.js";
 import type { OpenGame } from "../games/catalog.js";
 import { defaultVisits, localVisitLimit, onlineVisitLimit, readEngine, type EngineChoice } from "../ai/protocol.js";
 import { label } from "./dom.js";
@@ -49,8 +49,10 @@ export function engineFields(prefix: string, game: OpenGame["info"], browserFile
     visits.parentElement!.hidden = temperature.parentElement!.hidden = sample;
     visits.disabled = temperature.disabled = fields.hidden || sample;
     const files = entries().find(e => e.id === evaluator.value)?.checkpoints ?? [];
-    checkpoint.replaceChildren(...files.map(file => new Option(file.id, file.id)));
-    if (id && files.some(file => file.id === id)) checkpoint.value = id;
+    checkpoint.replaceChildren(...files.map(file => new Option(checkpointLabel(file), file.id)));
+    if (files.length > 1) checkpoint.prepend(new Option("Choose a model…", ""));
+    checkpoint.required = files.length > 1;
+    checkpoint.value = id && files.some(file => file.id === id) ? id : files.length === 1 ? files[0].id : "";
     checkpoint.parentElement!.hidden = !files.length;
     checkpoint.disabled = fields.hidden || !files.length;
   }
@@ -60,7 +62,7 @@ export function engineFields(prefix: string, game: OpenGame["info"], browserFile
     visits.max = String(limit());
     const options = entries();
     const saved = selections.get(host.value);
-    const selected = saved && options.some(e => e.id === saved.evaluator) ? saved : preferred(options);
+    const selected = saved && supports(options, saved) ? saved : preferred(options);
     evaluator.replaceChildren(...options.map(e => new Option(e.label, e.id)));
     evaluator.value = selected.evaluator;
     updateFields(selected.checkpointId);
@@ -85,11 +87,12 @@ export function engineFields(prefix: string, game: OpenGame["info"], browserFile
   refresh();
   return {
     fields, temperature, visits, direct,
+    setGame(next: OpenGame["info"]) { game = next; update(); },
     setFiles(files: readonly CheckpointInfo[] = []) { browserFiles = files; update(); },
     show(enabled: boolean) {
       fields.hidden = evaluator.disabled = !enabled;
       visits.disabled = temperature.disabled = !enabled || direct();
-      checkpoint.disabled = !enabled || !checkpoint.value;
+      checkpoint.disabled = !enabled || checkpoint.parentElement!.hidden;
       host.disabled = !enabled || serverOnly;
     },
     read(): EngineChoice {

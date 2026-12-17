@@ -1,7 +1,9 @@
 //! The game supplies the evaluator list. Resolve names once, outside MCTS.
 use super::{
-    model::{Inference, Model, ModelSpec},
-    Evaluate, Evaluation, Evaluator, Input, Prediction,
+    model::Contract,
+    scorer::{Codec, Scorer},
+    task::Port,
+    Evaluate, Evaluation, Evaluator,
 };
 use crate::{
     game::{Game, Position, Sampler},
@@ -15,23 +17,23 @@ type State<G> = Position<<G as Game>::State>;
 type Pick<G> = fn(&G, &State<G>, &[usize], &mut Sampler) -> Result<Choice>;
 
 /// A direct player draws a complete move without creating a search tree.
-pub enum Strategy<'a, G: Game> {
-    Search(Box<dyn Evaluator<G> + 'a>),
+pub enum Strategy<G: Game> {
+    Search(Scorer<G>),
     Direct(Pick<G>),
 }
 
 type Build<G> = dyn Fn(&G) -> Box<dyn Evaluator<G>>;
 type Score<G, T> = fn(&G, &T, &State<G>, &[usize], &[usize]) -> Result<Evaluation>;
-pub(crate) type Encode<G> = fn(&G, &State<G>, &[usize]) -> Result<Input>;
-type Decode<G> = fn(&G, &State<G>, &[usize], &Prediction) -> Result<Evaluation>;
 
-#[derive(Serialize, Clone, Copy)]
+#[derive(Serialize, Clone)]
 pub struct Descriptor {
     pub id: &'static str,
     pub label: &'static str,
     pub direct: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub encoder: Option<&'static str>,
+    pub encoder: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub key: Option<String>,
 }
 
 pub struct Registration<G: Game> {
@@ -42,7 +44,7 @@ pub struct Registration<G: Game> {
 enum Factory<G: Game> {
     Builtin(Box<Build<G>>),
     Direct(Pick<G>),
-    Network(Encode<G>, Decode<G>),
+    Network(Rc<Codec<G>>),
 }
 
 struct Prepared<G: Game, T> {
@@ -74,6 +76,7 @@ impl<G: Evaluate> Registration<G> {
                 label,
                 direct: false,
                 encoder: None,
+                key: None,
             },
             factory: Factory::Builtin(Box::new(build)),
         }
@@ -101,46 +104,50 @@ impl<G: Evaluate> Registration<G> {
                 label,
                 direct: true,
                 encoder: None,
+                key: None,
             },
             factory: Factory::Direct(pick),
         }
     }
 
-    pub fn neural(
-        id: &'static str,
-        label: &'static str,
-        encoder: &'static str,
-        encode: Encode<G>,
-        decode: Decode<G>,
-    ) -> Self {
+    pub fn neural(id: &'static str, label: &'static str, codec: Codec<G>) -> Self {
         Self {
             info: Descriptor {
                 id,
                 label,
                 direct: false,
-                encoder: Some(encoder),
+                encoder: Some(codec.contract.encoder.clone()),
+                key: Some(codec.key.clone()),
             },
-            factory: Factory::Network(encode, decode),
+            factory: Factory::Network(Rc::new(codec)),
         }
     }
 
-    pub fn bind<'a>(&self, game: &G, backend: &'a mut Backend) -> Result<Strategy<'a, G>> {
-        match (&self.factory, backend) {
-            (Factory::Builtin(build), Backend::None) => Ok(Strategy::Search(build(game))),
-            (Factory::Direct(pick), Backend::None) => Ok(Strategy::Direct(*pick)),
-            (Factory::Builtin(_) | Factory::Direct(_), _) => {
-                Err("This evaluator does not accept a checkpoint.".into())
-            }
-            (Factory::Network(..), Backend::None) => {
-                Err("Load a neural model before searching.".into())
-            }
-            (Factory::Network(encode, decode), inference) => {
-                Ok(Strategy::Search(Box::new(Network {
-                    encode: *encode,
-                    decode: *decode,
-                    inference,
-                })))
-            }
+    pub fn codec(&self) -> Option<&Codec<G>> {
+        match &self.factory {
+            Factory::Network(codec) => Some(codec),
+            _ => None,
+        }
+    }
+
+    pub fn check(&self, model: Option<&Contract>) -> Result<()> {
+        match (self.codec(), model) {
+            (Some(codec), Some(model)) => codec.check(model),
+            (Some(_), None) => Err("Load a neural model before searching.".into()),
+            (None, Some(_)) => Err("This evaluator does not accept a checkpoint.".into()),
+            (None, None) => Ok(()),
+        }
+    }
+
+    pub fn bind(&self, game: &G, port: Port, player: usize) -> Strategy<G> {
+        match &self.factory {
+            Factory::Builtin(build) => Strategy::Search(Scorer::Builtin(build(game))),
+            Factory::Direct(pick) => Strategy::Direct(*pick),
+            Factory::Network(codec) => Strategy::Search(Scorer::Neural {
+                codec: Rc::clone(codec),
+                port,
+                player,
+            }),
         }
     }
 }
@@ -156,7 +163,7 @@ impl<G: Evaluate> Registry<G> {
         for (i, entry) in entries.iter().enumerate() {
             let id = entry.info.id;
             if matches!(id, "" | "default" | "list")
-                || entry.info.encoder == Some("")
+                || entry.info.encoder.as_deref() == Some("")
                 || entry.info.label.trim().is_empty()
                 || !id
                     .bytes()
@@ -170,7 +177,7 @@ impl<G: Evaluate> Registry<G> {
     }
 
     pub fn descriptors(&self) -> Vec<Descriptor> {
-        self.0.iter().map(|entry| entry.info).collect()
+        self.0.iter().map(|entry| entry.info.clone()).collect()
     }
 
     pub fn get(&self, id: &str) -> Result<&Registration<G>> {
@@ -185,66 +192,16 @@ impl<G: Evaluate> Registry<G> {
     }
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    pub fn training_encoder(&self, selected: &str) -> Option<(&'static str, Encode<G>)> {
-        // A heuristic teacher can generate examples for the first network.
-        let selected = self.0.iter().filter(|entry| entry.info.id == selected);
-        selected.chain(&self.0).find_map(|reg| match reg.factory {
-            Factory::Network(encode, _) => Some((reg.info.encoder?, encode)),
-            _ => None,
-        })
-    }
-}
-
-/// Workers own the inference cache. Rebinding a game never copies weights
-/// into its positions or forces a worker to throw away cached predictions.
-#[derive(Default)]
-pub enum Backend {
-    #[default]
-    None,
-    Local(Box<Inference>),
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    Shared(super::batch::Client),
-}
-
-impl Backend {
-    pub fn local(model: Model) -> Self {
-        Self::Local(Box::new(Inference::new(model, 131072)))
-    }
-}
-
-impl Descriptor {
-    pub fn model(self) -> Result<ModelSpec> {
-        self.encoder
-            .map(|encoder| ModelSpec { encoder })
-            .ok_or_else(|| "This evaluator does not accept a checkpoint.".into())
-    }
-}
-
-struct Network<'a, G: Game> {
-    encode: Encode<G>,
-    decode: Decode<G>,
-    inference: &'a mut Backend,
-}
-
-impl<G: Game> Evaluator<G> for Network<'_, G> {
-    fn adaptive_exploration(&self) -> bool {
-        true
-    }
-
-    fn evaluate(
-        &mut self,
-        game: &G,
-        position: &State<G>,
-        prefix: &[usize],
-        actions: &[usize],
-    ) -> Result<Evaluation> {
-        let input = (self.encode)(game, position, prefix)?;
-        let prediction = match self.inference {
-            Backend::Local(inference) => inference.batch(vec![input]).pop().unwrap(),
-            #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-            Backend::Shared(client) => client.predict(input)?,
-            Backend::None => unreachable!("validated at binding"),
-        };
-        (self.decode)(game, position, actions, &prediction)
+    pub fn training_encoder(&self, selected: Option<&str>) -> Result<Option<&Codec<G>>> {
+        match selected {
+            Some(id) => self
+                .0
+                .iter()
+                .filter_map(Registration::codec)
+                .find(|codec| codec.contract.encoder == id)
+                .map(Some)
+                .ok_or_else(|| format!("Unknown training encoder '{id}'.")),
+            None => Ok(self.0.iter().find_map(Registration::codec)),
+        }
     }
 }

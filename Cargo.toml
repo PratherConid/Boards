@@ -21,6 +21,8 @@ ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 libm = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10.9"
+prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen = "0.2"

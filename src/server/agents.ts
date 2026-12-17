@@ -61,7 +61,7 @@ export class ServerAgents {
         this.active = request.root;
         const report = await this.client.search(request);
         this.active = undefined;
-        if (report && !this.closed) this.matches.playEngine(request.root, engineMove(report, request.settings.temperature));
+        if (report && !this.closed) this.matches.playEngine(request, engineMove(report, request.settings.temperature));
       } catch (error) {
         this.active = undefined;
         if (!(error instanceof HttpError && error.status === 409)) {

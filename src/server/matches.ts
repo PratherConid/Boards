@@ -2,7 +2,7 @@ import { availableEvaluators, checkpointFor } from "../ai/evaluators.js";
 import type { ModelLibrary } from "../ai/node-models.js";
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { currentRoot, requestSearch, type SearchRoot } from "../ai/protocol.js";
+import { currentRoot, requestSearch, type SearchRequest } from "../ai/protocol.js";
 import type { Move } from "../core/move.js";
 import { uniformIndex, type RandomIndex } from "../core/chance.js";
 import type { TimeControl } from "../match/clock.js";
@@ -72,12 +72,18 @@ export class Matches {
 
   // Deliberately separate from account mutations. No network endpoint can
   // request an engine turn, select a checkpoint or submit on a bot's behalf.
-  playEngine(root: SearchRoot, move: Move) {
+  playEngine(request: SearchRequest, move: Move) {
+    const { root, settings } = request;
     this.edit(root.match, room => {
-      if (!room.activeEngine || !currentRoot(root, room.id, room.session)) {
+      const active = room.activeEngine;
+      if (!active || active.evaluator !== settings.evaluator || active.checkpointId !== settings.checkpointId
+        || !currentRoot(root, room.id, room.session)) {
         throw new HttpError(409, "The AI turn has changed.");
       }
-      room.session.submit(root.revision, move, this.now());
+      const now = this.now();
+      if (room.session.expireClock(now)) return;
+      room.session.submit(root.revision, move, now);
+      room.recordEngineMove(request);
       room.draw = null;
     });
   }

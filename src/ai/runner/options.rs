@@ -1,20 +1,36 @@
+use super::schedule::Pool;
 use crate::{graph::Grid, Result};
 use serde_json::{json, Value};
 
 pub const HELP: &str =
     "boards-ai selfplay --output PATH [--model ID|PATH] [--cheap-probability P] [--cheap-visits N]
 boards-ai match --against ID|PATH [--model ID|PATH] [--opening N] [--ms N]
-boards-ai predict --model PATH < features.json
+boards-ai replay [--input games.jsonl] [--features | --extract INDEX saved.json] [--encoder ID | --learner run.json] [--audit FILE]
+boards-ai describe [--config FILE] [--encoder ID]
+boards-ai inspect MODEL.onnx
 Common options: --games 16 --workers 2 --visits 64 --seed 1 --max-events 10000
+Use --start-index N or --indices 0,2,4 for task scheduling. Use --branch N with saved records.
 Use --config FILE for a Boards game configuration or record, or --sizes 6,8,6x8 for Othello.
-Choose a registered evaluator ID, a checkpoint.json path, or ID=PATH. The game supplies the default. Matches alternate colors in pairs with identical random openings.
-Use --inference inline|batch (default inline).
+Choose a registered evaluator ID, a PyTorch .pt or ONNX .onnx path, or ID=PATH. The game supplies the default. Matches alternate colors in pairs with identical random openings.
+Use --python PATH --device cpu|cuda --games-per-worker N --batch-size N --wait-us N --cache-mib N --batch-mib N.
 Use --ms for an equal wall-time budget per move instead of --visits.";
+
+#[derive(PartialEq)]
+pub enum Mode {
+    Selfplay,
+    Match,
+    Describe,
+}
 
 pub struct Options {
     pub games: usize,
     pub workers: usize,
-    pub configurations: Vec<Value>,
+    pub pool: Pool,
+    pub run: String,
+    pub split: String,
+    pub branch: Option<usize>,
+    indices: Vec<usize>,
+    start: usize,
     pub max_events: usize,
     pub visits: u32,
     pub cheap_visits: u32,
@@ -25,7 +41,14 @@ pub struct Options {
     pub output: Option<String>,
     pub opening: usize,
     pub ms: Option<u64>,
-    pub batch: bool,
+    pub encoder: Option<String>,
+    pub python: String,
+    pub device: String,
+    pub slots: usize,
+    pub batch_size: usize,
+    pub wait_us: u64,
+    pub cache_mib: usize,
+    pub batch_mib: usize,
 }
 
 fn number<T: std::str::FromStr>(s: &str) -> Result<T> {
@@ -50,11 +73,25 @@ pub fn default_config() -> Value {
 }
 
 impl Options {
-    pub fn parse(training: bool, mut args: impl Iterator<Item = String>) -> Result<Self> {
+    pub fn index(&self, offset: usize) -> usize {
+        self.indices
+            .get(offset)
+            .copied()
+            .unwrap_or(self.start + offset)
+    }
+
+    pub fn parse(mode: Mode, mut args: impl Iterator<Item = String>) -> Result<Self> {
+        let training = mode == Mode::Selfplay;
+        let paired = mode == Mode::Match;
         let mut o = Self {
             games: 16,
             workers: 2,
-            configurations: vec![],
+            pool: Pool::default(),
+            run: "standalone".into(),
+            split: if paired { "match" } else { "train" }.into(),
+            branch: None,
+            start: 0,
+            indices: vec![],
             max_events: 10_000,
             visits: 64,
             cheap_visits: 0,
@@ -63,36 +100,55 @@ impl Options {
             model: "default".into(),
             against: None,
             output: None,
-            opening: 4,
+            opening: if paired { 4 } else { 0 },
             ms: None,
-            batch: false,
+            encoder: None,
+            python: "python".into(),
+            device: "cpu".into(),
+            slots: 1,
+            batch_size: 32,
+            wait_us: 0,
+            cache_mib: 64,
+            batch_mib: 32,
         };
         let mut explicit_visits = false;
+        let mut explicit_games = false;
         while let Some(key) = args.next() {
             let value = args
                 .next()
                 .ok_or_else(|| format!("Missing value for {key}."))?;
+            if mode == Mode::Describe
+                && !matches!(
+                    key.as_str(),
+                    "--config" | "--sizes" | "--branch" | "--encoder"
+                )
+            {
+                return Err(format!(
+                    "Unknown describe option '{key}'. Use inspect for a saved model."
+                ));
+            }
             match key.as_str() {
-                "--games" => o.games = number(&value)?,
+                "--games" => {
+                    explicit_games = true;
+                    o.games = number(&value)?;
+                }
+                "--indices" if training => {
+                    o.indices = value.split(',').map(number).collect::<Result<_>>()?
+                }
+                "--start-index" => o.start = number(&value)?,
+                "--run" => o.run = value,
+                "--split" => o.split = value,
+                "--branch" => o.branch = Some(number(&value)?),
                 "--workers" => o.workers = number(&value)?,
                 "--max-events" => o.max_events = number(&value)?,
-                "--config" | "--sizes" if !o.configurations.is_empty() => {
+                "--config" | "--sizes" if !o.pool.items.is_empty() => {
                     return Err("Choose one of --config or --sizes.".into());
                 }
-                "--config" => {
-                    let data =
-                        std::fs::read(&value).map_err(|e| format!("Cannot read {value}: {e}"))?;
-                    let mut game: Value =
-                        serde_json::from_slice(&data).map_err(|e| e.to_string())?;
-                    if let Some(config) = game.get_mut("config") {
-                        game = config.take();
-                    }
-                    o.configurations.push(game);
-                }
+                "--config" => o.pool = Pool::read(&value)?,
                 "--sizes" => {
                     for size in value.split(',') {
-                        o.configurations
-                            .push(json!({"game":"othello","dimensions":dimensions(size)?}));
+                        o.pool
+                            .push(json!({"game":"othello","dimensions":dimensions(size)?}), 1)?;
                     }
                 }
                 "--visits" => {
@@ -108,27 +164,40 @@ impl Options {
                     }
                 }
                 "--cheap-probability" if training => o.cheap_probability = number(&value)?,
-                "--inference" => {
-                    o.batch = match value.as_str() {
-                        "inline" => false,
-                        "batch" => true,
-                        _ => return Err("Use --inference inline or --inference batch.".into()),
-                    }
-                }
+                "--encoder" => o.encoder = Some(value),
+                "--python" => o.python = value,
+                "--device" if matches!(value.as_str(), "cpu" | "cuda") => o.device = value,
+                "--games-per-worker" => o.slots = number(&value)?,
+                "--batch-size" => o.batch_size = number(&value)?,
+                "--wait-us" => o.wait_us = number(&value)?,
+                "--cache-mib" => o.cache_mib = number(&value)?,
+                "--batch-mib" => o.batch_mib = number(&value)?,
                 "--output" => o.output = Some(value),
-                "--against" if !training => o.against = Some(value),
-                "--opening" if !training => o.opening = number(&value)?,
-                "--ms" if !training => o.ms = Some(number(&value)?),
+                "--against" if paired => o.against = Some(value),
+                "--opening" => o.opening = number(&value)?,
+                "--ms" if paired => o.ms = Some(number(&value)?),
                 _ => return Err(format!("Unknown option {key}.")),
             }
         }
-        if o.configurations.is_empty() {
-            o.configurations.push(default_config());
+        if o.pool.items.is_empty() {
+            o.pool.push(default_config(), 1)?;
         }
         if explicit_visits && o.ms.is_some() {
             return Err("Choose one of --visits or --ms.".into());
         }
-        if !training && !o.games.is_multiple_of(2) {
+        if !o.indices.is_empty() {
+            if explicit_games || o.start > 0 || o.indices.windows(2).any(|w| w[0] >= w[1]) {
+                return Err("Use sorted unique --indices without --games or --start-index.".into());
+            }
+            o.games = o.indices.len();
+        }
+        if o.run.is_empty() || o.split.is_empty() {
+            return Err("Run and split identifiers cannot be empty.".into());
+        }
+        if o.start.checked_add(o.games).is_none() {
+            return Err("Task index overflow.".into());
+        }
+        if paired && (!o.games.is_multiple_of(2) || !o.start.is_multiple_of(2)) {
             return Err("Specify an even number of games for paired matches.".into());
         }
         if o.max_events == 0 {
@@ -146,10 +215,20 @@ impl Options {
         if training && o.output.is_none() {
             return Err("Specify --output for self-play.".into());
         }
-        if !training && o.against.is_none() {
+        if paired && o.against.is_none() {
             return Err("Specify --against for a match.".into());
         }
         o.workers = o.workers.min(o.games);
+        o.slots = o.slots.min(o.games.div_ceil(o.workers));
+        if o.slots.checked_mul(o.workers).is_none()
+            || o.batch_size == 0
+            || o.slots == 0
+            || o.batch_mib == 0
+            || o.batch_mib > usize::MAX >> 20
+            || o.cache_mib > usize::MAX >> 20
+        {
+            return Err("Invalid queue capacity, batch size or memory budget.".into());
+        }
         Ok(o)
     }
 }

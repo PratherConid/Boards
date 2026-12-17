@@ -48,6 +48,10 @@ impl Info {
     pub fn finish(&self) -> usize {
         self.board.len() + self.palette.len()
     }
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    pub fn record_board(&self) -> Value {
+        json!({"vertices":self.board.vertices,"edges":self.board.edges})
+    }
     pub fn view(&self) -> Value {
         let palette: Vec<_> = self
             .palette
@@ -148,6 +152,11 @@ pub trait Game {
     type State: Clone;
     fn info(&self) -> &Info;
     fn initial(&self) -> Result<Position<Self::State>>;
+    /// Supply a replayable opening, including all generated choices.
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    fn resolved_setup(&self, input: &Value) -> Value {
+        input.clone()
+    }
     /// Release game-local indexes for positions discarded by a failed replay.
     fn after_rollback(&self, _retained: &[Position<Self::State>]) {}
     fn view(&self, p: &Position<Self::State>) -> Value;

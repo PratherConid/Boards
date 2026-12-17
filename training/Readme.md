@@ -1,81 +1,133 @@
-# Boards self-play and training
+# Self-play and training
 
-You can play and analyze games with the [heuristic engines](../Readme.md#play-and-analyze-with-ai) without installing Python. The native runner plays any current game using its Rust rules. Othello has the first feature encoder and PyTorch trainer. See [experiments](Experiments.md) for measurements of the trained checkpoints. Keep installed weights in `models/` and training runs in `checkpoints/`. Git ignores both directories.
+Use [the play instructions](../Readme.md#using-a-neural-model) if you already have a Boards ONNX model. Python is needed for training and native neural self-play. Browser, terminal and server play use the exported model directly.
 
-## Run a small experiment
+[Rust](../src/ai/runner/) owns game generation, rule history, search, legal actions, visit targets and replay. A [Python worker](serve.py) runs a single batched forward pass for all the positions in each request. Self-play loads PyTorch weights into the [same network](networks.py) that the optimizer trains. Promotion matches load the ONNX export. The [AI plan](../AI_Plan.md) describes the boundaries, experiments and limitations.
 
-Run these commands from the repository root. The examples use PowerShell and the default Cargo target directory. On other platforms use `target/release/boards-ai` and the Python executable from your virtual environment. If you set `CARGO_TARGET_DIR`, use that directory in place of `target`.
+## First run
+
+Run these PowerShell commands from the repository root with the [Boards build prerequisites](../Readme.md) and Python 3.12 or later. The examples assume Cargo's default target directory. On other platforms use `target/release/boards-ai` and `.venv/bin/python`. If you set `CARGO_TARGET_DIR`, adjust the runner path accordingly.
 
 ```powershell
 cargo build --locked --release --features training --bin boards-ai
 $runner = ".\target\release\boards-ai.exe"
-$run = ".\checkpoints\trial"
-New-Item -ItemType Directory -Force -Path $run | Out-Null
-$model = Join-Path $run "trial.json"
-& $runner selfplay --games 120 --sizes 4,6,8,6x8 --visits 96 --workers 2 --seed 431 --output "$run\games.jsonl"
-```
-
-The executable runs all searches and simulations directly in Rust. For offline training, use Python 3.10 or later with NumPy and a CPU build of PyTorch.
-
-```powershell
 python -m venv .venv
 $python = ".\.venv\Scripts\python.exe"
-& $python -m pip install -r training/requirements.txt
-& $python training/train.py "$run\games.jsonl" --epochs 12 --threads 2 --seed 29 --out $model --verify $runner
-& $runner match --model $model --against position-mobility --games 60 --sizes 6,8,6x8 --opening 6 --ms 10 --workers 2 --seed 923 --output "$run\matches.jsonl"
-& $python training/evaluate.py "$run\matches.jsonl"
+& $python -m pip install --cache-dir .\checkpoints\.cache\pip -r training/requirements.txt
+& $python -B training/test_training.py
+$run = ".\checkpoints\go\trial"
+& $python -B training/train.py --config training/go-run.json --run $run
 ```
 
-Use fresh output filenames. The tools refuse to overwrite a dataset or model. The example exercises the pipeline. Use a larger independent match to judge playing strength.
+To train Othello, use `--config training/othello-run.json` and a different run directory. The [tested Othello settings](othello-run.json) use Position and mobility as the first teacher and compare against it on 6×6, 8×8 and 8×10. Start with CPU. Pass `--device cuda` with a CUDA-enabled PyTorch installation to use a GPU for training and PyTorch self-play. Export checks and automatic promotion matches use CPU ONNX Runtime. No download of a trained model is required.
 
-Load `trial.json` through **AI → Local AI settings** in a local Othello game, then select **Neural**. For another generation, pass `--model $model` to self-play and `--resume $model` to training. [Install a model](../Readme.md#using-an-othello-model) separately for online seats and terminal play. The browser never uploads a local checkpoint to the match server.
+The [small Go run](go-run.json) starts with Score and atari and plays 32 games across [random rectangles](go.json) and the default 9×9 board. It replays every event in Rust, trains on verified decisions, evaluates held-out rows, exports a candidate and plays reversed pairs against two built-ins. Eight pairs are a smoke test. Use larger, independent samples to assess strength. See [measurements](Experiments.md).
 
-**Laptop parallelism.** Keep all concurrent AI tests together below 16 workers on this laptop. Count game workers, evaluator threads, trainer threads, concurrent tests and nested numerical libraries. The examples run in sequence. Search inside one game is single-threaded. The optional batch service adds one thread per neural model. Use `--threads` for PyTorch and `--workers` for the Rust runner.
+A generation can finish successfully without earning promotion. See `g-000001/matches.json` for the scores and `g-000001/manifest.json` for the candidate and incumbent. The candidate can be opened in the browser under **AI → Local AI settings**. Use standard Go rules with the default 9×9 preset or the program `rectB(randInt(5, 7), randInt(5, 7));`.
 
-## Play on another board
-
-Export a game from Boards as JSON, then substitute `--config` for `--sizes`.
+## Continue, initialize or reuse data
 
 ```powershell
-& $runner selfplay --config my-game.json --games 8 --visits 64 --output games-on-my-board.jsonl
-& $runner match --config my-game.json --games 20 --against default --visits 96 --output matches-on-my-board.jsonl
+# Continue to three total committed generations, using two native workers.
+& $python -B training/train.py --run $run --resume --generations 3 --workers 2 --games-per-worker 3
+
+# Initialize compatible weights and start a fresh optimizer and data window.
+& $python -B training/train.py --config training/go-run.json --run checkpoints/go/warm --warm-start "$run\g-000001\candidate.pt"
+
+# Train a new learner from existing trajectories, without scheduling self-play.
+& $python -B training/train.py --config training/go-run.json --run checkpoints/go/offline --retrain "$run\g-000001\dataset.json"
 ```
 
-- **Setup.** The runner takes the resolved configuration from an exported record or a complete configuration object. It starts at the initial position and ignores the saved moves, clock and seat assignments. A saved Cleg board uses its resolved graph. Without a configuration, the default is 8×8 Othello. A comma-separated size list cycles by game in self-play and by pair in a match.
-- **Players.** Self-play uses one evaluator for all seats and supports multiplayer configurations. Matches require two seats. Both `--model` and `--against` accept the same [registered game-specific IDs](../Readme.md#built-in-evaluators), such as `--model mobility --against corners` for Othello. The `default` ID selects the game's first built-in evaluator. Chess registers `random` and Go registers `random-no-eye-fill`. For neural inference supply a JSON path or explicitly select the evaluator with `--model neural=models/othello/generation-d.json`. Use `--opening 0` to apply the selected players from the first move. Direct players record moves without searches or training targets.
-- **Budget.** `--visits` specifies additional simulations for a whole decision. Each simulation continues through Finish. A match can use `--ms` instead. The deadline is checked between simulations, so a slow simulation or reporting can exceed the allowance. `--max-events` defaults to 10,000 moves and chance events per game. Reaching it without a result aborts generation, preventing a stalled game from receiving a fabricated label.
-- **Inference.** `--inference inline` is the default. Each worker has its own model cache. `--inference batch` sends feature tables through a bounded queue shared by independent games. The service coalesces available requests without waiting to fill a batch.
-- **Reproducibility.** Each game has an index and deterministic streams derived from `--seed`. Workers can complete in any order. Compare fixed-visit results by index. Wall-time matches vary with machine load.
+- **Resume** checks the pinned run configuration, program and runner digests, library versions, device and generation checksums. Pass the original `--config` to compare it field by field. Omitting it uses the frozen settings. Worker count, concurrent games, batch size and the target generation can change. Resume restores the live and averaged weights, optimizer, scheduler, sampler, random states and counters.
+- **Recovery** starts from the last committed generation. For the next generation, it rechecks complete lines from interrupted attempts against the teacher, plan, indexed recipe and replay. A truncated final line is ignored. Only missing indices are scheduled. Invalid complete games stop the generation and leave the offending shard and a diagnostic in `rejected.json`. Keep one writer per run directory.
+- **Warm start** imports a `candidate.pt` with matching game, rules revision, encoder, layout and network. The new run selects its own recipes and opening teacher. Use resume to continue an existing self-play lineage.
+- **Retrain** accepts one or more raw JSONL files or dataset snapshots. Keep snapshots with their run's `data/games/` directory. The runner rebuilds observations and checks them against the learner. Snapshots retain their training and validation assignments. Conflicting assignments for the same group are rejected. Use raw JSONL to request a new split. The offline learner uses all supplied games, even when the self-play window is smaller. An empty, incompatible, duplicate or damaged source fails. Retraining has a single generation and never starts self-play. Set `evaluation` to `null` to skip promotion matches too.
 
-To check a dataset, build Boards once and use the app's replay code. The first replay command below streams the whole file and checks each game's moves, chance outcomes, final ply, result and seat values. For self-play it also checks each training example's actor, ply, value, legal actions and visit counts. The second command extracts one game by its zero-based index for import in Boards.
+## Configure a run
 
-```powershell
-npm run build
-node training/replay.mjs games-on-my-board.jsonl
-node training/replay.mjs games-on-my-board.jsonl 0 review.json
-```
+Start from [go-run.json](go-run.json) or [othello-run.json](othello-run.json). Paths to recipes are relative to the settings file. The expanded settings and model specification are saved in `run.json`. Each source can contain a fixed Boards configuration, a saved game with a selected head or a generation recipe. A program, the board produced by running it and a model's supported programs have different roles.
 
-## Read the output
-
-`selfplay` and `match` print a JSON summary. Search counts, visits, latency percentiles in microseconds and match results refer to the requested engines in command-line order. Direct evaluators report zero searches. Throughput includes game setup, applying moves and recording results.
-
-A match reverses seats after each game. Both sides of a pair start with the same random opening, four plies by default. Use an even game count. The evaluator gives a win one point, a draw half a point and a loss zero. It computes standard error across **pairs** to account for the common opening. Choose a fresh seed for evaluation and compare models with the same allowed time on the same machine.
-
-Each line of the optional match file or required self-play file is one complete game. The [writer](../src/ai/runner/play.rs) records configuration, ordered move and chance events, final result, values in seat order, and search totals. Only self-play writes training examples.
-
-| Example field | Meaning |
+| Field | Effect |
 | --- | --- |
-| `node`, `ply`, `actor` | Number of preceding events, game ply and acting seat. Several events can share a ply. |
-| `draft`, `selected` | Selection prefix and the actual next action, which can be Finish. |
-| `policy` | One triple per legal action containing its ID, raw visits and adjusted target visits. Zero-visit legal actions stay in the mask. |
-| `features` | Optional rows supplied by the game's Rust encoder. |
-| `value` | Final utility of the acting seat, including consecutive turns and multiplayer ties. |
+| `seed` | Unsigned 64-bit seed. Task index, split and stream name determine each random stream independently of scheduling. |
+| `sources` | Each entry has a `recipe` object or filename and an optional positive integer `weight`. Weights define a repeating schedule. Weights 2 and 1 give the first source two games and the second one game per cycle. |
+| `alternatives` | Additional recipe objects or filenames explicitly accepted by the model. These supply no training games. |
+| `encoder` | Registered Rust encoder. Go uses `go-graph-v1`, Othello uses `othello-v1`. All sources and alternatives must have compatible ordered channel layouts. |
+| `network` | `residual-graph-v1` takes `width` and `layers`. `pointwise-v1` takes `width` and requires a single value and a single extra action. |
+| `search` | Start with a registered search `teacher`. Set `games`, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. A promoted network teaches subsequent generations. |
+| `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. `windowGames` bounds the replay window. `samplesPerFresh` limits optimizer rows per new training row in that window. |
+| `evaluation` | Set `pairs`, `visits`, optional `ms` for a second comparison, `opening`, a map of `opponents` to thresholds and the `incumbent` threshold. Set the entire section to `null` for training without automatic promotion, including multiplayer Go. |
 
-## Training choices
+Games are split before sampling. The default `splitBy` is `game` with `validation` 0.15. All decisions from a game and every prefix of a decision stay together. Recorded starts from the same saved tree stay in the same group, including when the chosen head changes. Choose `topology` to hold out boards. Transposed ordinary rectangles share a group. Other graphs use ordered adjacency, which does not identify arbitrary relabelings. Supply enough groups for both training and validation. A fixed board by itself needs the game split.
 
-The [self-play policy](../src/ai/runner/targets.rs) mixes 20% Dirichlet noise into root priors. The first half-board of plies samples completed moves by visits. Later plies take the highest ranked candidate. On full searches, forced exploration gives underexplored root actions extra visits. The adjusted targets remove those overrides from actions below the leading count. This leaves search statistics intact. Only genuine choices along the selected path supply examples.
+The sampler draws a family, a game and a decision. Family weights are equal by default. For a 3-to-1 training ratio set `"familyWeights": {"0": 3, "1": 1}` in `training`. These weights are independent of the generation quotas. Each decision divides its loss weight among its genuine choices. The trainer uses adjusted visits by default. `rawVisits` switches to unpruned visits. `surprise` adds weighting from divergence against a frozen copy of the network. `ownership` sets the auxiliary loss coefficient. `learningRate`, `decay`, `averageDecay` and `cacheMiB` control AdamW, per-generation learning rate decay, weight averaging and the data cache.
 
-- **Visit budgets.** Full searches are the default. Set `--cheap-probability 0.65 --cheap-visits 32` to sample a smaller budget for some decisions. Cheap decisions advance play and supply no training examples. The remaining decisions still use the full budget.
-- **Targets.** Training uses adjusted visits by default. `--raw-visits` uses the same games and masks with the original visit counts. `--surprise` requires `--resume` and weights both losses by one plus the KL divergence from the search target to the frozen model's legal policy, normalized within each minibatch. Validation stays unweighted.
-- **Validation.** The trainer sorts by game index, holds out about 10% of games and buckets positions by vertex count. It keeps the checkpoint with the lowest sum of held-out policy cross-entropy and value mean squared error. `--verify` sends representative feature tables to `boards-ai predict` and checks Rust logits and values against PyTorch.
-- **Model.** The [Othello encoder](../src/games/othello/ai/neural.rs) produces 16 integer features per vertex covering occupation, mobility, corners, neighboring discs, game phase and flips. [PyTorch](othello.py) applies a shared ReLU layer of width 32 by default. One output supplies the vertex policy. The other contributes to the acting seat's value, pooled by summing and dividing by the square root of the vertex count before bias and tanh. The Rust evaluator checks the `boards-pointwise-v1` format and `othello-v1` encoder and applies the legal mask after inference.
+For each comparison, the candidate plays both seats on the same setup and opening. Its score is wins plus half the draws divided by games. Each pair average is one observation. The optional `confidencePenalty` multiplies the paired standard error and subtracts that amount before checking the threshold. Every configured comparison must pass. A failed comparison keeps the incumbent. A completed generation always preserves its candidate and training state.
+
+### Train on Cleg presets
+
+This example samples 30 games from each of three existing [Cleg programs](../public/board_presets/). It reuses the Go rules and training defaults from the first run. It embeds the programs in the settings file so you can move that file or edit a preset later without changing a run in progress.
+
+```powershell
+New-Item -ItemType Directory -Force -Path checkpoints | Out-Null
+$cfg = Get-Content training/go-run.json -Raw | ConvertFrom-Json
+$presets = 'rect_7_7_to_13_13', 'decorated_rect_13_13_0.3', 'randConnBishopOrtho_rect_13_13_0.1'
+$cfg.sources = @(foreach ($name in $presets) {
+  $game = Get-Content training/go.json -Raw | ConvertFrom-Json
+  $game.board.source = [IO.File]::ReadAllText((Join-Path $PWD "public/board_presets/$name.cleg")).Trim()
+  @{ recipe = $game }
+})
+$cfg.search.games = 90
+$cfg.training.splitBy = 'topology'
+$path = Join-Path $PWD 'checkpoints/graphs.json'
+[IO.File]::WriteAllText($path, ($cfg | ConvertTo-Json -Depth 12), [Text.UTF8Encoding]::new($false))
+& $python -B training/train.py --config $path --run checkpoints/graphs
+```
+
+This model will accept new seeds of those programs. To also accept a particular fixed board, include its recipe in `alternatives`. For example, a random rectangle can generate a 9×9 result, but a fixed 9×9 constructor is a different program. See [the topology experiment](Experiments.md#training-on-generated-graphs) for the settings of a longer run.
+
+## Run the native tools directly
+
+```powershell
+$lab = ".\checkpoints\manual"
+New-Item -ItemType Directory -Force -Path $lab | Out-Null
+& $runner describe --config training/go.json --encoder go-graph-v1
+$info = & $runner inspect "$run\g-000001\candidate.onnx" | ConvertFrom-Json
+$info.spec.gameConfigs | ConvertTo-Json -Depth 20
+& $runner selfplay --config training/go.json --model score-atari --games 8 --visits 48 --seed 431 --output "$lab\games.jsonl"
+& $runner replay --input "$lab\games.jsonl"
+& $runner replay --input "$lab\games.jsonl" --audit training/go.json
+& $runner replay --input "$lab\games.jsonl" --extract 0 "$lab\review.json"
+& $runner selfplay --config "$lab\review.json" --branch 3 --games 4 --output "$lab\branches.jsonl"
+& $runner selfplay --config training/go.json --python $python --model "$run\g-000001\candidate.pt" --games 12 --workers 2 --games-per-worker 3 --batch-size 6 --output "$lab\network.jsonl"
+& $runner match --config training/go.json --python $python --model "$run\g-000001\candidate.onnx" --against score-atari --visits 64 --games 60 --opening 4 --output "$lab\match.jsonl"
+& $python -B training/evaluate.py "$lab\match.jsonl"
+```
+
+`describe` prints the required input and output layout for a configuration. `inspect` uses the application’s model reader and prints the content ID, matching keys, network and supported configurations without running inference. Cleg sources appear as normalized token sequences.
+
+Runner outputs are created exclusively. Choose new names when repeating a command. Use `--run` and `--start-index` or sorted `--indices` to give independently recorded self-play tasks unique IDs. The default split names are `train` and `match`. For equal-time matches replace `--visits` with `--ms`. Match game counts and starting indices must be even. Use `--opening 0` to let players act from the start.
+
+- A fixed input is a full game configuration. A saved game uses the selected head, or a node specified by `--branch`. This restores the actual path, including chance, automatic moves and repetition history. Earlier moves receive no new targets. All current games can play with their [registered built-ins](../Readme.md#built-in-evaluators). Direct players generate no search targets. The `--sizes 6,8,6x8` shortcut is specific to Othello.
+- [Generated inputs](go.json) use a Cleg board with `"sampling": "per-game"` or `"sampling": "fixed"` plus a 32-bit `seed`. For Quantum Go supply its ordinary configuration fields under `rules`, excluding the board and game ID. For Dots and Boxes use `"rules": {"selector": "(all quad)"}`. For graph Chess and Amazons use their graph settings and optionally `"randomized": true`. A separate stream controls opening or face generation. A failed setup reports the task and seed.
+- **Replay** verifies masks, selected paths, visits, actors, chance outcomes, positions and terminal supervision. The saved board and events are sufficient. `--audit` also reruns the recipe. `--features` emits re-encoded observations, optionally with `--encoder ID` or `--learner run.json`. `--extract` writes a normal game JSON file for the Boards UI.
+- **Batching** uses `--workers` native threads with `--games-per-worker` independent games each. A game awaits one evaluation at a time. `--batch-size` limits positions, `--batch-mib` limits packed input payload and `--cache-mib` budgets prediction caching. The default `--wait-us 0` takes all ready inputs without an intentional delay. Start small. Keep total AI parallelism on this laptop [below 16](../Architecture.md#contract-checks), including library threads.
+- **Metrics** include actual forwards, evaluated positions, cache hits, merged requests, peak batch size, aggregate queue and forward microseconds, elapsed playing time, visit counts, and decision latency. Total elapsed time also includes loading the model. Stochastic search can amplify small numerical differences between devices and runtimes. Compare predictions with tolerances. Replay stored events when exact outcomes matter.
+
+## Publish a promoted export
+
+The files under `checkpoints/` and `models/` stay inside Boards and out of Git. Keep `state.pt` for resume, `candidate.pt` for native self-play, and `candidate.onnx` for interactive inference. The ONNX file contains its metadata and weights. It has no companion files.
+
+```powershell
+$latest = Get-Content "$run\latest.json" -Raw | ConvertFrom-Json
+$dir = "g-{0:D6}" -f $latest.generation
+$manifest = Get-Content "$run\$dir\manifest.json" -Raw | ConvertFrom-Json
+if ($manifest.incumbent) {
+  $source = Join-Path $run ($manifest.incumbent.directory + "\candidate.onnx")
+  if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne $manifest.incumbent.onnx) { throw "Unexpected model digest" }
+  New-Item -ItemType Directory -Force -Path models/go | Out-Null
+  Copy-Item -LiteralPath $source -Destination ("models/go/" + $manifest.incumbent.onnx + ".onnx")
+}
+```
+
+Use `models/othello/` for Othello. A descriptive filename is fine too. Restart the server or terminal after installing files. Browser players can select the export directly. Matching uses the game contract and content ID. The model file stays on the host running inference.

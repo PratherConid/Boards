@@ -1,0 +1,219 @@
+//! Check conditional visits against each exact parent, before playing the
+//! event. Rule ply can differ from displayed ply during a pending move.
+use super::{
+    record::{Decision, Record},
+    targets::Example,
+};
+use crate::{
+    ai::{Evaluate, Registry},
+    game::Position,
+    moves::{Choice, Move},
+    Id, Result,
+};
+use std::collections::BTreeSet;
+
+pub struct Audit<'a> {
+    pub record: &'a Record,
+    pub offset: usize,
+    searches: [u64; 2],
+    visits: [u64; 2],
+}
+
+impl<'a> Audit<'a> {
+    pub fn new(record: &'a Record) -> Self {
+        Self {
+            record,
+            offset: 0,
+            searches: [0; 2],
+            visits: [0; 2],
+        }
+    }
+
+    pub fn finish(&self) -> Result<()> {
+        if self.offset != self.record.examples.len()
+            || self.searches != self.record.searches
+            || self.visits != self.record.visits
+        {
+            return Err("Extra examples or incorrect search totals.".into());
+        }
+        Ok(())
+    }
+
+    pub fn decision<G: Evaluate>(
+        &mut self,
+        game: &G,
+        registry: &Registry<G>,
+        p: &Position<G::State>,
+        node: usize,
+        decision: &Decision,
+        choice: &Choice,
+    ) -> Result<Option<u64>> {
+        let r = self.record;
+        let training = r.teachers.len() == 1;
+        let k = if training {
+            0
+        } else {
+            (r.index % 2 + p.actor.index()) % 2
+        };
+        let direct = registry.get(&r.teachers[k].id)?.info.direct;
+        let forced = game.forced(p);
+        if forced.as_ref().is_some_and(|m| *m != choice.r#move) {
+            return Err("Wrong forced move.".into());
+        }
+        let expected = if node < r.branch_length {
+            Decision::Recorded
+        } else if forced.is_some() {
+            Decision::Forced
+        } else if p.ply < r.plan.opening {
+            Decision::Opening
+        } else if direct {
+            Decision::Direct
+        } else if let Some(recovery) = game.recovery_move(p) {
+            if recovery.r#move != choice.r#move {
+                return Err("Wrong recovery move.".into());
+            }
+            Decision::Recovery
+        } else {
+            let Decision::Search {
+                full,
+                inherited,
+                inherited_complete,
+                added,
+                sampled,
+            } = decision
+            else {
+                return Err("Missing search details.".into());
+            };
+            let budget = if *full {
+                r.plan.visits
+            } else {
+                r.plan.cheap_visits
+            };
+            if *added == 0
+                || inherited_complete > inherited
+                || (r.plan.time_ms.is_none() && *added != budget)
+                || !*full && (!training || r.plan.cheap_probability == 0.)
+            {
+                return Err("Incorrect search budget.".into());
+            }
+            self.searches[k] += 1;
+            self.visits[k] += u64::from(*added);
+            let total = u64::from(*inherited) + u64::from(*added);
+            if training && p.ply < game.info().board.len() / 2 {
+                let completed = u64::from(*inherited_complete) + u64::from(*added);
+                check_sampling(game, p, sampled, &choice.r#move, completed)?;
+            } else if !sampled.is_empty() {
+                return Err("Unexpected move sampling.".into());
+            }
+            return Ok((training && *full).then_some(total));
+        };
+        if *decision != expected {
+            return Err("Incorrect decision mode.".into());
+        }
+        Ok(None)
+    }
+
+    pub fn path<G: Evaluate>(
+        &mut self,
+        game: &G,
+        p: &Position<G::State>,
+        node: usize,
+        path: &[usize],
+        visits: Option<u64>,
+    ) -> Result<()> {
+        let start = self.offset;
+        let mut incoming = visits;
+        for (step, &selected) in path.iter().enumerate() {
+            let draft = &path[..step];
+            let choices = game.inspect(p, draft);
+            let mut legal = choices.next;
+            if choices.complete.is_some() {
+                legal.push(game.info().finish());
+            }
+            if !legal.contains(&selected) {
+                return Err("Illegal step in recorded path.".into());
+            }
+            if let Some(total) = incoming {
+                if legal.len() > 1 {
+                    let row = self
+                        .record
+                        .examples
+                        .get(self.offset)
+                        .ok_or("Missing policy row.")?;
+                    if row.node != node.into()
+                        || row.ply != p.ply
+                        || row.actor != p.actor
+                        || !row
+                            .draft
+                            .iter()
+                            .copied()
+                            .eq(draft.iter().copied().map(Id::from))
+                        || row.selected != selected.into()
+                    {
+                        return Err("Policy does not follow the recorded path.".into());
+                    }
+                    incoming = Some(check_policy(row, &legal, total)?);
+                    self.offset += 1;
+                }
+            }
+        }
+        let rows = &self.record.examples[start..self.offset];
+        if rows.iter().any(|r| r.weight != 1. / rows.len() as f32) {
+            return Err("Incorrect decision weight.".into());
+        }
+        Ok(())
+    }
+}
+
+fn check_policy(row: &Example, legal: &[usize], incoming: u64) -> Result<u64> {
+    if !row
+        .policy
+        .iter()
+        .map(|x| x.0)
+        .eq(legal.iter().copied().map(Id::from))
+    {
+        return Err("Policy mask differs from legal actions.".into());
+    }
+    let mut selected = 0;
+    let mut total = 0;
+    let mut mass = 0;
+    for &(action, raw, adjusted) in &row.policy {
+        if adjusted > raw || (!row.draft.is_empty() && raw != adjusted) {
+            return Err("Invalid adjusted visits.".into());
+        }
+        if action == row.selected {
+            selected = u64::from(raw);
+        }
+        total += u64::from(raw);
+        mass += u64::from(adjusted);
+    }
+    // A reused node can have one prior visit as an unexpanded leaf.
+    if selected == 0 || mass == 0 || total > incoming || incoming - total > 1 {
+        return Err("Invalid selected visits or policy mass.".into());
+    }
+    Ok(selected)
+}
+
+fn check_sampling<G: Evaluate>(
+    game: &G,
+    p: &Position<G::State>,
+    samples: &[(Vec<Id>, u32)],
+    selected: &Move,
+    total: u64,
+) -> Result<()> {
+    let mut seen = BTreeSet::new();
+    let mut count = 0;
+    for (selections, visits) in samples {
+        let mut path =
+            Id::checked_offsets(selections, game.info().finish()).ok_or("Invalid sampled path.")?;
+        path.push(game.info().finish());
+        if *visits == 0 || !seen.insert(game.decode(p, &path)?.r#move) {
+            return Err("Repeated or unvisited sampled move.".into());
+        }
+        count += u64::from(*visits);
+    }
+    if !seen.contains(selected) || count != total {
+        return Err("Invalid sampled move distribution.".into());
+    }
+    Ok(())
+}

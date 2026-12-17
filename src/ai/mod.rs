@@ -1,21 +1,30 @@
 //! Native and WebAssembly search use the same typed rules as interactive play.
 //! Only complete, validated moves cross back to the host.
+mod analysis;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 mod batch;
 mod budget;
 mod evaluation;
 mod model;
+pub(crate) mod onnx;
+mod predictions;
 mod registry;
 mod report;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 pub mod runner;
+mod scorer;
 mod search;
+mod task;
+mod tensors;
 #[cfg(test)]
 mod tests;
 mod tree;
 
+pub(crate) use analysis::{Analysis, Settings};
 pub(crate) use budget::Budget;
 pub(crate) use evaluation::{Evaluate, Evaluation, Evaluator};
-pub(crate) use model::{Input, Prediction};
-pub(crate) use registry::{Backend, Registration, Registry, Strategy};
+pub(crate) use model::{Contract, Layout};
+pub(crate) use registry::{Registration, Registry, Strategy};
+pub(crate) use scorer::Codec;
 pub(crate) use search::Search;
+pub(crate) use tensors::{Features, Prediction};

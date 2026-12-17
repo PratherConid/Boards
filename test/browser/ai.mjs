@@ -4,10 +4,12 @@ import { openLocal } from "./page.mjs";
 
 export async function ai(page) {
   const { click, evaluate, waitFor, setupFields, submitSetup, square, viewedNode, phone } = page;
-  const selectModel = (prefix, json, second) => evaluate(`(() => {
+  const modelA = testCheckpoint(), modelB = testCheckpoint(-0.75);
+  const selectModel = (prefix, files) => evaluate(`(() => {
     const transfer = new DataTransfer();
-    transfer.items.add(new File([${JSON.stringify(json)}], "experiment.json"));
-    if (${Boolean(second)}) transfer.items.add(new File([${JSON.stringify(second)}], "alternate.json"));
+    for (const [name, data] of ${JSON.stringify(files.map(({ name, bytes }) => [name, [...bytes]]))}) {
+      transfer.items.add(new File([new Uint8Array(data)], name + ".onnx"));
+    }
     const input = document.getElementById("${prefix}-model-file");
     input.files = transfer.files;
     input.dispatchEvent(new Event("change", { bubbles: true }));
@@ -87,7 +89,7 @@ export async function ai(page) {
   await waitFor('document.getElementById("setup-seat-0")?.value === "host"');
   await setupFields({ "setup-seat-0": "ai", "setup-seat-0-visits": 32 });
   assert.equal(await evaluate('document.getElementById("setup-seat-0-evaluator").value'), "position-mobility");
-  await selectModel("setup", JSON.stringify(testCheckpoint()));
+  await selectModel("setup", [modelA]);
   await waitFor('document.getElementById("setup-seat-0-evaluator").value === "neural"');
   await submitSetup();
   await waitFor(`${viewedNode} === "1" && document.getElementById("turn-status").textContent.includes("White")`);
@@ -106,12 +108,16 @@ export async function ai(page) {
   await click("#ai-apply");
   await waitFor('document.querySelector("#ai-evaluator").value === "position-mobility"');
   await click("#ai-local summary");
-  await selectModel("ai", "{}");
+  await selectModel("ai", [{ name: "invalid", bytes: [0] }]);
   await click("#ai-apply");
   await waitFor('document.querySelector("#ai-error").textContent.length > 0');
-  await selectModel("ai", JSON.stringify(testCheckpoint()), JSON.stringify({ ...testCheckpoint(), valueBias: -2 }));
+  await selectModel("ai", [modelA, { ...modelB, name: "alternate" }]);
   await click("#ai-apply");
-  await waitFor('document.querySelector("#ai-checkpoint").options.length === 2');
+  await waitFor('document.querySelector("#ai-evaluator option[value=neural]")');
+  assert.equal(await evaluate('document.querySelector("#ai-evaluator").value'), "position-mobility");
+  await setupFields({ "ai-evaluator": "neural" });
+  await waitFor('document.querySelector("#ai-checkpoint").options.length === 3');
+  await setupFields({ "ai-checkpoint": modelA.id });
   assert.ok(await evaluate('document.querySelector("#pause-ai").hidden'));
   assert.equal(await evaluate('document.querySelector("#ai-evaluator").value'), "neural");
   assert.deepEqual(await evaluate(choices), ["position-mobility", "mobility", "corners", "neural"]);
@@ -120,12 +126,12 @@ export async function ai(page) {
   await waitFor(`${status}.includes("1 visit")`);
   const values = 'document.querySelector("#ai-result .ai-values")?.textContent';
   const score = await evaluate(values);
-  await setupFields({ "ai-checkpoint": "alternate" });
+  await setupFields({ "ai-checkpoint": modelB.id });
   assert.equal(await evaluate(values), undefined);
   await click("#ai-analyze");
   await waitFor(`${status}.includes("1 visit")`);
   assert.notEqual(await evaluate(values), score);
-  await setupFields({ "ai-checkpoint": "experiment" });
+  await setupFields({ "ai-checkpoint": modelA.id });
   await waitFor(`${status}.includes("cached")`);
   assert.equal(await evaluate(values), score);
   await setupFields({ "ai-evaluator": "mobility" });

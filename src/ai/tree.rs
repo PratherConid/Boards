@@ -1,4 +1,4 @@
-use super::{evaluation::utilities, Evaluate, Evaluator};
+use super::{evaluation::utilities, scorer::Scorer, Evaluate};
 use crate::{
     game::{Position, Sampler},
     moves::Choice,
@@ -35,11 +35,11 @@ pub struct Node {
 }
 
 impl Node {
-    pub fn expand<G: Evaluate>(
+    pub async fn expand<G: Evaluate>(
         game: &G,
         position: &Position<G::State>,
         draft: &[usize],
-        evaluator: &mut dyn Evaluator<G>,
+        evaluator: &mut Scorer<G>,
     ) -> Result<Self> {
         let seats = game.info().seats.len();
         let mut node = Self {
@@ -100,7 +100,7 @@ impl Node {
                 child: None,
             });
         } else {
-            let evaluation = evaluator.predict(game, position, draft, &actions)?;
+            let evaluation = evaluator.predict(game, position, draft, &actions).await?;
             node.values = evaluation.values;
             node.edges = actions
                 .into_iter()
@@ -127,18 +127,18 @@ impl Node {
         }
     }
 
-    pub fn materialize<G: Evaluate>(
+    pub async fn materialize<G: Evaluate>(
         &mut self,
         game: &G,
         position: &Position<G::State>,
         draft: &[usize],
-        evaluator: &mut dyn Evaluator<G>,
+        evaluator: &mut Scorer<G>,
     ) -> Result<()> {
         if let Branch::Decision { sparse, .. } = &mut self.branch {
             if !*sparse {
                 return Ok(());
             }
-            let mut expanded = Self::expand(game, position, draft, evaluator)?;
+            let mut expanded = Self::expand(game, position, draft, evaluator).await?;
             let mut visited = self.edges.iter().peekable();
             // Rules return their legal actions in a stable order.
             for edge in &mut expanded.edges {

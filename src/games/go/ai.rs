@@ -49,7 +49,23 @@ impl Evaluate for Go {
                 "Random no-eye-fill",
                 Self::random_no_eye_fill,
             ),
+            Registration::neural("neural", "Neural network", self.codec()),
         ]
+    }
+
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    fn terminal_labels(&self, p: &Position<State>) -> Option<Vec<usize>> {
+        if !matches!(p.result.as_ref()?.kind, "passes" | "move-limit") {
+            return None;
+        }
+        let cells = p.state.world.cells();
+        let mut classes: Vec<_> = cells.iter().map(|&color| color as usize).collect();
+        for (color, region) in self.territory(cells) {
+            for i in region {
+                classes[i.index()] = self.config.stones.len() + color as usize;
+            }
+        }
+        Some(classes)
     }
 
     fn ownership(&self, p: &Position<State>) -> Option<Vec<u64>> {

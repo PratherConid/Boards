@@ -1,4 +1,4 @@
-import { checkpointFor } from "../ai/evaluators.js";
+import { checkpointFor, publicInfo } from "../ai/evaluators.js";
 import type { ModelLibrary } from "../ai/node-models.js";
 import { randomUUID } from "node:crypto";
 import { onlineVisitLimit, readEngine, type SearchRequest } from "../ai/protocol.js";
@@ -37,7 +37,7 @@ export class ServerAnalysis {
 
   constructor(private readonly models: ModelLibrary = new Map()) {
     const checkpoints = Object.fromEntries(Array.from(models, ([game, files]) =>
-      [game, files.map(({ id, encoder }) => ({ id, encoder }))]));
+      [game, files.map(publicInfo)]));
     this.info = { version: randomUUID(), checkpoints };
   }
 

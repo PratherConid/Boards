@@ -11,6 +11,7 @@ type Spawn = (receive: (reply: Response) => void, failed: (message: string) => v
  * synchronous Rust searches. Late callbacks belong to the old port. */
 export class AgentClient {
   private port?: Port;
+  private loaded?: string;
   private pending?: { root: SearchRoot; resolve: (analysis?: EngineReport) => void; reject: (error: Error) => void };
 
   constructor(private readonly spawn: Spawn) {}
@@ -25,7 +26,7 @@ export class AgentClient {
           if (!job) return;
           this.pending = undefined;
           if (!sameRoot(job.root, reply.root)) job.reject(new Error("Unexpected engine response for a different position."));
-          else if ("error" in reply) job.reject(new Error(reply.error));
+          else if ("error" in reply) { this.loaded = undefined; job.reject(new Error(reply.error)); }
           else job.resolve(reply.analysis);
         }, message => {
           if (this.port !== port) return;
@@ -36,7 +37,11 @@ export class AgentClient {
       }
       this.pending = { root: request.root, resolve, reject };
       try {
-        this.port.send(request);
+        // Structured clone would otherwise copy the entire model every turn.
+        const id = request.checkpoint?.id;
+        const known = id !== undefined && id === this.loaded;
+        this.loaded = id;
+        this.port.send(known ? { ...request, checkpoint: undefined } : request);
       } catch (error) {
         this.pending = undefined;
         this.stop();
@@ -48,6 +53,7 @@ export class AgentClient {
   stop() {
     const port = this.port;
     this.port = undefined;
+    this.loaded = undefined;
     this.pending?.resolve();
     this.pending = undefined;
     port?.stop();

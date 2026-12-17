@@ -19,7 +19,13 @@ export function discoverServer() {
  * both hosts. Only the browser worker ever receives a local checkpoint. */
 export class Inference {
   private readonly browser = new AgentClient((receive, failed) => {
-    const worker = new Worker("/build/ai-worker.js", { type: "module" });
+    // Only forward the runtime preference. Match links and other page
+    // parameters have no place in the worker URL.
+    const url = new URL("/build/ai-worker.js", location.href);
+    if (new URLSearchParams(location.search).get("inference") === "webgpu") {
+      url.searchParams.set("inference", "webgpu");
+    }
+    const worker = new Worker(url, { type: "module" });
     worker.onmessage = event => receive(event.data);
     worker.onerror = event => failed(event.message || "The analysis worker could not start.");
     return { send: request => worker.postMessage(request), stop: () => worker.terminate() };

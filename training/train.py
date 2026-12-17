@@ -1,115 +1,104 @@
-"""Fit a Boards model from Rust self-play, export portable JSON and verify inference."""
+"""Run a complete generation, including collection, optimization, export and promotion."""
 
 import argparse
 from copy import deepcopy
-import json
-import os
+from itertools import islice
 from pathlib import Path
-import random
-import subprocess
 
-os.environ.setdefault("OPENBLAS_NUM_THREADS", "1")
-os.environ.setdefault("OMP_NUM_THREADS", "1")
-os.environ.setdefault("MKL_NUM_THREADS", "1")
+from runtime import bootstrap, inside
 
-import torch
-from othello import Network, load_games
+bootstrap()
 
-
-@torch.no_grad()
-def surprise_weights(teacher, x, legal, policy):
-    # Score disagreement with the frozen behavior model, before adding
-    # root noise. Do not change the target distribution or validation loss.
-    logits, _ = teacher(x)
-    log_prior = logits.masked_fill(~legal, -1e9).log_softmax(dim=1)
-    divergence = (policy * (policy.clamp_min(1e-12).log() - log_prior)).sum(dim=1)
-    weight = 1 + divergence.clamp_min(0)
-    return weight / weight.mean()
+from artifacts import file_digest, load_torch, save_json, save_torch, staging
+from batches import Batch
+from collection import collect, snapshot
+from dataset import Dataset
+from native import Runtime, default_runner, invoke
+from optimizer import Trainer
+from portable import export
+from promotion import compare_players
+from run_state import commit, directory, initialize, latest, resume
+from settings import compare, load, positive
 
 
-def epoch(net, dataset, batch_size, optimizer=None, teacher=None):
-    train = optimizer is not None
-    net.train(train)
-    totals = torch.zeros(3)
-    with torch.set_grad_enabled(train):
-        for x, legal, policy, target in dataset.batches(batch_size, train):
-            logits, values = net(x)
-            log_probs = logits.masked_fill(~legal, -1e9).log_softmax(dim=1)
-            weights = surprise_weights(teacher, x, legal, policy) if teacher else 1
-            policy_loss = (-(policy * log_probs).sum(dim=1) * weights).mean()
-            value_loss = ((values - target).square() * weights).mean()
-            if train:
-                optimizer.zero_grad(set_to_none=True)
-                (policy_loss + value_loss).backward()
-                torch.nn.utils.clip_grad_norm_(net.parameters(), 2.0)
-                optimizer.step()
-            with torch.no_grad():
-                correct = (log_probs.argmax(1) == policy.argmax(1)).float().mean()
-                totals += torch.stack((policy_loss, value_loss, correct)) * len(x)
-    return (totals / dataset.size).tolist()
+def train_generation(folder, runtime, run, trainer, previous, prior_data):
+    number = previous["generation"] + 1
+    cfg = run["settings"]
+    work = inside(folder / directory(number))
+    incumbent = previous["incumbent"]
+    teacher = {"id": cfg["search"]["teacher"], "model": None}
+    if incumbent:
+        model = folder / incumbent["directory"] / "candidate.pt"
+        if file_digest(model) != incumbent["weights"]:
+            raise ValueError("Self-play teacher has changed")
+        teacher = {"id": "neural", "model": incumbent["weights"]}
+    print(f"Generation {number}   teacher {teacher}", flush=True)
+    fresh, reports = collect(folder, work, runtime, run, number, teacher, incumbent)
+    window, rows = snapshot(work, fresh, prior_data, cfg, offline=bool(run["retrain"]))
+    print(f"Verified {len(fresh)} games   {rows} fresh training rows   {len(window)} in window", flush=True)
+    dataset = Dataset(folder / "data", window, cfg["training"])
+    training = trainer.fit(dataset, rows)
+    validation = trainer.validate(dataset)
+    print(f"Training {training}   validation {validation['overall']}", flush=True)
+    save_json(work / "metrics.json", {
+        "collection": reports, "training": training, "validation": validation,
+        "workers": runtime.workers, "slots": runtime.slots, "batch": runtime.batch,
+    })
+    save_torch(work / "state.pt", trainer.state())
+    model = deepcopy(trainer.candidate()).cpu().eval()
+    save_torch(work / "candidate.pt", {"spec": run["spec"], "weights": model.state_dict()})
+    with staging(work / "candidate.onnx") as path:
+        example = Batch(list(islice(dataset.validation(), 4)), trainer.extras, "cpu")
+        export(path, model, run["spec"], example.inputs)
+        # The deployment reader must accept the same contract before a
+        # candidate can enter a match or appear in a committed generation.
+        deployed = invoke(runtime.runner, "inspect", path)
+        compare(run["spec"], deployed["spec"], "export")
+    promoted = compare_players(runtime, folder, work, run, incumbent)
+    result = commit(folder, work, run, previous, number, promoted)
+    print(f"Committed generation {number}   promoted {promoted}", flush=True)
+    return result
 
 
-@torch.no_grad()
-def verify(net, dataset, runner, output):
-    inputs = [table[0][0].tolist() for table in dataset.tables]
-    result = subprocess.run(
-        [str(runner.resolve()), "predict", "--model", str(output)],
-        input=json.dumps(inputs), text=True, check=True, stdout=subprocess.PIPE,
-    )
-    predictions = json.loads(result.stdout)
-    for x, pred in zip(inputs, predictions, strict=True):
-        policy, value = net(torch.tensor([x], dtype=torch.float32))
-        torch.testing.assert_close(policy[0], torch.tensor(pred["logits"]), rtol=1e-4, atol=1e-4)
-        torch.testing.assert_close(value[0], torch.tensor(pred["value"]), rtol=1e-4, atol=1e-4)
-    size_unit = "size" if len(inputs) == 1 else "sizes"
-    print(f"Rust and PyTorch agree on {len(inputs)} board {size_unit}.")
+def execute(args):
+    folder = inside(args.run)
+    runtime = Runtime(args.runner.resolve(), args.workers, args.games_per_worker, args.batch_size, args.device)
+    positive(workers=runtime.workers, slots=runtime.slots, batch=runtime.batch, generations=args.generations)
+    if args.resume:
+        if args.retrain or args.warm_start:
+            raise ValueError("Resume restores the committed data and optimizer")
+        run = resume(folder, runtime, args.config)
+    else:
+        if not args.config:
+            raise ValueError("Specify --config for a new run")
+        run = initialize(folder, runtime, args.config, args.warm_start, args.retrain)
+    if run["retrain"] and args.generations != 1:
+        raise ValueError("Retraining uses one frozen dataset and one sample budget")
+    previous = latest(folder, run)
+    initial = load_torch(folder / "warm.pt", run["warm"])["weights"] if run["warm"] else None
+    trainer = Trainer({**run["settings"], "spec": run["spec"]}, runtime.device, initial)
+    if previous["generation"]:
+        work = folder / directory(previous["generation"])
+        trainer.restore(load_torch(work / "state.pt", previous["files"]["state.pt"]))
+    while previous["generation"] < args.generations:
+        data = load(folder / directory(previous["generation"]) / "dataset.json") if previous["generation"] else {}
+        previous = train_generation(folder, runtime, run, trainer, previous, data)
 
 
 def main():
-    args = argparse.ArgumentParser(description=__doc__)
-    args.add_argument("records", type=Path, nargs="+")
-    args.add_argument("--out", type=Path, required=True)
-    args.add_argument("--resume", type=Path)
-    args.add_argument("--surprise", action="store_true",
-                      help="Give more weight to positions where search disagrees with the --resume model")
-    args.add_argument("--raw-visits", action="store_true",
-                      help="Use unpruned visits from the same games for a controlled comparison")
-    args.add_argument("--verify", type=Path, help="Path to the boards-ai executable")
-    args.add_argument("--epochs", type=int, default=12)
-    args.add_argument("--width", type=int, default=32)
-    args.add_argument("--batch", type=int, default=128)
-    args.add_argument("--threads", type=int, default=2)
-    args.add_argument("--seed", type=int, default=1)
-    opts = args.parse_args()
-    if min(opts.epochs, opts.width, opts.batch, opts.threads) < 1 or opts.width > 256:
-        args.error("Expected positive settings and a hidden width of at most 256.")
-    if opts.surprise and not opts.resume:
-        args.error("--surprise requires the checkpoint that generated the data via --resume")
-    if opts.out.exists():
-        args.error(f"Output already exists: {opts.out}")
-    torch.set_num_threads(opts.threads)
-    torch.set_num_interop_threads(1)
-    torch.manual_seed(opts.seed)
-    random.seed(opts.seed)
-    train, valid = load_games(opts.records, opts.seed, opts.raw_visits)
-    print(f"Training on {train.size} positions, validating on {valid.size}.")
-    net = Network.load(opts.resume) if opts.resume else Network(opts.width)
-    teacher = deepcopy(net).eval() if opts.surprise else None
-    optimizer = torch.optim.AdamW(net.parameters(), lr=0.002)
-    best, checkpoint = float("inf"), None
-    for i in range(1, opts.epochs + 1):
-        epoch(net, train, opts.batch, optimizer, teacher)
-        p, v, accuracy = epoch(net, valid, opts.batch)
-        print(f"Epoch {i}   policy {p:.4f}   value MSE {v:.4f}   top move {accuracy:.1%}", flush=True)
-        if p + v < best:
-            best, checkpoint = p + v, net.export()
-    if checkpoint is None:
-        raise RuntimeError("No finite validation loss")
-    with opts.out.open("x", encoding="utf-8") as output:
-        json.dump(checkpoint, output, allow_nan=False, separators=(",", ":"))
-        output.write("\n")
-    if opts.verify:
-        verify(Network.load(opts.out), valid, opts.verify, opts.out)
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run", type=Path, required=True)
+    parser.add_argument("--config", type=Path)
+    parser.add_argument("--runner", type=Path, default=default_runner())
+    parser.add_argument("--resume", action="store_true")
+    parser.add_argument("--warm-start", type=Path)
+    parser.add_argument("--retrain", type=Path, nargs="+", default=[])
+    parser.add_argument("--generations", type=int, default=1, help="Total committed generations")
+    parser.add_argument("--workers", type=int, default=2)
+    parser.add_argument("--games-per-worker", type=int, default=3)
+    parser.add_argument("--batch-size", type=int, default=16)
+    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
+    execute(parser.parse_args())
 
 
 if __name__ == "__main__":

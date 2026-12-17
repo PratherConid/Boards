@@ -1,11 +1,12 @@
 use crate::{
-    ai::{Backend, Budget, Evaluate, Registry, Search, Strategy},
+    ai::{Analysis, Evaluate, Prediction, Settings},
     game::*,
     moves::*,
     Id, Result,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
+use std::rc::Rc;
 
 #[derive(Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase")]
@@ -35,17 +36,14 @@ pub enum Request {
         checkpoint: Option<Value>,
     },
     Analyze {
-        visits: u32,
-        #[serde(rename = "timeMs")]
-        time_ms: Option<u64>,
-        seed: u32,
-        #[serde(default)]
-        actions: Vec<Id>,
-        #[serde(default)]
-        reset: bool,
-        #[serde(default)]
-        ownership: bool,
+        #[serde(flatten)]
+        settings: Settings,
     },
+    Resume {
+        ticket: Id,
+        prediction: Prediction,
+    },
+    Cancel,
     Validate {
         r#move: Move,
     },
@@ -84,41 +82,54 @@ pub struct Query {
 
 pub trait Runtime {
     fn info(&self) -> Value;
-    fn request(&mut self, position: Id, request: Request) -> Result<Value>;
+    fn request(&mut self, position: Id, request: Request, sequence: Id) -> Result<Value>;
 }
 struct Store<G: Evaluate> {
-    game: G,
+    game: Rc<G>,
     validated: Option<(Id, Choice)>,
-    positions: Vec<Position<G::State>>,
-    search: Search,
-    registry: Registry<G>,
-    evaluator: &'static str,
-    backend: Backend,
+    positions: Rc<Vec<Position<G::State>>>,
+    analysis: Analysis<G>,
 }
 struct Open;
 impl crate::GameOperation for Open {
     type Output = Box<dyn Runtime>;
     fn apply<G: Evaluate + 'static>(self, game: G) -> Result<Self::Output> {
-        let registry = Registry::new(&game)?;
         Ok(Box::new(Store {
-            positions: vec![game.initial()?],
+            positions: Rc::new(vec![game.initial()?]),
             validated: None,
-            search: Search::default(),
-            evaluator: registry.default_id(),
-            registry,
-            backend: Backend::None,
-            game,
+            analysis: Analysis::new(&game)?,
+            game: Rc::new(game),
         }))
     }
 }
 impl<G: Evaluate> Runtime for Store<G> {
     fn info(&self) -> Value {
         let mut info = self.game.info().view();
-        info["evaluators"] = json!(self.registry.descriptors());
+        info["evaluators"] = json!(self.analysis.registry.descriptors());
         info
     }
-    fn request(&mut self, id: Id, request: Request) -> Result<Value> {
-        let game = &self.game;
+    fn request(&mut self, id: Id, request: Request, sequence: Id) -> Result<Value> {
+        let game = &*self.game;
+        match request {
+            Request::Resume { ticket, prediction } => {
+                let result = self.analysis.resume(ticket, prediction, sequence);
+                if result.is_err() && !self.analysis.waiting() {
+                    game.after_rollback(&self.positions);
+                }
+                return result;
+            }
+            Request::Cancel => {
+                if self.analysis.waiting() {
+                    self.analysis.cancel();
+                    game.after_rollback(&self.positions);
+                }
+                return Ok(Value::Null);
+            }
+            _ if self.analysis.waiting() => {
+                return Err("Resume or cancel the pending analysis first.".into())
+            }
+            _ => (),
+        }
         let position = |id: Id| {
             id.checked(self.positions.len())
                 .map(|i| &self.positions[i])
@@ -131,13 +142,13 @@ impl<G: Evaluate> Runtime for Store<G> {
         };
         let next_id = Id::from(self.positions.len());
         let next = match request {
-            Request::Init { .. } => return Err("Game already initialized.".into()),
+            Request::Init { .. } | Request::Resume { .. } | Request::Cancel => unreachable!(),
             Request::Rollback { length } => {
                 self.validated = None;
                 let length = length.max(1);
                 if length < self.positions.len() {
-                    self.search.clear();
-                    self.positions.truncate(length);
+                    self.analysis.tree.clear();
+                    Rc::make_mut(&mut self.positions).truncate(length);
                     game.after_rollback(&self.positions);
                 }
                 return Ok(Value::Null);
@@ -151,7 +162,7 @@ impl<G: Evaluate> Runtime for Store<G> {
             Request::Outcomes => return Ok(json!(game.outcomes(p))),
             Request::Resolve { outcome } => {
                 let next = game.resolve(p, &outcome)?;
-                self.search.resolved(id, next_id, &outcome);
+                self.analysis.tree.resolved(id, next_id, &outcome);
                 next
             }
             Request::Transition { r#move } => return Ok(json!(game.transition(p, &r#move))),
@@ -163,67 +174,21 @@ impl<G: Evaluate> Runtime for Store<G> {
                 return Ok(game.inspect(p, &actions(&ids)?).view(game.info()))
             }
             Request::Evaluator { id, checkpoint } => {
-                let entry = self.registry.get(&id)?;
-                let backend = match checkpoint {
-                    None => Backend::None,
-                    Some(weights) => Backend::local(entry.info.model()?.load(weights)?),
-                };
-                if matches!(backend, Backend::None) && entry.info.encoder.is_some() {
-                    return Err("Load a neural model before searching.".into());
-                }
-                self.evaluator = entry.info.id;
-                self.backend = backend;
-                self.search.clear();
+                self.analysis.select(&id, checkpoint)?;
                 return Ok(Value::Null);
             }
-            Request::Analyze {
-                visits,
-                time_ms,
-                seed,
-                actions: prefix,
-                reset,
-                ownership,
-            } => {
-                if reset {
-                    self.search.clear();
-                }
-                let prefix = actions(&prefix)?;
-                let mut rng = Sampler(seed.into());
-                let mut evaluator = match self
-                    .registry
-                    .get(self.evaluator)?
-                    .bind(game, &mut self.backend)?
-                {
-                    Strategy::Search(eval) => eval,
-                    Strategy::Direct(pick) => {
-                        if game.actor(p).is_none()
-                            || game.forced(p).is_some()
-                            || !game.outcomes(p).is_empty()
-                        {
-                            return Err("Choose a playable position for the engine.".into());
-                        }
-                        let sample = pick(game, p, &prefix, &mut rng)?;
-                        return Ok(json!({"sample": sample}));
-                    }
-                };
-                let budget = Budget::new(visits, time_ms);
-                self.search
-                    .start(game, id, p, &prefix, evaluator.as_mut())?;
-                self.search.observe_ownership(ownership);
-                let reused = self.search.visits();
-                let result = self.search.run(
-                    game,
-                    p,
-                    budget,
-                    &mut rng,
-                    evaluator.as_mut(),
-                    &self.positions,
+            Request::Analyze { settings } => {
+                let result = self.analysis.start(
+                    Rc::clone(&self.game),
+                    Rc::clone(&self.positions),
+                    id,
+                    settings,
+                    sequence,
                 );
-                if let Err(error) = result {
-                    self.search.clear();
-                    return Err(error);
+                if result.is_err() {
+                    game.after_rollback(&self.positions);
                 }
-                return Ok(json!(self.search.report(game, p, reused)?));
+                return result;
             }
             Request::RandomMove { seed } => {
                 if game.actor(p).is_none() || game.forced(p).is_some() {
@@ -258,25 +223,31 @@ impl<G: Evaluate> Runtime for Store<G> {
                     _ => game.validate(p, &r#move)?,
                 };
                 let next = game.play(p, &choice)?;
-                self.search
+                self.analysis
+                    .tree
                     .played(id, next_id, &choice, game.info().finish());
                 next
             }
             Request::Resign { actor } => game.resign(p, seat(actor)?)?,
         };
-        self.positions.push(next);
+        Rc::make_mut(&mut self.positions).push(next);
         Ok(json!(next_id))
     }
 }
 
 #[derive(Default)]
 pub struct Session {
+    sequence: u64,
     game: Option<Box<dyn Runtime>>,
 }
 impl Session {
     pub fn execute(&mut self, input: &str) -> Result<Value> {
         let Query { position, request } =
             serde_json::from_str(input).map_err(|e| format!("Invalid move or request. {e}"))?;
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .ok_or("Session request limit reached.")?;
         if let Request::Init { config } = request {
             let game = crate::with_game(config, Open)?;
             let info = game.info();
@@ -286,6 +257,6 @@ impl Session {
         self.game
             .as_mut()
             .ok_or("Game is not initialized.")?
-            .request(position, request)
+            .request(position, request, Id::new(self.sequence))
     }
 }

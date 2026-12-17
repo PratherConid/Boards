@@ -2,7 +2,7 @@ import { pass, type Move } from "../../core/move.js";
 import { placeStone } from "./move.js";
 import type { GameResult } from "../../core/rules.js";
 import { gameRecordHeader, prepareGame, type SavedGame } from "../catalog.js";
-import { goRectangle, standardGo } from "./config.js";
+import { goRectangle, rectangleSource, standardGoOptions } from "./config.js";
 import { readSgfTree, type SgfNode } from "./sgf-tree.js";
 
 export const sgfCoordinates = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -78,7 +78,7 @@ export function importSgf(source: string, fallbackTitle: string): SavedGame {
   const rulesName = single(root, "RU") ?? "";
   const territory = /japanese|korean/i.test(rulesName);
   const suicide = /new zealand|tromp.taylor/i.test(rulesName);
-  const base = standardGo(width, goRectangle(width, height));
+  const base = { ...standardGoOptions(), board: goRectangle(width, height), cleg: { source: rectangleSource(width, height), seed: 0 } };
   const { config, game } = prepareGame({ game: "go", rules: {
     ...base, setup: rootStones(root, width, height), turns: first === "W" ? [...base.turns].reverse() : base.turns,
     komi: [Math.max(0, -komi), Math.max(0, komi)], scoreRule: territory ? "territory" : "area",

@@ -1,49 +1,22 @@
-use super::{options::Options, targets::Example, Player};
+use super::{
+    branch,
+    recipes::Setup,
+    record::{Decision, Event, Record},
+    streams::Streams,
+    Options, Player,
+};
 use crate::{
-    ai::{evaluation::utilities, report::Candidate, Budget, Evaluate, Registry, Search, Strategy},
-    game::{Outcome, Sampler},
-    moves::{Choice, Move},
+    ai::{
+        report::Candidate,
+        task::{Port, Task},
+        Budget, Evaluate, Registry, Search, Strategy,
+    },
+    game::Sampler,
+    moves::Choice,
     sampling::ChanceTable,
     GameOperation, Id, Result,
 };
-use serde::Serialize;
-use serde_json::Value;
-use std::time::Instant;
-
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-enum Event {
-    Move {
-        actor: Id,
-        r#move: Move,
-        automatic: bool,
-    },
-    Chance {
-        outcome: String,
-    },
-}
-
-#[derive(Serialize)]
-pub struct Record {
-    pub index: usize,
-    config: Value,
-    encoder: Option<&'static str>,
-    pub plies: usize,
-    events: Vec<Event>,
-    pub result: Outcome,
-    values: Vec<f32>,
-    examples: Vec<Example>,
-    pub searches: [u64; 2],
-    pub visits: [u64; 2],
-    #[serde(skip)]
-    pub latency_us: [Vec<u64>; 2],
-}
-
-impl Record {
-    pub fn samples(&self) -> usize {
-        self.examples.len()
-    }
-}
+use std::{sync::Arc, time::Instant};
 
 fn choose(candidates: &[Candidate], sample: bool, rng: &mut Sampler) -> Choice {
     if sample {
@@ -62,76 +35,84 @@ fn choose(candidates: &[Candidate], sample: bool, rng: &mut Sampler) -> Choice {
 struct Run<'a> {
     o: &'a Options,
     index: usize,
-    config: &'a Value,
-    players: &'a mut [Player; 2],
+    setup: Arc<Setup>,
+    players: &'a [Player; 2],
 }
 
-pub fn play(o: &Options, index: usize, players: &mut [Player; 2]) -> Result<Record> {
-    let n = if o.against.is_none() {
-        index
-    } else {
-        index / 2
-    };
-    let config = &o.configurations[n % o.configurations.len()];
+pub fn play<'a>(
+    o: &'a Options,
+    index: usize,
+    setup: Arc<Setup>,
+    players: &'a [Player; 2],
+) -> Result<Task<'a, Record>> {
     crate::with_game(
-        config.clone(),
+        setup.config.clone(),
         Run {
             o,
             index,
-            config,
+            setup,
             players,
         },
     )
 }
 
-impl GameOperation for Run<'_> {
-    type Output = Record;
+impl<'a> GameOperation for Run<'a> {
+    type Output = Task<'a, Record>;
+    fn apply<G: Evaluate>(self, game: G) -> Result<Self::Output> {
+        Ok(Task::new(|port| self.start(game, port)))
+    }
+}
 
-    fn apply<G: Evaluate + 'static>(self, game: G) -> Result<Record> {
+impl Run<'_> {
+    async fn start<G: Evaluate>(self, game: G, port: Port) -> Result<Record> {
         let Self {
             o,
             index,
-            config,
+            setup,
             players,
         } = self;
         let training = o.against.is_none();
         let registry = Registry::new(&game)?;
-        let encoder = registry.training_encoder(players[0].id);
-        let [first, second] = players
-            .each_mut()
-            .map(|player| registry.get(player.id)?.bind(&game, &mut player.backend));
-        let mut strategies = [first?, second?];
-        let seats = game.info().seats.len();
-        if !training && seats != 2 {
+        let encoder = registry.training_encoder(o.encoder.as_deref())?;
+        let mut record = Record::new(
+            o,
+            index,
+            &setup,
+            &game,
+            players,
+            encoder.map(|c| c.contract.encoder.clone()),
+        )?;
+        let bind = |k: usize| {
+            let player = &players[k];
+            let entry = registry.get(player.id)?;
+            entry.check(player.model.as_ref().map(|m| &m.contract))?;
+            Ok::<_, String>(entry.bind(&game, port.clone(), k))
+        };
+        let mut strategies = [bind(0)?, bind(1)?];
+        if !training && game.info().seats.len() != 2 {
             return Err(
                 "Paired matches require two seats. Self-play accepts any seat count.".into(),
             );
         }
-        let seed = |n: usize| {
-            o.seed
-                .wrapping_add((n as u64).wrapping_mul(0xd1342543de82ef95))
-        };
-        let pair = if training { index } else { index / 2 };
-        let mut open_rng = Sampler(seed(pair) ^ 0xc05baa98);
-        let mut chance_rng = Sampler(seed(pair) ^ 0x36c1f52d);
-        let mut rng = Sampler(seed(index));
+        let streams = Streams::new(o, index);
+        let mut open_rng = streams.shared("opening");
+        let mut chance_rng = streams.shared("chance");
         let finish = game.info().finish();
         let mut line = vec![game.initial()?];
+        for event in &setup.branch {
+            let (next, saved) = branch::restore(&game, line.last().unwrap(), event)?;
+            line.push(next);
+            record.events.push(saved);
+        }
         let mut trees = [Search::default(), Search::default()];
-        let mut examples = vec![];
-        let mut events = vec![];
-        let mut searches = [0, 0];
-        let mut latency_us = [vec![], vec![]];
-        let mut visits = [0, 0];
         while line.last().unwrap().result.is_none() {
-            if events.len() >= o.max_events {
-                return Err(format!(
-                    "Game {index} reached --max-events without a result."
-                ));
+            let node = record.events.len();
+            if node >= o.max_events {
+                return Err("Reached --max-events without a result.".into());
             }
             let position = line.last().unwrap();
-            let id = Id::from(events.len());
-            let next_id = Id::from(events.len() + 1);
+            let id = Id::from(node);
+            let next_id = Id::from(node + 1);
             let outcomes = game.outcomes(position);
             if !outcomes.is_empty() {
                 let table = ChanceTable::new(outcomes)?;
@@ -140,92 +121,109 @@ impl GameOperation for Run<'_> {
                 for tree in &mut trees {
                     tree.resolved(id, next_id, &outcome);
                 }
-                events.push(Event::Chance { outcome });
+                record.events.push(Event::Chance { outcome });
                 continue;
             }
+
             let actor = game
                 .actor(position)
-                .ok_or("No decision or outcome in an active game.")?;
+                .ok_or("No decision in an active game.")?;
             let k = if training {
                 0
             } else {
-                (index + actor.index()) % 2
+                (index % 2 + actor.index()) % 2
             };
-            let strategy = &mut strategies[k];
-            let forced = game.forced(position);
-            let choice = if let Some(ref m) = forced {
-                game.validate(position, m)?
-            } else if !training && position.ply < o.opening {
-                game.random_move(position, &mut open_rng)?
+            let (choice, decision) = if let Some(m) = game.forced(position) {
+                (game.validate(position, &m)?, Decision::Forced)
+            } else if position.ply < o.opening {
+                (
+                    game.random_move(position, &mut open_rng)?,
+                    Decision::Opening,
+                )
             } else {
-                match (strategy, game.recovery_move(position)) {
-                    (Strategy::Direct(pick), _) => pick(&game, position, &[], &mut rng)?,
-                    (_, Some(recovery)) => game.validate(position, &recovery.r#move)?,
+                match (&mut strategies[k], game.recovery_move(position)) {
+                    (Strategy::Direct(pick), _) => (
+                        pick(&game, position, &[], &mut streams.game("direct", node))?,
+                        Decision::Direct,
+                    ),
+                    (_, Some(recovery)) => (recovery, Decision::Recovery),
                     (Strategy::Search(eval), None) => {
                         let start = Instant::now();
-                        let full = !training || rng.fraction() >= o.cheap_probability;
-                        let count = if full { o.visits } else { o.cheap_visits };
+                        let full = !training
+                            || streams.game("budget", node).fraction() >= o.cheap_probability;
+                        let visits = if full { o.visits } else { o.cheap_visits };
                         let budget =
-                            Budget::new(if o.ms.is_some() { u32::MAX } else { count }, o.ms);
+                            Budget::new(if o.ms.is_some() { u32::MAX } else { visits }, o.ms);
                         let tree = &mut trees[k];
-                        let eval = eval.as_mut();
-                        tree.start(&game, id, position, &[], eval)?;
+                        tree.start(&game, id, position, &[], eval).await?;
                         if training {
-                            tree.explore(&mut rng, full);
+                            tree.explore(&mut streams.game("exploration", node), full);
                         }
-                        let reused = tree.visits();
-                        tree.run(&game, position, budget, &mut rng, eval, &line)?;
-                        searches[k] += 1;
-                        visits[k] += u64::from(tree.visits() - reused);
+                        let inherited = tree.visits();
+                        // A previous traversal may have ended at any prefix.
+                        // Only visits reaching Finish contribute to sampling.
+                        let mut inherited_complete = 0;
+                        if inherited != 0 {
+                            tree.paths(0, finish, |_, i, _| {
+                                inherited_complete += tree.nodes[i].visits
+                            });
+                        }
+                        tree.run(
+                            &game,
+                            position,
+                            budget,
+                            &mut streams.game("search", node),
+                            eval,
+                            &line,
+                        )
+                        .await?;
+                        let added = tree.visits() - inherited;
+                        record.searches[k] += 1;
+                        record.visits[k] += u64::from(added);
                         let candidates = tree.candidates(finish)?;
-                        latency_us[k].push(start.elapsed().as_micros() as u64);
-                        let chosen = choose(
-                            &candidates,
-                            training && position.ply < game.info().board.len() / 2,
-                            &mut rng,
-                        );
+                        record.latency_us[k].push(start.elapsed().as_micros() as u64);
+                        let sample = training && position.ply < game.info().board.len() / 2;
+                        let chosen =
+                            choose(&candidates, sample, &mut streams.game("sampling", node));
                         if training && full {
-                            examples.extend(tree.examples(
-                                &game,
-                                position,
-                                id,
-                                &chosen,
-                                eval,
-                                encoder.map(|(_, encode)| encode),
-                            )?);
+                            record
+                                .examples
+                                .extend(tree.examples(&game, position, id, &chosen, eval).await?);
                         }
-                        game.validate(position, &chosen.r#move)?
+                        let sampled = if sample {
+                            candidates
+                                .into_iter()
+                                .map(|c| (c.choice.selections, c.visits))
+                                .collect()
+                        } else {
+                            vec![]
+                        };
+                        (
+                            chosen,
+                            Decision::Search {
+                                full,
+                                inherited,
+                                inherited_complete,
+                                added,
+                                sampled,
+                            },
+                        )
                     }
                 }
             };
-            line.push(game.play(position, &choice)?);
+            // Some games sort sites in the structured move. Preserve the exact
+            // path selected in the search tree for conditional training targets.
+            let checked = game.validate(position, &choice.r#move)?;
+            let next = game.play(position, &checked)?;
             for tree in &mut trees {
-                tree.played(id, next_id, &choice, finish);
+                tree.played(id, next_id, &checked, finish);
             }
-            events.push(Event::Move {
-                actor,
-                r#move: choice.r#move,
-                automatic: forced.is_some(),
-            });
+            record
+                .events
+                .push(Event::played(position, choice, finish, decision));
+            line.push(next);
         }
-        let last = line.pop().unwrap();
-        let result = last.result.unwrap();
-        let values = utilities(&result, seats);
-        for e in &mut examples {
-            e.value = values[e.actor.index()];
-        }
-        Ok(Record {
-            index,
-            config: config.clone(),
-            encoder: encoder.map(|(id, _)| id),
-            events,
-            plies: last.ply,
-            result,
-            values,
-            examples,
-            visits,
-            searches,
-            latency_us,
-        })
+        record.complete(&game, line.last().unwrap())?;
+        Ok(record)
     }
 }

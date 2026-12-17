@@ -63,6 +63,8 @@ export interface EvaluatorInfo {
   readonly label: string;
   readonly direct: boolean;
   readonly encoder?: string;
+  /** Opaque game-specific configuration and tensor contract. */
+  readonly key?: string;
 }
 
 export interface Rules<Position, Choice extends MoveChoice = MoveChoice> {

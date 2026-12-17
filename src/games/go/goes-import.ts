@@ -36,6 +36,7 @@ export function importGoesPreset(preset: GoesPreset, seed: number | null = 0): G
   const stones = Array.from({ length: numStones }, (_, index) => goStonePalette[index % goStonePalette.length]);
   const config: GoConfig = {
     board: compileClegBoard(preset.boardDescr, seed),
+    cleg: { source: preset.boardDescr, seed },
     seatCount: numPlayers,
     stones,
     turns: preset.turnList.map(turn => ({

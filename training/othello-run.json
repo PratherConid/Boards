@@ -1,0 +1,62 @@
+{
+  "seed": 404801,
+  "sources": [
+    {
+      "recipe": {
+        "game": "othello",
+        "dimensions": {
+          "width": 6,
+          "height": 6
+        }
+      }
+    },
+    {
+      "recipe": {
+        "game": "othello",
+        "dimensions": {
+          "width": 8,
+          "height": 8
+        }
+      }
+    },
+    {
+      "recipe": {
+        "game": "othello",
+        "dimensions": {
+          "width": 8,
+          "height": 10
+        }
+      }
+    }
+  ],
+  "encoder": "othello-v1",
+  "network": {
+    "kind": "pointwise-v1",
+    "width": 32
+  },
+  "search": {
+    "teacher": "position-mobility",
+    "games": 384,
+    "visits": 128,
+    "cheapProbability": 0.25,
+    "cheapVisits": 24
+  },
+  "training": {
+    "steps": 1200,
+    "batch": 32,
+    "windowGames": 1152,
+    "samplesPerFresh": 4,
+    "averageDecay": 0.98,
+    "decay": 0.94
+  },
+  "evaluation": {
+    "pairs": 36,
+    "visits": 64,
+    "opening": 6,
+    "opponents": {
+      "position-mobility": 0.55
+    },
+    "incumbent": 0.51,
+    "confidencePenalty": 0.5
+  }
+}

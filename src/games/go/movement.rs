@@ -296,6 +296,7 @@ impl Go {
         next.history = self
             .history
             .record(&board, (ply + 1) % turns.len(), Some(&world.history));
+        next.recent = [Some(world.board.shared_cells()), world.recent[0].clone()];
         next.board = board;
         next.captures[turns[ply % turns.len()].player.index()] += captures;
         next

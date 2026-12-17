@@ -1,17 +1,17 @@
-import { checkpointReader } from "../ai/checkpoint.js";
-import type { Checkpoint } from "../ai/evaluators.js";
-import type { GameConfig } from "../games/catalog.js";
+import { readCheckpoint } from "../ai/checkpoint.js";
+import { checkpointLabel, type Checkpoint } from "../ai/evaluators.js";
+import type { OpenGame } from "../games/catalog.js";
 import { button, label } from "./dom.js";
 
 /** The picker stages a set of private files until the user submits the form. */
-export function checkpointPicker(prefix: string, config: GameConfig, current: readonly Checkpoint[] = [],
+export function checkpointPicker(prefix: string, game: OpenGame["info"], current: readonly Checkpoint[] = [],
   changed: (files: readonly Checkpoint[]) => void) {
   const fields = label("div", "", "checkpoint-picker");
   const caption = label("label", "Browser checkpoints (optional)");
   const file = document.createElement("input");
   file.type = "file";
   file.multiple = true;
-  file.accept = "application/json,.json";
+  file.accept = ".onnx";
   file.id = prefix + "-model-file";
   caption.append(file);
   const status = label("p", "", "panel-note");
@@ -24,8 +24,16 @@ export function checkpointPicker(prefix: string, config: GameConfig, current: re
   fields.append(caption, status, remove);
 
   let pending: Promise<readonly Checkpoint[]> = Promise.resolve(current);
+  let shown = current;
+  function describe() {
+    status.textContent = shown.map(file => {
+      const fits = game.evaluators.some(e => e.key && file.keys.includes(e.key));
+      return checkpointLabel(file) + (fits ? "" : " (doesn’t match these rules or board program)");
+    }).join(", ") || "Choose one or more ONNX files. They stay in this tab.";
+  }
   function show(files: readonly Checkpoint[]) {
-    status.textContent = files.map(f => f.id + ".json").join(", ") || "Choose one or more files. They stay in this tab.";
+    shown = files;
+    describe();
     remove.hidden = !files.length;
     changed(files);
   }
@@ -42,11 +50,11 @@ export function checkpointPicker(prefix: string, config: GameConfig, current: re
   file.onchange = () => {
     const files = Array.from(file.files ?? []);
     stage((async () => {
-      const read = checkpointReader(config);
       const selected = new Map<string, Checkpoint>();
       for (const item of files) {
-        const checkpoint = read(await item.text(), item.name);
-        if (selected.has(checkpoint.id)) throw new Error("Choose files with distinct checkpoint names.");
+        const checkpoint = readCheckpoint(new Uint8Array(await item.arrayBuffer()), item.name);
+        if (checkpoint.game !== game.id) throw new Error(`This model is for ${checkpoint.game}.`);
+        if (selected.has(checkpoint.id)) throw new Error("The same model was selected twice.");
         selected.set(checkpoint.id, checkpoint);
       }
       return [...selected.values()];
@@ -55,6 +63,7 @@ export function checkpointPicker(prefix: string, config: GameConfig, current: re
   show(current);
   return {
     fields,
+    setGame(next: OpenGame["info"]) { game = next; describe(); },
     async read() {
       const target = pending;
       const selected = await target;

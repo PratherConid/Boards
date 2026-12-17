@@ -1,61 +1,63 @@
-"""Score a Boards match. The unit of uncertainty is a pair of reversed games."""
+"""Summarize paired matches. A reversed pair is one statistical observation."""
 
 import argparse
 import json
 import math
+from collections import defaultdict
 from pathlib import Path
 from statistics import mean, stdev
 
 
+def opening(game):
+    for event in game["events"]:
+        if event["kind"] == "move" and event["decision"]["mode"] not in ("opening", "recorded", "forced"):
+            break
+        yield event
+
+
 def scores(path: Path):
     results = {}
-    with path.open(encoding="utf-8") as records:
-        for line in records:
-            game = json.loads(line)
-            index = game["index"]
-            if index in results or index < 0 or game["examples"]:
-                raise ValueError("Expected unique paired match records")
-            config = game["config"]
-            label = config["game"]
-            if "dimensions" in config:
-                board = config["dimensions"]
-                label += f" {board['width']}x{board['height']}"
-            elif "size" in config:
-                label += f" {config['size']}"
-            winners = game["result"]["winners"]
-            point = 0.5 if len(winners) != 1 else float(winners[0] == index % 2)
-            results[index] = (label, point)
-    if not results or len(results) % 2 or set(results) != set(range(len(results))):
-        raise ValueError("The file must contain complete pairs starting at index 0")
-    for index in range(0, len(results), 2):
-        size, first = results[index]
-        other, second = results[index + 1]
-        if size != other:
-            raise ValueError("An opening pair has two different board sizes")
-        yield size, first, second
+    for line in path.open(encoding="utf-8"):
+        game = json.loads(line)
+        index = game["index"]
+        if index in results or index < 0 or game["examples"] or len(game["teachers"]) != 2:
+            raise ValueError("Expected unique match games with two teacher assignments")
+        family = game["origin"]["source"]
+        winners = game["result"]["winners"]
+        point = 0.5 if len(winners) != 1 else float(winners[0] == index % 2)
+        results[index] = (family, point, game["setupDigest"], list(opening(game)), game["teachers"])
+    if not results or len(results) % 2:
+        raise ValueError("Expected complete game pairs")
+    for i in sorted(results):
+        if i ^ 1 not in results:
+            raise ValueError(f"Missing partner for {i}")
+        if i % 2:
+            continue
+        first, second = results[i], results[i + 1]
+        if first[0] != second[0] or first[2:] != second[2:]:
+            raise ValueError(f"Pair {i // 2} changed setup, opening or teacher")
+        yield first[0], first[1], second[1]
 
 
-def summarize(group, pairs):
-    games = [point for _, a, b in pairs for point in (a, b)]
+def summarize(pairs):
+    points = [point for _, a, b in pairs for point in (a, b)]
     averages = [(a + b) / 2 for _, a, b in pairs]
-    unit = "pair" if len(averages) == 1 else "pairs"
-    line = (f"{group:<16} {len(averages):>5} {unit}   "
-            f"{games.count(1)} W   {games.count(0)} L   {games.count(.5)} D   "
-            f"score {mean(averages):.2%}")
-    if len(averages) > 1:
-        error = stdev(averages) / math.sqrt(len(averages))
-        line += f"   paired SE {error:.2%}"
-    print(line)
+    return {
+        "pairs": len(pairs), "wins": points.count(1), "losses": points.count(0), "draws": points.count(0.5),
+        "score": mean(averages), "pairedSE": stdev(averages) / math.sqrt(len(pairs)) if len(pairs) > 1 else None,
+        "bySeat": [mean(pair[i] for pair in pairs) for i in (1, 2)],
+    }
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("matches", type=Path, help="JSON lines from boards-ai match --output")
-    pairs = list(scores(parser.parse_args().matches))
-    for board in sorted({row[0] for row in pairs}):
-        summarize(board, [row for row in pairs if row[0] == board])
-    summarize("Overall", pairs)
+def report(path):
+    pairs = list(scores(path))
+    families = defaultdict(list)
+    for pair in pairs:
+        families[pair[0]].append(pair)
+    return {"overall": summarize(pairs), "families": {str(k): summarize(v) for k, v in families.items()}}
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("matches", type=Path)
+    print(json.dumps(report(parser.parse_args().matches), indent=2))

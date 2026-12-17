@@ -1,0 +1,96 @@
+//! Adapt a sampled Cleg board to an ordinary game constructor. A recipe
+//! produces a complete config. Only the config is needed for later replay.
+use crate::{
+    cleg::{self, Fonts, Output},
+    Result,
+};
+use serde::Deserialize;
+use serde_json::{json, Map, Value};
+use sha2::{Digest, Sha256};
+use std::path::Path;
+
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+enum Recipe {
+    Generated {
+        game: String,
+        board: Board,
+        rules: Map<String, Value>,
+    },
+}
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
+enum Board {
+    Cleg {
+        source: String,
+        sampling: String,
+        seed: Option<u32>,
+    },
+}
+
+pub fn resolve(input: &Value, board_seed: u32, setup_seed: u32) -> Result<(Value, Value)> {
+    let Recipe::Generated {
+        game,
+        board,
+        mut rules,
+    } = serde_json::from_value(input.clone())
+        .map_err(|e| format!("Invalid generation recipe: {e}"))?;
+    let Board::Cleg {
+        source,
+        sampling,
+        seed,
+    } = board;
+    let seed = match (sampling.as_str(), seed) {
+        ("per-game", None) => board_seed,
+        ("fixed", Some(seed)) => seed,
+        _ => return Err("Choose per-game sampling or a fixed Cleg seed.".into()),
+    };
+    let (graph, assets) =
+        generate(&source, seed).map_err(|e| format!("Cleg seed {seed}, source {source}: {e}"))?;
+    let program = json!({"source":source,"seed":seed});
+    let mut origin = json!({"version":"cleg-v1","program":program,"assets":assets});
+    if ["board", "game", "cleg"]
+        .iter()
+        .any(|k| rules.contains_key(*k))
+    {
+        return Err("Generated rules cannot supply a second board or game.".into());
+    }
+    rules.insert("board".into(), graph);
+    match game.as_str() {
+        "go" => {
+            rules.insert("cleg".into(), program);
+            return Ok((json!({"game":game,"rules":rules}), origin));
+        }
+        "quantum-go" => {}
+        "dots" => crate::dots::sample_faces(&mut rules, &mut origin, setup_seed)?,
+        "chess" | "amazons" => crate::chess::sample_opening(&mut rules, &mut origin, setup_seed)?,
+        _ => return Err(format!("No Cleg construction for {game}.")),
+    }
+    rules.insert("game".into(), json!(game));
+    Ok((Value::Object(rules), origin))
+}
+
+fn generate(source: &str, seed: u32) -> Result<(Value, Value)> {
+    let mut fonts = Fonts::default();
+    let mut assets = json!({});
+    loop {
+        match cleg::compile(source, Some(seed), &mut fonts)? {
+            Output::Graph(g) => {
+                return Ok((json!({"vertices":g.vertices, "edges":g.edges}), assets))
+            }
+            Output::Font(name) => {
+                if !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
+                    || assets.get(&name).is_some()
+                {
+                    return Err("Invalid Cleg font.".into());
+                }
+                let file = Path::new(env!("CARGO_MANIFEST_DIR"))
+                    .join("public/fonts/cleg")
+                    .join(format!("{name}.ttf"));
+                let bytes = std::fs::read(file).map_err(|e| format!("Cannot load {name}: {e}"))?;
+                assets[&name] = json!(format!("{:x}", Sha256::digest(&bytes)));
+                fonts.register(name, bytes);
+            }
+        }
+    }
+}

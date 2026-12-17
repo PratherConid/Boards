@@ -335,3 +335,27 @@ impl Chess {
         Ok(game)
     }
 }
+
+/// Chess and Amazons share the same graph setup and opening seed convention.
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) fn sample_opening(
+    rules: &mut serde_json::Map<String, Value>,
+    origin: &mut Value,
+    seed: u32,
+) -> Result<()> {
+    if rules.insert("variant".into(), json!("graph")).is_some() {
+        return Err("Generated boards use the graph variant.".into());
+    }
+    match rules.remove("randomized") {
+        None | Some(Value::Bool(false)) => Ok(()),
+        Some(Value::Bool(true)) => {
+            if rules.contains_key("seed") || rules.contains_key("position") {
+                return Err("Choose a single opening generator.".into());
+            }
+            rules.insert("seed".into(), json!(seed));
+            origin["openingSeed"] = json!(seed);
+            Ok(())
+        }
+        _ => Err("Expected a boolean for randomized.".into()),
+    }
+}

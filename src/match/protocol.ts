@@ -1,4 +1,4 @@
-import type { EngineSettings } from "../ai/protocol.js";
+import type { EngineSettings, EngineStatus } from "../ai/protocol.js";
 import type { NodeIndex } from "../core/game-tree.js";
 import type { GameConfig } from "../games/catalog.js";
 import type { TimeControl } from "./clock.js";
@@ -33,7 +33,7 @@ export interface OnlineSetup extends MatchSetup {
 }
 
 export interface OnlineSeat {
-  readonly engine?: EngineSettings;
+  readonly engine?: EngineStatus;
   readonly label: string;
   readonly user: string | null;
   readonly reserved: boolean;

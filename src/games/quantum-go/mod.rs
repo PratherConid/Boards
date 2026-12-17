@@ -158,6 +158,12 @@ impl Quantum {
 impl Game for Quantum {
     type State = State;
 
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    fn resolved_setup(&self, _: &Value) -> Value {
+        let mut config = self.info().extra["resolved"].clone();
+        config["board"] = self.info().record_board();
+        config
+    }
     fn info(&self) -> &Info {
         &self.go.info
     }

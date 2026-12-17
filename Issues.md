@@ -40,7 +40,7 @@ Compare changes against the [existing Othello experiments](training/Experiments.
 
 - [ ] **12 · Evaluate three changes independently.** Test game-specific auxiliary predictions, uncertainty weighting and correction of systematic errors in subtree values. [Evaluation and training](Architecture.md#evaluation-and-training)
 
-- [ ] **13 · Extend neural training beyond Othello.** Add feature encoders and trainers for more games where experiments justify them. [Training guide](training/Readme.md)
+- [ ] **13 · Extend neural training beyond Go and Othello.** Add feature encoders and trainers for more games where experiments justify them. [Training guide](training/Readme.md)
 
 **Graph search remains deferred.** Keep statistics separate for each path. Reconsider sharing nodes only if measurements show substantial repeated work after prediction caching and subtree reuse. [Search tree](Architecture.md#search-tree)
 

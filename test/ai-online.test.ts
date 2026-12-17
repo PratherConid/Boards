@@ -9,19 +9,39 @@ import { MatchSession } from "../src/match/session.js";
 import { serverFixture } from "./server-fixture.js";
 import { workDirectory } from "./work-directory.js";
 import { testCheckpoint } from "./ai-fixture.js";
+import { publicInfo } from "../src/ai/evaluators.js";
 import { loadModels } from "../src/ai/node-models.js";
 import { ServerAgents } from "../src/server/agents.js";
 import { openDatabase } from "../src/server/database.js";
 import { Matches } from "../src/server/matches.js";
 
+test("both ONNX loaders can fetch the runtime they request", async t => {
+  const { root } = await serverFixture(t);
+  for (const entry of ["ort.wasm.min.mjs", "ort.webgpu.min.mjs"]) {
+    // A worker can silently fall back to WASM when a GPU asset is missing.
+    // Follow the installed loader's own references so upgrades stay covered.
+    let url = new URL("/build/" + entry, root());
+    for (const extension of ["mjs", "wasm"]) {
+      const response = await fetch(url);
+      assert.equal(response.status, 200, url.href);
+      const dependency = (await response.text()).match(new RegExp("ort-wasm-[\\w.-]+\\." + extension))?.[0];
+      assert.ok(dependency, url.href);
+      url = new URL(dependency, url);
+    }
+    const binary = await fetch(url, { method: "HEAD", headers: { "Accept-Encoding": "identity" } });
+    assert.equal(binary.status, 200, url.href);
+    assert.equal(binary.headers.get("content-type"), "application/wasm");
+  }
+});
+
 test("server analysis replays a private line without accepting checkpoints or committing moves", async t => {
-  const files = ["a", "b"].map(id => ({ id, encoder: "othello-v1", weights: testCheckpoint() }));
+  const files = [testCheckpoint(0.3, "a"), testCheckpoint(-0.3, "b")];
   const { request } = await serverFixture(t, new Map([["othello", files]]));
   const session = new MatchSession({ game: "othello" }, "Local only");
   const { data: info } = await request<ServerInfo>("/ai");
-  assert.deepEqual(info.checkpoints.othello, files.map(({ id, encoder }) => ({ id, encoder })));
-  const settings = { evaluator: "neural", checkpointId: "b", temperature: 0, visits: 8 };
-  const body = () => remoteSearch({ ...requestSearch("private", session, session.head, settings), checkpoint: testCheckpoint() });
+  assert.deepEqual(info.checkpoints.othello, files.map(publicInfo));
+  const settings = { evaluator: "neural", checkpointId: files[1].id, temperature: 0, visits: 8 };
+  const body = () => remoteSearch({ ...requestSearch("private", session, session.head, settings), checkpoint: files[1] });
   assert.ok(!("checkpoint" in body()) && !("root" in body()));
   const { data } = await request<{ report: Analysis }>("/ai", body());
   assert.equal(data.report.visits, 8);
@@ -30,7 +50,7 @@ test("server analysis replays a private line without accepting checkpoints or co
   const next = body();
   const { data: reply } = await request<{ report: Analysis }>("/ai", next);
   session.submit(1, reply.report.candidates[0].move);
-  assert.ok(!JSON.stringify(reply).includes("valueBias"));
+  assert.ok(!JSON.stringify(reply).includes("gameConfigs"));
   for (const bad of [{ checkpoint: testCheckpoint() }, { actor: 0 }, { settings: { ...settings, visits: 513 } },
     { settings: { ...settings, evaluator: "mobility" } }, { settings: { ...settings, checkpointId: "missing" } },
     { settings: { ...settings, temperature: -1 } }, { line: [{ kind: "chance", outcome: "bad" }] }]) {
@@ -58,13 +78,14 @@ test("online AI seats are server controlled and resume after a restart", { timeo
   const db = openDatabase(":memory:");
   t.after(() => db.close());
   const host = { key: "alpha", name: "Alpha" };
-  const engine = { evaluator: "neural", checkpointId: "trial", visits: 16, temperature: 0.6 };
+  const trial = testCheckpoint(0.3, "trial");
+  const engine = { evaluator: "neural", checkpointId: trial.id, visits: 16, temperature: 0.6 };
   const setup = { config: { game: "othello" }, title: "Analysis", listed: true, seats: [{ engine }, "open"] };
   const dir = await workDirectory("models");
   t.after(dir.remove);
   await mkdir(join(dir.path, "othello"));
-  await writeFile(join(dir.path, "othello", "trial.json"), JSON.stringify(testCheckpoint()));
-  await writeFile(join(dir.path, "othello", "another.json"), JSON.stringify({ ...testCheckpoint(), valueBias: 0.4 }));
+  await writeFile(join(dir.path, "othello", "trial.onnx"), trial.bytes);
+  await writeFile(join(dir.path, "othello", "another.onnx"), testCheckpoint(0.4).bytes);
   const original = new Matches(db, undefined, undefined, loadModels(dir.path));
   assert.throws(() => original.create(host, { ...setup, seats: [{ engine: { ...engine, visits: 513 } }, "host"] }), /budget/);
   assert.throws(() => original.create(host, { ...setup, seats: [{ engine: { ...engine, evaluator: "material" } }, "host"] }), /unavailable/);
@@ -75,14 +96,23 @@ test("online AI seats are server controlled and resume after a restart", { timeo
   assert.throws(() => original.mutate(room.id, host, {
     revision: 1, requestId: "not-ai", action: { kind: "play", decision: [19, 64] },
   }), /another player's turn/);
-  const offline = new Matches(db);
+  // A different file with the same alias must never take over this seat.
+  await writeFile(join(dir.path, "othello", "trial.onnx"), testCheckpoint(-0.5).bytes);
+  const other = original.create(host, { ...setup, seats: [{ engine }, "host"] });
+  const offline = new Matches(db, undefined, undefined, loadModels(dir.path));
   assert.throws(() => offline.create(host, setup), /unavailable/);
   assert.equal(offline.view(room.id, host).seats[0].engine?.evaluator, "position-mobility");
   assert.equal(offline.engineRequest(room.id)!.settings.evaluator, "position-mobility");
+  assert.equal(offline.view(room.id, host).seats[0].engine?.fallbackFor?.checkpointId, trial.id);
+  const fallback = offline.engineRequest(other.id)!;
+  offline.playEngine(fallback, { fields: { at: { kind: "vertex", id: 19 } } });
+  await writeFile(join(dir.path, "othello", "trial.onnx"), trial.bytes);
   const matches = new Matches(db, undefined, undefined, loadModels(dir.path));
+  assert.deepEqual(matches.view(other.id, host).seats[0].engine, { ...engine, fallbackTurns: 1 });
   const request = matches.engineRequest(room.id)!;
   assert.deepEqual(request.settings, engine);
-  assert.deepEqual(request.checkpoint, testCheckpoint());
+  assert.throws(() => offline.playEngine(request, { fields: {} }), /turn has changed/);
+  assert.equal(request.checkpoint?.id, trial.id);
   assert.ok(!JSON.stringify(matches.view(room.id)).includes("othello-v1"));
   const moved = new Promise<void>(resolve => {
     matches.onCommit(current => { if (current.session.head > 0) resolve(); });
@@ -95,7 +125,7 @@ test("online AI seats are server controlled and resume after a restart", { timeo
     assert.equal(view.seats[0].user, null);
     assert.deepEqual(view.seats[0].engine, engine);
     assert.equal(view.game.head, 1);
-    assert.throws(() => matches.playEngine(request.root, { fields: {} }), /turn has changed/);
+    assert.throws(() => matches.playEngine(request, { fields: {} }), /turn has changed/);
     assert.equal(matches.view(room.id).game.head, 1);
   } finally {
     agents.close();

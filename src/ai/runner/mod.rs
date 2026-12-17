@@ -1,41 +1,72 @@
 //! Self-play and paired evaluation. Each worker owns its rules,
 //! sampler and trees. The queue carries encoded vertices only.
+mod branch;
 mod options;
 mod play;
+mod python;
+mod recipes;
+mod record;
+mod regenerate;
+mod replay;
+mod replay_cli;
+mod schedule;
 mod service;
+mod streams;
 mod targets;
 #[cfg(test)]
 mod tests;
+mod topology;
+mod verify;
+mod worker;
 
-use super::{
-    model::{Inference, Input},
-    Backend,
-};
-use crate::{with_game, Result};
-use options::{Options, HELP};
+use super::{Contract, Evaluate, Registry};
+use crate::{with_game, GameOperation, Result};
+use options::{Mode, Options, HELP};
 use serde_json::json;
 use service::{Catalog, Player, Service};
 use std::{
     fs::File,
-    io::{self, BufWriter, Write},
+    io::{BufWriter, Write},
     sync::mpsc::sync_channel,
     thread,
     time::Instant,
 };
 
-fn predict(path: &str) -> Result<()> {
-    let entries = with_game(options::default_config(), Catalog)?;
-    let mut inference = Inference::new(service::load(path, &entries, None)?.1, 0);
-    let inputs: Vec<Input> = serde_json::from_reader(io::stdin()).map_err(|e| e.to_string())?;
-    if inputs.iter().any(Vec::is_empty) {
-        return Err("Empty feature table.".into());
+struct Describe<'a>(Option<&'a str>);
+impl GameOperation for Describe<'_> {
+    type Output = Contract;
+    fn apply<G: Evaluate>(self, game: G) -> Result<Contract> {
+        let registry = Registry::new(&game)?;
+        let codec = registry
+            .training_encoder(self.0)?
+            .ok_or("No encoder for this game.")?;
+        Ok(codec.contract.clone())
     }
-    let results = inference
-        .batch(inputs)
-        .into_iter()
-        .map(|p| json!({"logits":p.logits,"value":p.value}))
-        .collect::<Vec<_>>();
-    println!("{}", json!(results));
+}
+
+fn describe(o: &Options) -> Result<()> {
+    let mut contract: Option<Contract> = None;
+    for (source, input) in o.pool.items.iter().enumerate() {
+        let setup = recipes::Setup::resolve(input, source, [0; 2], o.branch)?;
+        let next = with_game(setup.config, Describe(o.encoder.as_deref()))?;
+        if let Some(current) = &mut contract {
+            if current.game != next.game
+                || current.rules_revision != next.rules_revision
+                || current.encoder != next.encoder
+                || current.layout != next.layout
+            {
+                return Err("Sources need a common neural contract.".into());
+            }
+            for config in next.game_configs {
+                if !current.game_configs.contains(&config) {
+                    current.game_configs.push(config);
+                }
+            }
+        } else {
+            contract = Some(next);
+        }
+    }
+    println!("{}", json!(contract));
     Ok(())
 }
 
@@ -50,7 +81,7 @@ struct Totals {
 }
 
 impl Totals {
-    fn add(&mut self, record: &play::Record, paired: bool) {
+    fn add(&mut self, record: &record::Record, paired: bool) {
         self.samples += record.samples();
         self.plies += record.plies;
         for k in 0..2 {
@@ -59,64 +90,58 @@ impl Totals {
             self.latency[k].extend(&record.latency_us[k]);
         }
         if paired {
-            if let [winner] = record.result.winners.as_slice() {
-                self.wins[(record.index + winner.index()) % 2] += 1;
+            if let Some(winner) = record.values.iter().position(|&v| v == 1.) {
+                self.wins[(record.index + winner) % 2] += 1;
             }
         }
     }
+}
+
+fn create_records(path: &str) -> Result<BufWriter<File>> {
+    use std::path::{absolute, Path};
+    let path = absolute(path).map_err(|e| e.to_string())?;
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let parent = path
+        .parent()
+        .ok_or("Invalid recording path.")?
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    if !parent.starts_with(root) {
+        return Err("Write training records inside the Boards repository.".into());
+    }
+    File::create_new(parent.join(path.file_name().ok_or("Invalid file name.")?))
+        .map(BufWriter::new)
+        .map_err(|e| format!("Cannot create {}: {e}", path.display()))
 }
 
 fn generate(o: &Options) -> Result<()> {
     let started = Instant::now();
     // Each invocation uses one game, possibly across several board sizes.
     // Resolve its model contract once, before creating the output file.
-    let mut entries = with_game(o.configurations[0].clone(), Catalog)?;
-    for config in &o.configurations[1..] {
-        let other = with_game(config.clone(), Catalog)?;
-        entries.retain(|e| {
-            other
-                .iter()
-                .any(|d| e.id == d.id && e.encoder == d.encoder && e.direct == d.direct)
-        });
-    }
-    if entries.first().is_none_or(|e| e.encoder.is_some()) {
-        return Err("Choose configurations with a common default evaluator.".into());
-    }
+    let first = o.pool.resolve(o, o.index(0))?;
+    let entries = with_game(first.config.clone(), Catalog)?;
+    let schedule = schedule::Schedule::new(first);
     let services = [
         Service::new(&o.model, o, &entries)?,
         Service::new(o.against.as_deref().unwrap_or("default"), o, &entries)?,
     ];
-    let mut file = o
-        .output
-        .as_ref()
-        .map(|path| {
-            File::create_new(path)
-                .map(BufWriter::new)
-                .map_err(|e| format!("Cannot create {path}: {e}"))
-        })
-        .transpose()?;
+    let mut file = o.output.as_deref().map(create_records).transpose()?;
     let mut stats = Totals::default();
-    let mut metrics = vec![];
+    let ready = Instant::now();
+
     thread::scope(|scope| -> Result<()> {
-        let mut handles = vec![];
         let (tx, rx) = sync_channel(o.workers);
-        for worker in 0..o.workers {
+        for _ in 0..o.workers {
             let send = tx.clone();
-            let mut players = services.each_ref().map(Service::player);
-            handles.push(scope.spawn(move || {
-                for index in (worker..o.games).step_by(o.workers) {
-                    if send.send(play::play(o, index, &mut players)).is_err() {
-                        break;
-                    }
+            let players = services.each_ref().map(|s| s.player.clone());
+            let schedule = &schedule;
+            scope.spawn(move || {
+                if let Err(e) = worker::run(o, &players, schedule, &send) {
+                    let _ = send.send(Err(e));
                 }
-                players
-                    .into_iter()
-                    .filter_map(|p| match p.backend {
-                        Backend::Local(inference) => Some(inference.metrics),
-                        _ => None,
-                    })
-                    .collect::<Vec<_>>()
-            }));
+            });
         }
         drop(tx);
         for reply in rx {
@@ -124,23 +149,23 @@ fn generate(o: &Options) -> Result<()> {
             stats.add(&record, o.against.is_some());
             if let Some(writer) = &mut file {
                 serde_json::to_writer(&mut *writer, &record).map_err(|e| e.to_string())?;
-                writer.write_all(b"\n").map_err(|e| e.to_string())?;
+                writer
+                    .write_all(b"\n")
+                    .and_then(|_| writer.flush())
+                    .map_err(|e| e.to_string())?;
             }
-        }
-        for handle in handles {
-            metrics.extend(handle.join().map_err(|_| "Game worker failed.")?);
         }
         Ok(())
     })?;
     if let Some(mut writer) = file {
         writer.flush().map_err(|e| e.to_string())?;
     }
+    let playing = ready.elapsed().as_secs_f64();
+    let mut metrics = vec![];
     for service in services {
-        let Service::Shared(_, client, thread) = service else {
-            continue;
-        };
-        drop(client);
-        metrics.push(thread.join().map_err(|_| "Evaluator failed.")?);
+        if let Some(report) = service.finish()? {
+            metrics.push(report);
+        }
     }
     let latency = stats.latency.map(|mut samples| {
         samples.sort_unstable();
@@ -157,7 +182,7 @@ fn generate(o: &Options) -> Result<()> {
             "games":o.games,"plies":stats.plies,"samples":stats.samples,"seconds":seconds,
             "visits":stats.visits,"searches":stats.searches,"workers":o.workers,
             "visitsPerSecond":stats.visits.iter().sum::<u64>() as f64 / seconds,
-            "inference":metrics,"results":results,"latencyUs":latency,
+            "inference":metrics,"playingSeconds":playing, "gamesPerWorker":o.slots,"results":results,"latencyUs":latency,
         })
     );
     Ok(())
@@ -169,11 +194,19 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             println!("{HELP}");
             Ok(())
         }
-        Some("predict") if args.next().as_deref() == Some("--model") => {
-            predict(&args.next().ok_or("Missing model path.")?)
+        Some("inspect") => {
+            let path = args
+                .next()
+                .filter(|_| args.next().is_none())
+                .ok_or("Use inspect MODEL.onnx.")?;
+            let bytes = std::fs::read(&path).map_err(|e| format!("Cannot read {path}: {e}"))?;
+            println!("{}", super::onnx::inspect(&bytes)?);
+            Ok(())
         }
-        Some("selfplay") => generate(&Options::parse(true, args)?),
-        Some("match") => generate(&Options::parse(false, args)?),
+        Some("replay") => replay_cli::run(args),
+        Some("describe") => describe(&Options::parse(Mode::Describe, args)?),
+        Some("selfplay") => generate(&Options::parse(Mode::Selfplay, args)?),
+        Some("match") => generate(&Options::parse(Mode::Match, args)?),
         _ => Err(HELP.into()),
     }
 }

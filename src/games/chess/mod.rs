@@ -13,6 +13,8 @@ mod patterns;
 mod pieces;
 pub(crate) mod program;
 mod setup;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) use setup::sample_opening;
 #[cfg(test)]
 mod tests;
 
@@ -156,6 +158,10 @@ impl Chess {
 }
 impl Game for Chess {
     type State = State;
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    fn resolved_setup(&self, _: &Value) -> Value {
+        self.info.extra["resolved"].clone()
+    }
     fn info(&self) -> &Info {
         &self.info
     }
