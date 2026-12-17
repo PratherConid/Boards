@@ -22,7 +22,7 @@ from networks import GraphNetwork, create_model
 from optimizer import Trainer
 from orientation import reorient
 from portable import export, probe, sample
-from run_state import initialize, resume
+from run_state import directory, initialize, resume
 from settings import load
 
 
@@ -93,8 +93,9 @@ class Training(unittest.TestCase):
             save_json(folder / "config.json", config)
             run = initialize(folder / "run", runtime, folder / "config.json", None, [])
             teacher = {"id": "score-atari", "model": None}
-            games, _ = collect(folder / "run", folder / "run/g-000001", runtime, run, 1, teacher, None)
-            window, _ = snapshot(folder / "run/g-000001", games, {}, run["settings"])
+            work = folder / "run" / directory(1)
+            games, _ = collect(folder / "run", work, runtime, run, 1, teacher, None)
+            window, _ = snapshot(work, games, {}, run["settings"])
             data = Dataset(folder / "run/data", window, run["settings"]["training"])
             batch = Batch(list(islice(data.validation(), 2)), len(run["spec"]["layout"]["extras"]), "cpu")
             nodes, _, slots, geometry = batch.inputs
@@ -120,7 +121,7 @@ class Training(unittest.TestCase):
             source, folder = base / "config.json", base / "run"
             save_json(source, config)
             run = initialize(folder, runtime, source, None, [])
-            work = folder / "g-000001"
+            work = folder / directory(1)
             teacher = {"id": "score-atari", "model": None}
             games, _ = collect(folder, work, runtime, run, 1, teacher, None)
             window, count = snapshot(work, games, {}, run["settings"])

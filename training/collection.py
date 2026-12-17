@@ -53,15 +53,15 @@ def task_ranges(indices):
             yield ["--indices", ",".join(map(str, indices[start:start + 512]))]
 
 
-def collect(folder, work, runtime, run, generation, teacher, prior):
+def collect(folder, work, runtime, run, iteration, teacher, prior):
     cfg = run["settings"]
     search, training = cfg["search"], cfg["training"]
     games = search["games"]
-    first = (generation - 1) * games
+    first = (iteration - 1) * games
     expected = set(range(first, first + games))
     retrain = run["retrain"]
     ledger = work / "collection.json"
-    identity = {"run": run["id"], "generation": generation, "teacher": teacher}
+    identity = {"run": run["id"], "iteration": iteration, "teacher": teacher}
     if ledger.exists():
         compare(load(ledger), identity)
     else:
@@ -123,7 +123,7 @@ def collect(folder, work, runtime, run, generation, teacher, prior):
             reports.append(stats)
             ingest(path)
         if len(indexed) != games:
-            raise ValueError("Incomplete scheduled generation")
+            raise ValueError("Incomplete scheduled iteration")
     return [indexed[k] for k in sorted(indexed)], reports
 
 

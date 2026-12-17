@@ -1,4 +1,4 @@
-"""Run identity, immutable generation manifests and one atomic latest pointer."""
+"""Run identity, immutable iteration manifests and one atomic latest pointer."""
 
 import json
 import uuid
@@ -35,7 +35,7 @@ def initialize(folder: Path, runtime, config: Path, warm: Path | None, retrain: 
     }
     save_json(folder / "run.json", run)
     save_json(folder / "latest.json", {
-        "generation": 0, "runDigest": digest(encoded(run)), "manifest": None,
+        "iteration": 0, "runDigest": digest(encoded(run)), "manifest": None,
     })
     # Persistence canonicalizes dictionary order. Use the same representation
     # on fresh and resumed runs so equal weights also get the same file IDs.
@@ -55,22 +55,22 @@ def resume(folder: Path, runtime, config: Path | None):
 
 
 def directory(number: int) -> str:
-    return f"g-{number:06d}"
+    return f"i-{number:06d}"
 
 
 def latest(folder, run):
     pointer = load(folder / "latest.json")
     compare(pointer["runDigest"], digest(encoded(run)), "runDigest")
-    number = pointer["generation"]
+    number = pointer["iteration"]
     if number == 0:
-        return {"generation": 0, "incumbent": None}
+        return {"iteration": 0, "incumbent": None}
     work = folder / directory(number)
     manifest = json.loads(checked(work / "manifest.json", pointer["manifest"]))
-    if manifest["generation"] != number or manifest["run"] != run["id"]:
-        raise ValueError("Generation does not belong to this run")
+    if manifest["iteration"] != number or manifest["run"] != run["id"]:
+        raise ValueError("Iteration does not belong to this run")
     for name, expected in manifest["files"].items():
         if file_digest(work / name) != expected:
-            raise ValueError(f"Generation {number} damaged at {name}")
+            raise ValueError(f"Iteration {number} damaged at {name}")
     return manifest
 
 
@@ -82,17 +82,17 @@ def commit(folder, work, run, previous, number, promoted):
         )
     }
     candidate = {
-        "directory": directory(number), "generation": number,
+        "directory": directory(number), "iteration": number,
         "weights": files["candidate.pt"], "onnx": files["candidate.onnx"],
     }
     manifest = {
-        "run": run["id"], "generation": number, "files": files,
+        "run": run["id"], "iteration": number, "files": files,
         "incumbent": candidate if promoted else previous["incumbent"],
         "promoted": promoted, "candidate": candidate,
     }
     save_json(work / "manifest.json", manifest)
     save_json(folder / "latest.json", {
-        "generation": number, "runDigest": digest(encoded(run)),
+        "iteration": number, "runDigest": digest(encoded(run)),
         "manifest": file_digest(work / "manifest.json"),
     })
     return manifest

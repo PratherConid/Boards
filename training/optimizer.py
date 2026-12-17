@@ -1,4 +1,4 @@
-"""One optimizer, averaging state and reproducible sampler across generations."""
+"""One optimizer, averaging state and reproducible sampler across iterations."""
 
 import hashlib
 import random
@@ -66,7 +66,7 @@ class Trainer:
         cfg = self.options
         limit = int(fresh * cfg["samplesPerFresh"])
         if limit <= 0:
-            raise ValueError("No fresh training samples for this generation")
+            raise ValueError("No fresh training samples for this iteration")
         teacher = Inference(deepcopy(self.candidate())).eval() if cfg["surprise"] else None
         self.model.train()
         learning_rate = self.schedule.get_last_lr()[0]

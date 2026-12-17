@@ -23,7 +23,7 @@ To train Othello, use `--config training/othello-run.json` and a different run d
 
 The [small Go run](go-run.json) starts with Score and atari and plays 32 games across [random rectangles](go.json) and the default 9×9 board. It replays every event in Rust, trains on verified decisions, evaluates held-out rows, exports a candidate and plays reversed pairs against two built-ins. Eight pairs are a smoke test. Use larger, independent samples to assess strength. See [measurements](Experiments.md).
 
-A generation can finish successfully without earning promotion. See `g-000001/matches.json` for the scores and `g-000001/manifest.json` for the candidate and incumbent. The candidate can be opened in the browser under **AI → Local AI settings**. Use standard Go rules with the default 9×9 preset or the program `rectB(randInt(5, 7), randInt(5, 7));`.
+One **iteration** covers self-play, training, evaluation and a promotion decision. The trainer saves the iteration even when the incumbent stays in place. See `i-000001/matches.json` for the scores and `i-000001/manifest.json` for the candidate and incumbent. The candidate can be opened in the browser under **AI → Local AI settings**. Use standard Go rules with the default 9×9 preset or the program `rectB(randInt(5, 7), randInt(5, 7));`.
 
 ## Convolutional Go
 
@@ -34,7 +34,7 @@ $cnn = ".\checkpoints\go\cnn"
 & $python -B training/train.py --config training/go-cnn-run.json --run $cnn
 ```
 
-Open `g-000001/candidate.onnx` from that run under **New game → Players → Browser checkpoints**. Choose standard Go on 9×9. Assign an AI seat and select **Neural network**. Deployment is identical for graph and convolutional models. The full [play instructions](../Readme.md#using-a-neural-model) also cover the server and terminal.
+Open `i-000001/candidate.onnx` from that run under **New game → Players → Browser checkpoints**. Choose standard Go on 9×9. Assign an AI seat and select **Neural network**. Deployment is identical for graph and convolutional models. The full [play instructions](../Readme.md#using-a-neural-model) also cover the server and terminal.
 
 ### Size a grid
 
@@ -75,24 +75,24 @@ To compare architectures on identical data, use `--retrain` with a dataset snaps
 ## Continue, initialize or reuse data
 
 ```powershell
-# Continue to three total committed generations, using two native workers.
-& $python -B training/train.py --run $run --resume --generations 3 --workers 2 --games-per-worker 3
+# Stop after three total committed iterations, including any already completed.
+& $python -B training/train.py --run $run --resume --iterations 3 --workers 2 --games-per-worker 3
 
 # Initialize compatible weights and start a fresh optimizer and data window.
-& $python -B training/train.py --config training/go-run.json --run checkpoints/go/warm --warm-start "$run\g-000001\candidate.pt"
+& $python -B training/train.py --config training/go-run.json --run checkpoints/go/warm --warm-start "$run\i-000001\candidate.pt"
 
 # Train a new learner from existing trajectories, without scheduling self-play.
-& $python -B training/train.py --config training/go-run.json --run checkpoints/go/offline --retrain "$run\g-000001\dataset.json"
+& $python -B training/train.py --config training/go-run.json --run checkpoints/go/offline --retrain "$run\i-000001\dataset.json"
 ```
 
-- **Resume** checks the pinned run configuration, program and runner digests, library versions, device and generation checksums. Pass the original `--config` to compare it field by field. Omitting it uses the frozen settings. Worker count, concurrent games, batch size and the target generation can change. Resume restores the live and averaged weights, optimizer, scheduler, sampler, random states and counters.
-- **Recovery** starts from the last committed generation. For the next generation, it rechecks complete lines from interrupted attempts against the teacher, plan, indexed recipe and replay. A truncated final line is ignored. Only missing indices are scheduled. Invalid complete games stop the generation and leave the offending shard and a diagnostic in `rejected.json`. Keep one writer per run directory.
+- **Resume** checks the pinned run configuration, program and runner digests, library versions, device and iteration checksums. Pass the original `--config` to compare it field by field. Omitting it uses the frozen settings. Worker count, concurrent games, batch size and the target iteration can change. Resume restores the live and averaged weights, optimizer, scheduler, sampler, random states and counters.
+- **Recovery** starts from the last committed iteration. For the next iteration, it rechecks complete lines from interrupted attempts against the teacher, plan, indexed recipe and replay. A truncated final line is ignored. Only missing indices are scheduled. Invalid complete games stop the iteration and leave the offending shard and a diagnostic in `rejected.json`. Keep one writer per run directory.
 - **Warm start** imports a `candidate.pt` with matching game, rules revision, encoder, layout, network and grid settings. The new run selects its own recipes and opening teacher. Use resume to continue an existing self-play lineage.
-- **Retrain** accepts one or more raw JSONL files or dataset snapshots. Keep snapshots with their run's `data/games/` directory. The runner rebuilds observations and checks them against the learner. Snapshots retain their training and validation assignments. Conflicting assignments for the same group are rejected. Use raw JSONL to request a new split. The offline learner uses all supplied games, even when the self-play window is smaller. An empty, incompatible, duplicate or damaged source fails. Retraining has a single generation and never starts self-play. Set `evaluation` to `null` to skip promotion matches too.
+- **Retrain** accepts one or more raw JSONL files or dataset snapshots. Keep snapshots with their run's `data/games/` directory. The runner rebuilds observations and checks them against the learner. Snapshots retain their training and validation assignments. Conflicting assignments for the same group are rejected. Use raw JSONL to request a new split. The offline learner uses all supplied games, even when the self-play window is smaller. An empty, incompatible, duplicate or damaged source fails. Retraining has a single iteration and never starts self-play. Set `evaluation` to `null` to skip promotion matches too.
 
 ## Configure a run
 
-Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [othello-run.json](othello-run.json). Paths to recipes are relative to the settings file. The expanded settings and model specification are saved in `run.json`. Each source can contain a fixed Boards configuration, a saved game with a selected head or a generation recipe. A program, the board produced by running it and a model's supported programs have different roles.
+Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [othello-run.json](othello-run.json). Paths to recipes are relative to the settings file. The expanded settings and model specification are saved in `run.json`. Each source can contain a fixed Boards configuration, a saved game with a selected head or a board generator recipe. A program, the board produced by running it and a model's supported programs have different roles.
 
 | Field | Effect |
 | --- | --- |
@@ -102,15 +102,15 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 | `encoder` | Registered Rust encoder. Both Go networks use `go-graph-v1`, which encodes observations in vertex order. Othello uses `othello-v1`. All sources and alternatives must have compatible ordered channel layouts. |
 | `network` | `residual-graph-v1` takes `width` and `layers`. `residual-cnn-v1` defaults to `width` 64, `layers` equal to the longest side and `kernelSize` 3 (odd and at least 3). `pointwise-v1` takes `width` and requires a single value and a single extra action. |
 | `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
-| `search` | Start with a registered search `teacher`. Set `games`, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. A promoted network teaches subsequent generations. |
+| `search` | Start with a registered search `teacher`. Set `games`, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. A promoted network teaches subsequent iterations. |
 | `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. `windowGames` bounds the replay window. `samplesPerFresh` limits optimizer rows per new training row in that window. |
 | `evaluation` | Set `pairs`, `visits`, optional `ms` for a second comparison, `opening`, a map of `opponents` to thresholds and the `incumbent` threshold. Set the entire section to `null` for training without automatic promotion, including multiplayer Go. |
 
 Games are split before sampling. The default `splitBy` is `game` with `validation` 0.15. All decisions from a game and every prefix of a decision stay together. Recorded starts from the same saved tree stay in the same group, including when the chosen head changes. Choose `topology` to hold out boards. Transposed ordinary rectangles share a group. Other graphs use ordered adjacency, which does not identify arbitrary relabelings. Supply enough groups for both training and validation. A fixed board by itself needs the game split.
 
-The sampler draws a family, a game and a decision. Family weights are equal by default. For a 3-to-1 training ratio set `"familyWeights": {"0": 3, "1": 1}` in `training`. These weights are independent of the generation quotas. Each decision divides its loss weight among its genuine choices. The trainer uses adjusted visits by default. `rawVisits` switches to unpruned visits. `surprise` adds weighting from divergence against a frozen copy of the network. `ownership` sets the auxiliary loss coefficient. `learningRate`, `decay`, `averageDecay` and `cacheMiB` control AdamW, per-generation learning rate decay, weight averaging and the data cache.
+The sampler draws a family, a game and a decision. Family weights are equal by default. For a 3-to-1 training ratio set `"familyWeights": {"0": 3, "1": 1}` in `training`. These weights are independent of the iteration quotas. Each decision divides its loss weight among its genuine choices. The trainer uses adjusted visits by default. `rawVisits` switches to unpruned visits. `surprise` adds weighting from divergence against a frozen copy of the network. `ownership` sets the auxiliary loss coefficient. `learningRate`, `decay`, `averageDecay` and `cacheMiB` control AdamW, per-iteration learning rate decay, weight averaging and the data cache.
 
-For each comparison, the candidate plays both seats on the same setup and opening. Its score is wins plus half the draws divided by games. Each pair average is one observation. The optional `confidencePenalty` multiplies the paired standard error and subtracts that amount before checking the threshold. Every configured comparison must pass. A failed comparison keeps the incumbent. A completed generation always preserves its candidate and training state.
+For each comparison, the candidate plays both seats on the same setup and opening. Its score is wins plus half the draws divided by games. Each pair average is one observation. The optional `confidencePenalty` multiplies the paired standard error and subtracts that amount before checking the threshold. Every configured comparison must pass. A failed comparison keeps the incumbent. A completed iteration always preserves its candidate and training state.
 
 ### Train on Cleg presets
 
@@ -140,15 +140,15 @@ This model will accept new seeds of those programs. To also accept a particular 
 $lab = ".\checkpoints\manual"
 New-Item -ItemType Directory -Force -Path $lab | Out-Null
 & $runner describe --config training/go.json --encoder go-graph-v1
-$info = & $runner inspect "$run\g-000001\candidate.onnx" | ConvertFrom-Json
+$info = & $runner inspect "$run\i-000001\candidate.onnx" | ConvertFrom-Json
 $info.spec.gameConfigs | ConvertTo-Json -Depth 20
 & $runner selfplay --config training/go.json --model score-atari --games 8 --visits 48 --seed 431 --output "$lab\games.jsonl"
 & $runner replay --input "$lab\games.jsonl"
 & $runner replay --input "$lab\games.jsonl" --audit training/go.json
 & $runner replay --input "$lab\games.jsonl" --extract 0 "$lab\review.json"
 & $runner selfplay --config "$lab\review.json" --branch 3 --games 4 --output "$lab\branches.jsonl"
-& $runner selfplay --config training/go.json --python $python --model "$run\g-000001\candidate.pt" --games 12 --workers 2 --games-per-worker 3 --batch-size 6 --output "$lab\network.jsonl"
-& $runner match --config training/go.json --python $python --model "$run\g-000001\candidate.onnx" --against score-atari --visits 64 --games 60 --opening 4 --output "$lab\match.jsonl"
+& $runner selfplay --config training/go.json --python $python --model "$run\i-000001\candidate.pt" --games 12 --workers 2 --games-per-worker 3 --batch-size 6 --output "$lab\network.jsonl"
+& $runner match --config training/go.json --python $python --model "$run\i-000001\candidate.onnx" --against score-atari --visits 64 --games 60 --opening 4 --output "$lab\match.jsonl"
 & $python -B training/evaluate.py "$lab\match.jsonl"
 ```
 
@@ -168,7 +168,7 @@ The files under `checkpoints/` and `models/` stay inside Boards and out of Git. 
 
 ```powershell
 $latest = Get-Content "$run\latest.json" -Raw | ConvertFrom-Json
-$dir = "g-{0:D6}" -f $latest.generation
+$dir = "i-{0:D6}" -f $latest.iteration
 $manifest = Get-Content "$run\$dir\manifest.json" -Raw | ConvertFrom-Json
 if ($manifest.incumbent) {
   $source = Join-Path $run ($manifest.incumbent.directory + "\candidate.onnx")
