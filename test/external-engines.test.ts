@@ -39,6 +39,8 @@ test("passive discovery shares model directories, rejects unsafe manifests and e
     }));
   }
   await install("cpu");
+  await install("chess", { id: "cpu", protocol: "uci", args: undefined, config: undefined, models: undefined,
+    capabilities: undefined });
   await install("gpu", { capabilities: {
     ...plainGtp, gtp_list_commands: [...plainGtp.gtp_list_commands, "kata-genmove_analyze", "private-command"], evaluation: ["visits"],
   } });
@@ -57,6 +59,9 @@ test("passive discovery shares model directories, rejects unsafe manifests and e
   const registry = discoverEngines(work.path);
   t.after(() => registry.close());
   const engines = registry.catalog.go.gtp!;
+  assert.deepEqual(registry.catalog.chess.uci?.map(engine => engine.id), ["cpu"]);
+  assert.equal(registry.catalog.go.uci, undefined);
+  assert.equal(registry.catalog.chess.gtp, undefined);
   assert.deepEqual(engines.map(e => e.id), ["cpu", "gpu", "plain"]);
   assert.equal(engines[0].capabilities.analysis, false);
   assert.equal(engines[1].capabilities.analysis, true);

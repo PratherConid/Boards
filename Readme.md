@@ -49,12 +49,12 @@ Playing the same move again reuses its branch. If the move involves chance, such
 
 In **New game → Players**, choose **AI** for any seat. The default MCTS budget is 96 visits per move. Increasing it gives the engine more simulations and takes longer. In a timed game, the AI can stop early to conserve its clock. Every game includes an evaluator that runs without Python or a model download.
 
-- **Algorithm** offers **MCTS** (Monte Carlo tree search) and **Random** in every game. Go also offers **Random no-eye-fill** and, on the server, [**GTP Engines**](#using-gtp-engines). MCTS is the default and has its own evaluator and temperature settings.
+- **Algorithm** offers **MCTS** (Monte Carlo tree search) and **Random** in every game. Go also offers **Random no-eye-fill**. The server adds [**GTP Engines**](#using-gtp-engines) for Go and [**UCI Engines**](#using-uci-engines) for Chess. MCTS is the default and has its own evaluator and temperature settings.
 - **MCTS evaluator.** Choose separately for each AI seat and for manual play and analysis. See [Built-in evaluators](#built-in-evaluators) for the names and command IDs. Go and Othello also offer **Neural network**. Select a compatible model under **Checkpoint**.
 - **Random** uses the game’s own sampler to complete a legal move, respecting any selections you’ve already made. In Go it chooses a placement whenever possible. In Chess it draws uniformly from complete legal board moves, including each promotion choice. It only considers a draw claim if you select that command first.
 - **Random no-eye-fill** (Go only) draws uniformly from legal placements that leave the acting seat’s single-point eyes empty. An eye is an empty point whose neighbors all belong to one connected group of a color that scores for that seat. The connecting stones can be anywhere on the board. If only eyes remain, the AI passes unless the rules require a placement.
 - **Sample move** previews a random choice. **Play AI move** draws again. Neither random player uses search visits, temperature, or cached results.
-- **Run AI on.** Choose **Browser** (the default) or **Server** for each local AI seat and separately for analysis and manual AI moves. Browser search works offline once the worker and any required inference runtime have loaded. Server search sends the game configuration, events on the selected branch and current selections to the Boards server. It supports up to 512 visits per move. Sign in when connecting from another device. Online AI seats always run on the server.
+- **Run AI on.** Choose **Browser** (the default) or **Server** for each local AI seat and separately for analysis and manual AI moves. Browser search works offline once the worker and any required inference runtime have loaded. Server search sends the game configuration, events on the selected branch and current selections to the Boards server. Server MCTS supports up to 512 visits per move. Sign in when connecting from another device. Online AI seats always run on the server.
 - **Local games.** Set both sides to AI to watch them play. **Pause AI** lets you make their moves, and **Resume AI** returns control to them. In the active game, AI players reply on the live line and on side branches. Play an alternative move or visit an unfinished branch tip to continue there. Browsing earlier moves lets you inspect recorded replies. Side branches leave the live position unchanged. In Quantum Go’s retry mode an automated player passes after three failed placements on the same turn. Human players can keep retrying. Use **AI → Local AI settings** to change seats or budgets during play, including in an imported game. These settings stay in the tab and are left out of game exports.
 - **Online games.** The server plays its own seats even if the creator disconnects. Leave at least one seat for a person. Online seats can use the checkpoints installed on the server. Human players decide rewind votes. The usual clocks and online game availability apply. Quantum Go remains local only.
 - **MCTS review.** Select a position in **History** and choose **AI → Analyze**. You can also select part of a move first. The table ranks complete moves by visits, putting a verified immediate win first. **Next actions** shows the search visits and starting weights for the next selection. **Suggested line** appears when the search found a continuation. It shows up to eight decisions and stops before any random outcome. Values run from −1 to +1, with zero for an even estimate. A value of +0.6 does not indicate a 60% win probability.
@@ -107,6 +107,16 @@ Go and Othello can play with a self-contained `.onnx` file exported by [Boards t
 
 To check which programs an export accepts, [inspect the ONNX file](training/Readme.md#run-the-native-tools-directly). The list can include programs added for evaluation. Evaluate playing strength separately on each board family.
 
+### Installing an engine
+
+Put each trusted executable and its auxiliary files in a subfolder of `external_engines/`. Create `engine.json` there and restart the Boards server. Discovery reads files without starting engines. The first request starts the executable. Check the server console for skipped installations or engine errors. See the examples for [Stockfish](#using-uci-engines), [GNU Go](#using-gnu-go) and [KataGo](#using-katago).
+
+- Give each installation a stable ID unique within its game and protocol. `args` is an optional array of command-line arguments. Each entry is one argument, including paths that contain spaces. The executable and optional `config` paths start in the installation folder. Use `{config}` in an argument to pass the resolved path.
+- If users select a network, declare `models.directory` relative to `external_engines/` and list its file extensions. Boards scans subfolders, identifies files by content and substitutes the selected path for `{model}`. Multiple installations can share a directory. Keep Boards' ONNX checkpoints in `models/`.
+- Use ordinary files and directories without links or `..`. On Linux and macOS, grant the executable permission to run. Disable resignation and pondering and keep all output and cache paths inside Boards. Git ignores `external_engines/`.
+
+If an engine fails, local play pauses and review reports the error. For an online AI seat the server tries the game's built-in search for that turn, records the fallback and keeps the selected engine for future turns. An unavailable or incompatible installation after a restart also shows a temporary substitute.
+
 ### Using GTP engines
 
 For Go, select **Run AI on → Server**, then **Algorithm → GTP Engines**. Choose an **Engine**. Boards shows the controls supported by that installation, such as **Model**, **Visits per move** (1–512) or [GNU Go's level and Monte Carlo options](#using-gnu-go). The same settings work for local seats, online AI seats and the AI tab. Finish or cancel any partial selection before asking the engine.
@@ -117,11 +127,7 @@ For Go, select **Run AI on → Server**, then **Algorithm → GTP Engines**. Cho
 
 Use a rectangular grid of orthogonal edges, at least two rows and columns, with two alternating players, one color each, ordinary captures, voluntary passes and no placement or ply limits. The resolved Cleg graph determines eligibility. Select an engine to see any further restrictions for your position.
 
-If an engine fails, local play pauses and review reports the error. For an online AI seat the server uses the built-in Go search for that turn, records the fallback and keeps the selected engine for future turns. An unavailable or incompatible installation after a restart also shows a temporary substitute.
-
-#### Installing an engine
-
-Put each trusted executable and its auxiliary files in a subfolder of `external_engines/`. Create `engine.json` there and restart the Boards server. Discovery reads files without starting engines. The first request starts the executable. Check the server console for skipped installations or engine errors.
+#### GTP capabilities
 
 Here is a complete example for a GTP v2 engine configured for situational superko, area scoring and no suicide. It plays on three square sizes and has no selectable network or search budget.
 
@@ -139,12 +145,9 @@ Here is a complete example for a GTP v2 engine configured for situational superk
 }
 ```
 
-- Give each installation a stable, unique ID. `args` is an optional array of command-line arguments. Each entry is one argument, including paths that contain spaces. The executable and optional `config` paths start in the installation folder. Use `{config}` in an argument to pass the resolved path.
-- If users select a network, declare `models.directory` relative to `external_engines/` and list its file extensions. Boards scans subfolders, identifies files by content and substitutes the selected path for `{model}`. Multiple installations can share a directory. Keep Boards' ONNX checkpoints in `models/`.
 - List the five replay commands above and at least one supported move command. A full `list_commands` array also works. Boards ignores unrecognized commands. `rectangular_boardsize` adds non-square boards. `set_position` allows setup stones when every group has a liberty.
 - Declare the actual scoring rule, suicide setting and ko rules. A fixed configuration needs exactly one ko rule. The supported `kata-set-rules` extension allows switching ko with area scoring and suicide disabled. Optional `board_sizes` lists side lengths or gives an inclusive range. Optional `komi` limits the second seat's komi minus the first seat's, with an optional step.
 - Declare writable `kata-set-param` settings in `kata_set_params`. Only `maxVisits` enables a visit control. `maxTime` lets Boards send the remaining time. List only measurements the engine can return under `evaluation`. The [protocol design](Architecture.md#external-engines) describes how Boards selects commands.
-- Use ordinary files and directories without links or `..`. On Linux and macOS, grant the executable permission to run. Disable resignation and pondering and keep all output and cache paths inside Boards. Git ignores `external_engines/`.
 
 #### Using GNU Go
 
@@ -222,6 +225,38 @@ Use this `external_engines/katago-cpu/engine.json` for a build supporting sides 
   }
 }
 ```
+
+### Using UCI engines
+
+In **Chess**, select **Run AI on → Server → Algorithm → UCI Engines**, then choose an **Engine**. This works in **New game → Players**, for online AI seats and in the **AI** tab. Finish or cancel any partial selection before requesting a move.
+
+Use standard 8×8 chess with **Check Attack on King** enabled. Shuffled starts and custom positions using ordinary pieces and rules work too. A Chess960 record needs an engine with `UCI_Chess960` enabled in its manifest. Xiangqi, custom move definitions and other geometries are unsupported. Boards adjudicates your draw limits. An engine can still base its search on standard draw rules.
+
+- **Search limit** defaults to 1,000 milliseconds per move. You can choose time, depth in plies or a number of search nodes. Boards also sends a time allowance of at most 60 seconds, reduced when the match clock requires it.
+- **Skill Level** controls playing strength when the engine supports it. **Analysis lines** asks for multiple candidate moves through `MultiPV`. The example below exposes levels 0–20 and 1–10 lines.
+- **Analyze** shows estimates for the player to move, including scores in pawn units or moves to mate. **Suggested lines** shows the continuations in UCI coordinates. **Live analysis updates** streams estimates until the search finishes or you click **Stop**. **Play AI move** requests a fresh move. A reduced skill level can produce a move outside the highest-ranked lines.
+
+For example, place the executable from the [Stockfish 19 release](https://github.com/official-stockfish/Stockfish/releases/tag/sf_19) in `external_engines/stockfish/` and use the following `engine.json` alongside it. Adjust the executable name to match your download. This build includes its network.
+
+```json
+{
+  "id": "stockfish",
+  "name": "Stockfish 19",
+  "protocol": "uci",
+  "executable": "stockfish-windows-x86-64-universal.exe",
+  "capabilities": {
+    "fen_limits": { "max_halfmove_clock": 32767, "max_fullmove_number": 100000, "standard_material": true },
+    "uci_options": {
+      "UCI_Chess960": true,
+      "Skill Level": { "min": 0, "max": 20, "default": 20 },
+      "MultiPV": { "min": 1, "max": 10, "default": 1 }
+    },
+    "evaluation": ["score", "depth", "nodes", "pv"]
+  }
+}
+```
+
+For a basic UCI engine that only suggests and plays moves, omit `capabilities`. Declare only the options and evaluation fields your engine supports. Boards checks option types and ranges when the engine starts. The optional `fen_limits` above match the [Stockfish 19 position reader](https://github.com/official-stockfish/Stockfish/blob/sf_19/src/position.cpp#L249-L263). It limits [starting counters](https://github.com/official-stockfish/Stockfish/blob/sf_19/src/position.cpp#L383-L391) and requires enough missing pawns to account for extra pieces. See [Installing an engine](#installing-an-engine) for common settings.
 
 ### Training an AI
 

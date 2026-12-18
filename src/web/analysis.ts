@@ -1,4 +1,4 @@
-import { hasPolicy, type Evaluation } from "../ai/protocol.js";
+import { hasPolicy, type EvaluatedMove, type Evaluation, type SearchScore } from "../ai/protocol.js";
 import type { OpenGame } from "../games/catalog.js";
 import { label } from "./dom.js";
 
@@ -21,29 +21,45 @@ function table(names: string[], rows: string[][]) {
 
 const percent = (value: number) => (100 * value).toFixed(1) + "%";
 
+function positionScore({ unit, value, bound }: SearchScore) {
+  const prefix = bound === "lower" ? "≥" : bound === "upper" ? "≤" : "";
+  if (unit === "mate") return prefix + (value > 0 ? "Mate in " : "Mated in ") + Math.abs(value);
+  return prefix + score(value / 100);
+}
+
+type Column = readonly [string, (move: EvaluatedMove) => string | undefined];
+
 function estimates(actor: string, report: Evaluation) {
   const result = document.createDocumentFragment();
   const summary = [actor + " to move"];
   if (report.winrate !== undefined) summary.push(percent(report.winrate) + " win rate");
   if (report.scoreLead !== undefined) summary.push(score(report.scoreLead) + " points");
+  if (report.score) summary.push(positionScore(report.score) + (report.score.unit === "centipawns" ? " pawns" : ""));
+  if (report.depth !== undefined) summary.push("Depth " + report.depth);
+  if (report.nodes !== undefined) summary.push(report.nodes.toLocaleString() + " nodes");
   result.append(label("p", summary.join(" · "), "ai-values"));
   if (report.scoreStdev !== undefined) {
     result.append(label("p", "Score standard deviation · " + report.scoreStdev.toFixed(2) + " points", "panel-note"));
   }
   const moves = report.candidates;
-  const columns = [
-    ["Visits", "visits", String], ["Win", "winrate", percent], ["Lead", "scoreLead", score],
-    ["Prior", "prior", percent], ["Score SD", "scoreStdev", (x: number) => x.toFixed(2)],
-  ] as const;
-  function metrics(items: readonly typeof columns[number][]) {
-    const available = items.filter(([, key]) => moves.some(move => move[key] !== undefined));
+  function metrics(items: readonly Column[]) {
+    const available = items.filter(([, read]) => moves.some(move => read(move) !== undefined));
     if (!available.length) return;
     return table(["Move", ...available.map(([name]) => name)], moves.map(move =>
-      [move.label, ...available.map(([, key, format]) => move[key] === undefined ? "—" : format(move[key]))]));
+      [move.label, ...available.map(([, read]) => read(move) ?? "—")]));
   }
-  const main = metrics(columns.slice(0, 3));
+  const main = metrics([
+    ["Visits", move => move.visits?.toString()],
+    ["Win", move => move.winrate === undefined ? undefined : percent(move.winrate)],
+    ["Lead", move => move.scoreLead === undefined ? undefined : score(move.scoreLead)],
+    ["Score", move => move.score && positionScore(move.score)],
+    ["Depth", move => move.depth?.toString()],
+  ]);
   if (main) result.append(main);
-  const extra = metrics(columns.slice(3));
+  const extra = metrics([
+    ["Prior", move => move.prior === undefined ? undefined : percent(move.prior)],
+    ["Score SD", move => move.scoreStdev?.toFixed(2)],
+  ]);
   if (extra) {
     const details = document.createElement("details");
     details.append(label("summary", "Move estimates"), extra);

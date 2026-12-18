@@ -1,6 +1,5 @@
 import { kataSnapshot, type GtpEvaluation, type GtpResult } from "./analysis.js";
 import { rootFields, type AnalysisCommand, type GtpPlan } from "./capabilities.js";
-import { gtpPositionIssue } from "./compatibility.js";
 import type { Gtp } from "./protocol.js";
 import type { GtpTurn } from "./turn.js";
 
@@ -32,8 +31,6 @@ async function replay(gtp: Gtp, plan: GtpPlan, turn: GtpTurn) {
 /** Reject an incompatible turn before leasing or starting a process. Only
  * the commands selected at installation time can run on that process. */
 export function prepareGtpSearch(plan: GtpPlan, turn: GtpTurn, progress?: (update: GtpEvaluation) => void) {
-  const issue = gtpPositionIssue(turn, plan.capabilities, turn.settings.gnuGoMonteCarlo);
-  if (issue) throw new Error(issue);
   const command = plan.search[turn.operation];
   if (!command) throw new Error("This engine does not support the requested operation.");
   return async (gtp: Gtp): Promise<GtpResult> => {

@@ -1,4 +1,5 @@
 import { checkpointFor, publicInfo } from "../ai/evaluators.js";
+import { isExternalEngine } from "../ai/external-settings.js";
 import type { ModelLibrary } from "../ai/model-library.js";
 import { randomUUID } from "node:crypto";
 import { algorithms, engineCheckpointId, readEngine } from "../ai/settings.js";
@@ -51,7 +52,7 @@ export class ServerAnalysis {
       const request = readRequest(body, this.models);
       if (request.operation === "continuous") {
         const { settings } = request;
-        const engineId = "engineId" in settings ? settings.engineId : undefined;
+        const engineId = isExternalEngine(settings) ? settings.engineId : undefined;
         const engines = this.info.engines[request.config.game];
         if (!algorithms[settings.algorithm].review(engines, engineId).continuous) {
           throw new Error("Live analysis is unavailable for this selection.");

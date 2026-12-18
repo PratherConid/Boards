@@ -1,20 +1,28 @@
-import type { ProgramInfo } from "../../ai/external.js";
+import type { ExternalTurn, ProgramInfo } from "../../ai/external.js";
+import { manifestFields } from "../../ai/manifest.js";
 import type { EngineDirectories } from "./directory.js";
 import type { Launch } from "./process.js";
-
-type Input = Record<string, unknown>;
 
 export interface EngineProgram {
   readonly info: ProgramInfo;
   launch(modelId?: string): Launch;
 }
 
+/** Key a warm process by its complete startup selection. Protocol settings
+ * sent during replay can change without starting a second process. */
+export function programLaunch(program: EngineProgram, turn: ExternalTurn, options: readonly string[] = []) {
+  const { algorithm, modelId } = turn.settings;
+  return {
+    key: JSON.stringify([turn.game, algorithm, program.info.id, modelId, options]),
+    launch() {
+      const base = program.launch(modelId);
+      return { ...base, args: [...base.args, ...options] };
+    },
+  };
+}
+
 function modelFiles(dirs: EngineDirectories, input: unknown) {
-  if (!input || typeof input !== "object" || Array.isArray(input)
-    || Object.keys(input).some(key => key !== "directory" && key !== "extensions")) {
-    throw new Error("Expected a model directory and file extensions.");
-  }
-  const { directory, extensions } = input as Input;
+  const { directory, extensions } = manifestFields(input, ["directory", "extensions"], "engine model directory");
   if (!Array.isArray(extensions) || !extensions.length ||
     extensions.some(ext => typeof ext !== "string" || !/^\.[A-Za-z0-9._-]+$/.test(ext))) {
     throw new Error("Expected model file extensions such as .bin.gz.");
@@ -25,10 +33,10 @@ function modelFiles(dirs: EngineDirectories, input: unknown) {
 
 /** Only the administrator supplies arguments. Resource placeholders expand
  * to verified local paths in a single argv entry. No shell is involved. */
-export function readProgram(dirs: EngineDirectories, directory: string, manifest: Input): EngineProgram {
-  const { id, name, args = [] } = manifest;
+export function readProgram(dirs: EngineDirectories, directory: string, input: unknown): EngineProgram {
   const keys = ["id", "name", "executable", "args", "config", "models"];
-  if (Object.keys(manifest).some(key => !keys.includes(key))) throw new Error("Unknown engine manifest field.");
+  const manifest = manifestFields(input, keys, "engine manifest");
+  const { id, name, args = [] } = manifest;
   if (typeof id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(id) || typeof name !== "string" || !name.trim()) {
     throw new Error("An engine needs an ID and a display name.");
   }

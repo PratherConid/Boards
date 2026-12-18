@@ -79,3 +79,23 @@ export function chessDefaults(): ChessDefaults {
 export function customChessPrograms(config: ChessExtensions): boolean {
   return !!(config.customPieces?.length || config.baseDefinitions?.trim());
 }
+
+export type OrthodoxConfig = Extract<ChessGameConfig, { variant?: "standard" | "chess960" }>;
+
+/** PGN and UCI share the ordinary piece alphabet and move semantics.
+ * A standard-sized board alone does not establish either property. */
+export function orthodoxChess(config: ChessGameConfig): config is OrthodoxConfig {
+  return config.checkAttackOnKing !== false && !config.palaceCenters && !customChessPrograms(config)
+    && (config.variant === undefined || config.variant === "standard" || config.variant === "chess960")
+    && !("opening" in config && config.opening)
+    && (!config.fen || /^[pnbrqk1-8/]+$/i.test(config.fen.trim().split(/\s+/, 1)[0]));
+}
+
+let standardStart: string | undefined;
+
+/** Resolved records already contain the actual FEN, including shuffled starts. */
+export function initialFen(config: OrthodoxConfig) {
+  if (config.fen) return config.fen;
+  if (config.variant === "chess960" || config.seed !== undefined) return chessRules(config).resolved.fen!;
+  return standardStart ??= chessRules().resolved.fen!;
+}

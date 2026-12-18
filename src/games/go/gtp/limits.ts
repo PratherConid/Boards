@@ -1,3 +1,4 @@
+import { manifestFields } from "../../../ai/manifest.js";
 import type { KoRule, ScoreRule } from "../config.js";
 
 interface Range {
@@ -17,15 +18,8 @@ export interface GtpLimits {
   readonly komi?: Range & { readonly step?: number };
 }
 
-function object(value: unknown, fields: string[], name: string) {
-  if (!value || typeof value !== "object" || Array.isArray(value) || Object.keys(value).some(key => !fields.includes(key))) {
-    throw new Error(`Invalid GTP ${name}.`);
-  }
-  return value as Record<string, unknown>;
-}
-
 function readRules(value: unknown, setRules: boolean): GtpLimits["rules"] {
-  const { ko, scoring, suicide } = object(value, ["ko", "scoring", "suicide"], "rules");
+  const { ko, scoring, suicide } = manifestFields(value, ["ko", "scoring", "suicide"], "GTP rules");
   if (!Array.isArray(ko) || !ko.length || ko.some(rule => !["simple", "positional", "situational"].includes(rule))
     || (scoring !== "area" && scoring !== "stone" && scoring !== "territory" && scoring !== "territoryonly")
     || typeof suicide !== "boolean") throw new Error("Declare the engine's ko, scoring and suicide rules.");
@@ -45,14 +39,14 @@ function readSizes(value: unknown): GtpLimits["boardSizes"] {
     if (!value.length || !value.every(side)) throw new Error("Invalid GTP board sizes.");
     return value;
   }
-  const { min, max } = object(value, ["min", "max"], "board sizes");
+  const { min, max } = manifestFields(value, ["min", "max"], "GTP board sizes");
   if (!side(min) || !side(max) || min > max) throw new Error("Invalid GTP board size range.");
   return { min, max };
 }
 
 function readKomi(value: unknown): GtpLimits["komi"] {
   if (value === undefined) return;
-  const { min, max, step } = object(value, ["min", "max", "step"], "komi");
+  const { min, max, step } = manifestFields(value, ["min", "max", "step"], "GTP komi");
   const finite = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n);
   if (!finite(min) || !finite(max) || min > max || (step !== undefined && (!finite(step) || step <= 0))) {
     throw new Error("Invalid GTP komi range or step.");

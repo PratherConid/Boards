@@ -1,14 +1,19 @@
 import { defaultVisits } from "../ai/settings.js";
 import type { Field } from "./engine-fields.js";
 
-export function integerField(field: Field, title: string, name: string,
-  range: { min: number; max?: number; default: number }, initial?: number) {
-  const input = field(title, name, document.createElement("input"));
+type IntegerRange = { min: number; max?: number; default: number };
+
+export function configureInteger(input: HTMLInputElement, range: IntegerRange, initial?: number) {
   input.type = "number";
   input.min = String(range.min);
-  if (range.max !== undefined) input.max = String(range.max);
+  input.max = range.max === undefined ? "" : String(range.max);
   input.value = String(initial ?? range.default);
   input.required = true;
+}
+
+export function integerField(field: Field, title: string, name: string, range: IntegerRange, initial?: number) {
+  const input = field(title, name, document.createElement("input"));
+  configureInteger(input, range, initial);
   return input;
 }
 

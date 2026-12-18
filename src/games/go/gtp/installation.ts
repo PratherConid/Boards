@@ -1,4 +1,4 @@
-import type { EngineProgram } from "../../../server/external-engines/program.js";
+import { programLaunch, type EngineProgram } from "../../../server/external-engines/program.js";
 import type { Installation } from "../../../server/external-engines/registry.js";
 import { resolveGtpCapabilities } from "./capabilities.js";
 import { prepareGtpSearch } from "./commands.js";
@@ -21,17 +21,11 @@ export function installGtp(program: EngineProgram, input: unknown): Installation
   return {
     game: "go", algorithm: "gtp", info,
     task(turn, progress) {
-      const issue = gtpSettingsIssue(info, turn.settings);
+      const issue = gtpSettingsIssue(info, turn.settings, turn);
       if (issue) throw new Error(issue);
       const search = prepareGtpSearch(plan, turn, progress);
-      const { algorithm, modelId } = turn.settings;
-      const options = launchOptions(turn.settings);
       return {
-        key: JSON.stringify([turn.game, algorithm, info.id, modelId, options]),
-        launch() {
-          const base = program.launch(modelId);
-          return { ...base, args: [...base.args, ...options] };
-        },
+        ...programLaunch(program, turn, launchOptions(turn.settings)),
         run: process => search(new Gtp(process)),
       };
     },

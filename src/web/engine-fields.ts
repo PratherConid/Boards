@@ -5,12 +5,14 @@ import { label } from "./dom.js";
 import { browserModels } from "./browser-models.js";
 import { discoverServer, serverInfo } from "./inference.js";
 import { mctsFields } from "./mcts-fields.js";
-import { gtpFields } from "./gtp-fields.js";
+import { gtpFields } from "../games/go/web/gtp-fields.js";
+import { uciFields } from "../games/chess/web/uci-fields.js";
 
 export type Field = <T extends HTMLInputElement | HTMLSelectElement>(title: string, name: string, control: T) => T;
 
 export interface AlgorithmEditor {
   readonly engineId?: string;
+  readonly note?: HTMLElement;
   /** Return true when discovery changes the selected settings or model. */
   update(context: {
     host: EngineChoice["host"];
@@ -26,6 +28,7 @@ export interface AlgorithmEditor {
 const editors: Record<AlgorithmId, ((field: Field, initial?: EngineChoice) => AlgorithmEditor) | null> = {
   mcts: mctsFields,
   gtp: gtpFields,
+  uci: uciFields,
   random: null,
   "random-no-eye-fill": null,
 };
@@ -96,6 +99,7 @@ export function engineFields(prefix: string, definition: EngineGame, serverOnly 
     if (build && !forms.has(id)) {
       const container = document.createElement("div");
       const editor = build(fieldsIn(container), initial);
+      if (editor.note) container.append(editor.note);
       forms.set(id, { rows: Array.from(container.children), editor });
     }
     const form = forms.get(id);

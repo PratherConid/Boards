@@ -1,13 +1,17 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { entries } from "../../ai/node-files.js";
+import type { ExternalId } from "../../ai/external.js";
+import { installUci } from "../../games/chess/uci/installation.js";
 import { installGtp } from "../../games/go/gtp/installation.js";
 import { projectRoot } from "../../project-paths.js";
 import { childPath, EngineDirectories, installationRoot } from "./directory.js";
-import { readProgram } from "./program.js";
-import { EngineRegistry, type InstalledEngine } from "./registry.js";
+import { readProgram, type EngineProgram } from "./program.js";
+import { EngineRegistry, type Installation, type InstalledEngine } from "./registry.js";
 
-const protocols = { gtp: installGtp };
+const protocols = { gtp: installGtp, uci: installUci } satisfies {
+  [Id in ExternalId]: (program: EngineProgram, capabilities: unknown) => Installation<Id>;
+};
 
 function install(dirs: EngineDirectories, directory: string): InstalledEngine {
   const raw = JSON.parse(readFileSync(childPath(directory, "engine.json"), "utf8").replace(/^\uFEFF/, ""));

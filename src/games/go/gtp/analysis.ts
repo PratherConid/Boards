@@ -1,7 +1,9 @@
 import type { Estimates } from "../../../ai/protocol.js";
 import { rootFields, type GtpField } from "./capabilities.js";
 
-interface GtpCandidate extends Estimates {
+type GtpEstimates = Pick<Estimates, typeof rootFields[number]>;
+
+interface GtpCandidate extends GtpEstimates {
   readonly point: string;
   readonly prior?: number;
   readonly pv?: readonly string[];
@@ -9,7 +11,7 @@ interface GtpCandidate extends Estimates {
 
 /** The worker translates coordinates using its own verified board. No engine
  * text, other than coordinates, crosses the process boundary. */
-export interface GtpEvaluation extends Estimates {
+export interface GtpEvaluation extends GtpEstimates {
   readonly candidates: readonly GtpCandidate[];
   readonly ownership?: readonly number[];
 }
@@ -32,7 +34,7 @@ function count(token: string) {
 }
 
 function estimates(tokens: string[], fields: readonly GtpField[]) {
-  const stats: { -readonly [K in keyof Estimates]: number } = {};
+  const stats: { -readonly [K in keyof GtpEstimates]: number } = {};
   for (const key of rootFields) {
     const index = tokens.indexOf(key);
     if (index < 0 || !fields.includes(key)) continue;

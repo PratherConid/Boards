@@ -65,10 +65,17 @@ export class EngineProcess {
   }
 
   exchange(line: string, receive: ReceiveLine) {
+    return this.exchangeLines([line], receive);
+  }
+
+  /** Some protocols acknowledge a sequence only at a synchronization
+   * command. Frame the response before writing any of the commands. */
+  exchangeLines(lines: readonly string[], receive: ReceiveLine) {
     if (this.stopped || this.pending) throw new Error("The external engine is unavailable.");
+    if (!lines.length) throw new Error("Expected an external engine command.");
     return new Promise<void>((resolve, reject) => {
       this.pending = { resolve, reject, receive };
-      this.send(line);
+      for (const line of lines) this.send(line);
     });
   }
 

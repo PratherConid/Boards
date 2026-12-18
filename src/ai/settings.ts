@@ -1,6 +1,7 @@
 import { recordKey } from "../core/record-key.js";
 import type { EvaluatorInfo } from "../core/rules.js";
-import { describeGtp, gtpSelectionIssue, readGtp } from "../games/go/gtp/settings.js";
+import type { ExternalId } from "./external.js";
+import { describeExternal, externalAlgorithm, externalIssue, isExternalEngine } from "./external-settings.js";
 import type {
   AlgorithmId, AvailableEvaluator, EngineHost, EngineOptions, EngineSettings, EngineStatus, ExternalEngines, SamplingId, Selection,
 } from "./types.js";
@@ -35,18 +36,8 @@ export const algorithms = {
   },
   random: sampler("random", "Random"),
   "random-no-eye-fill": sampler("random-no-eye-fill", "Random no-eye-fill"),
-  gtp: {
-    label: "GTP Engines",
-    review(engines, engineId) {
-      const capabilities = engines?.gtp?.find(e => e.id === engineId)?.capabilities;
-      return { preview: capabilities?.analysis ? "analysis" : "suggestion", draft: false, continuous: !!capabilities?.continuous };
-    },
-    available: (game, host) => game.id === "go" && host === "server",
-    read(input, host, available) {
-      if (available && !available.gtp) throw new Error("GTP engines are unavailable for this game.");
-      return readGtp(input, host, available?.gtp);
-    },
-  },
+  gtp: externalAlgorithm("gtp"),
+  uci: externalAlgorithm("uci"),
 } satisfies {
   [Id in AlgorithmId]: {
     label: string;
@@ -113,12 +104,18 @@ export function builtInSearch(evaluators: readonly EvaluatorInfo[], visits = def
   return { algorithm: "mcts", evaluator: defaultEvaluator(evaluators), visits, temperature };
 }
 
+/** Only external seats can retry a failed turn with native search. */
+export function externalFallback(evaluators: readonly EvaluatorInfo[], engine: EngineSettings<ExternalId>) {
+  return builtInSearch(evaluators, "visits" in engine ? engine.visits : undefined);
+}
+
 /** Preserve the requested online seat even while its resources are unavailable. */
 export function effectiveEngine(engine: EngineSettings, available: EngineOptions): EngineSettings {
-  if (engine.algorithm === "gtp") {
-    if (!gtpSelectionIssue(available.gtp, engine)) return engine;
-  } else if (engine.algorithm !== "mcts" || supports(available.evaluators, engine)) return engine;
-  return builtInSearch(available.evaluators, engine.visits, engine.algorithm === "mcts" ? engine.temperature : 0);
+  if (isExternalEngine(engine) && externalIssue(engine, available)) return externalFallback(available.evaluators, engine);
+  if (engine.algorithm === "mcts" && !supports(available.evaluators, engine)) {
+    return builtInSearch(available.evaluators, engine.visits, engine.temperature);
+  }
+  return engine;
 }
 
 export function sameEngine(a: EngineSettings, b: EngineSettings) {
@@ -131,10 +128,7 @@ export function describeEvaluator(selection: Selection) {
 
 function engineLabel(registry: readonly EvaluatorInfo[], settings: EngineSettings, installed?: ExternalEngines) {
   const algorithm = algorithms[settings.algorithm]?.label ?? "Unknown AI algorithm";
-  if (settings.algorithm === "gtp") {
-    const engine = installed?.gtp?.find(e => e.id === settings.engineId);
-    return `${algorithm} · ${describeGtp(settings, engine)}`;
-  }
+  if (isExternalEngine(settings)) return `${algorithm} · ${describeExternal(settings, installed)}`;
   if (settings.algorithm !== "mcts") return algorithm;
   const entry = registry.find(e => e.id === settings.evaluator);
   const name = entry?.label ?? settings.evaluator;

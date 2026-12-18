@@ -4,6 +4,8 @@ import { EngineProcess, type Launch } from "./process.js";
 export interface EngineTask<T> {
   readonly key: string;
   launch(): Launch;
+  /** Runs once per cold start, under the same lease and deadline as the turn. */
+  initialize?(process: EngineProcess): Promise<void>;
   run(process: EngineProcess): Promise<T>;
 }
 
@@ -31,12 +33,14 @@ export class EnginePool {
   private async execute<T>(task: EngineTask<T>, signal: AbortSignal, deadline: number) {
     if (Date.now() >= deadline) throw new Error("External engine deadline exceeded.");
     clearTimeout(this.idle);
-    if (this.current?.key !== task.key || !this.current.process.alive) {
-      await this.discard();
-      signal.throwIfAborted();
-      this.current = { key: task.key, process: new EngineProcess(task.launch()) };
-    }
     try {
+      if (this.current?.key !== task.key || !this.current.process.alive) {
+        await this.discard();
+        signal.throwIfAborted();
+        this.current = { key: task.key, process: new EngineProcess(task.launch()) };
+        await task.initialize?.(this.current.process);
+      }
+      signal.throwIfAborted();
       const result = await task.run(this.current.process);
       signal.throwIfAborted();
       this.idle = setTimeout(() => { void this.discard(); }, this.idleMs);

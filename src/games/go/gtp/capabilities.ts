@@ -1,3 +1,4 @@
+import { evaluationFields, manifestFields } from "../../../ai/manifest.js";
 import { readLimits, type GtpLimits } from "./limits.js";
 
 export const rootFields = ["visits", "winrate", "scoreLead", "scoreStdev"] as const;
@@ -58,23 +59,18 @@ function readLaunchFeatures(data: Record<string, unknown>) {
  * grant no behavior. Every command sent during replay must be declared too. */
 export function resolveGtpCapabilities(input: unknown): GtpPlan {
   const keys = ["gtp_list_commands", "kata_set_params", "evaluation", "rules", "board_sizes", "komi", ...launchFeatures];
-  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => !keys.includes(key))) {
-    throw new Error("Invalid GTP capabilities.");
-  }
-  const data = input as Record<string, unknown>;
+  const data = manifestFields(input, keys, "GTP capabilities");
   const commands = names(data.gtp_list_commands, "gtp_list_commands");
   for (const command of ["protocol_version", "boardsize", "clear_board", "komi", "play"]) {
     if (!commands.has(command)) throw new Error(`GTP replay requires ${command}.`);
   }
-  const { kata_set_params = [], evaluation: results = [] } = data;
+  const { kata_set_params = [] } = data;
   const params = names(kata_set_params, "kata_set_params");
   if (params.size && !commands.has("kata-set-param")) throw new Error("GTP parameters require kata-set-param.");
   if ([...params].some(name => name !== "maxVisits" && name !== "maxTime")) {
     throw new Error("Unknown GTP search parameter.");
   }
-  const requested = names(results, "evaluation");
-  const evaluation = fields.filter(name => requested.has(name));
-  if (requested.size !== evaluation.length) throw new Error("Unknown GTP evaluation field.");
+  const evaluation = evaluationFields("GTP", fields, data.evaluation);
 
   // Either bounded analysis command returns a move. Every request replays
   // its position, so a command that advances the engine can also serve review.

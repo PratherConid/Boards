@@ -119,9 +119,20 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
       : this.rules.input.inspect(position, selections);
   }
 
-  validate(id: NodeIndex, move: Move): Choice {
-    if (this.view(id).result) throw new Error("This game has ended.");
-    return this.rules.input.validate(this.at(id).position, move);
+  private decision(id: NodeIndex, input: Move | readonly ActionId[]) {
+    const { position } = this.at(id);
+    const actor = this.actor(id);
+    if (actor === null) throw new Error("This game has ended.");
+    if (this.automatic(position)) throw new Error("That turn is resolved automatically.");
+    const choice = "fields" in input
+      ? this.rules.input.validate(position, input)
+      : this.rules.input.decode(position, input);
+    return { actor, choice };
+  }
+
+  /** Resolve either input format without adding a branch or drawing an outcome. */
+  validate(id: NodeIndex, input: Move | readonly ActionId[]): Choice {
+    return this.decision(id, input).choice;
   }
 
   encode(id: NodeIndex, move: Move): ActionIndex[] {
@@ -157,15 +168,7 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
 
   /** Importers can preserve repeated lines as separate siblings. Play shares matching events. */
   branch(parent: NodeIndex, decision: Move | readonly ActionId[], { reuseContinuation = true } = {}): NodeIndex {
-    const { position } = this.at(parent);
-    const actor = this.actor(parent);
-    if (actor === null) throw new Error("This game has ended.");
-    if (this.automatic(position)) {
-      throw new Error("That turn is resolved automatically.");
-    }
-    const choice = Array.isArray(decision)
-      ? this.rules.input.decode(position, decision)
-      : this.rules.input.validate(position, decision as Move);
+    const { actor, choice } = this.decision(parent, decision);
     const recorded = reuseContinuation ? this.recordedMove(parent, choice.move) : undefined;
     return this.atomic(() => this.settle(recorded ?? this.play(parent, actor, choice)));
   }

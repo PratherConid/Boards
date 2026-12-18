@@ -2,14 +2,10 @@ import { outcomeOf } from "../../core/rules.js";
 import type { OpenGame, SavedGame } from "../catalog.js";
 import { exchangeLines } from "../record-lines.js";
 import type { PgnResult } from "./pgn.js";
-import { chessDefaults, chessRules, customChessPrograms, type ChessGameConfig } from "./rules.js";
+import { chessDefaults, initialFen, orthodoxChess, type OrthodoxConfig } from "./rules.js";
 
-type PgnConfig = Extract<ChessGameConfig, { variant?: "standard" | "chess960" }>;
-
-export function canExportPgn(config: SavedGame["config"]): config is PgnConfig {
-  return config.game === "chess" && config.checkAttackOnKing !== false && !config.palaceCenters && !customChessPrograms(config)
-    && (config.variant === undefined || config.variant === "standard" || config.variant === "chess960")
-    && (!config.fen || /^[pnbrqk1-8/]+$/i.test(config.fen.trim().split(/\s+/, 1)[0]));
+export function canExportPgn(config: SavedGame["config"]): config is OrthodoxConfig {
+  return config.game === "chess" && orthodoxChess(config);
 }
 
 function wrap(tokens: readonly string[]): string {
@@ -26,8 +22,6 @@ function wrap(tokens: readonly string[]): string {
   return rows.join("\n");
 }
 
-let standardStart: string | undefined;
-
 type Task = string | { node: number; first: boolean; siblings: boolean };
 
 export function exportPgn(
@@ -36,8 +30,8 @@ export function exportPgn(
   const { config, title, head } = record;
   if (!canExportPgn(config)) throw new Error("PGN export requires standard Chess or Chess960 with standard pieces, default movement rules and Check Attack on King enabled.");
   const chess960 = config.variant === "chess960";
-  const startFen = standardStart ??= chessRules().resolved.fen!;
-  const fen = config.fen ?? (chess960 || config.seed !== undefined ? chessRules(config).resolved.fen! : startFen);
+  const startFen = initialFen({ game: "chess" });
+  const fen = initialFen(config);
   // The engine validates the FEN when it opens the game. PGN only needs the initial turn number.
   const [, side, , , , fullmove] = fen.split(/\s+/);
   const firstActor = side === "w" ? 0 : 1;

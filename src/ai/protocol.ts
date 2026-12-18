@@ -29,9 +29,18 @@ export interface SearchRequest<Id extends AlgorithmId = AlgorithmId> {
   readonly includeOwnership?: boolean;
 }
 
+export interface SearchScore {
+  readonly unit: "centipawns" | "mate";
+  readonly value: number;
+  readonly bound?: "lower" | "upper";
+}
+
 /** Position and move estimates use the root actor's perspective. Missing
  * measurements stay absent, including when an engine only selects a move. */
 export interface Estimates {
+  readonly depth?: number;
+  readonly nodes?: number;
+  readonly score?: SearchScore;
   readonly visits?: number;
   readonly winrate?: number;
   readonly scoreLead?: number;

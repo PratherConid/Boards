@@ -1,12 +1,13 @@
 import { uniformIndex, type RandomIndex } from "../core/chance.js";
 import { recordKey } from "../core/record-key.js";
+import { isExternalEngine } from "./external-settings.js";
 import type { Analysis, EngineReport } from "./protocol.js";
 import type { EngineSettings } from "./types.js";
 
 /** Keep reuse and move selection together. Temperature changes the draw
  * from a completed search, so it is deliberately absent from the key. */
 export function analysisIdentity(settings: EngineSettings, report?: Analysis) {
-  if (settings.algorithm === "gtp") return recordKey(settings);
+  if (isExternalEngine(settings)) return recordKey(settings);
   if (settings.algorithm !== "mcts") return;
   // A time-limited result may fall short of the requested budget.
   if (report && report.visits - report.reusedVisits < settings.visits) return;

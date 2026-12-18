@@ -1,7 +1,8 @@
 import { checkpointFor } from "../ai/evaluators.js";
+import { isExternalEngine } from "../ai/external-settings.js";
 import { engineOptions } from "../ai/options.js";
 import type { ServerInfo } from "../ai/remote.js";
-import { builtInSearch, engineCheckpointId, sameEngine } from "../ai/settings.js";
+import { engineCheckpointId, externalFallback, sameEngine } from "../ai/settings.js";
 import type { ModelLibrary } from "../ai/model-library.js";
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -74,7 +75,7 @@ export class Matches {
     if (!settings) return;
     const request = requestSearch(id, room.session, room.session.head, settings, [], "play", this.now());
     const checkpoint = checkpointFor(this.models.get(request.config.game), engineCheckpointId(settings));
-    const fallback = settings.algorithm === "gtp" ? builtInSearch(room.session.game.info.evaluators, settings.visits) : undefined;
+    const fallback = isExternalEngine(settings) ? externalFallback(room.session.game.info.evaluators, settings) : undefined;
     return { ...request, checkpoint, fallback };
   }
 
