@@ -112,7 +112,7 @@ fn chance_follows_rule_weights_even_when_values_favor_the_rare_event() {
     });
     let mut rng = Sampler(11);
     let rare = (0..10_000)
-        .filter(|_| chance.select(&children, &mut rng) == 0)
+        .filter(|_| chance.select(&children, &mut rng, &Default::default()) == 0)
         .count();
     assert!((2300..2700).contains(&rare));
 }

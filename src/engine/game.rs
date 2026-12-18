@@ -23,6 +23,8 @@ pub struct Info {
     pub colors: Vec<String>,
     pub palette: Vec<(String, String)>,
     pub features: Features,
+    /// Canonical opening shared by interactive records and native replay.
+    pub resolved: Option<Value>,
     pub extra: Value,
 }
 impl Info {
@@ -36,6 +38,7 @@ impl Info {
             colors: vec!["#26302c".into(), "#fff8e4".into()],
             palette: vec![],
             features: Features::default(),
+            resolved: None,
             extra: json!({}),
         }
     }
@@ -68,6 +71,9 @@ impl Info {
             "palette": palette,
             "features": self.features,
         });
+        if let Some(setup) = &self.resolved {
+            value["resolved"] = setup.clone();
+        }
         value
             .as_object_mut()
             .unwrap()
@@ -155,7 +161,7 @@ pub trait Game {
     /// Supply a replayable opening, including all generated choices.
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     fn resolved_setup(&self, input: &Value) -> Value {
-        input.clone()
+        self.info().resolved.as_ref().unwrap_or(input).clone()
     }
     /// Release game-local indexes for positions discarded by a failed replay.
     fn after_rollback(&self, _retained: &[Position<Self::State>]) {}

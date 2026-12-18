@@ -2,25 +2,14 @@ use super::{
     python::{Model, Python},
     Options,
 };
-use crate::{
-    ai::{batch, registry::Descriptor, Evaluate, Registry},
-    GameOperation, Result,
-};
+use crate::ai::batch;
+use crate::Result;
 use serde_json::{json, Value};
 use std::{sync::Arc, time::Duration};
 
-pub(super) struct Catalog;
-impl GameOperation for Catalog {
-    type Output = Vec<Descriptor>;
-
-    fn apply<G: Evaluate>(self, game: G) -> Result<Self::Output> {
-        Ok(Registry::new(&game)?.descriptors())
-    }
-}
-
 #[derive(Clone)]
 pub(super) struct Player {
-    pub id: &'static str,
+    pub selection: super::lineup::Selection,
     pub model: Option<Arc<Model>>,
     pub client: Option<batch::Client>,
 }
@@ -31,40 +20,29 @@ pub(super) struct Service {
 }
 
 impl Service {
-    pub fn new(name: &str, o: &Options, entries: &[Descriptor]) -> Result<Self> {
-        let entry = if name == "default" {
-            entries.first()
-        } else {
-            entries.iter().find(|e| e.id == name)
-        };
-        if let Some(entry) = entry {
-            if entry.encoder.is_some() {
-                return Err(format!("Use {name}=PATH to specify a checkpoint."));
-            }
-            return Ok(Self {
-                player: Player {
-                    id: entry.id,
-                    model: None,
-                    client: None,
-                },
-                worker: None,
-            });
-        }
+    pub fn new(name: &str, o: &Options) -> Result<Self> {
+        use super::lineup::Selection;
         let (id, path) = match name.split_once('=') {
             Some((id, path)) => (Some(id), path),
             None if name.ends_with(".pt") || name.ends_with(".onnx") => (None, name),
-            None => return Err(format!("Unknown evaluator '{name}' for this game.")),
+            None => {
+                return Ok(Self {
+                    player: Player {
+                        selection: Selection::named(name),
+                        model: None,
+                        client: None,
+                    },
+                    worker: None,
+                })
+            }
         };
         let (mut runtime, model) = Python::start(&o.python, path, &o.device)?;
         let model = Arc::new(model);
-        let keys = model.contract.keys();
-        let entry = entries
-            .iter()
-            .find(|e| {
-                id.is_none_or(|id| id == e.id)
-                    && e.key.as_ref().is_some_and(|key| keys.contains(key))
-            })
-            .ok_or("No matching evaluator for this model and configuration.")?;
+        let selection = Selection {
+            id: id.map(str::to_owned),
+            model: Some(model.digest.clone()),
+            encoder: Some(model.contract.encoder.clone()),
+        };
         let capacity = o.slots * o.workers;
         let limits = batch::Limits {
             capacity,
@@ -78,7 +56,7 @@ impl Service {
             batch::serve(limits, move |inputs| runtime.forward(&backend, inputs));
         Ok(Self {
             player: Player {
-                id: entry.id,
+                selection,
                 model: Some(model),
                 client: Some(client),
             },

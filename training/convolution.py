@@ -3,7 +3,7 @@
 import torch
 from torch import nn
 
-from runtime import grid_shape
+from ports import grid_shape
 
 
 class Residual(nn.Module):

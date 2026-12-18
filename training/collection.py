@@ -1,10 +1,14 @@
 """Indexed self-play collection and explicit, offline-only dataset import."""
 
+from dataclasses import dataclass
 from pathlib import Path
 
 from artifacts import checked, file_digest, save_json, staging
 from dataset import import_shard, partition, summarize
-from settings import compare, grid_args, load
+from settings import compare, load
+from native import Runtime, Teacher, Schedule
+from options import Search, Training
+from run_store import Iteration, Store
 
 
 def complete_lines(partial: Path, recovered: Path):
@@ -29,13 +33,13 @@ def restore_import(inputs, destination: Path):
                 raise ValueError(f"Retraining source changed: {path}")
             if path.suffix == ".json":
                 snapshot = load(path)
-                if snapshot.get("format") != "boards-dataset-v1":
+                if snapshot.get("format") != "boards-dataset-v2":
                     raise ValueError(f"Expected a Boards dataset snapshot at {path}")
                 for item in snapshot["games"]:
                     key = item["raw"]
                     # The raw digest survives re-encoding under a different model.
                     partitions[key] = item["partition"]
-                    out.write(checked(path.parent.parent / "data/games" / (key + ".jsonl"), key))
+                    out.write(checked(path.parent / snapshot["data"] / "games" / (key + ".jsonl"), key))
             else:
                 with path.open("rb") as stream:
                     for line in stream:
@@ -45,23 +49,24 @@ def restore_import(inputs, destination: Path):
     return partitions
 
 
-def task_ranges(indices):
-    if indices and indices[-1] - indices[0] + 1 == len(indices):
-        yield ["--start-index", indices[0], "--games", len(indices)]
-    else:
-        for start in range(0, len(indices), 512):
-            yield ["--indices", ",".join(map(str, indices[start:start + 512]))]
+@dataclass(frozen=True)
+class CollectionPlan:
+    schedule: Schedule
+    search: Search
+    spec: dict
+    split: str
+    teacher: Teacher | None
+    retrain: list
 
 
-def collect(folder, work, runtime, run, iteration, teacher, prior):
-    cfg = run["settings"]
-    search, training = cfg["search"], cfg["training"]
-    games = search["games"]
-    first = (iteration - 1) * games
-    expected = set(range(first, first + games))
-    retrain = run["retrain"]
-    ledger = work / "collection.json"
-    identity = {"run": run["id"], "iteration": iteration, "teacher": teacher}
+def collect(store: Store, work: Iteration, runtime: Runtime, plan: CollectionPlan):
+    search, schedule, teacher = plan.search, plan.schedule, plan.teacher
+    first = (work.number - 1) * search.games
+    expected = set(range(first, first + search.games))
+    binding = teacher.binding if teacher else None
+    ledger = work.collection
+    identity = {"run": schedule.run, "iteration": work.number, "teacher": binding,
+                "teacherPolicy": search.teacherPolicy}
     if ledger.exists():
         compare(load(ledger), identity)
     else:
@@ -72,73 +77,74 @@ def collect(folder, work, runtime, run, iteration, teacher, prior):
 
     def ingest(path, audit=None):
         try:
-            for item in import_shard(runtime.runner, path, folder / "data", folder / "run.json", training["splitBy"], audit):
+            for item in import_shard(runtime.runner, path, store.data, store.manifest, plan.split, audit, binding):
                 key = tuple(item["key"])
                 if key in indexed:
                     raise ValueError(f"Duplicate scheduled game {key}")
-                if not retrain:
-                    if key[:2] != (run["id"], "train") or key[2] not in expected:
+                if not plan.retrain:
+                    if key[:2] != (schedule.run, "train") or key[2] not in expected:
                         raise ValueError(f"Wrong scheduled task {key}")
-                    compare(item["teachers"], [teacher], "teacher")
-                    compare(int(item["seed"]), cfg["seed"], "run seed")
-                    plan = {key: search[key] for key in ("visits", "opening", "cheapVisits", "cheapProbability")}
-                    compare(item["plan"], {**plan, "timeMs": None}, "search plan")
+                    compare(int(item["seed"]), schedule.seed, "run seed")
+                    compare(item["plan"], search.plan(), "search plan")
                 indexed[key] = item
         except Exception as error:
-            save_json(work / "rejected.json", {
+            save_json(work.folder / "rejected.json", {
                 "path": path.name, "accepted": len(indexed), "error": str(error), "rejected": 1,
             })
             raise ValueError(f"Rejected a shard after {len(indexed)} accepted games: {error}") from error
 
-    if retrain:
-        source = work / "retrain.jsonl"
-        partitions = restore_import(retrain, source)
+    if plan.retrain:
+        source = work.folder / "retrain.jsonl"
+        partitions = restore_import(plan.retrain, source)
         ingest(source)
+        # Producer-local source numbers can overlap or change between runs.
+        families = {key: i for i, key in enumerate(sorted({v["recipe"] for v in indexed.values()}))}
         for item in indexed.values():
+            item["family"] = families[item["recipe"]]
             if item["raw"] in partitions:
                 item["partition"] = partitions[item["raw"]]
     else:
         # Incomplete attempts never enter a snapshot. Re-verify all complete
         # records under their pinned teacher before requesting any missing task.
-        attempts = sorted(work.glob("selfplay-*.partial"))
+        attempts = sorted(work.folder.glob("selfplay-*.partial"))
         for path in attempts:
             recovered = path.with_suffix(".recovered")
             if complete_lines(path, recovered):
-                ingest(recovered, folder / "recipes.json")
+                ingest(recovered, schedule.recipes)
             stats = path.with_suffix(".stats")
             if stats.exists():
                 reports.append(load(stats))
         missing = sorted(expected - {key[2] for key in indexed})
-        model = search["teacher"] if not prior else folder / prior["directory"] / "candidate.pt"
-        for i, tasks in enumerate(task_ranges(missing), start=len(attempts)):
-            path = work / f"selfplay-{i:05}.partial"
-            stats = runtime.play(
-                path, "selfplay", "--run", run["id"], "--seed", cfg["seed"],
-                "--config", folder / "recipes.json", "--encoder", cfg["encoder"],
-                "--model", model, "--visits", search["visits"], "--opening", search["opening"],
-                "--cheap-visits", search["cheapVisits"], "--cheap-probability", search["cheapProbability"],
-                "--max-events", search["maxEvents"], *grid_args(cfg), *tasks,
-            )
+        if teacher is None:
+            raise ValueError("Missing self-play teacher")
+        for path, stats in runtime.selfplay(work.folder, len(attempts), missing, schedule, search, plan.spec, teacher):
             save_json(path.with_suffix(".stats"), stats)
             reports.append(stats)
             ingest(path)
-        if len(indexed) != games:
+        if len(indexed) != search.games:
             raise ValueError("Incomplete scheduled iteration")
     return [indexed[k] for k in sorted(indexed)], reports
 
 
-def snapshot(work: Path, fresh, previous, cfg, *, offline=False):
-    options = cfg["training"]
-    groups = partition(fresh, previous.get("groups", {}), cfg["seed"], options["validation"])
+def snapshot(store: Store, work: Iteration, fresh, previous, options: Training, seed: int, *, offline=False):
+    groups = partition(fresh, previous.get("groups", {}), seed, options.validation)
     fresh = [dict(game, partition=groups.get(game["group"], "empty")) for game in fresh]
-    # An explicit offline dataset is already a complete window. Never silently
-    # discard its first games because of an unrelated self-play setting.
-    window = fresh if offline else (previous.get("games", []) + fresh)[-options["windowGames"]:]
+    # Hold-out groups have an independent retention budget. Neither split
+    # can evict the last game from the other. Offline snapshots stay intact.
+    if offline:
+        window = fresh
+    else:
+        games = previous.get("games", []) + fresh
+        train = [item for item in games if item["partition"] == "train"]
+        valid = [item for item in games if item["partition"] == "valid"]
+        limit = max(1, round(options.windowGames * options.validation))
+        window = train[-options.windowGames:] + valid[-limit:]
     data = {
-        "format": "boards-dataset-v1", "games": window, "groups": groups,
+        "format": "boards-dataset-v2", "data": store.data_reference(work),
+        "games": window, "groups": groups,
         "fresh": [item["raw"] for item in fresh], "summary": summarize(fresh),
     }
-    save_json(work / "dataset.json", data)
+    save_json(work.dataset, data)
     active = {item["raw"] for item in window if item["partition"] == "train"}
     rows = sum(item["rows"] for item in fresh if item["raw"] in active)
     return window, rows

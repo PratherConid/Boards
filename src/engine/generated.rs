@@ -29,6 +29,21 @@ enum Board {
     },
 }
 
+/// A validated board and the remaining recipe arguments. The selected game
+/// interprets these and can append provenance for its random choices.
+pub struct Generated {
+    pub rules: Map<String, Value>,
+    pub origin: Value,
+    pub seed: u32,
+}
+
+impl Generated {
+    pub fn flat(mut self, game: &str) -> (Value, Value) {
+        self.rules.insert("game".into(), json!(game));
+        (Value::Object(self.rules), self.origin)
+    }
+}
+
 pub fn resolve(input: &Value, board_seed: u32, setup_seed: u32) -> Result<(Value, Value)> {
     let Recipe::Generated {
         game,
@@ -49,7 +64,7 @@ pub fn resolve(input: &Value, board_seed: u32, setup_seed: u32) -> Result<(Value
     let (graph, assets) =
         generate(&source, seed).map_err(|e| format!("Cleg seed {seed}, source {source}: {e}"))?;
     let program = json!({"source":source,"seed":seed});
-    let mut origin = json!({"version":"cleg-v1","program":program,"assets":assets});
+    let origin = json!({"version":"cleg-v1","program":program,"assets":assets});
     if ["board", "game", "cleg"]
         .iter()
         .any(|k| rules.contains_key(*k))
@@ -60,18 +75,19 @@ pub fn resolve(input: &Value, board_seed: u32, setup_seed: u32) -> Result<(Value
         "board".into(),
         json!({"vertices":graph.vertices, "edges":graph.edges}),
     );
+    let setup = Generated {
+        rules,
+        origin,
+        seed: setup_seed,
+    };
     match game.as_str() {
-        "go" => {
-            rules.insert("cleg".into(), program);
-            return Ok((json!({"game":game,"rules":rules}), origin));
-        }
-        "quantum-go" => {}
-        "dots" => crate::dots::sample_faces(&mut rules, &mut origin, setup_seed)?,
-        "chess" | "amazons" => crate::chess::sample_opening(&mut rules, &mut origin, setup_seed)?,
-        _ => return Err(format!("No Cleg construction for {game}.")),
+        "go" => Ok(crate::go::generated(setup)),
+        "quantum-go" => Ok(crate::quantum::generated(setup)),
+        "dots" => crate::dots::generated(setup),
+        "chess" => crate::chess::generated(setup),
+        "amazons" => crate::amazons::generated(setup),
+        _ => Err(format!("No Cleg construction for {game}.")),
     }
-    rules.insert("game".into(), json!(game));
-    Ok((Value::Object(rules), origin))
 }
 
 pub fn generate(source: &str, seed: u32) -> Result<(Graph, Value)> {

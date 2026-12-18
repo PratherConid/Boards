@@ -1,6 +1,7 @@
-import { availableEvaluators, checkpointLabel, preferred, supports, type CheckpointInfo, type Selection } from "../ai/evaluators.js";
+import { availableEvaluators, checkpointLabel, preferred, supports } from "../ai/evaluators.js";
+import type { CheckpointInfo, EngineChoice, Selection } from "../ai/types.js";
 import type { OpenGame } from "../games/catalog.js";
-import { defaultVisits, localVisitLimit, onlineVisitLimit, readEngine, type EngineChoice } from "../ai/protocol.js";
+import { defaultVisits, localVisitLimit, onlineVisitLimit, readEngine } from "../ai/settings.js";
 import { label } from "./dom.js";
 import { discoverServer, serverInfo } from "./inference.js";
 

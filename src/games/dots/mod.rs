@@ -23,11 +23,9 @@ fn edge<T: Ord + Copy>(a: T, b: T) -> [T; 2] {
     [a.min(b), a.max(b)]
 }
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub(crate) fn sample_faces(
-    rules: &mut serde_json::Map<String, Value>,
-    origin: &mut Value,
-    seed: u32,
-) -> Result<()> {
+pub(crate) fn generated(mut setup: crate::generated::Generated) -> Result<(Value, Value)> {
+    let rules = &mut setup.rules;
+    let seed = setup.seed;
     let Some(Value::String(selector)) = rules.remove("selector") else {
         return Err("Provide a Cleg face selector.".into());
     };
@@ -36,9 +34,9 @@ pub(crate) fn sample_faces(
     }
     let board = Graph::parse(rules["board"].clone())?;
     let faces = crate::cleg::faces(board, &selector, seed)?;
-    origin["selector"] = json!({"source":selector,"seed":seed});
+    setup.origin["selector"] = json!({"source":selector,"seed":seed});
     rules.insert("faces".into(), json!(faces));
-    Ok(())
+    Ok(setup.flat("dots"))
 }
 
 impl Dots {

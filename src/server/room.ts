@@ -1,5 +1,6 @@
-import { supports, type AvailableEvaluator } from "../ai/evaluators.js";
-import type { EngineSettings, EngineStatus, SearchRequest } from "../ai/protocol.js";
+import { supports } from "../ai/evaluators.js";
+import type { AvailableEvaluator, EngineSettings, EngineStatus } from "../ai/types.js";
+import type { SearchRequest } from "../ai/protocol.js";
 import type { MatchCursor, MatchListing, MatchStatus, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
 import type { RandomIndex } from "../core/chance.js";
 import type { MatchSession } from "../match/session.js";

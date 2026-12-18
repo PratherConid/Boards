@@ -1,7 +1,8 @@
 //! The game supplies the evaluator list. Resolve names once, outside MCTS.
 use super::{
     model::Contract,
-    scorer::{Codec, Scorer},
+    policy::Policy,
+    scorer::{Backend, Codec, Scorer},
     task::Port,
     tensors::Topology,
     Evaluate, Evaluation, Evaluator,
@@ -42,6 +43,7 @@ pub struct Descriptor {
 
 pub struct Registration<G: Game> {
     pub info: Descriptor,
+    pub policy: Policy,
     factory: Factory<G>,
 }
 
@@ -82,6 +84,7 @@ impl<G: Evaluate> Registration<G> {
                 encoder: None,
                 key: None,
             },
+            policy: Policy::default(),
             factory: Factory::Builtin(Rc::new(build)),
         }
     }
@@ -110,6 +113,7 @@ impl<G: Evaluate> Registration<G> {
                 encoder: None,
                 key: None,
             },
+            policy: Policy::default(),
             factory: Factory::Direct(pick),
         }
     }
@@ -123,6 +127,10 @@ impl<G: Evaluate> Registration<G> {
                 encoder: Some(codec.contract.encoder.clone()),
                 key: Some(codec.key.clone()),
             },
+            policy: Policy {
+                adaptive: true,
+                ..Policy::default()
+            },
             factory: Factory::Network(Rc::new(codec)),
         }
     }
@@ -135,17 +143,21 @@ impl<G: Evaluate> Registration<G> {
     }
 
     pub fn prepare(&self, game: &G, model: Option<&Contract>) -> Result<Binding<G>> {
+        let policy = self.policy;
         match (&self.factory, model) {
             (Factory::Network(codec), Some(model)) => {
                 codec.check(model)?;
                 let topology = Topology::new(&game.info().board, model.grid.as_ref())?;
                 let codec = Rc::clone(codec);
                 Ok(Box::new(move |_, port, player| {
-                    Strategy::Search(Scorer::Neural {
-                        codec: Rc::clone(&codec),
-                        topology: topology.clone(),
-                        port,
-                        player,
+                    Strategy::Search(Scorer {
+                        policy,
+                        backend: Backend::Neural {
+                            codec: Rc::clone(&codec),
+                            topology: topology.clone(),
+                            port,
+                            player,
+                        },
                     })
                 }))
             }
@@ -154,7 +166,10 @@ impl<G: Evaluate> Registration<G> {
             (Factory::Builtin(build), None) => {
                 let build = Rc::clone(build);
                 Ok(Box::new(move |game, _, _| {
-                    Strategy::Search(Scorer::Builtin(build(game)))
+                    Strategy::Search(Scorer {
+                        policy,
+                        backend: Backend::Builtin(build(game)),
+                    })
                 }))
             }
             (Factory::Direct(pick), None) => {
@@ -198,6 +213,35 @@ impl<G: Evaluate> Registry<G> {
             .iter()
             .find(|e| e.info.id == id)
             .ok_or_else(|| format!("Unknown evaluator '{id}' for this game."))
+    }
+
+    /// Resolve a request against this setup. Only model requests without an
+    /// explicit ID may infer the registration from its encoder.
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    pub fn resolve(&self, id: Option<&str>, encoder: Option<&str>) -> Result<&Registration<G>> {
+        let entry = match id {
+            Some("default") => &self.0[0],
+            Some(id) => self.get(id)?,
+            None => {
+                let encoder = encoder.ok_or("Missing evaluator ID.")?;
+                let mut candidates = self
+                    .0
+                    .iter()
+                    .filter(|r| r.info.encoder.as_deref() == Some(encoder));
+                let entry = candidates.next().ok_or("No evaluator for this encoder.")?;
+                if candidates.next().is_some() {
+                    return Err("Several evaluators use this encoder. Choose ID=PATH.".into());
+                }
+                entry
+            }
+        };
+        if entry.info.encoder.as_deref() != encoder {
+            return Err(format!(
+                "Checkpoint and evaluator '{}' disagree.",
+                entry.info.id
+            ));
+        }
+        Ok(entry)
     }
 
     pub fn default_id(&self) -> &'static str {

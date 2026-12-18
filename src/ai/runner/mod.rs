@@ -2,6 +2,7 @@
 //! sampler and trees. The queue carries encoded vertices only.
 mod branch;
 mod grid;
+mod lineup;
 mod options;
 mod play;
 mod python;
@@ -24,7 +25,7 @@ use super::{Contract, Evaluate, Registry};
 use crate::{with_game, GameOperation, Result};
 use options::{Mode, Options, HELP};
 use serde_json::json;
-use service::{Catalog, Player, Service};
+use service::{Player, Service};
 use std::{
     fs::File,
     io::{BufWriter, Write},
@@ -33,17 +34,25 @@ use std::{
     time::Instant,
 };
 
-struct Describe<'a>(&'a Options);
+struct Describe<'a> {
+    options: &'a Options,
+    fixed_board: bool,
+}
 impl GameOperation for Describe<'_> {
     type Output = Contract;
     fn apply<G: Evaluate>(self, game: G) -> Result<Contract> {
         let registry = Registry::new(&game)?;
         let codec = registry
-            .training_encoder(self.0.encoder.as_deref())?
+            .training_encoder(self.options.encoder.as_deref())?
             .ok_or("No encoder for this game.")?;
         let mut spec = codec.contract.clone();
-        if let Some(grid) = &self.0.grid {
-            spec.check_grid(&game.info().board, grid)?;
+        if let Some(grid) = &self.options.grid {
+            grid.shape()?;
+            // A sample identifies a program and its rule channels. It does
+            // not bound the coordinates of future draws of that program.
+            if self.fixed_board {
+                grid.check(&game.info().board)?;
+            }
             spec.grid = Some(grid.clone());
         }
         Ok(spec)
@@ -54,7 +63,13 @@ fn describe(o: &Options) -> Result<()> {
     let mut contract: Option<Contract> = None;
     for (source, input) in o.pool.items.iter().enumerate() {
         let setup = recipes::Setup::resolve(input, source, [0; 2], o.branch)?;
-        let next = with_game(setup.config, Describe(o))?;
+        let next = with_game(
+            setup.config,
+            Describe {
+                options: o,
+                fixed_board: !recipes::resamples_board(input),
+            },
+        )?;
         if let Some(current) = &mut contract {
             if current.game != next.game
                 || current.rules_revision != next.rules_revision
@@ -80,24 +95,24 @@ fn describe(o: &Options) -> Result<()> {
 struct Totals {
     samples: usize,
     plies: usize,
-    visits: [u64; 2],
-    searches: [u64; 2],
+    visits: Vec<u64>,
+    searches: Vec<u64>,
     wins: [usize; 2],
-    latency: [Vec<u64>; 2],
+    latency: Vec<Vec<u64>>,
 }
 
 impl Totals {
     fn add(&mut self, record: &record::Record, paired: bool) {
         self.samples += record.samples();
         self.plies += record.plies;
-        for k in 0..2 {
+        for k in 0..record.teachers.len() {
             self.visits[k] += record.visits[k];
             self.searches[k] += record.searches[k];
             self.latency[k].extend(&record.latency_us[k]);
         }
         if paired {
             if let Some(winner) = record.values.iter().position(|&v| v == 1.) {
-                self.wins[(record.index + winner) % 2] += 1;
+                self.wins[record.seat_players[winner]] += 1;
             }
         }
     }
@@ -124,24 +139,30 @@ fn create_records(path: &str) -> Result<BufWriter<File>> {
 
 fn generate(o: &Options) -> Result<()> {
     let started = Instant::now();
-    // Each invocation uses one game, possibly across several board sizes.
-    // Resolve its model contract once, before creating the output file.
     let first = o.pool.resolve(o, o.index(0))?;
-    let entries = with_game(first.config.clone(), Catalog)?;
     let schedule = schedule::Schedule::new(first);
-    let services = [
-        Service::new(&o.model, o, &entries)?,
-        Service::new(o.against.as_deref().unwrap_or("default"), o, &entries)?,
-    ];
+    let services = std::iter::once(&o.model)
+        .chain(o.against.iter())
+        .map(|name| Service::new(name, o))
+        .collect::<Result<Vec<_>>>()?;
     let mut file = o.output.as_deref().map(create_records).transpose()?;
-    let mut stats = Totals::default();
+    let count = services.len();
+    let mut stats = Totals {
+        visits: vec![0; count],
+        searches: vec![0; count],
+        latency: vec![vec![]; count],
+        ..Totals::default()
+    };
     let ready = Instant::now();
 
     thread::scope(|scope| -> Result<()> {
         let (tx, rx) = sync_channel(o.workers);
         for _ in 0..o.workers {
             let send = tx.clone();
-            let players = services.each_ref().map(|s| s.player.clone());
+            let players = services
+                .iter()
+                .map(|s| s.player.clone())
+                .collect::<Vec<_>>();
             let schedule = &schedule;
             scope.spawn(move || {
                 if let Err(e) = worker::run(o, &players, schedule, &send) {
@@ -173,11 +194,15 @@ fn generate(o: &Options) -> Result<()> {
             metrics.push(report);
         }
     }
-    let latency = stats.latency.map(|mut samples| {
-        samples.sort_unstable();
-        let quantile = |p| samples.get(samples.len() * p / 100).copied();
-        json!({"p50":quantile(50usize), "p95":quantile(95usize)})
-    });
+    let latency: Vec<_> = stats
+        .latency
+        .into_iter()
+        .map(|mut samples| {
+            samples.sort_unstable();
+            let quantile = |p| samples.get(samples.len() * p / 100).copied();
+            json!({"p50":quantile(50usize), "p95":quantile(95usize)})
+        })
+        .collect();
     let seconds = started.elapsed().as_secs_f64();
     let results = o.against.as_ref().map(|_| json!({
         "wins":stats.wins[0], "losses":stats.wins[1], "draws":o.games - stats.wins.iter().sum::<usize>(),
@@ -211,6 +236,14 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         }
         Some("grid") => grid::run(args),
         Some("replay") => replay_cli::run(args),
+        Some("bind") => {
+            let teacher = match args.next().as_deref() {
+                Some("teacher") => true,
+                Some("opponent") => false,
+                _ => return Err("Expected bind teacher or bind opponent.".into()),
+            };
+            lineup::check(&Options::parse(Mode::Bind, args)?, teacher)
+        }
         Some("describe") => describe(&Options::parse(Mode::Describe, args)?),
         Some("selfplay") => generate(&Options::parse(Mode::Selfplay, args)?),
         Some("match") => generate(&Options::parse(Mode::Match, args)?),

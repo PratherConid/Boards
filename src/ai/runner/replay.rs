@@ -26,6 +26,7 @@ pub(super) struct Replay<'a> {
     pub output: Output,
     pub encoder: Option<&'a str>,
     pub learner: Option<&'a Contract>,
+    pub teacher: Option<&'a super::lineup::Selection>,
 }
 
 impl Replay<'_> {
@@ -42,6 +43,7 @@ pub fn validate(record: &Record) -> Result<Value> {
         output: Output::Summary,
         encoder: None,
         learner: None,
+        teacher: None,
     }
     .validate()
 }
@@ -52,17 +54,21 @@ impl GameOperation for Replay<'_> {
         let r = self.record;
         check_header(r, &game)?;
         let registry = Registry::new(&game)?;
-        for teacher in &r.teachers {
-            let entry = registry.get(&teacher.id)?;
-            if entry.info.encoder.is_some() != teacher.model.is_some() {
-                return Err("Teacher and model identity disagree.".into());
+        if let Some(expected) = self.teacher {
+            let (_, teacher) = expected.resolve(&registry)?;
+            if teacher.direct || r.teachers != [teacher] {
+                return Err("Unexpected teacher for scheduled game.".into());
             }
         }
         let encoder = self
             .learner
             .map(|spec| spec.encoder.as_str())
             .or(self.encoder);
-        let codec = registry.training_encoder(encoder.or(r.encoder.as_deref()))?;
+        let codec = if self.output == Output::Features || encoder.is_some() {
+            registry.training_encoder(encoder.or(r.encoder.as_deref()))?
+        } else {
+            None
+        };
         if let Some(spec) = self.learner {
             codec.ok_or("Missing training encoder.")?.check(spec)?;
             if self.output != Output::Features {
@@ -80,7 +86,7 @@ impl GameOperation for Replay<'_> {
         let mut p = game.initial()?;
         for (node, event) in r.events.iter().enumerate() {
             let start = audit.offset;
-            let next = advance(&game, &registry, &p, &mut audit, node, event)
+            let next = advance(&game, &p, &mut audit, node, event)
                 .map_err(|e| format!("Event {node}: {e}"))?;
             if let Some(codec) = codec.filter(|_| self.output == Output::Features) {
                 for row in &r.examples[start..audit.offset] {
@@ -113,6 +119,13 @@ impl GameOperation for Replay<'_> {
             summary["topology"] = json!(&*Topology::new(board, grid)?);
             summary["topologyGroup"] = json!(super::topology::group(board));
             summary["contract"] = json!(codec.map(|c| &c.contract));
+            let head = &codec.unwrap().head;
+            let targets: Vec<_> = r
+                .examples
+                .iter()
+                .map(|row| head.target(&r.values, row.actor.index()))
+                .collect();
+            summary["valueTargets"] = json!(targets);
             summary["features"] = json!(rows);
         }
         Ok(summary)
@@ -129,9 +142,21 @@ fn check_header<G: Evaluate>(r: &Record, game: &G) -> Result<()> {
     {
         return Err("Record, rules, targets or resolved setup changed.".into());
     }
-    if !(1..=2).contains(&r.teachers.len())
+    // Historical records carry their own seat assignments. The current
+    // pairing schedule only governs new draws.
+    let lineup = match r.teachers.len() {
+        1 => r.seat_players.iter().all(|&k| k == 0),
+        2 => matches!(r.seat_players.as_slice(), [0, 1] | [1, 0]),
+        _ => false,
+    };
+    if !lineup
+        || r.seat_players.len() != game.info().seats.len()
         || r.branch_length > r.events.len()
-        || r.teachers.len() == 2 && game.info().seats.len() != 2
+        || r.teachers.iter().any(|t| {
+            t.id.is_empty()
+                || t.model.is_some() != t.encoder.is_some()
+                || t.direct && t.model.is_some()
+        })
         || r.plan.time_ms == Some(0)
         || r.plan.visits == 0
         || r.plan.cheap_visits == 0
@@ -147,7 +172,6 @@ fn check_header<G: Evaluate>(r: &Record, game: &G) -> Result<()> {
 
 fn advance<G: Evaluate>(
     game: &G,
-    registry: &Registry<G>,
     p: &Position<G::State>,
     audit: &mut Audit<'_>,
     node: usize,
@@ -181,7 +205,7 @@ fn advance<G: Evaluate>(
             if choice.r#move != *r#move {
                 return Err("Selection path and structured move disagree.".into());
             }
-            let visits = audit.decision(game, registry, p, node, decision, &choice)?;
+            let visits = audit.decision(game, p, node, decision, &choice)?;
             audit.path(game, p, node, &path, visits)?;
             game.play(p, &game.validate(p, r#move)?)
         }

@@ -1,7 +1,8 @@
-import type { CheckpointInfo } from "./evaluators.js";
+import type { CheckpointInfo } from "./types.js";
 import type { RecordEvent } from "../core/game-tree.js";
 import type { GameConfig } from "../games/catalog.js";
-import type { EngineSettings, SearchRequest } from "./protocol.js";
+import type { EngineSettings } from "./types.js";
+import type { SearchRequest } from "./protocol.js";
 
 /** Describes a remote evaluator, never the server's private weights. */
 export interface ServerInfo {

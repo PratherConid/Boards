@@ -6,7 +6,7 @@ mod tests;
 
 use super::{Go, State};
 use crate::{
-    ai::{Codec, Contract, Evaluation, Features, Layout, Prediction},
+    ai::{Codec, Contract, Features, Layout, ValueHead},
     game::Position,
     Result,
 };
@@ -14,6 +14,42 @@ use serde_json::{json, Value};
 
 fn color_fields(fields: &mut Vec<String>, name: &str, count: usize) {
     fields.extend((1..=count).map(|k| format!("{name}.{k}")));
+}
+
+struct Channels {
+    group: usize,
+    liberties: usize,
+    selected: usize,
+    occupied: usize,
+    recent: [usize; 2],
+    legal: usize,
+    stride: usize,
+}
+
+impl Channels {
+    fn new(names: &mut Vec<String>, colors: usize) -> Self {
+        let mut scalar = |name: &str| {
+            names.push(name.into());
+            names.len() - 1
+        };
+        let group = scalar("logGroup");
+        let liberties = scalar("logLiberties");
+        let selected = scalar("selected");
+        let mut block = |name: &str| {
+            let start = names.len();
+            color_fields(names, name, colors);
+            start
+        };
+        Self {
+            group,
+            liberties,
+            selected,
+            occupied: block("occupied"),
+            recent: [block("previous"), block("twoAgo")],
+            legal: block("legal"),
+            stride: names.len(),
+        }
+    }
 }
 
 impl Go {
@@ -46,10 +82,8 @@ impl Go {
     pub(super) fn codec(&self) -> Codec<Self> {
         let c = &self.config;
         let colors = c.stones.len();
-        let mut vertex = vec!["logGroup".into(), "logLiberties".into(), "selected".into()];
-        for name in ["occupied", "previous", "twoAgo", "legal"] {
-            color_fields(&mut vertex, name, colors);
-        }
+        let mut vertex = vec![];
+        let channels = Channels::new(&mut vertex, colors);
         let mut global = [
             "logSize",
             "passFraction",
@@ -87,37 +121,41 @@ impl Go {
         Codec::new(
             contract,
             move |game: &Go, position, draft| {
-                let mut features = game.encode(position, draft)?;
+                let mut features = game.encode(position, draft, &channels)?;
                 features.context.extend_from_slice(&constants);
                 Ok(features)
             },
-            Self::decode_prediction,
+            ValueHead::Seats,
         )
     }
 
-    fn encode(&self, p: &Position<State>, draft: &[usize]) -> Result<Features> {
+    fn encode(
+        &self,
+        p: &Position<State>,
+        draft: &[usize],
+        channels: &Channels,
+    ) -> Result<Features> {
         let c = &self.config;
         let w = &p.state.world;
-        let colors = c.stones.len();
-        let stride = 3 + 4 * colors;
+        let stride = channels.stride;
         let mut nodes = vec![0.; stride * w.cells().len()];
         let bit = |flag: bool| u8::from(flag) as f32;
         for (i, x) in nodes.chunks_exact_mut(stride).enumerate() {
             if let Some(group) = w.board.group_at(i) {
-                x[0] = log(group.members.len());
-                x[1] = log(group.liberties.len());
-                x[3 + group.color as usize - 1] = 1.;
+                x[channels.group] = log(group.members.len());
+                x[channels.liberties] = log(group.liberties.len());
+                x[channels.occupied + group.color as usize - 1] = 1.;
             }
-            x[2] = bit(draft.first() == Some(&i));
+            x[channels.selected] = bit(draft.first() == Some(&i));
             for (k, cells) in w.recent.iter().enumerate() {
                 let color = cells.as_ref().map_or(0, |cells| cells[i]);
                 if color != 0 {
-                    x[3 + (k + 1) * colors + color as usize - 1] = 1.;
+                    x[channels.recent[k] + color as usize - 1] = 1.;
                 }
             }
         }
         for m in &p.state.legal.placements {
-            nodes[m.site() * stride + 3 + 3 * colors + m.color_index()] = 1.;
+            nodes[m.site() * stride + channels.legal + m.color_index()] = 1.;
         }
         let mut context = vec![
             log(w.cells().len()),
@@ -137,18 +175,6 @@ impl Go {
         }
         self.budget_values(&mut context, w, p.ply);
         Ok(Features { nodes, context })
-    }
-
-    fn decode_prediction(
-        &self,
-        _: &Position<State>,
-        actions: &[usize],
-        prediction: &Prediction,
-    ) -> Result<Evaluation> {
-        Ok(Evaluation {
-            logits: prediction.masked(actions)?,
-            values: prediction.values.clone(),
-        })
     }
 }
 

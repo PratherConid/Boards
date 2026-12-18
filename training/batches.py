@@ -1,5 +1,7 @@
 """Mixed-size training batches, with sparse legal actions and per-decision loss."""
 
+from ports import ordered
+
 import numpy as np
 import torch
 import torch.nn.functional as F
@@ -31,11 +33,11 @@ class Batch:
         if rows[0].is_grid:
             geometry = tensor(np.stack([x.shared("geometry") for x in rows]))
             slots = index("slots", np.arange(self.count, dtype=np.int64) * geometry.shape[1])
-            self.inputs = nodes, context, slots, geometry
+            self.inputs = ordered(True, nodes=nodes, context=context, slots=slots, geometry=geometry)
         else:
-            self.inputs = (
-                nodes, context, index("sources", bases), index("targets", bases),
-                concat("degree")[:, None], self.graph, self.sizes[:, None],
+            self.inputs = ordered(
+                False, nodes=nodes, context=context, sources=index("sources", bases), targets=index("targets", bases),
+                degree=concat("degree")[:, None], graph=self.graph, sizes=self.sizes[:, None],
             )
         # Flat policy output is [all vertices | all per-board extra slots].
         self.legal = tensor(np.concatenate([
@@ -63,6 +65,8 @@ class Batch:
 
     def losses(self, output):
         _, _, values, labels = output
+        if values.shape != self.utility.shape:
+            raise ValueError(f"Value head {values.shape} and targets {self.utility.shape} disagree")
         policy = self.reduce(-self.target * self.log_probs(output), self.sample)
         utility = (values - self.utility).square().mean(dim=1)
         ownership = torch.zeros_like(utility)

@@ -16,10 +16,17 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let mut encoder = None;
     let mut recipes = None;
     let mut learner = None;
+    let mut teacher = None;
     let mut extract = None;
     let mut input: Box<dyn BufRead> = Box::new(io::stdin().lock());
     while let Some(key) = args.next() {
         match key.as_str() {
+            "--teacher" => {
+                let request = args.next().ok_or("Missing expected teacher.")?;
+                teacher = Some(
+                    serde_json::from_str(&request).map_err(|e| format!("Invalid teacher: {e}"))?,
+                );
+            }
             "--features" => features = true,
             "--learner" => {
                 let path = args.next().ok_or("Missing run manifest.")?;
@@ -87,6 +94,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             record: &game,
             output,
             learner: learner.as_ref(),
+            teacher: teacher.as_ref(),
             encoder: encoder.as_deref(),
         }
         .validate()?;

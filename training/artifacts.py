@@ -8,8 +8,6 @@ import tempfile
 from contextlib import contextmanager
 from pathlib import Path
 
-import torch
-
 from runtime import inside
 
 
@@ -58,12 +56,14 @@ def save_json(path: Path, value):
 
 
 def save_torch(path: Path, value):
+    import torch
     # A stream gives the zip archive a stable internal name across staging files.
     with staging(path) as pending, pending.open("wb") as stream:
         torch.save(value, stream)
 
 
 def load_torch(path: Path, expected: str):
+    import torch
     return torch.load(io.BytesIO(checked(path, expected)), map_location="cpu", weights_only=True)
 
 

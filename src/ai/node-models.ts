@@ -2,7 +2,7 @@ import { readFileSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { projectRoot } from "../project-paths.js";
 import { readCheckpoint } from "./checkpoint.js";
-import type { Checkpoint } from "./evaluators.js";
+import type { Checkpoint } from "./types.js";
 
 export type ModelLibrary = ReadonlyMap<string, readonly Checkpoint[]>;
 

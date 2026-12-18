@@ -1,7 +1,8 @@
 import { checkpointFor, publicInfo } from "../ai/evaluators.js";
 import type { ModelLibrary } from "../ai/node-models.js";
 import { randomUUID } from "node:crypto";
-import { onlineVisitLimit, readEngine, type SearchRequest } from "../ai/protocol.js";
+import { onlineVisitLimit, readEngine } from "../ai/settings.js";
+import type { SearchRequest } from "../ai/protocol.js";
 import type { ServerInfo } from "../ai/remote.js";
 import { uniformIndex } from "../core/chance.js";
 import type { GameConfig } from "../games/catalog.js";

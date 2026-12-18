@@ -3,7 +3,7 @@ use super::{
     recipes::{self, Setup},
     streams,
     targets::Example,
-    Options, Player,
+    Options,
 };
 use crate::{
     ai::{evaluation::utilities, Evaluate},
@@ -14,7 +14,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v1";
+pub const FORMAT: &str = "boards-selfplay-v2";
 pub const TARGETS: &str = "pruned-visits-v1";
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
@@ -31,8 +31,8 @@ pub enum Decision {
         #[serde(rename = "inheritedComplete")]
         inherited_complete: u32,
         added: u32,
-        /// Nonempty only for sampled play. Keep the distribution over
-        /// complete moves distinct from the conditional policy targets.
+        /// Exact paths before equivalent moves are merged. A final Finish
+        /// means a complete move, otherwise a visit stopped at a prefix.
         sampled: Vec<(Vec<Id>, u32)>,
     },
 }
@@ -78,9 +78,12 @@ impl Event {
     }
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Teacher {
+    pub direct: bool,
+    pub policy: crate::ai::policy::Policy,
+    pub encoder: Option<String>,
     pub id: String,
     pub model: Option<String>,
 }
@@ -113,6 +116,7 @@ pub struct Record {
     pub action_version: usize,
     pub encoder: Option<String>,
     pub teachers: Vec<Teacher>,
+    pub seat_players: Vec<usize>,
     pub plan: SearchPlan,
     pub plies: usize,
     pub events: Vec<Event>,
@@ -120,10 +124,10 @@ pub struct Record {
     pub values: Vec<f32>,
     pub ownership: Option<Vec<usize>>,
     pub examples: Vec<Example>,
-    pub searches: [u64; 2],
-    pub visits: [u64; 2],
+    pub searches: Vec<u64>,
+    pub visits: Vec<u64>,
     #[serde(skip)]
-    pub latency_us: [Vec<u64>; 2],
+    pub latency_us: Vec<Vec<u64>>,
 }
 
 impl Record {
@@ -132,7 +136,7 @@ impl Record {
         index: usize,
         setup: &Setup,
         game: &G,
-        players: &[Player; 2],
+        teachers: Vec<Teacher>,
         encoder: Option<String>,
     ) -> Result<Self> {
         if setup
@@ -142,15 +146,10 @@ impl Record {
             return Err("Recorded rules version does not match the game.".into());
         }
         let config = game.resolved_setup(&setup.config);
-        let count = if o.against.is_some() { 2 } else { 1 };
-        let teachers = players[..count]
-            .iter()
-            .map(|p| Teacher {
-                id: p.id.into(),
-                model: p.model.as_ref().map(|m| m.digest.clone()),
-            })
-            .collect();
+        let count = teachers.len();
+        let seat_players = super::lineup::assignment(index, game.info().seats.len(), count)?;
         Ok(Self {
+            seat_players,
             format: FORMAT.into(),
             targets: TARGETS.into(),
             run: o.run.clone(),
@@ -179,9 +178,9 @@ impl Record {
             result: Value::Null,
             values: vec![],
             ownership: None,
-            searches: [0; 2],
-            visits: [0; 2],
-            latency_us: Default::default(),
+            searches: vec![0; count],
+            visits: vec![0; count],
+            latency_us: vec![vec![]; count],
         })
     }
 

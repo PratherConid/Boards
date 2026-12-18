@@ -1,4 +1,4 @@
-import type { EngineSettings, EngineStatus } from "../ai/protocol.js";
+import type { EngineSettings, EngineStatus } from "../ai/types.js";
 import type { NodeIndex } from "../core/game-tree.js";
 import type { GameConfig } from "../games/catalog.js";
 import type { TimeControl } from "./clock.js";

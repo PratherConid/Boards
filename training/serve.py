@@ -8,18 +8,22 @@ import struct
 import sys
 from pathlib import Path
 
-from runtime import OUTPUTS, configure, configure_torch, grid_shape, input_names
+from math import prod
 
-configure()
+from runtime import configure, configure_torch
+from ports import OUTPUTS, input_names, resolve
+
+if __name__ == "__main__":
+    configure()
 
 import numpy as np
 
 
 class PyTorch:
     def __init__(self, data: bytes, device: str):
-        configure_torch()
         import torch
-        from networks import Inference, create_model
+        from architectures import create_model
+        from networks import Inference
         self.device = device
         bundle = torch.load(io.BytesIO(data), weights_only=True, map_location="cpu")
         self.spec = bundle["spec"]
@@ -55,41 +59,22 @@ class Portable:
         return self.session.run(list(OUTPUTS), {key: table[key] for key in self.keys})
 
 
-def read_batch(stream, spec, boards, vertices, edges):
-    # A single read per payload. Every tensor is little-endian and contiguous.
-    v = len(spec["layout"]["vertex"])
-    g = len(spec["layout"]["global"])
-    n_floats = vertices * v + boards * g
-    if "grid" in spec:
-        if edges:
-            raise ValueError("A grid batch cannot contain explicit edges")
-        cells, channels = grid_shape(spec["grid"])
-        n_floats += boards * cells * channels
-    else:
-        n_floats += vertices + boards
-    n_bytes = 4 * n_floats + 8 * (2 * edges + vertices)
-    data = bytearray(n_bytes)
-    if stream.readinto(data) != n_bytes:
+def shape(port, counts):
+    return (counts[port["axis"]], *port["dims"])
+
+
+def read_batch(stream, ports, counts):
+    # One contiguous payload. Optional model ports are still sent on the wire.
+    arrays = [(shape(p, counts), np.dtype(p["dtype"]).newbyteorder("<")) for p in ports]
+    data = bytearray(sum(prod(dims) * dtype.itemsize for dims, dtype in arrays))
+    if stream.readinto(data) != len(data):
         raise EOFError("Incomplete tensor payload")
-    offset = 0
-
-    def take(dtype, count):
-        nonlocal offset
-        x = np.frombuffer(data, dtype=dtype, count=count, offset=offset)
-        offset += x.nbytes
-        return x
-
-    sources = take("<i8", edges)
-    targets = take("<i8", edges)
-    indices = take("<i8", vertices)
-    nodes = take("<f4", vertices * v).reshape(vertices, v)
-    context = take("<f4", boards * g).reshape(boards, g)
-    if "grid" in spec:
-        geometry = take("<f4", boards * cells * channels).reshape(boards, cells, channels)
-        return nodes, context, indices, geometry
-    degree = take("<f4", vertices).reshape(vertices, 1)
-    sizes = take("<f4", boards).reshape(boards, 1)
-    return nodes, context, sources, targets, degree, indices, sizes
+    result, offset = [], 0
+    for dims, dtype in arrays:
+        array = np.ndarray(dims, dtype, buffer=data, offset=offset)
+        result.append(array)
+        offset += array.nbytes
+    return result
 
 
 def write(stream, data):
@@ -102,8 +87,10 @@ def serve(path: Path, device: str):
     data = path.read_bytes()
     backend = Portable if path.suffix == ".onnx" else PyTorch
     runtime = backend(data, device)
+    ports = resolve(runtime.spec)
     manifest = {
-        "protocol": "boards-batch-v1",
+        "ports": ports,
+        "protocol": "boards-batch-v2",
         "digest": hashlib.sha256(data).hexdigest(),
         "spec": runtime.spec,
         "runtime": backend.__name__,
@@ -112,14 +99,12 @@ def serve(path: Path, device: str):
     del data
     source, sink = sys.stdin.buffer, sys.stdout.buffer
     write(sink, json.dumps(manifest, allow_nan=False).encode())
-    layout = runtime.spec["layout"]
     while header := source.read(24):
-        count, vertices, edges = struct.unpack("<QQQ", header)
-        batch = read_batch(source, runtime.spec, count, vertices, edges)
+        counts = dict(zip(("boards", "vertices", "edges"), struct.unpack("<QQQ", header)))
+        batch = read_batch(source, ports["inputs"], counts)
         output = runtime.forward(batch)
-        shapes = ((vertices,), (count, len(layout["extras"])), (count, len(layout["values"])))
-        for array, shape in zip(output, shapes, strict=True):
-            if array.shape != shape or array.dtype != np.float32:
+        for array, port in zip(output, ports["outputs"], strict=True):
+            if array.shape != shape(port, counts) or array.dtype != np.dtype(port["dtype"]):
                 raise ValueError(f"Wrong output tensor {array.shape}, {array.dtype}")
         write(sink, b"".join(array.astype("<f4", copy=False).tobytes() for array in output))
 
@@ -129,4 +114,6 @@ if __name__ == "__main__":
     parser.add_argument("model", type=Path)
     parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
     args = parser.parse_args()
+    if args.model.suffix != ".onnx":
+        configure_torch()
     serve(args.model, args.device)

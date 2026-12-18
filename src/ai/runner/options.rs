@@ -1,6 +1,5 @@
 use super::schedule::Pool;
-use crate::{ai::grid::GridSpec, graph::Grid, Result};
-use serde_json::{json, Value};
+use crate::{ai::grid::GridSpec, Result};
 
 pub const HELP: &str =
     "boards-ai selfplay --output PATH [--model ID|PATH] [--cheap-probability P] [--cheap-visits N]
@@ -8,6 +7,7 @@ boards-ai match --against ID|PATH [--model ID|PATH] [--opening N] [--ms N]
 boards-ai replay [--input games.jsonl] [--features | --extract INDEX saved.json] [--encoder ID | --learner run.json] [--audit FILE]
 boards-ai describe [--config FILE] [--encoder ID] [--grid JSON]
 boards-ai grid FILE.cleg [--embed-scale N] [--samples N]
+boards-ai bind teacher|opponent --config FILE --model ID|PATH
 boards-ai inspect MODEL.onnx
 Common options: --games 16 --workers 2 --visits 64 --seed 1 --max-events 10000
 Use --start-index N or --indices 0,2,4 for task scheduling. Use --branch N with saved records.
@@ -21,6 +21,7 @@ pub enum Mode {
     Selfplay,
     Match,
     Describe,
+    Bind,
 }
 
 pub struct Options {
@@ -55,23 +56,6 @@ pub struct Options {
 
 fn number<T: std::str::FromStr>(s: &str) -> Result<T> {
     s.parse().map_err(|_| format!("Invalid number '{s}'."))
-}
-
-fn dimensions(s: &str) -> Result<Grid> {
-    let (w, h) = s.split_once('x').unwrap_or((s, s));
-    let grid = Grid {
-        width: number(w)?,
-        height: number(h)?,
-    }
-    .check(2)?;
-    grid.width
-        .checked_mul(grid.height)
-        .ok_or("Grid size overflow.")?;
-    Ok(grid)
-}
-
-pub fn default_config() -> Value {
-    json!({"game":"othello","dimensions":Grid::square(8)})
 }
 
 impl Options {
@@ -150,8 +134,7 @@ impl Options {
                 "--config" => o.pool = Pool::read(&value)?,
                 "--sizes" => {
                     for size in value.split(',') {
-                        o.pool
-                            .push(json!({"game":"othello","dimensions":dimensions(size)?}), 1)?;
+                        o.pool.push(crate::othello::recipe(size)?, 1)?;
                     }
                 }
                 "--visits" => {
@@ -189,7 +172,7 @@ impl Options {
             }
         }
         if o.pool.items.is_empty() {
-            o.pool.push(default_config(), 1)?;
+            o.pool.push(crate::othello::recipe("8")?, 1)?;
         }
         if explicit_visits && o.ms.is_some() {
             return Err("Choose one of --visits or --ms.".into());
@@ -226,6 +209,10 @@ impl Options {
         }
         if paired && o.against.is_none() {
             return Err("Specify --against for a match.".into());
+        }
+        // A synchronous search must never run down a waiting game's clock.
+        if o.ms.is_some() {
+            o.slots = o.slots.min(1);
         }
         o.workers = o.workers.min(o.games);
         o.slots = o.slots.min(o.games.div_ceil(o.workers));

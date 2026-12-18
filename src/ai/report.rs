@@ -103,6 +103,20 @@ impl Search {
         finish: usize,
         mut visit: impl FnMut(&'a Choice, usize, &[usize]),
     ) {
+        self.walk(start, finish, |choice, i, path| {
+            if let Some(choice) = choice {
+                visit(choice, i, path)
+            }
+        });
+    }
+
+    /// Visit every active prefix and every Finish edge separately.
+    pub(super) fn walk<'a>(
+        &'a self,
+        start: usize,
+        finish: usize,
+        mut visit: impl FnMut(Option<&'a Choice>, usize, &[usize]),
+    ) {
         let mut path = if start == 0 {
             self.prefix.clone()
         } else {
@@ -118,13 +132,14 @@ impl Search {
             let Branch::Decision { complete, .. } = &node.branch else {
                 continue;
             };
+            visit(None, i, &path);
             for edge in &node.edges {
                 let Some(child) = edge.child else {
                     continue;
                 };
                 if edge.action == finish {
                     if let Some(choice) = complete {
-                        visit(choice, child, &path);
+                        visit(Some(choice), child, &path);
                     }
                 } else {
                     stack.push((child, path.len(), Some(edge.action)));

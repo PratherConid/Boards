@@ -331,7 +331,7 @@ impl Chess {
         };
         let text = opening.source.resolve(&mut game)?;
         record.insert(field.into(), Value::String(text));
-        game.info.extra["resolved"] = resolved;
+        game.info.resolved = Some(resolved);
         Ok(game)
     }
 }

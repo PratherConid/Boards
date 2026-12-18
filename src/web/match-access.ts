@@ -1,5 +1,4 @@
-import type { Checkpoint } from "../ai/evaluators.js";
-import type { EngineChoice, SeatEngines } from "../ai/protocol.js";
+import type { Checkpoint, EngineChoice, SeatEngines } from "../ai/types.js";
 import type { NodeIndex } from "../core/game-tree.js";
 import type { ChatMessage } from "../match/protocol.js";
 import type { Decision, MatchSession } from "../match/session.js";

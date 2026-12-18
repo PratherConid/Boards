@@ -1,6 +1,7 @@
-import type { Checkpoint } from "./evaluators.js";
+import type { Checkpoint } from "./types.js";
 import type { OpenGame } from "../games/catalog.js";
-import type { Analysis, EngineReport, EngineSettings } from "./protocol.js";
+import type { Analysis, EngineReport } from "./protocol.js";
+import type { EngineSettings } from "./types.js";
 
 /** A node belongs to one immutable game tree. Revisions change on live
  * play and rewinds, but a node's path, chance events and superko do not. */
@@ -18,7 +19,7 @@ function keyOf({ node, prefix, settings, host, model }: AnalysisKey) {
   // The content ID already identifies local bytes. Holding the Checkpoint
   // object in a cache entry would retain every file after removal.
   const server = typeof model === "string" ? model : undefined;
-  return JSON.stringify([node, prefix, host, server, settings.evaluator, settings.checkpointId, settings.visits, settings.temperature]);
+  return JSON.stringify([node, prefix, host, server, settings.evaluator, settings.checkpointId, settings.visits]);
 }
 
 interface Entry {

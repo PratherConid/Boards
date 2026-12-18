@@ -3,8 +3,6 @@
 import torch
 from torch import Tensor, nn
 
-from convolution import GridNetwork
-
 
 def sum_rows(rows: Tensor, index: Tensor, like: Tensor) -> Tensor:
     """One row for every destination, including those with no incoming edges."""
@@ -70,20 +68,6 @@ class GraphNetwork(nn.Module):
         board = pool(h, graph, sizes)
         labels = self.ownership(h) if auxiliary and self.ownership is not None else None
         return self.policy(h).flatten(), self.extras(board), self.values(board).tanh(), labels
-
-
-def create_model(spec: dict) -> nn.Module:
-    layout, network = spec["layout"], spec["network"]
-    width = network["width"]
-    if network["kind"] == "residual-cnn-v1":
-        return GridNetwork(spec)
-    if network["kind"] == "pointwise-v1":
-        if len(layout["extras"]) != 1 or len(layout["values"]) != 1:
-            raise ValueError("Pointwise needs one Finish slot and one value")
-        return Pointwise(len(layout["vertex"]), width)
-    if network["kind"] == "residual-graph-v1":
-        return GraphNetwork(layout, width, network["layers"], network["auxiliary"])
-    raise ValueError(f"Unknown network {network['kind']}")
 
 
 class Inference(nn.Module):

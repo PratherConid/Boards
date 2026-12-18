@@ -43,6 +43,11 @@ impl State {
     }
 }
 
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) fn generated(setup: crate::generated::Generated) -> (Value, Value) {
+    setup.flat("quantum-go")
+}
+
 impl Quantum {
     fn relevant_stone(&self, actor: crate::Id, color: u64) -> bool {
         color != 0 && (self.resolve_same_color || color != actor.value() + 1)
@@ -160,7 +165,7 @@ impl Game for Quantum {
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     fn resolved_setup(&self, _: &Value) -> Value {
-        let mut config = self.info().extra["resolved"].clone();
+        let mut config = self.info().resolved.clone().expect("Quantum Go setup");
         config["board"] = self.info().record_board();
         config
     }

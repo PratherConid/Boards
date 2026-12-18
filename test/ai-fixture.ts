@@ -36,8 +36,9 @@ function port(name: string, dtype: number, variable: string, width?: number) {
 export function testCheckpoint(bias = 0.3, name = "test", channels = 16) {
   const graph = {
     name: "fixture",
-    input: [port("nodes", 1, "N", channels), port("context", 1, "B", 0), port("sources", 7, "E"),
-      port("targets", 7, "E"), port("degree", 1, "N", 1), port("graph", 7, "N"), port("sizes", 1, "B", 1)],
+    // The exporter is free to discard unused context and adjacency tensors.
+    input: [port("nodes", 1, "N", channels), port("degree", 1, "N", 1),
+      port("graph", 7, "N"), port("sizes", 1, "B", 1)],
     output: [port("sites", 1, "N"), port("extras", 1, "B", 1), port("values", 1, "B", 1)],
     init: [
       { name: "axis", dtype: 7, dims: [1], ints: [1] },

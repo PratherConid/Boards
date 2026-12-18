@@ -13,25 +13,27 @@ from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 from artifacts import encoded
 from batches import Batch
-from networks import Inference, create_model
+from networks import Inference
+from architectures import create_model
 from orientation import augment
+from options import Training
 
 
 class Trainer:
-    def __init__(self, run: dict, device: str, initial=None):
-        self.spec = run["spec"]
-        self.options = cfg = run["training"]
+    def __init__(self, spec: dict, options: Training, seed: int, device: str, initial=None):
+        self.spec = spec
+        self.options = cfg = options
         self.device = device
         self.extras = len(self.spec["layout"]["extras"])
-        self.rng = random.Random(run["seed"])
-        self.seed = run["seed"]
-        torch.manual_seed(run["seed"])
+        self.rng = random.Random(seed)
+        self.seed = seed
+        torch.manual_seed(seed)
         self.model = create_model(self.spec).to(device)
         if initial:
             self.model.load_state_dict(initial)
-        self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=cfg["learningRate"])
-        self.schedule = torch.optim.lr_scheduler.ExponentialLR(self.optimizer, gamma=cfg["decay"])
-        decay = cfg["averageDecay"]
+        self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=cfg.learningRate)
+        self.schedule = torch.optim.lr_scheduler.ExponentialLR(self.optimizer, gamma=cfg.decay)
+        decay = cfg.averageDecay
         self.average = AveragedModel(self.model, multi_avg_fn=get_ema_multi_avg_fn(decay)) if decay else None
         self.steps = 0
         self.samples = 0
@@ -64,10 +66,10 @@ class Trainer:
 
     def fit(self, dataset, fresh: int):
         cfg = self.options
-        limit = int(fresh * cfg["samplesPerFresh"])
+        limit = int(fresh * cfg.samplesPerFresh)
         if limit <= 0:
             raise ValueError("No fresh training samples for this iteration")
-        teacher = Inference(deepcopy(self.candidate())).eval() if cfg["surprise"] else None
+        teacher = Inference(deepcopy(self.candidate())).eval() if cfg.surprise else None
         self.model.train()
         learning_rate = self.schedule.get_last_lr()[0]
         trace = hashlib.sha256()
@@ -75,9 +77,9 @@ class Trainer:
         used = 0
         losses = []
         start = perf_counter()
-        for _ in range(cfg["steps"]):
+        for _ in range(cfg.steps):
             rows = []
-            for _ in range(cfg["batch"]):
+            for _ in range(cfg.batch):
                 key, decision = dataset.sample(self.rng)
                 if used + len(decision) > limit:
                     break
@@ -88,11 +90,11 @@ class Trainer:
             if not rows:
                 break
             batch = Batch(rows, self.extras, self.device)
-            if cfg["augmentGrid"]:
+            if cfg.augmentGrid:
                 batch.inputs = augment(batch.inputs, self.spec["grid"], self.seed, self.steps + len(losses))
             self.optimizer.zero_grad(set_to_none=True)
             output = self.model(*batch.inputs)
-            loss = batch.objective(output, cfg["ownership"], teacher)
+            loss = batch.objective(output, cfg.ownership, teacher)
             loss.backward()
             torch.nn.utils.clip_grad_norm_(self.model.parameters(), 2.0, error_if_nonfinite=True)
             self.optimizer.step()
@@ -119,7 +121,7 @@ class Trainer:
         # Include each held-out decision once. Sum its conditional losses
         # with the same prefix weights used during optimization.
         totals = defaultdict(lambda: np.zeros(5))
-        for rows in batched(dataset.validation(), self.options["batch"]):
+        for rows in batched(dataset.validation(), self.options.batch):
             batch = Batch(rows, self.extras, self.device)
             losses = batch.losses(model(*batch.inputs)).cpu().numpy()
             for row, loss in zip(rows, losses):

@@ -1,0 +1,100 @@
+//! A request is portable across board draws. Only a particular registry can
+//! turn it into a concrete player identity.
+use super::{record::Teacher, Options, Player, Service};
+use crate::{
+    ai::{Evaluate, Registration, Registry},
+    GameOperation, Result,
+};
+use serde::{Deserialize, Serialize};
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Selection {
+    pub id: Option<String>,
+    pub model: Option<String>,
+    pub encoder: Option<String>,
+}
+
+impl Selection {
+    pub fn named(id: &str) -> Self {
+        Self {
+            id: Some(id.into()),
+            model: None,
+            encoder: None,
+        }
+    }
+
+    pub fn resolve<'a, G: Evaluate>(
+        &self,
+        registry: &'a Registry<G>,
+    ) -> Result<(&'a Registration<G>, Teacher)> {
+        if self.model.is_some() != self.encoder.is_some() {
+            return Err("Incomplete model identity.".into());
+        }
+        let entry = registry.resolve(self.id.as_deref(), self.encoder.as_deref())?;
+        let teacher = Teacher {
+            id: entry.info.id.into(),
+            direct: entry.info.direct,
+            policy: entry.policy,
+            encoder: entry.info.encoder.clone(),
+            model: self.model.clone(),
+        };
+        Ok((entry, teacher))
+    }
+}
+
+/// Today's paired schedule reverses the two players on alternate tasks.
+/// All subsequent consumers use the recorded assignment.
+pub fn assignment(index: usize, seats: usize, players: usize) -> Result<Vec<usize>> {
+    match (seats, players) {
+        (_, 1) => Ok(vec![0; seats]),
+        (2, 2) => Ok(vec![index % 2, 1 - index % 2]),
+        _ => Err("Paired matches require two seats. Self-play accepts any seat count.".into()),
+    }
+}
+
+struct Check<'a> {
+    player: &'a Player,
+    teacher: bool,
+}
+
+impl GameOperation for Check<'_> {
+    type Output = ();
+    fn apply<G: Evaluate>(self, game: G) -> Result<()> {
+        let registry = Registry::new(&game)?;
+        let (entry, identity) = self.player.selection.resolve(&registry)?;
+        if !self.teacher && game.info().seats.len() != 2 {
+            return Err(
+                "Paired matches need two seats. Set evaluation to null for training only.".into(),
+            );
+        }
+        if self.teacher && identity.direct {
+            return Err("A direct player cannot produce search targets.".into());
+        }
+        if let Some(model) = &self.player.model {
+            entry
+                .codec()
+                .ok_or("Expected a neural evaluator.")?
+                .check(&model.contract)?;
+        }
+        Ok(())
+    }
+}
+
+/// Preflight a training participant. Preserve aliases in the request so
+/// collection can check the actual binding again on each scheduled draw.
+pub(super) fn check(o: &Options, teacher: bool) -> Result<()> {
+    let service = Service::new(&o.model, o)?;
+    for (source, input) in o.pool.items.iter().enumerate() {
+        let setup = super::recipes::Setup::resolve(input, source, [0; 2], o.branch)?;
+        crate::with_game(
+            setup.config,
+            Check {
+                player: &service.player,
+                teacher,
+            },
+        )?;
+    }
+    println!("{}", serde_json::json!(service.player.selection));
+    Ok(())
+}

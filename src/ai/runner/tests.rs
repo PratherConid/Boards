@@ -5,9 +5,11 @@ use serde_json::Value;
 #[test]
 fn othello_rejects_unregistered_random_opponent() {
     let args = "match --sizes 4 --games 2 --against random";
-    assert_eq!(
-        run(args.split_whitespace().map(String::from)).unwrap_err(),
-        "Unknown evaluator 'random' for this game."
+    // Both workers reject the opponent. Either task can report first.
+    let error = run(args.split_whitespace().map(String::from)).unwrap_err();
+    assert!(
+        error.ends_with("Unknown evaluator 'random' for this game."),
+        "{error}"
     );
 }
 
@@ -27,9 +29,8 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     });
     options.pool = schedule::Pool::default();
     options.pool.load(config.clone()).unwrap();
-    let entries = crate::with_game(config.clone(), Catalog).unwrap();
-    let service = Service::new(&options.model, &options, &entries).unwrap();
-    let players = [service.player.clone(), service.player.clone()];
+    let service = Service::new(&options.model, &options).unwrap();
+    let players = [service.player.clone()];
     let record = play::play(
         &options,
         0,
@@ -129,4 +130,46 @@ fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
         assert!(std::sync::Arc::ptr_eq(&first, &second));
         assert_eq!(o.pool.resolve(&o, expected).unwrap().config, first.config);
     }
+}
+
+#[test]
+fn archived_teachers_are_optional_but_sampled_paths_are_evidence() {
+    let args =
+        "--output unused --sizes 6 --seed 1 --visits 6 --model default --cheap-probability 0";
+    let options =
+        Options::parse(Mode::Selfplay, args.split_whitespace().map(String::from)).unwrap();
+    let service = Service::new(&options.model, &options).unwrap();
+    let players = [service.player.clone()];
+    let mut r = play::play(
+        &options,
+        0,
+        options.pool.resolve(&options, 0).unwrap().into(),
+        &players,
+    )
+    .unwrap()
+    .run(|_, _| unreachable!())
+    .unwrap();
+    r.teachers[0].id = "retired".into();
+    replay::validate(&r).unwrap();
+    let row = r
+        .examples
+        .iter_mut()
+        .find(|row| {
+            row.ply < 18
+                && row
+                    .policy
+                    .iter()
+                    .any(|a| a.1 > 0 && row.policy.iter().any(|b| b.1 > 0 && a.1 != b.1))
+        })
+        .unwrap();
+    let first = row.policy.iter().position(|x| x.1 > 0).unwrap();
+    let second = row
+        .policy
+        .iter()
+        .position(|x| x.1 > 0 && x.1 != row.policy[first].1)
+        .unwrap();
+    let (a, b) = (row.policy[first], row.policy[second]);
+    row.policy[first] = (a.0, b.1, b.2);
+    row.policy[second] = (b.0, a.1, a.2);
+    assert!(replay::validate(&r).unwrap_err().contains("sampled paths"));
 }

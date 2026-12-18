@@ -1,11 +1,13 @@
 import { basename } from "node:path";
-import { availableEvaluators, checkpointFor, describeEvaluator, incompatibility, preferred, type Checkpoint, type Selection } from "../ai/evaluators.js";
+import { availableEvaluators, checkpointFor, describeEvaluator, incompatibility, preferred } from "../ai/evaluators.js";
+import type { Checkpoint, Selection } from "../ai/types.js";
 import { readFile } from "node:fs/promises";
 import { SearchAgent } from "../ai/agent.js";
 import { AnalysisCache, type AnalysisKey } from "../ai/cache.js";
 import { readCheckpoint } from "../ai/checkpoint.js";
 import { loadModels } from "../ai/node-models.js";
-import { defaultVisits, engineMove, requestSearch } from "../ai/protocol.js";
+import { defaultVisits } from "../ai/settings.js";
+import { engineMove, requestSearch } from "../match/engine.js";
 import type { MatchSession } from "../match/session.js";
 
 export class TerminalAI {

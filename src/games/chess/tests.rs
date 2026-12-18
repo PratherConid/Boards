@@ -66,7 +66,7 @@ fn hex_openings_fit_and_reopen_without_the_seed() {
             } else {
                 assert!(initial.result.is_none(), "size {size}, seed {seed:?}");
             }
-            let config = &game.info.extra["resolved"];
+            let config = game.info.resolved.as_ref().unwrap();
             assert!(config.get("seed").is_none());
             assert_eq!(
                 Chess::new(config.clone()).unwrap().start.cells,

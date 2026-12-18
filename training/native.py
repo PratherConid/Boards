@@ -9,6 +9,36 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from runtime import ROOT, inside
+from options import Search, Evaluation
+
+
+def grid_args(spec):
+    return ["--grid", json.dumps(spec["grid"], allow_nan=False)] if "grid" in spec else []
+
+
+@dataclass(frozen=True)
+class Teacher:
+    player: Path | str
+    binding: dict
+
+
+@dataclass(frozen=True)
+class Schedule:
+    run: str
+    recipes: Path
+    seed: int
+    max_events: int
+
+    def args(self):
+        return ["--config", self.recipes, "--run", self.run, "--seed", self.seed, "--max-events", self.max_events]
+
+
+def task_ranges(indices):
+    if indices and indices[-1] - indices[0] + 1 == len(indices):
+        yield ["--start-index", indices[0], "--games", len(indices)]
+    else:
+        for start in range(0, len(indices), 512):
+            yield ["--indices", ",".join(map(str, indices[start:start + 512]))]
 
 
 def default_runner() -> Path:
@@ -29,6 +59,34 @@ class Runtime:
     batch: int
     device: str
 
+    def bind(self, recipes: Path, role: str, player: str):
+        return invoke(self.runner, "bind", role, "--config", recipes,
+                      "--model", player, "--python", sys.executable)
+
+    def describe(self, path, cfg):
+        spec = invoke(self.runner, "describe", "--config", path, "--encoder", cfg["encoder"], *grid_args(cfg))
+        spec["network"] = cfg["network"]
+        return spec
+
+    def inspect(self, path):
+        return invoke(self.runner, "inspect", path)["spec"]
+
+    def selfplay(self, folder, offset, indices, schedule: Schedule, search: Search, spec, teacher: Teacher):
+        for index, tasks in enumerate(task_ranges(indices), start=offset):
+            path = folder / f"selfplay-{index:05}.partial"
+            stats = self.play(
+                path, "selfplay", *schedule.args(), "--encoder", spec["encoder"], "--model", teacher.player,
+                "--visits", search.visits, "--opening", search.opening, "--cheap-visits", search.cheapVisits,
+                "--cheap-probability", search.cheapProbability, *grid_args(spec), *tasks,
+            )
+            yield path, stats
+
+    def match(self, path, schedule: Schedule, gate: Evaluation, candidate, opponent, budget, amount):
+        return self.play(
+            path, "match", *schedule.args(), "--model", candidate, "--against", opponent,
+            "--games", 2 * gate.pairs, f"--{budget}", amount, "--opening", gate.opening,
+        )
+
     def play(self, destination: Path, command: str, *args):
         return invoke(
             self.runner, command, "--output", inside(destination), "--python", sys.executable,
@@ -38,10 +96,12 @@ class Runtime:
         )
 
 
-def verified(runner: Path, path: Path, learner: Path, audit: Path | None = None):
+def verified(runner: Path, path: Path, learner: Path, audit: Path | None = None, teacher=None):
     """Stream observations alongside the durable records in the same order."""
     with path.open("rb") as source, path.open("rb") as rows, tempfile.TemporaryFile(dir=inside(ROOT / "checkpoints")) as errors:
         command = [runner, "replay", "--features", "--learner", learner]
+        if teacher is not None:
+            command.extend(["--teacher", json.dumps(teacher)])
         if audit:
             command.extend(["--audit", audit])
         with subprocess.Popen(command, stdin=source, stdout=subprocess.PIPE, stderr=errors) as process:

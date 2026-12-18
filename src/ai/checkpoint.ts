@@ -1,5 +1,5 @@
 import { inspectModel } from "#engine";
-import type { Checkpoint } from "./evaluators.js";
+import type { Checkpoint } from "./types.js";
 
 /** The same native or WASM reader checks the ONNX interface and hashes the
  * complete file. No game instance, network session or dummy board is needed. */

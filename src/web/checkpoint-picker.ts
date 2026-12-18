@@ -1,5 +1,6 @@
 import { readCheckpoint } from "../ai/checkpoint.js";
-import { checkpointLabel, incompatibility, type Checkpoint } from "../ai/evaluators.js";
+import { checkpointLabel, incompatibility } from "../ai/evaluators.js";
+import type { Checkpoint } from "../ai/types.js";
 import type { OpenGame } from "../games/catalog.js";
 import { button, label } from "./dom.js";
 

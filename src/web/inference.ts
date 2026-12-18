@@ -1,5 +1,6 @@
 import { AgentClient } from "../ai/client.js";
-import type { EngineReport, EngineChoice, SearchRequest } from "../ai/protocol.js";
+import type { EngineReport, SearchRequest } from "../ai/protocol.js";
+import type { EngineChoice } from "../ai/types.js";
 import { remoteSearch, type ServerInfo } from "../ai/remote.js";
 import { OnlineClient } from "./online-client.js";
 

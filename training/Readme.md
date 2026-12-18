@@ -2,7 +2,7 @@
 
 Use [the play instructions](../Readme.md#using-a-neural-model) if you already have a Boards ONNX model. Python is needed for training and native neural self-play. Browser, terminal and server play use the exported model directly.
 
-[Rust](../src/ai/runner/) owns game generation, rule history, search, legal actions, visit targets and replay. A [Python worker](serve.py) runs a single batched forward pass for all the positions in each request. Self-play loads PyTorch weights into the [same network](networks.py) that the optimizer trains. Promotion matches load the ONNX export. See [the inference contract](../Architecture.md#the-inference-contract), [measured results](Experiments.md) and [open issues](../Issues.md#ai-search-and-training).
+[Rust](../src/ai/runner/) owns game generation, rule history, search, legal actions, visit targets and replay. A [Python worker](serve.py) runs a single batched forward pass for all the positions in each request. Self-play loads PyTorch weights into the [same network](architectures.py) that the optimizer trains. Promotion matches load the ONNX export. See [the inference contract](../Architecture.md#the-inference-contract), [measured results](Experiments.md) and [open issues](../Issues.md#ai-search-and-training).
 
 [First run](#first-run) · [CNNs](#convolutional-go) · [Run files](#run-files-and-recovery) · [Settings](#configure-a-run) · [Native commands](#run-the-native-tools-directly) · [Deployment](#publish-a-promoted-export) · [Reference checks](#reference-checks)
 
@@ -34,6 +34,8 @@ One **iteration** covers self-play, training, evaluation and a promotion decisio
 | Go on arbitrary graphs | [Graph model](go-run.json) | Uses exact adjacency. Supports disconnected, high-dimensional and irregular boards without a fixed grid. |
 | Go on a useful 2D or 3D embedding | [CNN](go-cnn-run.json) | Choose a grid and scale covering every supported program. Increasing resolution also increases memory and computation. |
 | Othello | [Pointwise model](othello-run.json) | Uses relative disc and board features and a value for the acting player. A terminal starting board contributes no decisions. |
+
+Othello can also use the graph or CNN architectures. Keep the Othello encoder and recipes, choose the corresponding `network` settings, and supply a `grid` covering your boards for a CNN. Othello has no ownership labels, so keep `training.ownership` at zero.
 
 The two Go starters use alternating seats, one color each, optional pass, area scoring, situational superko, no suicide and komi `[0, 7.5]`. The same encoder also supports [multiplayer Go](Experiments.md#multiplayer-go-and-deployment), multiple color choices and finite budgets. For more than two seats set `evaluation` to `null`. Automatic comparisons require two seats. The other seven games support search and replay with their built-in evaluators.
 
@@ -96,12 +98,13 @@ To compare architectures on identical data, use `--retrain` with a dataset snaps
 
 ## Run files and recovery
 
-Run artifacts stay under the repository root in ignored directories. Each run has its own ID even when the recipe and seed are identical. The directory names below follow the first example.
+Run artifacts stay under the repository root in ignored directories. Each run has its own ID even when the recipe and seed are identical. The current formats are `boards-run-v2`, `boards-dataset-v2` and `boards-selfplay-v2`. Start a fresh run after upgrading from v1. The ONNX model format remains `boards-model-v1`. The directory names below follow the first example.
 
 | Under `checkpoints/go/trial/` | Purpose |
 | --- | --- |
 | `run.json` | Expanded settings, model specification, random stream version, source and dependency versions, seed, run ID and any warm-start or offline inputs. |
 | `recipes.json`, `model-configs.json` | Scheduled training sources and the full set of supported sources including alternatives, respectively. |
+| `evaluation.json` | When evaluation is enabled, the source quotas for a complete paired comparison. |
 | `data/games/`, `data/features/` | Immutable raw records addressed by digest and derived feature files. Each game stores its topology once. |
 | `i-000001/collection.json`, `i-000001/dataset.json` | Pinned teacher and iteration identity, then the replay window, per-game digests, split assignments and fresh-data summary. |
 | `i-000001/state.pt`, `i-000001/metrics.json` | Optimizer, schedule, sampler, random state, live and averaged weights, counters and measurements. |
@@ -109,7 +112,7 @@ Run artifacts stay under the repository root in ignored directories. Each run ha
 | `i-000001/matches.json`, `i-000001/manifest.json` | Comparison results, file hashes, candidate and incumbent identities and promotion decision. |
 | `latest.json` | Number and manifest digest of the last committed iteration. The incumbent can come from an older iteration. |
 
-The [trainer](train.py) commits the iteration manifest before [atomically replacing the pointer](run_state.py). Keep all files referenced by retained snapshots. A raw record can outlive its encoder, and offline retraining rebuilds the features for the new learner. Only [published ONNX files](#publish-a-promoted-export) belong under `models/<game>/`.
+The [initializer](run_state.py) checks the network, teacher and opponents in a staging directory before publishing a new run. The [run store](run_store.py) commits the iteration manifest before atomically replacing the pointer. Successful commits retire collection scratch files. Keep the raw games for retained snapshots. Missing feature files are regenerated on demand from verified records, and a digest mismatch stops training. A raw record can outlive its encoder, and offline retraining rebuilds the features for the new learner. Only [published ONNX files](#publish-a-promoted-export) belong under `models/<game>/`.
 
 ## Continue, initialize or reuse data
 
@@ -141,13 +144,25 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 | `encoder` | Registered Rust encoder. Both Go networks use `go-graph-v1`, which encodes observations in vertex order. Othello uses `othello-v1`. All sources and alternatives must have compatible ordered channel layouts. |
 | `network` | `residual-graph-v1` takes `width` and `layers`. `residual-cnn-v1` defaults to `width` 64, `layers` equal to the longest side and `kernelSize` 3 (odd and at least 3). `pointwise-v1` takes `width` and requires a single value and a single extra action. |
 | `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
-| `search` | Start with a registered search `teacher`. Set `games`, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. A promoted network teaches subsequent iterations. |
-| `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. `windowGames` bounds the replay window. `samplesPerFresh` limits optimizer rows per new training row in that window. |
+| `search` | Start with a registered search `teacher`. Set `games`, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. Choose `teacherPolicy` as described below. |
+| `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. `windowGames` bounds the training games in the replay window. `samplesPerFresh` limits optimizer rows per new training row in that window. |
 | `evaluation` | Set `pairs`, `visits`, optional `ms` for a second comparison, `opening`, a map of `opponents` to thresholds and the `incumbent` threshold. Set the entire section to `null` for training without automatic promotion, including multiplayer Go. |
+
+### Choose the self-play teacher
+
+`search.teacher` selects the starting evaluator. `default` resolves separately for each setup. The runner rejects direct players as training teachers because they produce no search targets. Choose `search.teacherPolicy` independently of deployment.
+
+| Policy | Teacher after the first iteration |
+| --- | --- |
+| `fixed` | Continue with the starting evaluator. |
+| `latest` | Use the most recently committed candidate even if it lost a match. This is the default with `evaluation: null`. |
+| `promoted` | Use the incumbent, or the starting evaluator until the first promotion. This is the default with evaluation enabled. |
+
+The optimizer always resumes from the most recently committed training state. Changing the teacher policy requires a new run. Each collection pins the requested teacher and weight digest, and each game records the resolved player, seat map and search parameters.
 
 ### How training examples are formed
 
-1. The [runner](../src/ai/runner/play.rs) schedules whole games and fixes the teacher for the iteration. A built-in search evaluator supplies targets until a model earns promotion. A direct player such as Random no-eye-fill can serve as an opponent but supplies no visit distribution.
+1. The [runner](../src/ai/runner/play.rs) schedules whole games and fixes the teacher for the iteration. A direct player such as Random no-eye-fill can serve as an opponent but supplies no visit distribution.
 2. Training mixes 20% Dirichlet noise into root priors. Early self-play samples complete moves by visit count, then chooses the leading candidate once the ply reaches half the vertex count rounded down. Opening moves, forced moves, recovery, chance events and cheap searches stay in the [record](../Architecture.md#self-play-records-and-replay) without policy targets.
 3. At each genuine choice along the selected path, [Rust](../src/ai/runner/targets.rs) records legal actions and raw and adjusted visits. It subtracts forced exploration from lower-visit actions at the root. A legal action can have zero target mass. One search budget covers the full decision, so later choices may have much less evidence. In a three-seat run at 16 visits, median counts were 17 at the root including reuse and 3 at the color choice.
 4. The [objective](batches.py) combines masked policy cross-entropy, mean squared error across utility channels and optional ownership cross-entropy averaged over real vertices. Each decision divides its weight equally among trained prefixes. Go targets use stable seat order. A sole winner receives +1, tied leaders 0 and other seats −1. A draw gives everyone 0. Othello uses the acting seat's scalar.
@@ -155,15 +170,19 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 
 ### Sampling and validation
 
-Games are split before sampling. The default `splitBy` is `game` with `validation` 0.15. All decisions from a game and every prefix of a decision stay together. Recorded starts from the same saved tree stay in the same group, including when the chosen head changes. Choose `topology` to hold out boards. Transposed ordinary rectangles share a group. Other graphs use ordered adjacency, which does not identify arbitrary relabelings. Supply enough groups for both training and validation. A fixed board by itself needs the game split.
+Games are split before sampling. The default `splitBy` is `game` with `validation` 0.15. All decisions from a game and every prefix of a decision stay together. Recorded starts from the same saved tree stay in the same group, including when the chosen head changes. Choose `topology` to hold out boards. Transposed ordinary rectangles share a group. Other graphs use ordered adjacency, which does not identify arbitrary relabelings. Supply enough groups for both training and validation. For a single fixed board, use the game split to get a validation set. Set `validation` to 0 to train without creating new held-out groups. Previously held-out games in imported snapshots remain held out. A run with no validation decisions reports no validation metrics.
+
+The trainer keeps up to `windowGames` training games and a separate validation window of up to `max(1, round(windowGames × validation))` games. Offline imports use all supplied games and assign family numbers in sorted order of recipe digest. The snapshot preserves the original source numbers for audits.
 
 The sampler draws a family, a game and a decision. Family weights are equal by default. For a 3-to-1 training ratio set `"familyWeights": {"0": 3, "1": 1}` in `training`. These weights are independent of the iteration quotas. The trainer uses adjusted visits by default. `rawVisits` switches to unpruned visits. `surprise` adds weighting from divergence against a frozen copy of the network. `ownership` sets the auxiliary loss coefficient. `learningRate`, `decay`, `averageDecay` and `cacheMiB` control AdamW, per-iteration learning rate decay, weight averaging and the data cache. The optimizer stops at the step limit or the sample cap, which is based on fresh training rows still in the replay window. [Validation](optimizer.py) reports losses overall and by family, vertex count and prefix length.
+
+By default, evaluation divides the pairs evenly across the sources, assigning any remainder in source order. Training weights do not affect this schedule. Set `evaluation.pairsBySource` to an explicit array such as `[4, 2, 2]` for eight pairs over three sources. Every source needs at least one pair. Set `evaluation.reuseOpenings` to false to advance the match seed each iteration. It defaults to true.
 
 For each comparison, the candidate plays both seats on the same setup and opening. Its score is wins plus half the draws divided by games. Each pair average is one observation. The optional `confidencePenalty` multiplies the paired standard error and subtracts that amount before checking the threshold. Every configured comparison must pass. A failed comparison keeps the incumbent. A completed iteration always preserves its candidate and training state.
 
 [Promotion](promotion.py) uses the overall score for each opponent and budget. Inspect the [per-family and per-seat results](evaluate.py) too. A model can pass overall while failing on one program. Reserve independent openings and, when relevant, whole programs for a final comparison with the model fixed. Compare both equal visits and equal time. Timing, batch composition and floating-point differences can change search paths even with the same seed. Use recorded events for exact replay.
 
-An `alternatives` entry makes a configuration eligible without scheduling games from it. The exported `gameConfigs` combines both lists. To distinguish training sources from alternatives, check `run.json`. The [matcher](../Architecture.md#model-discovery-and-the-ui) checks rules and normalized Cleg tokens. Every CNN draw must also pass the [grid check](#size-a-grid).
+An `alternatives` entry makes a configuration eligible without scheduling games from it. The exported `gameConfigs` combines both lists. To distinguish training sources from alternatives, check `run.json`. The [matcher](../Architecture.md#model-discovery-and-the-ui) checks rules and normalized Cleg tokens. The runner preflights fixed boards. For a per-game program it uses a sample to obtain the layout and checks [grid fit](#size-a-grid) on each actual draw.
 
 ### Train on Cleg presets
 
@@ -205,9 +224,9 @@ $info.spec.gameConfigs | ConvertTo-Json -Depth 20
 & $python -B training/evaluate.py "$lab\match.jsonl"
 ```
 
-`describe` prints the required input and output layout for a configuration. `inspect` uses the application’s model reader and prints the content ID, matching keys, network and supported configurations without running inference. Cleg sources appear as normalized token sequences.
+`bind teacher` and `bind opponent` check registrations against the supplied recipes. Use `--model default`, an evaluator ID or a checkpoint path. `describe` prints the required input and output layout for a configuration. `inspect` uses the application’s model reader and prints the content ID, matching keys, network and supported configurations without running inference. Cleg sources appear as normalized token sequences.
 
-Runner outputs are created exclusively. Choose new names when repeating a command. Use `--run` and `--start-index` or sorted `--indices` to give independently recorded self-play tasks unique IDs. The default split names are `train` and `match`. For equal-time matches replace `--visits` with `--ms`. Match game counts and starting indices must be even. Use `--opening 0` to let players act from the start.
+Runner outputs are created exclusively. Choose new names when repeating a command. Use `--run` and `--start-index` or sorted `--indices` to give independently recorded self-play tasks unique IDs. The default split names are `train` and `match`. For equal-time matches replace `--visits` with `--ms`. The runner gives each worker one timed game and still batches across workers. Match game counts and starting indices must be even. Use `--opening 0` to let players act from the start.
 
 - A fixed input is a full game configuration. A saved game uses the selected head, or a node specified by `--branch`. This restores the actual path, including chance, automatic moves and repetition history. Earlier moves receive no new targets. All current games can play with their [registered built-ins](../Readme.md#built-in-evaluators). Direct players generate no search targets. The `--sizes 6,8,6x8` shortcut is specific to Othello.
 - [Generated inputs](go.json) use a Cleg board with `"sampling": "per-game"` or `"sampling": "fixed"` plus a 32-bit `seed`. For Quantum Go supply its ordinary configuration fields under `rules`, excluding the board and game ID. For Dots and Boxes use `"rules": {"selector": "(all quad)"}`. For graph Chess and Amazons use their graph settings and optionally `"randomized": true`. A separate stream controls opening or face generation. A failed setup reports the task and seed.
@@ -224,7 +243,7 @@ $latest = Get-Content "$run\latest.json" -Raw | ConvertFrom-Json
 $dir = "i-{0:D6}" -f $latest.iteration
 $manifest = Get-Content "$run\$dir\manifest.json" -Raw | ConvertFrom-Json
 if ($manifest.incumbent) {
-  $source = Join-Path $run ($manifest.incumbent.directory + "\candidate.onnx")
+  $source = Join-Path $run ("i-{0:D6}\candidate.onnx" -f $manifest.incumbent.iteration)
   if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne $manifest.incumbent.onnx) { throw "Unexpected model digest" }
   New-Item -ItemType Directory -Force -Path models/go | Out-Null
   Copy-Item -LiteralPath $source -Destination ("models/go/" + $manifest.incumbent.onnx + ".onnx")

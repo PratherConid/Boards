@@ -4,6 +4,10 @@ use crate::{generated, Result};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
+pub fn resamples_board(input: &Value) -> bool {
+    input["kind"] == "generated" && input["board"]["sampling"] == "per-game"
+}
+
 pub struct Setup {
     pub config: Value,
     pub origin: Value,

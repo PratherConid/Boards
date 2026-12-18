@@ -1,3 +1,5 @@
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+mod trace;
 use super::{
     scorer::Scorer,
     tree::{Branch, Node},
@@ -9,6 +11,8 @@ use crate::{
     Id, Result,
 };
 use std::rc::Rc;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(super) use trace::{DecisionOptions, Trace};
 
 /// A tree contains predictions, choices and statistics, never game snapshots.
 /// The position cache lives only for one run. Dropping it lets the engine
@@ -21,7 +25,7 @@ pub struct Search {
     position: Id,
     /// Only training requests add exploration at the root. Track the actual
     /// overrides separately from ordinary PUCT visits for policy targets.
-    pub(super) exploratory: Vec<u32>,
+    exploratory: Vec<u32>,
 }
 
 impl Search {
@@ -129,9 +133,11 @@ impl Search {
             loop {
                 path.push(i);
                 let node = &self.nodes[i];
-                let mut slot = node.select(&self.nodes, rng);
+                let mut slot = node.select(&self.nodes, rng, &evaluator.policy);
                 if i == 0 && !self.exploratory.is_empty() {
-                    if let Some(other) = node.underexplored(&self.nodes) {
+                    if let Some(other) =
+                        node.underexplored(&self.nodes, evaluator.policy.forced_visits)
+                    {
                         if slot != other {
                             slot = other;
                             self.exploratory[slot] += 1;

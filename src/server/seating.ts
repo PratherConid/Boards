@@ -1,5 +1,5 @@
-import type { AvailableEvaluator } from "../ai/evaluators.js";
-import { onlineVisitLimit, readEngine } from "../ai/protocol.js";
+import type { AvailableEvaluator } from "../ai/types.js";
+import { onlineVisitLimit, readEngine } from "../ai/settings.js";
 import type { User } from "./accounts.js";
 import { asObject, HttpError } from "./errors.js";
 import type { Room, Slot } from "./room.js";

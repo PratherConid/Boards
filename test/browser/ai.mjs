@@ -35,13 +35,14 @@ export async function ai(page) {
   assert.equal(await evaluate(idle), false);
   await click("#previous-node");
   await waitFor(`${idle} && ${viewedNode} === "0"`);
-  // A cached analysis belongs to the exact selection prefix and settings.
+  // A cached analysis belongs to the exact prefix and search settings. Temperature only affects sampling.
   await setupFields({ "ai-visits": 8 });
   assert.equal(await evaluate('document.querySelector("#ai-result").childElementCount'), 0);
   await square("e2");
   await waitFor(`${status}.includes("cached")`);
   await setupFields({ "ai-temperature": 1 });
-  assert.equal(await evaluate('document.querySelector("#ai-result").childElementCount'), 0);
+  assert.ok(await evaluate('document.querySelector("#ai-result").childElementCount > 0'));
+  assert.ok(await evaluate(`${status}.includes("cached")`));
   await setupFields({ "ai-temperature": 0 });
   await waitFor(`${status}.includes("cached")`);
   await setupFields({ "ai-evaluator": "random" });

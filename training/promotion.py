@@ -1,47 +1,41 @@
-"""Apply a predeclared comparison to the exported weights."""
+"""Compare a candidate with declared opponents. No teacher or checkpoint selection."""
 
 from artifacts import file_digest, save_json, staging
 from evaluate import report
+from native import Runtime, Schedule
+from options import Evaluation
+from run_store import Iteration
 
 
-def compare_players(runtime, folder, work, run, incumbent):
-    cfg = run["settings"]
-    gate = cfg["evaluation"]
+def compare_players(runtime: Runtime, schedule: Schedule, work: Iteration, gate: Evaluation | None, incumbent):
     if gate is None:
-        save_json(work / "matches.json", [])
+        save_json(work.matches, [])
         return False
-    budgets = [("visits", gate["visits"])]
-    if gate["ms"]:
-        budgets.append(("ms", gate["ms"]))
-    candidate = work / "candidate.onnx"
-    matchups = [(name, name, limit) for name, limit in gate["opponents"].items()]
+    budgets = [("visits", gate.visits)]
+    if gate.ms:
+        budgets.append(("ms", gate.ms))
+    matchups = [(name, name, limit) for name, limit in gate.opponents.items()]
     if incumbent:
-        previous = folder / incumbent["directory"] / "candidate.onnx"
-        if file_digest(previous) != incumbent["onnx"]:
-            raise ValueError("The incumbent export has changed")
-        matchups.append(("incumbent", previous, gate["incumbent"]))
+        matchups.append(("incumbent", incumbent, gate.incumbent))
     results = []
     for key, amount in budgets:
         for i, (label, opponent, threshold) in enumerate(matchups):
-            path = work / f"match-{key}-{i}.jsonl"
+            path = work.folder / f"match-{key}-{i}.jsonl"
             with staging(path) as tmp:
-                # The runner uses exclusive file creation.
-                tmp.unlink()
-                timing = runtime.play(
-                    tmp, "match", "--config", folder / "recipes.json", "--model", candidate,
-                    "--against", opponent, "--games", 2 * gate["pairs"], f"--{key}", amount,
-                    "--opening", gate["opening"], "--seed", cfg["seed"], "--run", run["id"],
-                    "--max-events", cfg["search"]["maxEvents"],
-                )
+                tmp.unlink()  # The runner uses exclusive file creation.
+                timing = runtime.match(tmp, schedule, gate, work.export, opponent, key, amount)
                 result = report(tmp)
+                coverage = {str(j): count for j, count in enumerate(gate.pairsBySource)}
+                if {k: v["pairs"] for k, v in result["families"].items()} != coverage:
+                    raise ValueError("Match schedule did not cover the requested sources")
             overall = result["overall"]
-            lower = overall["score"] - gate["confidencePenalty"] * (overall["pairedSE"] or 0)
+            lower = overall["score"] - gate.confidencePenalty * (overall["pairedSE"] or 0)
             passed = lower >= threshold
             results.append({
                 "opponent": label, "budget": {key: amount}, "threshold": threshold,
                 "passed": passed, "adjustedScore": lower, "scores": result, "runtime": timing,
-                "records": file_digest(path),
+                "records": file_digest(path), "seed": schedule.seed,
             })
             print(f"{label} at {amount} {key}   score {overall['score']:.3f}   passed {passed}", flush=True)
-    save_json(work / "matches.json", results)
+    save_json(work.matches, results)
     return all(r["passed"] for r in results)

@@ -8,6 +8,7 @@ use super::{
 use crate::{
     ai::{
         report::Candidate,
+        search::DecisionOptions,
         task::{Port, Task},
         Budget, Evaluate, Registry, Search, Strategy,
     },
@@ -36,14 +37,14 @@ struct Run<'a> {
     o: &'a Options,
     index: usize,
     setup: Arc<Setup>,
-    players: &'a [Player; 2],
+    players: &'a [Player],
 }
 
 pub fn play<'a>(
     o: &'a Options,
     index: usize,
     setup: Arc<Setup>,
-    players: &'a [Player; 2],
+    players: &'a [Player],
 ) -> Result<Task<'a, Record>> {
     crate::with_game(
         setup.config.clone(),
@@ -81,31 +82,25 @@ impl Run<'_> {
             .as_ref()
             .and_then(|m| m.contract.grid.as_ref());
         if let Some(grid) = o.grid.as_ref().filter(|g| Some(*g) != teacher_grid) {
-            encoder
-                .ok_or("A CNN needs a neural encoder.")?
-                .contract
-                .check_grid(&game.info().board, grid)?;
+            encoder.ok_or("A grid needs a neural encoder.")?;
+            grid.check(&game.info().board)?;
+        }
+        let mut strategies = Vec::with_capacity(players.len());
+        let mut teachers = Vec::with_capacity(players.len());
+        for (k, player) in players.iter().enumerate() {
+            let (entry, identity) = player.selection.resolve(&registry)?;
+            let start = entry.prepare(&game, player.model.as_ref().map(|m| &m.contract))?;
+            strategies.push(start(&game, port.clone(), k));
+            teachers.push(identity);
         }
         let mut record = Record::new(
             o,
             index,
             &setup,
             &game,
-            players,
+            teachers,
             encoder.map(|c| c.contract.encoder.clone()),
         )?;
-        let bind = |k: usize| {
-            let player = &players[k];
-            let entry = registry.get(player.id)?;
-            let start = entry.prepare(&game, player.model.as_ref().map(|m| &m.contract))?;
-            Ok::<_, String>(start(&game, port.clone(), k))
-        };
-        let mut strategies = [bind(0)?, bind(1)?];
-        if !training && game.info().seats.len() != 2 {
-            return Err(
-                "Paired matches require two seats. Self-play accepts any seat count.".into(),
-            );
-        }
         let streams = Streams::new(o, index);
         let mut open_rng = streams.shared("opening");
         let mut chance_rng = streams.shared("chance");
@@ -116,7 +111,9 @@ impl Run<'_> {
             line.push(next);
             record.events.push(saved);
         }
-        let mut trees = [Search::default(), Search::default()];
+        let mut trees = (0..players.len())
+            .map(|_| Search::default())
+            .collect::<Vec<_>>();
         while line.last().unwrap().result.is_none() {
             let node = record.events.len();
             if node >= o.max_events {
@@ -140,11 +137,7 @@ impl Run<'_> {
             let actor = game
                 .actor(position)
                 .ok_or("No decision in an active game.")?;
-            let k = if training {
-                0
-            } else {
-                (index % 2 + actor.index()) % 2
-            };
+            let k = record.seat_players[actor.index()];
             let (choice, decision) = if let Some(m) = game.forced(position) {
                 (game.validate(position, &m)?, Decision::Forced)
             } else if position.ply < o.opening {
@@ -166,58 +159,42 @@ impl Run<'_> {
                         let visits = if full { o.visits } else { o.cheap_visits };
                         let budget =
                             Budget::new(if o.ms.is_some() { u32::MAX } else { visits }, o.ms);
-                        let tree = &mut trees[k];
-                        tree.start(&game, id, position, &[], eval).await?;
-                        if training {
-                            tree.explore(&mut streams.game("exploration", node), full);
-                        }
-                        let inherited = tree.visits();
-                        // A previous traversal may have ended at any prefix.
-                        // Only visits reaching Finish contribute to sampling.
-                        let mut inherited_complete = 0;
-                        if inherited != 0 {
-                            tree.paths(0, finish, |_, i, _| {
-                                inherited_complete += tree.nodes[i].visits
-                            });
-                        }
-                        tree.run(
-                            &game,
-                            position,
+                        let sample =
+                            training && eval.policy.sample(position.ply, game.info().board.len());
+                        let options = DecisionOptions {
                             budget,
-                            &mut streams.game("search", node),
-                            eval,
-                            &line,
-                        )
-                        .await?;
-                        let added = tree.visits() - inherited;
-                        record.searches[k] += 1;
-                        record.visits[k] += u64::from(added);
-                        let candidates = tree.candidates(finish)?;
-                        record.latency_us[k].push(start.elapsed().as_micros() as u64);
-                        let sample = training && position.ply < game.info().board.len() / 2;
-                        let chosen =
-                            choose(&candidates, sample, &mut streams.game("sampling", node));
-                        if training && full {
-                            record
-                                .examples
-                                .extend(tree.examples(&game, position, id, &chosen, eval).await?);
-                        }
-                        let sampled = if sample {
-                            candidates
-                                .into_iter()
-                                .map(|c| (c.choice.selections, c.visits))
-                                .collect()
-                        } else {
-                            vec![]
+                            search: streams.game("search", node),
+                            noise: training.then(|| streams.game("exploration", node)),
+                            force_visits: training && full,
+                            record_paths: sample,
                         };
+                        let tree = &mut trees[k];
+                        let stats = tree.decision(&game, id, &line, eval, options).await?;
+                        record.searches[k] += 1;
+                        record.visits[k] += u64::from(stats.added);
+                        record.latency_us[k].push(start.elapsed().as_micros() as u64);
+                        let chosen = choose(
+                            &stats.candidates,
+                            sample,
+                            &mut streams.game("sampling", node),
+                        );
+                        if training && full {
+                            let trace = tree.trace(&game, position, &chosen, eval).await?;
+                            record.examples.extend(super::targets::examples(
+                                id,
+                                position.ply,
+                                actor,
+                                trace,
+                            ));
+                        }
                         (
                             chosen,
                             Decision::Search {
                                 full,
-                                inherited,
-                                inherited_complete,
-                                added,
-                                sampled,
+                                inherited: stats.inherited,
+                                inherited_complete: stats.inherited_complete,
+                                added: stats.added,
+                                sampled: stats.paths,
                             },
                         )
                     }

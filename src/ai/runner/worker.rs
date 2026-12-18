@@ -18,7 +18,7 @@ struct Waiting<'a> {
 
 pub fn run(
     o: &Options,
-    players: &[Player; 2],
+    players: &[Player],
     schedule: &Schedule,
     records: &SyncSender<Result<Record>>,
 ) -> Result<()> {

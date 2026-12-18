@@ -67,14 +67,23 @@ struct Dimension {
 const FLOAT: i32 = 1;
 const INT64: i32 = 7;
 
-fn check(ports: &[Port], expected: &[(&str, i32, &[usize])]) -> Result<()> {
-    if ports.len() != expected.len() {
-        return Err("Unexpected ONNX input or output count.".into());
-    }
-    for &(name, element, dims) in expected {
+fn check(ports: &[Port], expected: &[super::ports::Tensor]) -> Result<()> {
+    let mut matched = 0;
+    for port in expected {
+        let name = &port.name;
+        let element = match port.dtype.as_str() {
+            "int64" => INT64,
+            "float32" => FLOAT,
+            _ => return Err(format!("Unknown tensor type for {name}.")),
+        };
+        let dims = &port.dims;
+        if port.optional && !ports.iter().any(|p| &p.name == name) {
+            continue;
+        }
+        matched += 1;
         let tensor = ports
             .iter()
-            .find(|p| p.name == name)
+            .find(|p| &p.name == name)
             .and_then(|p| p.kind.as_ref()?.tensor.as_ref())
             .filter(|t| t.element == element)
             .and_then(|t| t.shape.as_ref())
@@ -89,6 +98,9 @@ fn check(ports: &[Port], expected: &[(&str, i32, &[usize])]) -> Result<()> {
         {
             return Err(format!("Incompatible ONNX shape for '{name}'."));
         }
+    }
+    if matched != ports.len() {
+        return Err("Unexpected or duplicate ONNX tensor.".into());
     }
     Ok(())
 }
@@ -109,36 +121,11 @@ pub fn inspect(bytes: &[u8]) -> Result<Value> {
     let spec: Value =
         serde_json::from_str(&header.value).map_err(|_| "Invalid Boards metadata.")?;
     let contract = Contract::read(spec.clone())?;
-    let layout = &contract.layout;
-    let width = [layout.vertex.len()];
-    let globals = [layout.global.len()];
-    let mut inputs: Vec<(&str, i32, &[usize])> =
-        vec![("nodes", FLOAT, &width), ("context", FLOAT, &globals)];
-    let geometry;
-    if let Some(grid) = &contract.grid {
-        let shape = grid.shape()?;
-        geometry = [shape.cells, shape.channels];
-        inputs.push(("slots", INT64, &[]));
-        inputs.push(("geometry", FLOAT, &geometry));
-    } else {
-        inputs.extend_from_slice(&[
-            ("sources", INT64, &[]),
-            ("targets", INT64, &[]),
-            ("degree", FLOAT, &[1]),
-            ("graph", INT64, &[]),
-            ("sizes", FLOAT, &[1]),
-        ]);
-    }
-    check(&graph.inputs, &inputs)?;
-    check(
-        &graph.outputs,
-        &[
-            ("sites", FLOAT, &[]),
-            ("extras", FLOAT, &[layout.extras.len()]),
-            ("values", FLOAT, &[layout.values.len()]),
-        ],
-    )?;
+    let ports = super::ports::Ports::new(&contract)?;
+    check(&graph.inputs, &ports.inputs)?;
+    check(&graph.outputs, &ports.outputs)?;
     let mut info = json!({
+        "inputs": ports.inputs.iter().filter(|port|graph.inputs.iter().any(|p|p.name==port.name)).collect::<Vec<_>>(),
         "id":format!("{:x}",Sha256::digest(bytes)), "game":contract.game,
         "keys":contract.keys(), "encoder":contract.encoder, "spec":spec,
     });

@@ -1,5 +1,7 @@
 import type { ActionView, Move } from "../core/move.js";
 import type { RandomSelfPlay } from "../match/self-play.js";
+import { AiController } from "./ai-controller.js";
+import { AiSearch } from "./ai-search.js";
 import { AiPanel } from "./ai-panel.js";
 import { BoardSurface } from "./board/surface.js";
 import { GameViews, type GameView, type Destination } from "./game-view.js";
@@ -14,10 +16,16 @@ import { PlayroomView } from "./playroom-view.js";
 const hideAction: ActionView = { vertices: [], options: [], finish: 0, canFinish: false, finishLabel: "Finish" };
 
 export class Playroom {
-  private readonly ai = new AiPanel(() => this.render(), async (move, variation) => {
-    if (this.selfPlay) this.stepSelfPlay(this.selfPlay, move);
-    else await this.commit(move, variation);
-  }, text => this.feedback(text));
+  private readonly ai = new AiController(new AiSearch(), {
+    changed: () => this.render(),
+    feedback: text => this.feedback(text),
+    defer: next => requestAnimationFrame(next),
+    submit: async (move, variation) => {
+      if (this.selfPlay) this.stepSelfPlay(this.selfPlay, move);
+      else await this.commit(move, variation);
+    },
+  });
+  private readonly panel = new AiPanel(this.ai, () => this.render(), text => this.feedback(text));
   private readonly chat = new ChatPanel(message => this.feedback(message));
   private readonly board = new BoardSurface(element("board"), id => { void this.select(id); });
   private readonly view = new PlayroomView(
@@ -104,17 +112,16 @@ export class Playroom {
     if (this.match === access) {
       if (this.place.sync()) {
         this.draft = [];
-        this.render();
+        this.positionChanged();
         this.changed();
       }
       return;
     }
     this.stopSelfPlay();
     this.active = this.views.open(access);
-    this.ai.navigate(access, this.node);
     this.draft = [];
     this.feedback("");
-    this.render();
+    this.positionChanged(true);
     this.changed();
   }
 
@@ -122,7 +129,7 @@ export class Playroom {
     if (!this.match) return;
     this.stopSelfPlay();
     if (this.place.sync()) this.draft = [];
-    this.render();
+    this.positionChanged();
     if (!this.match.online) this.changed();
   }
 
@@ -133,19 +140,19 @@ export class Playroom {
   go(to: Destination): void {
     const previous = this.node;
     this.place.navigate(to);
-    if (this.node !== previous || this.playing) {
-      this.ai.navigate(this.place.match, this.node);
+    const navigated = this.node !== previous || this.playing;
+    if (navigated) {
       if (this.playing) {
         this.stopSelfPlay();
         this.changed();
       }
       this.draft = [];
     }
-    this.render();
+    this.positionChanged(navigated);
   }
 
-  search(play: boolean, visits?: number, count?: number) { this.ai.request(play, visits, count); }
-  temperature(value: number) { this.ai.temperature(value); }
+  search(play: boolean, visits?: number, count?: number) { this.panel.request(play, visits, count); }
+  temperature(value: number) { this.panel.temperature(value); }
 
   toggleSelfPlay(): void {
     if (this.playing) return this.cancel();
@@ -157,7 +164,7 @@ export class Playroom {
     this.draft = [];
     this.selfPlay = run;
     this.scheduleSelfPlay(run);
-    this.render();
+    this.positionChanged();
   }
 
   private scheduleSelfPlay(run: RandomSelfPlay): void {
@@ -175,10 +182,8 @@ export class Playroom {
       this.place.sync();
       if (turn === "done") return this.update();
       if (turn === "human") this.scheduleSelfPlay(run);
-      // The AI panel already refreshes after submitting a reply. A human batch
-      // needs a full refresh only when handing control to the assigned engine.
-      if (reply) return;
-      if (turn === "ai") this.render();
+      // A reply may hand control directly to another AI seat.
+      if (reply || turn === "ai") this.positionChanged();
       else this.view.renderProgress(this.place.match, run.node);
     } catch (error) {
       if (reply) throw error;
@@ -198,7 +203,7 @@ export class Playroom {
     if (this.ai.running) this.ai.pause();
     this.draft = [];
     if (this.playing) this.update();
-    else this.render();
+    else this.positionChanged();
   }
 
   private canDecide(): boolean {
@@ -238,7 +243,7 @@ export class Playroom {
     this.draft = draft;
     const actions = this.actions();
     if (actions.canFinish && !actions.vertices.length && !actions.options.length) await this.finish();
-    else this.render();
+    else this.positionChanged();
   }
 
   async finish(): Promise<void> {
@@ -305,7 +310,7 @@ export class Playroom {
     const match = this.place.match;
     if (this.pending.has(match)) throw new Error("A request is already in progress.");
     this.pending.add(match);
-    this.render();
+    this.positionChanged();
     try {
       await action();
       if (match === this.match) this.draft = [];
@@ -317,17 +322,23 @@ export class Playroom {
     }
   }
 
+  private positionChanged(navigated = false): void {
+    if (!this.match) return;
+    this.ai.positionChanged({
+      match: this.match, node: this.node, draft: this.draft,
+      blocked: this.busy, selfPlay: this.selfPlay?.mode,
+    }, navigated);
+    this.render();
+  }
+
   private render(): void {
     if (!this.match) return;
     this.updateChat();
-    this.ai.sync({
-      match: this.match, node: this.node, draft: this.draft,
-      blocked: this.busy, selfPlay: this.selfPlay?.mode, canPlay: this.canDecide(),
-    });
+    this.panel.render(this.match);
     this.view.render({
       controls: this.controls,
       viewport: this.place.viewport, match: this.match, viewed: this.node, path: this.place.path, busy: this.busy,
-      draft: this.draft, actions: this.actions(), playing: this.playing, control: this.ai.control,
+      draft: this.draft, actions: this.actions(), playing: this.playing, control: this.panel.control,
     });
   }
 }

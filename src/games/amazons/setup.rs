@@ -65,7 +65,7 @@ impl Amazons {
         info.seats = vec!["White".into(), "Black".into()];
         info.colors = vec!["#f5f4ee".into(), "#262a33".into(), "#673e32".into()];
         info.features.preview = true;
-        info.extra = json!({"resolved":resolved});
+        info.resolved = Some(resolved);
         if let Some(ends) = geo.wraparound_files() {
             info.title = "Cylinder Amazons".into();
             info.extra["markers"] =

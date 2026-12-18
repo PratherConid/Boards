@@ -19,6 +19,7 @@ use std::{
 #[derive(Deserialize)]
 struct Hello {
     protocol: String,
+    ports: Value,
     spec: Value,
     digest: String,
     runtime: String,
@@ -27,6 +28,7 @@ struct Hello {
 
 pub struct Model {
     pub contract: Contract,
+    ports: crate::ai::ports::Ports,
     pub digest: String,
     pub runtime: String,
     pub device: String,
@@ -44,6 +46,14 @@ impl Drop for Python {
         let _ = self.child.kill();
         let _ = self.child.wait();
     }
+}
+
+fn floats(dest: &mut Vec<u8>, values: &[f32]) {
+    dest.extend(values.iter().copied().flat_map(f32::to_le_bytes));
+}
+
+fn indices(dest: &mut Vec<u8>, values: &[i64]) {
+    dest.extend(values.iter().copied().flat_map(i64::to_le_bytes));
 }
 
 impl Python {
@@ -69,11 +79,17 @@ impl Python {
             .map_err(|e| format!("Loading {path} failed. {e}"))?;
         let hello: Hello =
             serde_json::from_slice(bytes).map_err(|e| format!("Bad model header: {e}"))?;
-        if hello.protocol != "boards-batch-v1" || hello.device != device {
+        if hello.protocol != "boards-batch-v2" || hello.device != device {
             return Err("Incompatible inference worker.".into());
         }
+        let contract = Contract::read(hello.spec)?;
+        let ports = crate::ai::ports::Ports::new(&contract)?;
+        if hello.ports != serde_json::json!(ports) {
+            return Err("Inference worker and runner disagree on tensor layout.".into());
+        }
         let model = Model {
-            contract: Contract::read(hello.spec)?,
+            contract,
+            ports,
             digest: hello.digest,
             runtime: hello.runtime,
             device: hello.device,
@@ -106,33 +122,29 @@ impl Python {
         let batch = Batch::pack(inputs.iter().map(AsRef::as_ref))?;
         let b = inputs.len();
         let n = inputs.iter().map(|x| x.vertices()).sum::<usize>();
-        let (edges, indices, floats) = match batch.structure {
-            Structure::Graph {
-                sources,
-                targets,
-                graph,
-                degree,
-                sizes,
-            } => (
-                sources.len(),
-                vec![sources, targets, graph],
-                vec![batch.nodes, batch.context, degree, sizes],
-            ),
-            Structure::Grid {
-                slots, geometry, ..
-            } => (0, vec![slots], vec![batch.nodes, batch.context, geometry]),
+        let edges = match &batch.structure {
+            Structure::Graph { sources, .. } => sources.len(),
+            Structure::Grid { .. } => 0,
         };
         self.buffer.clear();
         for length in [b, n, edges] {
             self.buffer.extend((length as u64).to_le_bytes());
         }
-        for array in indices {
-            self.buffer
-                .extend(array.into_iter().flat_map(i64::to_le_bytes));
-        }
-        for array in floats {
-            self.buffer
-                .extend(array.into_iter().flat_map(f32::to_le_bytes));
+        use Structure::{Graph, Grid};
+        for port in &model.ports.inputs {
+            let key = (port.name.as_str(), &batch.structure);
+            match key {
+                ("nodes", _) => floats(&mut self.buffer, &batch.nodes),
+                ("context", _) => floats(&mut self.buffer, &batch.context),
+                ("slots", Grid { slots, .. }) => indices(&mut self.buffer, slots),
+                ("geometry", Grid { geometry, .. }) => floats(&mut self.buffer, geometry),
+                ("sources", Graph { sources, .. }) => indices(&mut self.buffer, sources),
+                ("targets", Graph { targets, .. }) => indices(&mut self.buffer, targets),
+                ("graph", Graph { graph, .. }) => indices(&mut self.buffer, graph),
+                ("degree", Graph { degree, .. }) => floats(&mut self.buffer, degree),
+                ("sizes", Graph { sizes, .. }) => floats(&mut self.buffer, sizes),
+                _ => return Err(format!("Missing input {}", port.name)),
+            }
         }
         self.child
             .stdin

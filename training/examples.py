@@ -30,8 +30,9 @@ def pack_game(record: dict, decoded: dict) -> bytes:
     features = decoded["features"]
     if len(rows) != len(features) or record["setupDigest"] != decoded["setupDigest"]:
         raise ValueError("Replayed observations do not align with the game")
-    actor_value = layout["values"] == ["actor"]
-    values = [[record["values"][r["actor"]]] if actor_value else record["values"] for r in rows]
+    values = np.asarray(decoded["valueTargets"], dtype=np.float32)
+    if values.shape != (len(rows), len(layout["values"])):
+        raise ValueError("Value targets do not match the declared head")
     decisions = [len(list(group)) for _, group in groupby(rows, key=lambda r: r["node"])]
     data = io.BytesIO()
     np.savez(
@@ -39,7 +40,7 @@ def pack_game(record: dict, decoded: dict) -> bytes:
         nodes=np.array([f["nodes"] for f in features], np.float32).reshape(len(rows), vertices, -1),
         context=np.array([f["context"] for f in features], np.float32),
         **topology,
-        values=np.array(values, np.float32),
+        values=values,
         owner=np.array(record["ownership"] or [-1] * vertices, np.int64),
         weight=np.array([r["weight"] for r in rows], np.float32),
         phase=np.array([len(r["draft"]) for r in rows], np.int64),

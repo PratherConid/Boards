@@ -1,36 +1,43 @@
 use super::*;
-use crate::ai::{Codec, Contract, Features, Layout, Prediction};
+use crate::ai::{Codec, Contract, Features, Layout, ValueHead};
+
+// A single declaration fixes both the encoded order and the public names.
+macro_rules! channels {
+    ($($field:ident => $name:literal),+ $(,)?) => {
+        enum Channel { $($field),+ }
+        const CHANNELS: &[&str] = &[$($name),+];
+    }
+}
+channels! {
+    Own => "own",
+    Opponent => "opponent",
+    Empty => "empty",
+    Legal => "legal",
+    Reply => "reply",
+    Corner => "corner",
+    Edge => "edge",
+    Exposed => "exposed",
+    ExposedDiagonal => "exposedDiagonal",
+    OwnCornerNeighbor => "ownCornerNeighbor",
+    OpponentCornerNeighbor => "opponentCornerNeighbor",
+    AdjacentOwn => "adjacentOwn",
+    AdjacentOpponent => "adjacentOpponent",
+    AdjacentEmpty => "adjacentEmpty",
+    Quarter => "quarter",
+    FlipsUpTo12 => "flipsUpTo12",
+}
 
 impl Othello {
     pub(super) fn codec(&self) -> Codec<Self> {
         let layout = Layout {
-            vertex: [
-                "own",
-                "opponent",
-                "empty",
-                "legal",
-                "reply",
-                "corner",
-                "edge",
-                "exposed",
-                "exposedDiagonal",
-                "ownCornerNeighbor",
-                "opponentCornerNeighbor",
-                "adjacentOwn",
-                "adjacentOpponent",
-                "adjacentEmpty",
-                "quarter",
-                "flipsUpTo12",
-            ]
-            .map(String::from)
-            .into(),
+            vertex: CHANNELS.iter().map(|&name| name.into()).collect(),
             global: vec![],
             extras: vec!["finish".into()],
             values: vec!["actor".into()],
             ownership: vec![],
         };
         let contract = Contract::new(self.info(), "othello-v1", layout, serde_json::json!({}));
-        Codec::new(contract, Self::encode, Self::decode_prediction)
+        Codec::new(contract, Self::encode, ValueHead::ActorZeroSum)
     }
 
     pub(crate) fn encode(&self, p: &Position<Discs>, prefix: &[usize]) -> Result<Features> {
@@ -40,7 +47,7 @@ impl Othello {
         let cells = &p.state.cells;
         let own = p.actor.value() + 1;
         let phase = (4 * (p.state.scores[0] + p.state.scores[1]) / cells.len()) as i8;
-        let mut features = Vec::with_capacity(cells.len() * 16);
+        let mut features = Vec::with_capacity(cells.len() * CHANNELS.len());
         for (i, &disc) in cells.iter().enumerate() {
             let (dx, dy, corner) = self.distances(i);
             let near = dx.max(dy) == 1;
@@ -55,51 +62,30 @@ impl Othello {
                 0
             };
             let reply = disc == 0 && self.captures(cells, i, 3 - own).next().is_some();
-            features.extend(
-                [
-                    i8::from(disc == own),
-                    i8::from(disc == 3 - own),
-                    i8::from(disc == 0),
-                    i8::from(flips > 0),
-                    i8::from(reply),
-                    i8::from(dx == 0 && dy == 0),
-                    i8::from(dx.min(dy) == 0),
-                    i8::from(danger),
-                    i8::from(danger && dx == dy),
-                    i8::from(near && cells[corner] == own),
-                    i8::from(near && cells[corner] == 3 - own),
-                    adjacent[own as usize],
-                    adjacent[3 - own as usize],
-                    adjacent[0],
-                    phase,
-                    flips.min(12) as i8,
-                ]
-                .map(f32::from),
-            );
+            let mut row = [0.; CHANNELS.len()];
+            row[Channel::Own as usize] = f32::from(i8::from(disc == own));
+            row[Channel::Opponent as usize] = f32::from(i8::from(disc == 3 - own));
+            row[Channel::Empty as usize] = f32::from(i8::from(disc == 0));
+            row[Channel::Legal as usize] = f32::from(i8::from(flips > 0));
+            row[Channel::Reply as usize] = f32::from(i8::from(reply));
+            row[Channel::Corner as usize] = f32::from(i8::from(dx == 0 && dy == 0));
+            row[Channel::Edge as usize] = f32::from(i8::from(dx.min(dy) == 0));
+            row[Channel::Exposed as usize] = f32::from(i8::from(danger));
+            row[Channel::ExposedDiagonal as usize] = f32::from(i8::from(danger && dx == dy));
+            row[Channel::OwnCornerNeighbor as usize] =
+                f32::from(i8::from(near && cells[corner] == own));
+            row[Channel::OpponentCornerNeighbor as usize] =
+                f32::from(i8::from(near && cells[corner] == 3 - own));
+            row[Channel::AdjacentOwn as usize] = f32::from(adjacent[own as usize]);
+            row[Channel::AdjacentOpponent as usize] = f32::from(adjacent[3 - own as usize]);
+            row[Channel::AdjacentEmpty as usize] = f32::from(adjacent[0]);
+            row[Channel::Quarter as usize] = f32::from(phase);
+            row[Channel::FlipsUpTo12 as usize] = f32::from(flips.min(12) as i8);
+            features.extend(row);
         }
         Ok(Features {
             nodes: features,
             context: vec![],
-        })
-    }
-
-    pub(super) fn decode_prediction(
-        &self,
-        p: &Position<Discs>,
-        actions: &[usize],
-        prediction: &Prediction,
-    ) -> Result<Evaluation> {
-        // Othello has two opposing seats and one policy slot per vertex.
-        // Forced passes never reach the network.
-        let first = if p.actor.index() == 0 {
-            prediction.values[0]
-        } else {
-            -prediction.values[0]
-        };
-        let logits = prediction.masked(actions)?;
-        Ok(Evaluation {
-            values: vec![first, -first],
-            logits,
         })
     }
 }

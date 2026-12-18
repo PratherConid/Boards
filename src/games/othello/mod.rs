@@ -18,6 +18,25 @@ pub struct Discs {
     scores: [usize; 2],
 }
 
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) fn recipe(size: &str) -> Result<Value> {
+    let (w, h) = size.split_once('x').unwrap_or((size, size));
+    let side = |s: &str| {
+        s.parse()
+            .map_err(|_| format!("Invalid Othello size '{s}'."))
+    };
+    let dimensions = Grid {
+        width: side(w)?,
+        height: side(h)?,
+    }
+    .check(2)?;
+    dimensions
+        .width
+        .checked_mul(dimensions.height)
+        .ok_or("Grid size overflow.")?;
+    Ok(json!({"game":"othello","dimensions":dimensions}))
+}
+
 impl Othello {
     pub fn new(config: &Value) -> Result<Self> {
         let grid: Grid = serde_json::from_value(config["dimensions"].clone()).map_err(|_| {

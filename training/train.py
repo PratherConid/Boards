@@ -7,56 +7,57 @@ from pathlib import Path
 
 from runtime import bootstrap, inside
 
-bootstrap()
+if __name__ == "__main__":
+    bootstrap()
 
-from artifacts import file_digest, load_torch, save_json, save_torch, staging
+from artifacts import load_torch, save_json, save_torch, staging
 from batches import Batch
 from collection import collect, snapshot
 from dataset import Dataset
-from native import Runtime, default_runner, invoke
+from native import Runtime, Schedule, default_runner
 from optimizer import Trainer
+from options import positive
 from portable import export
 from promotion import compare_players
-from run_state import commit, directory, initialize, latest, resume
-from settings import compare, load, positive
+from run_state import initialize, resume, Run
+from run_store import Progress
+from settings import compare
 
 
-def train_iteration(folder, runtime, run, trainer, previous, prior_data):
-    number = previous["iteration"] + 1
-    cfg = run["settings"]
-    work = inside(folder / directory(number))
-    incumbent = previous["incumbent"]
-    teacher = {"id": cfg["search"]["teacher"], "model": None}
-    if incumbent:
-        model = folder / incumbent["directory"] / "candidate.pt"
-        if file_digest(model) != incumbent["weights"]:
-            raise ValueError("Self-play teacher has changed")
-        teacher = {"id": "neural", "model": incumbent["weights"]}
-    print(f"Iteration {number}   teacher {teacher}", flush=True)
-    fresh, reports = collect(folder, work, runtime, run, number, teacher, incumbent)
-    window, rows = snapshot(work, fresh, prior_data, cfg, offline=bool(run["retrain"]))
+def train_iteration(runtime: Runtime, run: Run, trainer: Trainer, previous: Progress):
+    store = run.store
+    work = store.iteration(previous.iteration + 1)
+    plan = run.collection(previous)
+    print(f"Iteration {work.number}   teacher {plan.teacher}", flush=True)
+    fresh, reports = collect(store, work, runtime, plan)
+    window, rows = snapshot(store, work, fresh, store.window(previous), run.training, run.seed,
+                            offline=bool(run.retrain))
     print(f"Verified {len(fresh)} games   {rows} fresh training rows   {len(window)} in window", flush=True)
-    dataset = Dataset(folder / "data", window, cfg["training"])
+    dataset = Dataset(store, runtime.runner, window, run.training)
     training = trainer.fit(dataset, rows)
     validation = trainer.validate(dataset)
-    print(f"Training {training}   validation {validation['overall']}", flush=True)
-    save_json(work / "metrics.json", {
+    print(f"Training {training}   validation {validation.get('overall', 'unavailable')}", flush=True)
+    save_json(work.metrics, {
         "collection": reports, "training": training, "validation": validation,
         "workers": runtime.workers, "slots": runtime.slots, "batch": runtime.batch,
     })
-    save_torch(work / "state.pt", trainer.state())
+    save_torch(work.state, trainer.state())
     model = deepcopy(trainer.candidate()).cpu().eval()
-    save_torch(work / "candidate.pt", {"spec": run["spec"], "weights": model.state_dict()})
-    with staging(work / "candidate.onnx") as path:
-        example = Batch(list(islice(dataset.validation(), 4)), trainer.extras, "cpu")
-        export(path, model, run["spec"], example.inputs)
-        # The deployment reader must accept the same contract before a
-        # candidate can enter a match or appear in a committed iteration.
-        deployed = invoke(runtime.runner, "inspect", path)
-        compare(run["spec"], deployed["spec"], "export")
-    promoted = compare_players(runtime, folder, work, run, incumbent)
-    result = commit(folder, work, run, previous, number, promoted)
-    print(f"Committed iteration {number}   promoted {promoted}", flush=True)
+    save_torch(work.weights, {"spec": run.spec, "weights": model.state_dict()})
+    with staging(work.export) as path:
+        rows = list(islice(dataset.validation(), 4))
+        example = Batch(rows, trainer.extras, "cpu").inputs if rows else None
+        export(path, model, run.spec, example)
+        compare(run.spec, runtime.inspect(path), "export")
+
+    incumbent = store.candidate(previous.incumbent, export=True) if previous.incumbent else None
+    seed = run.seed
+    if run.evaluation and not run.evaluation.reuseOpenings:
+        seed = (seed + work.number - 1) % 2**64
+    matches = Schedule(run.id, store.evaluation, seed, run.search.maxEvents)
+    promoted = compare_players(runtime, matches, work, run.evaluation, incumbent)
+    result = store.publish(run.id, run.digest, work, previous.incumbent, promoted)
+    print(f"Committed iteration {work.number}   promoted {promoted}", flush=True)
     return result
 
 
@@ -71,18 +72,18 @@ def execute(args):
     else:
         if not args.config:
             raise ValueError("Specify --config for a new run")
+        if args.retrain and args.iterations != 1:
+            raise ValueError("Retraining uses one frozen dataset and one sample budget")
         run = initialize(folder, runtime, args.config, args.warm_start, args.retrain)
-    if run["retrain"] and args.iterations != 1:
+    if run.retrain and args.iterations != 1:
         raise ValueError("Retraining uses one frozen dataset and one sample budget")
-    previous = latest(folder, run)
-    initial = load_torch(folder / "warm.pt", run["warm"])["weights"] if run["warm"] else None
-    trainer = Trainer({**run["settings"], "spec": run["spec"]}, runtime.device, initial)
-    if previous["iteration"]:
-        work = folder / directory(previous["iteration"])
-        trainer.restore(load_torch(work / "state.pt", previous["files"]["state.pt"]))
-    while previous["iteration"] < args.iterations:
-        data = load(folder / directory(previous["iteration"]) / "dataset.json") if previous["iteration"] else {}
-        previous = train_iteration(folder, runtime, run, trainer, previous, data)
+    progress = run.latest()
+    initial = load_torch(run.store.warm, run.warm)["weights"] if run.warm else None
+    trainer = Trainer(run.spec, run.training, run.seed, runtime.device, initial)
+    if progress.iteration:
+        trainer.restore(run.store.restore(progress))
+    while progress.iteration < args.iterations:
+        progress = train_iteration(runtime, run, trainer, progress)
 
 
 def main():

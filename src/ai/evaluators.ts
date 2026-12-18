@@ -1,40 +1,11 @@
 import { checkEmbedding } from "#engine";
 import type { BoardGraph } from "../core/board.js";
-import type { EngineStatus } from "./protocol.js";
 import type { EvaluatorInfo } from "../core/rules.js";
-
-interface GridSpec {
-  readonly sideLens: readonly number[];
-  readonly embedScale: number;
-  readonly connPx: number;
-}
+import type { AvailableEvaluator, Checkpoint, CheckpointInfo, EngineStatus, GridSpec, Selection } from "./types.js";
 
 interface GameInfo {
   readonly evaluators: readonly EvaluatorInfo[];
   readonly board: BoardGraph;
-}
-
-export interface CheckpointInfo {
-  readonly id: string;
-  readonly name: string;
-  readonly encoder: string;
-  readonly game: string;
-  readonly keys: readonly string[];
-  readonly grid?: GridSpec;
-}
-
-export interface Checkpoint extends CheckpointInfo {
-  readonly bytes: Uint8Array;
-  readonly spec: object;
-}
-
-export interface Selection {
-  readonly evaluator: string;
-  readonly checkpointId?: string;
-}
-
-export interface AvailableEvaluator extends EvaluatorInfo {
-  readonly checkpoints: readonly CheckpointInfo[];
 }
 
 export function publicInfo({ id, name, encoder, game, keys, grid }: CheckpointInfo): CheckpointInfo {

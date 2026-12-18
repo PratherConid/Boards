@@ -1,6 +1,7 @@
 import { Worker } from "node:worker_threads";
 import { AgentClient } from "../ai/client.js";
-import { engineMove, type SearchRoot } from "../ai/protocol.js";
+import { engineMove } from "../match/engine.js";
+import type { SearchRoot } from "../ai/protocol.js";
 import type { Matches } from "./matches.js";
 import { HttpError } from "./errors.js";
 

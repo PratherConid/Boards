@@ -18,12 +18,14 @@ from batches import Batch
 from collection import collect, snapshot
 from dataset import Dataset, partition
 from native import Runtime, default_runner, verified
-from networks import GraphNetwork, create_model
+from architectures import create_model
+from networks import GraphNetwork
 from optimizer import Trainer
 from orientation import reorient
 from portable import export, probe, sample
-from run_state import directory, initialize, resume
-from settings import load
+from run_state import initialize, resume
+from settings import expand, load
+from train import train_iteration
 
 
 class Training(unittest.TestCase):
@@ -92,21 +94,20 @@ class Training(unittest.TestCase):
             folder = Path(name)
             save_json(folder / "config.json", config)
             run = initialize(folder / "run", runtime, folder / "config.json", None, [])
-            teacher = {"id": "score-atari", "model": None}
-            work = folder / "run" / directory(1)
-            games, _ = collect(folder / "run", work, runtime, run, 1, teacher, None)
-            window, _ = snapshot(work, games, {}, run["settings"])
-            data = Dataset(folder / "run/data", window, run["settings"]["training"])
-            batch = Batch(list(islice(data.validation(), 2)), len(run["spec"]["layout"]["extras"]), "cpu")
+            work = run.store.iteration(1)
+            games, _ = collect(run.store, work, runtime, run.collection(run.latest()))
+            window, _ = snapshot(run.store, work, games, {}, run.training, run.seed)
+            data = Dataset(run.store, runtime.runner, window, run.training)
+            batch = Batch(list(islice(data.validation(), 2)), len(run.spec["layout"]["extras"]), "cpu")
             nodes, _, slots, geometry = batch.inputs
             self.assertEqual(nodes.shape[0], 24)
             self.assertEqual(tuple(geometry.shape), (2, 45, 9))
             self.assertEqual(geometry[:, :, 0].sum(), 24)
             self.assertTrue(geometry[:, :, 1:].any())
             torch.testing.assert_close(slots[:12] + 45, slots[12:])
-            model = create_model(run["spec"])
+            model = create_model(run.spec)
             batch.objective(model(*batch.inputs), 0.2).backward()
-            export(folder / "cnn.onnx", model, run["spec"], batch.inputs)
+            export(folder / "cnn.onnx", model, run.spec, batch.inputs)
 
     def test_recovery_masks_optimizer_and_real_export(self):
         runtime = Runtime(default_runner(), 1, 2, 4, "cpu")
@@ -121,29 +122,31 @@ class Training(unittest.TestCase):
             source, folder = base / "config.json", base / "run"
             save_json(source, config)
             run = initialize(folder, runtime, source, None, [])
-            work = folder / directory(1)
-            teacher = {"id": "score-atari", "model": None}
-            games, _ = collect(folder, work, runtime, run, 1, teacher, None)
-            window, count = snapshot(work, games, {}, run["settings"])
+            work = run.store.iteration(1)
+            games, _ = collect(run.store, work, runtime, run.collection(run.latest()))
+            window, count = snapshot(run.store, work, games, {}, run.training, run.seed)
             # Keep complete records in non-sequential order and interrupt one line.
-            shard = work / "selfplay-00000.partial"
+            shard = work.folder / "selfplay-00000.partial"
             lines = shard.read_bytes().splitlines(keepends=True)
             shard.write_bytes(lines[3] + lines[1] + lines[0][:10])
             shard.with_suffix(".stats").unlink()
             resumed = resume(folder, Runtime(default_runner(), 2, 1, 4, "cpu"), source)
             # Serialization order is significant for the exported checkpoint ID.
-            self.assertEqual(json.dumps(run["spec"]), json.dumps(resumed["spec"]))
-            repaired, stats = collect(folder, work, runtime, resumed, 1, teacher, None)
+            self.assertEqual(json.dumps(run.spec), json.dumps(resumed.spec))
+            repaired, stats = collect(resumed.store, work, runtime, resumed.collection(resumed.latest()))
             self.assertEqual(stats[0]["games"], 4)
             self.assertEqual(games, repaired)
-            self.assertEqual((window, count), snapshot(work, repaired, {}, resumed["settings"]))
+            self.assertEqual((window, count), snapshot(resumed.store, work, repaired, {}, resumed.training, resumed.seed))
 
-            settings = run["settings"]
-            data = Dataset(folder / "data", window, settings["training"])
-            cfg = {**settings, "spec": run["spec"]}
-            trainer = Trainer(cfg, "cpu")
+            data = Dataset(run.store, runtime.runner, window, run.training)
+            cached = run.store.data / "features" / (data.valid[0]["features"] + ".npz")
+            cached.unlink()
+            trainer = Trainer(run.spec, run.training, run.seed, "cpu")
             batch = Batch(list(islice(data.validation(), 4)), trainer.extras, "cpu")
+            self.assertTrue(cached.exists())
             output = trainer.model(*batch.inputs)
+            with self.assertRaisesRegex(ValueError, "Value head"):
+                batch.losses((*output[:2], output[2][:, :1], output[3]))
             mask = torch.ones(output[0].numel() + output[1].numel(), dtype=torch.bool)
             mask[batch.legal] = False
             self.assertTrue(mask.any())
@@ -153,13 +156,13 @@ class Training(unittest.TestCase):
             torch.testing.assert_close(batch.log_probs(output), batch.log_probs((sites, extras)))
 
             trainer.fit(data, count)
-            restored = Trainer(cfg, "cpu")
+            restored = Trainer(run.spec, run.training, run.seed, "cpu")
             restored.restore(copy.deepcopy(trainer.state()))
             expected = trainer.fit(data, count)
             actual = restored.fit(data, count)
             self.assertEqual(actual["trace"], expected["trace"])
             torch.testing.assert_close(trainer.candidate().state_dict(), restored.candidate().state_dict())
-            export(base / "candidate.onnx", restored.candidate(), run["spec"], batch.inputs)
+            export(base / "candidate.onnx", restored.candidate(), run.spec, batch.inputs)
 
             config["search"]["visits"] += 1
             save_json(source, config)
@@ -171,9 +174,9 @@ class Training(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=inside(ROOT / "checkpoints")) as name:
             folder = Path(name)
             run = initialize(folder, runtime, ROOT / "training/go-run.json", None, [])
-            model = create_model(run["spec"])
+            model = create_model(run.spec)
             weights, games = folder / "test.pt", folder / "games.jsonl"
-            save_torch(weights, {"spec": run["spec"], "weights": model.state_dict()})
+            save_torch(weights, {"spec": run.spec, "weights": model.state_dict()})
             recipes = folder / "recipes.json"
             stats = runtime.play(
                 games, "selfplay", "--config", recipes, "--model", weights, "--visits", 4,
@@ -186,16 +189,61 @@ class Training(unittest.TestCase):
             self.assertLessEqual(service["largestBatch"], runtime.batch)
             seen = set()
             for _, record, decoded in verified(runtime.runner, games, folder / "run.json", recipes):
-                self.assertEqual(record["teachers"], [{"id": "neural", "model": service["model"]}])
+                teacher, = record["teachers"]
+                self.assertTrue(teacher["policy"]["adaptive"])
+                self.assertEqual((teacher["model"], teacher["encoder"], teacher["direct"]),
+                                 (service["model"], run.spec["encoder"], False))
                 self.assertEqual(len(record["examples"]), len(decoded["features"]))
                 seen.add(record["index"])
             self.assertEqual(seen, {1, 3, 6})
+
+    def test_latest_teacher_survives_resume_without_promotion(self):
+        runtime = Runtime(default_runner(), 1, 2, 4, "cpu")
+        cfg = load(ROOT / "training/go-cnn-run.json")
+        game = load(ROOT / "training/go.json")
+        game["rules"].update(seatCount=3, stones=["#112233", "#334455", "#667788"], komi=[0, 0, 0],
+                             turns=[{"player": i, "stones": [i + 1]} for i in range(3)])
+        game["board"]["source"] = "rectB(4, 5);"
+        alternative = copy.deepcopy(game)
+        alternative["board"]["source"] = "rectB(randInt(4, 8), 5);"
+        cfg.update(sources=[{"recipe": game}], alternatives=[alternative], grid={"sideLens": [4, 5]}, evaluation=None)
+        cfg["search"].update(teacher="default", games=4, visits=3, cheapProbability=0, cheapVisits=1)
+        cfg["network"].update(width=8, layers=1)
+        cfg["training"].update(steps=1, batch=2, windowGames=1)
+        with tempfile.TemporaryDirectory(dir=inside(ROOT / "checkpoints")) as name:
+            config, folder = Path(name) / "input.json", Path(name) / "run"
+            save_json(config, cfg)
+            run = initialize(folder, runtime, config, None, [])
+            trainer = Trainer(run.spec, run.training, run.seed, "cpu")
+            first = train_iteration(runtime, run, trainer, run.latest())
+            self.assertIsNone(first.incumbent)
+            self.assertFalse(list(run.store.iteration(1).folder.glob("*.partial")))
+            run = resume(folder, runtime, config)
+            work = run.store.iteration(2)
+            fresh, _ = collect(run.store, work, runtime, run.collection(run.latest()))
+            self.assertTrue(all(g["teachers"][0]["model"] == first.candidate.weights for g in fresh))
+            window, _ = snapshot(run.store, work, fresh, run.store.window(first), run.training, run.seed)
+            self.assertEqual([g["partition"] for g in window], ["train", "valid"])
+
+    def test_match_coverage_is_independent_of_training_weights(self):
+        cfg = load(ROOT / "training/othello-run.json")
+        cfg["sources"][0]["weight"] = 4
+        with tempfile.TemporaryDirectory(dir=inside(ROOT / "checkpoints")) as name:
+            path = Path(name) / "config.json"
+            cfg["evaluation"]["pairs"] = 3
+            save_json(path, cfg)
+            self.assertEqual(expand(path)["evaluation"]["pairsBySource"], [1, 1, 1])
+            cfg["evaluation"]["pairs"] = 2
+            save_json(path, cfg)
+            with self.assertRaisesRegex(ValueError, "one pair per source"):
+                expand(path)
 
     def test_frozen_groups_take_precedence_over_a_new_split(self):
         # Splitting the combined window from scratch can silently move earlier
         # validation games to the training partition.
         held = {"group": "earlier", "rows": 1, "partition": "valid"}
         other = {"group": "later", "rows": 1, "partition": "train"}
+        self.assertEqual(partition([{"rows": 1, "group": "new"}], {}, 17, 0), {"new": "train"})
         assignments = partition([other, held], {}, 17, 0.25)
         self.assertEqual(assignments, {"earlier": "valid", "later": "train"})
         with self.assertRaisesRegex(ValueError, "Conflicting dataset partitions"):

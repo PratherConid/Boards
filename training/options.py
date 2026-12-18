@@ -1,0 +1,71 @@
+"""Validated, immutable settings passed to individual training stages.
+
+The field names here match the persisted JSON. The optimizer, collector and
+promotion evaluator each receive only the section they consume.
+"""
+
+from dataclasses import dataclass
+from typing import Literal
+
+def fields(data: dict, required=(), **defaults):
+    if not isinstance(data, dict):
+        raise ValueError("Expected an object in run settings")
+    unknown = data.keys() - set(required) - defaults.keys()
+    missing = set(required) - data.keys()
+    if unknown or missing:
+        raise ValueError(f"Unknown fields {sorted(unknown)}, missing fields {sorted(missing)}")
+    return {**defaults, **data}
+
+
+def positive(**fields_to_check):
+    for key, value in fields_to_check.items():
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"Expected a positive integer for {key}")
+
+
+@dataclass(frozen=True)
+class Search:
+    teacher: str
+    teacherPolicy: Literal["fixed", "latest", "promoted"]
+    games: int
+    visits: int
+    cheapProbability: float
+    cheapVisits: int
+    opening: int
+    maxEvents: int
+
+    def plan(self):
+        return dict(visits=self.visits, opening=self.opening, cheapVisits=self.cheapVisits,
+                    cheapProbability=self.cheapProbability, timeMs=None)
+
+
+@dataclass(frozen=True)
+class Training:
+    steps: int
+    batch: int
+    windowGames: int
+    samplesPerFresh: float
+    learningRate: float
+    decay: float
+    averageDecay: float
+    ownership: float
+    surprise: bool
+    validation: float
+    splitBy: str
+    familyWeights: dict[str, float]
+    cacheMiB: int
+    rawVisits: bool
+    augmentGrid: bool
+
+
+@dataclass(frozen=True)
+class Evaluation:
+    pairs: int
+    pairsBySource: list[int]
+    reuseOpenings: bool
+    visits: int
+    ms: int | None
+    opponents: dict[str, float]
+    incumbent: float
+    opening: int
+    confidencePenalty: float

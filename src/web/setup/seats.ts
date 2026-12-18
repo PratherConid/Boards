@@ -1,5 +1,4 @@
-import type { Checkpoint } from "../../ai/evaluators.js";
-import type { EngineChoice } from "../../ai/protocol.js";
+import type { Checkpoint, EngineChoice } from "../../ai/types.js";
 import type { OpenGame } from "../../games/catalog.js";
 import type { SeatPlan } from "../../match/protocol.js";
 import { checkpointPicker } from "../checkpoint-picker.js";

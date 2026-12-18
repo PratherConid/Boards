@@ -12,28 +12,63 @@ use std::{rc::Rc, sync::Arc};
 
 type State<G> = Position<<G as Game>::State>;
 type Encode<G> = dyn Fn(&G, &State<G>, &[usize]) -> Result<Features>;
-type Decode<G> = fn(&G, &State<G>, &[usize], &Prediction) -> Result<Evaluation>;
+/// Inverse mappings used for training targets and search utilities.
+pub enum ValueHead {
+    Seats,
+    /// One scalar for the side to move in a two-seat zero-sum game.
+    ActorZeroSum,
+}
+
+impl ValueHead {
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    pub fn target<'a>(&self, values: &'a [f32], actor: usize) -> &'a [f32] {
+        match self {
+            Self::Seats => values,
+            Self::ActorZeroSum => &values[actor..=actor],
+        }
+    }
+
+    fn decode(
+        &self,
+        actor: usize,
+        actions: &[usize],
+        prediction: &Prediction,
+    ) -> Result<Evaluation> {
+        let values = match self {
+            Self::Seats => prediction.values.clone(),
+            Self::ActorZeroSum => {
+                let value = prediction.values[0];
+                let first = if actor == 0 { value } else { -value };
+                vec![first, -first]
+            }
+        };
+        Ok(Evaluation {
+            values,
+            logits: prediction.masked(actions)?,
+        })
+    }
+}
 
 /// The game owns the meaning of feature channels and of each output head.
 pub struct Codec<G: Game> {
     pub contract: Contract,
     pub key: String,
     encode: Box<Encode<G>>,
-    decode: Decode<G>,
+    pub head: ValueHead,
 }
 
 impl<G: Game> Codec<G> {
     pub fn new(
         contract: Contract,
         encode: impl Fn(&G, &State<G>, &[usize]) -> Result<Features> + 'static,
-        decode: Decode<G>,
+        head: ValueHead,
     ) -> Self {
         let key = contract.keys().remove(0);
         Self {
             contract,
             key,
             encode: Box::new(encode),
-            decode,
+            head,
         }
     }
 
@@ -54,7 +89,12 @@ impl<G: Game> Codec<G> {
     }
 }
 
-pub enum Scorer<G: Game> {
+pub struct Scorer<G: Game> {
+    pub policy: super::policy::Policy,
+    pub backend: Backend<G>,
+}
+
+pub enum Backend<G: Game> {
     Builtin(Box<dyn Evaluator<G>>),
     Neural {
         codec: Rc<Codec<G>>,
@@ -65,10 +105,6 @@ pub enum Scorer<G: Game> {
 }
 
 impl<G: Game> Scorer<G> {
-    pub fn adaptive_exploration(&self) -> bool {
-        matches!(self, Self::Neural { .. })
-    }
-
     pub async fn predict(
         &mut self,
         game: &G,
@@ -76,9 +112,9 @@ impl<G: Game> Scorer<G> {
         prefix: &[usize],
         actions: &[usize],
     ) -> Result<Evaluation> {
-        let mut output = match self {
-            Self::Builtin(eval) => eval.evaluate(game, position, prefix, actions)?,
-            Self::Neural {
+        let mut output = match &mut self.backend {
+            Backend::Builtin(eval) => eval.evaluate(game, position, prefix, actions)?,
+            Backend::Neural {
                 codec,
                 topology,
                 port,
@@ -89,7 +125,7 @@ impl<G: Game> Scorer<G> {
                     features: codec.features(game, position, prefix)?,
                 };
                 let raw = port.predict(*player, input).await;
-                (codec.decode)(game, position, actions, &raw)?
+                codec.head.decode(position.actor.index(), actions, &raw)?
             }
         };
         output.normalize(game.info().seats.len(), actions.len())?;

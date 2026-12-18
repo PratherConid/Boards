@@ -1,4 +1,4 @@
-import { Network, type InferenceBackend, type Observation } from "./inference.js";
+import { Networks, type InferenceBackend, type Observation } from "./inference.js";
 import type { Id64 } from "../core/id.js";
 import type { RecordEvent } from "../core/game-tree.js";
 import { recordKey } from "../core/record-key.js";
@@ -16,10 +16,10 @@ export class SearchAgent {
   private readonly send = channel();
   private identity?: string;
   private evaluatorKey?: string;
-  private network?: Network;
+  private readonly networks: Networks;
   private events: string[] = [];
 
-  constructor(private readonly backend: InferenceBackend = "wasm") {}
+  constructor(backend: InferenceBackend = "wasm") { this.networks = new Networks(backend); }
 
   private advance(event: RecordEvent) {
     switch (event.kind) {
@@ -33,7 +33,7 @@ export class SearchAgent {
 
   async search({ root, config, line, settings, checkpoint, seed, stopAt, includeOwnership }: SearchRequest): Promise<EngineReport> {
     if (checkpoint && settings.checkpointId !== checkpoint.id) throw new Error("The selected model changed.");
-    const model = checkpoint ?? (settings.checkpointId ? this.network?.model : undefined);
+    const model = checkpoint ?? (settings.checkpointId ? this.networks.get(settings.checkpointId)?.model : undefined);
     if (model?.id !== settings.checkpointId) throw new Error("The selected model is unavailable.");
     const identity = JSON.stringify([root.match, config]);
     if (this.identity !== identity) {
@@ -61,18 +61,14 @@ export class SearchAgent {
       this.send({ op: "evaluator", id: settings.evaluator, checkpoint: model?.spec });
       this.evaluatorKey = key;
     }
-    if (model && this.network?.model.id !== model.id) {
-      const next = await Network.load(model, this.backend);
-      await this.network?.release();
-      this.network = next;
-    }
+    const network = model && await this.networks.load(model);
     // Worker startup and branch replay also consume the live clock.
     const timeMs = stopAt === undefined ? undefined : Math.max(0, stopAt - Date.now());
     let result = this.send<EngineReport | Pending>({ position, op: "analyze", seed, timeMs, visits: settings.visits, actions: root.prefix, ownership: includeOwnership });
     try {
       while ("evaluation" in result) {
-        if (!this.network || !model) throw new Error("Missing neural model for search.");
-        const prediction = await this.network.predict(result.evaluation);
+        if (!network) throw new Error("Missing neural model for search.");
+        const prediction = await network.predict(result.evaluation);
         result = this.send<EngineReport | Pending>({ op: "resume", ticket: result.ticket, prediction });
       }
       return result;
@@ -84,7 +80,8 @@ export class SearchAgent {
 
   async respond(request: SearchRequest): Promise<Response> {
     try {
-      return { root: request.root, analysis: await this.search(request) };
+      const analysis = await this.search(request);
+      return { root: request.root, analysis, resident: this.networks.ids() };
     } catch (error) {
       return { root: request.root, error: (error as Error).message };
     }

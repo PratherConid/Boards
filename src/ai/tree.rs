@@ -89,7 +89,7 @@ impl Node {
         }
         node.branch = Branch::Decision {
             sparse: false,
-            deviations: (actions.len() > 1 && evaluator.adaptive_exploration()).then_some(0.),
+            deviations: (actions.len() > 1 && evaluator.policy.adaptive).then_some(0.),
             actor,
             complete: choices.complete,
         };
@@ -172,12 +172,12 @@ impl Node {
         }
     }
 
-    pub fn underexplored(&self, nodes: &[Self]) -> Option<usize> {
+    pub fn underexplored(&self, nodes: &[Self], factor: f32) -> Option<usize> {
         self.edges
             .iter()
             .enumerate()
             .filter_map(|(i, edge)| {
-                let target = (2. * self.visits as f32 * edge.prior).sqrt().floor();
+                let target = (factor * self.visits as f32 * edge.prior).sqrt().floor();
                 let deficit = target - edge.child.map_or(0, |j| nodes[j].visits) as f32;
                 (deficit > 0.).then_some((i, deficit))
             })
@@ -185,7 +185,12 @@ impl Node {
             .map(|(i, _)| i)
     }
 
-    pub fn select(&self, nodes: &[Self], rng: &mut Sampler) -> usize {
+    pub fn select(
+        &self,
+        nodes: &[Self],
+        rng: &mut Sampler,
+        policy: &super::policy::Policy,
+    ) -> usize {
         if self.edges.len() == 1 {
             return 0;
         }
@@ -204,15 +209,8 @@ impl Node {
             .filter(|e| e.child.is_some())
             .map(|e| e.prior)
             .sum();
-        let fpu = self.values[actor] - 0.18 * mass.sqrt();
-        let mut scale = 1.5 * ((self.visits + 1) as f32).sqrt();
-        if let Some(sum) = deviations.filter(|_| self.visits > 1) {
-            // Two prior observations with a standard deviation of 0.4.
-            // Keep 15% of the original exploration pressure even when the
-            // backed-up values agree. See training/Experiments.md.
-            let deviation = ((0.32 + sum) / (self.visits + 1) as f32).sqrt();
-            scale *= 0.15 + 0.85 * (deviation / 0.4);
-        }
+        let fpu = self.values[actor] - policy.urgency * mass.sqrt();
+        let scale = policy.scale(self.visits, deviations);
         let mut best = f32::NEG_INFINITY;
         let mut chosen = 0;
         let mut ties = 0;

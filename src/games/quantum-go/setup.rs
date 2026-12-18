@@ -96,7 +96,8 @@ impl Quantum {
                 FailedPlacement::Retry => "Restore the board and retry",
             }
         }));
-        go.info.extra = json!({"settings":settings,"resolved":config});
+        go.info.extra = json!({"settings":settings});
+        go.info.resolved = Some(config);
         go.info.features.chance = true;
         go.info.features.transition = true;
         // Preserve every configured size in records, even if it can't fit this board.

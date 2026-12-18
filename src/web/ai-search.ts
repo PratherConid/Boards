@@ -1,6 +1,7 @@
 import { checkpointFor } from "../ai/evaluators.js";
 import { AnalysisCache, type AnalysisKey } from "../ai/cache.js";
-import { requestSearch, searchRoot, type EngineChoice } from "../ai/protocol.js";
+import { requestSearch, searchRoot } from "../match/engine.js";
+import type { EngineChoice } from "../ai/types.js";
 import { Inference, serverInfo } from "./inference.js";
 import type { MatchAccess } from "./match-access.js";
 

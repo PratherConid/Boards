@@ -9,7 +9,7 @@ import onnxruntime as ort
 import torch
 
 from networks import Inference
-from runtime import OUTPUTS, grid_shape, input_names
+from ports import OUTPUTS, grid_shape, input_names, inputs as input_ports, ordered
 
 
 def sample(layout, counts=(3, 5)):
@@ -21,11 +21,11 @@ def sample(layout, counts=(3, 5)):
     sources = torch.cat([left, left + 1])
     targets = torch.cat([left + 1, left])
     degree = torch.bincount(targets, minlength=sum(counts))
-    return (
-        torch.randn(len(owners), len(layout["vertex"]), generator=generator),
-        torch.randn(len(counts), len(layout["global"]), generator=generator),
-        sources, targets, degree.float()[:, None], owners, sizes.float()[:, None],
-    )
+    return ordered(False,
+                   nodes=torch.randn(len(owners), len(layout["vertex"]), generator=generator),
+                   context=torch.randn(len(counts), len(layout["global"]), generator=generator),
+                   sources=sources, targets=targets, degree=degree.float()[:, None],
+                   graph=owners, sizes=sizes.float()[:, None])
 
 
 def probe(spec, counts=(3, 5)):
@@ -38,11 +38,10 @@ def probe(spec, counts=(3, 5)):
                        for b, k in enumerate(counts)])
     geometry = torch.zeros(len(counts) * cells, channels)
     geometry[slots, 0] = 1.
-    return (
-        torch.randn(len(slots), len(layout["vertex"]), generator=generator),
-        torch.randn(len(counts), len(layout["global"]), generator=generator),
-        slots, geometry.reshape(len(counts), cells, channels),
-    )
+    return ordered(True,
+                   nodes=torch.randn(len(slots), len(layout["vertex"]), generator=generator),
+                   context=torch.randn(len(counts), len(layout["global"]), generator=generator),
+                   slots=slots, geometry=geometry.reshape(len(counts), cells, channels))
 
 
 def verify(path: Path, network: Inference, spec: dict, example=None):
@@ -64,13 +63,9 @@ def verify(path: Path, network: Inference, spec: dict, example=None):
 def export(path: Path, model: torch.nn.Module, spec: dict, example=None):
     """Pass a CPU copy of the candidate. Validation must precede publication."""
     network = Inference(model).eval()
-    vertices = torch.export.Dim("vertices", min=1)
-    boards = torch.export.Dim("boards", min=1)
-    edges = torch.export.Dim("edges", min=0)
-    if "grid" in spec:
-        axes = (vertices, boards, vertices, boards)
-    else:
-        axes = (vertices, boards, edges, edges, vertices, vertices, boards)
+    dimensions = {axis: torch.export.Dim(axis, min=0 if axis == "edges" else 1)
+                  for axis in ("vertices", "boards", "edges")}
+    axes = [dimensions[p["axis"]] for p in input_ports("grid" in spec)]
     program = torch.onnx.export(
         network, probe(spec), dynamo=True, opset_version=18, verbose=False,
         input_names=input_names(spec), output_names=OUTPUTS,

@@ -60,6 +60,14 @@ pub struct State {
     legal: Legal,
 }
 
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) fn generated(mut setup: crate::generated::Generated) -> (Value, Value) {
+    setup
+        .rules
+        .insert("cleg".into(), setup.origin["program"].clone());
+    (json!({"game":"go","rules":setup.rules}), setup.origin)
+}
+
 impl Go {
     pub fn new(raw: Value) -> Result<Self> {
         let (config, info) = Config::parse(raw)?;

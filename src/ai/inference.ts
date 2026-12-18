@@ -1,6 +1,6 @@
 /** Tensor transport only. The model defines every learned operation. */
 import type { InferenceSession, Tensor } from "onnxruntime-web";
-import type { Checkpoint } from "./evaluators.js";
+import type { Checkpoint } from "./types.js";
 
 export type InferenceBackend = "wasm" | "webgpu";
 
@@ -34,32 +34,20 @@ async function runtime(gpu: boolean): Promise<Runtime> {
   return ort;
 }
 
-function feeds(ort: Runtime, input: Observation): Record<string, Tensor> {
-  const matrix = (data: number[], rows: number) =>
-    new ort.Tensor("float32", Float32Array.from(data), [rows, data.length / rows]);
-  const indices = (data: number[]) =>
-    new ort.Tensor("int64", BigInt64Array.from(data, BigInt), [data.length]);
-  if ("slots" in input) {
-    // Interactive analysis yields one observation at a time.
-    return {
-      nodes: matrix(input.nodes, input.slots.length),
-      context: matrix(input.context, 1),
-      slots: indices(input.slots),
-      geometry: new ort.Tensor("float32", Float32Array.from(input.geometry),
-        [1, input.cells, input.geometry.length / input.cells]),
-    };
+function feeds(ort: Runtime, model: Checkpoint, input: Observation): Record<string, Tensor> {
+  const counts = "slots" in input
+    ? { vertices: input.slots.length, boards: 1, edges: 0 }
+    : { vertices: input.degree.length, boards: input.sizes.length, edges: input.sources.length };
+  const feeds: Record<string, Tensor> = {};
+  for (const { name, dtype, axis, dims } of model.inputs) {
+    const data: unknown = input[name as keyof Observation];
+    if (!Array.isArray(data)) throw new Error(`Missing tensor '${name}'.`);
+    const shape = [counts[axis], ...dims];
+    feeds[name] = dtype === "int64"
+      ? new ort.Tensor(dtype, BigInt64Array.from(data, BigInt), shape)
+      : new ort.Tensor(dtype, Float32Array.from(data), shape);
   }
-  const vertices = input.degree.length;
-  const boards = input.sizes.length;
-  return {
-    nodes: matrix(input.nodes, vertices),
-    context: matrix(input.context, boards),
-    sources: indices(input.sources),
-    targets: indices(input.targets),
-    degree: matrix(input.degree, vertices),
-    graph: indices(input.graph),
-    sizes: matrix(input.sizes, boards),
-  };
+  return feeds;
 }
 
 async function create(model: Checkpoint, gpu: boolean) {
@@ -86,7 +74,7 @@ export class Network {
   release() { return this.backend.session.release(); }
 
   async predict(input: Observation) {
-    const run = () => this.backend.session.run(feeds(this.backend.ort, input));
+    const run = () => this.backend.session.run(feeds(this.backend.ort, this.model, input));
     let result;
     try { result = await run(); }
     catch (error) {
@@ -102,5 +90,31 @@ export class Network {
       return Array.from(tensor.data as Float32Array);
     };
     return { sites: scores("sites"), extras: scores("extras"), values: scores("values") };
+  }
+}
+
+/** One backend per worker. Retain at most the two most recently used
+ * sessions, so alternating seats can share weights across independent trees. */
+export class Networks {
+  private readonly loaded = new Map<string, Network>();
+
+  constructor(private readonly backend: InferenceBackend) {}
+
+  get(id: string) { return this.loaded.get(id); }
+  ids() { return [...this.loaded.keys()]; }
+
+  async load(model: Checkpoint) {
+    let network = this.get(model.id);
+    if (network) this.loaded.delete(model.id);
+    else {
+      if (this.loaded.size >= 2) {
+        const oldest = this.loaded.values().next().value!;
+        this.loaded.delete(oldest.model.id);
+        await oldest.release();
+      }
+      network = await Network.load(model, this.backend);
+    }
+    this.loaded.set(model.id, network);
+    return network;
   }
 }

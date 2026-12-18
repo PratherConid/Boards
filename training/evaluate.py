@@ -24,8 +24,11 @@ def scores(path: Path):
             raise ValueError("Expected unique match games with two teacher assignments")
         family = game["origin"]["source"]
         winners = game["result"]["winners"]
-        point = 0.5 if len(winners) != 1 else float(winners[0] == index % 2)
-        results[index] = (family, point, game["setupDigest"], list(opening(game)), game["teachers"])
+        assignment = game["seatPlayers"]
+        if sorted(assignment) != [0, 1]:
+            raise ValueError("Expected reversed seat assignments")
+        point = 0.5 if len(winners) != 1 else float(assignment[winners[0]] == 0)
+        results[index] = (family, point, game["setupDigest"], list(opening(game)), game["teachers"], assignment[0])
     if not results or len(results) % 2:
         raise ValueError("Expected complete game pairs")
     for i in sorted(results):
@@ -34,8 +37,10 @@ def scores(path: Path):
         if i % 2:
             continue
         first, second = results[i], results[i + 1]
-        if first[0] != second[0] or first[2:] != second[2:]:
+        if first[0] != second[0] or first[2:-1] != second[2:-1] or first[-1] == second[-1]:
             raise ValueError(f"Pair {i // 2} changed setup, opening or teacher")
+        if first[-1] != 0:
+            first, second = second, first
         yield first[0], first[1], second[1]
 
 

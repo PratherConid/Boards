@@ -158,10 +158,6 @@ impl Chess {
 }
 impl Game for Chess {
     type State = State;
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    fn resolved_setup(&self, _: &Value) -> Value {
-        self.info.extra["resolved"].clone()
-    }
     fn info(&self) -> &Info {
         &self.info
     }
@@ -256,4 +252,10 @@ impl Game for Chess {
     fn timeout(&self, p: &Position<State>, actor: usize) -> Result<Position<State>> {
         self.loss(p, actor, true)
     }
+}
+
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) fn generated(mut setup: crate::generated::Generated) -> Result<(Value, Value)> {
+    crate::chess::sample_opening(&mut setup.rules, &mut setup.origin, setup.seed)?;
+    Ok(setup.flat("chess"))
 }
