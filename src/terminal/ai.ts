@@ -8,7 +8,7 @@ import { describeChoice } from "../ai/protocol.js";
 import { AnalysisCache, type AnalysisKey } from "../ai/cache.js";
 import { readCheckpoint } from "../ai/checkpoint.js";
 import { loadModels } from "../ai/node-models.js";
-import { algorithms, availableAlgorithms, defaultAlgorithm, defaultEvaluator, defaultVisits, describeEvaluator } from "../ai/settings.js";
+import { algorithms, availableAlgorithms, defaultAlgorithm, defaultEvaluator, defaultVisits, describeEvaluator, readEngine } from "../ai/settings.js";
 import { requestSearch } from "../match/engine.js";
 import type { MatchSession } from "../match/session.js";
 
@@ -21,7 +21,7 @@ export class TerminalAI {
   private temperature = 0;
 
   selectAlgorithm(name: string, session: MatchSession) {
-    const options = availableAlgorithms(session.game.info);
+    const options = availableAlgorithms(session.game.info, "terminal");
     if (name === "list") return options.map(id => `${id} (${algorithms[id].label})`).join("\n");
     const selected = options.find(id => id === name);
     if (!selected) throw new Error("Use algorithm list to see available algorithms.");
@@ -81,7 +81,7 @@ export class TerminalAI {
     const algorithm = this.algorithm;
     if (algorithm !== "mcts") {
       if (visits !== undefined) throw new Error("This algorithm does not use visits.");
-      return { settings: { algorithm } };
+      return { settings: readEngine({ algorithm }, "terminal") };
     }
     const settings = algorithms.mcts.read({ ...this.selection(session), temperature: this.temperature, visits: visits ?? defaultVisits }, "terminal");
     return { settings, model: this.choice?.model };

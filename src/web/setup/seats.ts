@@ -1,12 +1,12 @@
 import type { EngineChoice } from "../../ai/types.js";
-import type { OpenGame } from "../../games/catalog.js";
+import type { EngineGame } from "../../ai/options.js";
 import type { SeatPlan } from "../../match/protocol.js";
 import { onBrowserModelsChanged } from "../browser-models.js";
 import type { LocalEngines } from "../match-access.js";
 import { engineFields } from "../engine-fields.js";
 import { element, label } from "../dom.js";
 
-function seatRow(id: string, index: number, game: OpenGame["info"], online: boolean, initial?: EngineChoice | null) {
+function seatRow(id: string, index: number, game: EngineGame, online: boolean, initial?: EngineChoice | null) {
   const row = label("div", "", "seat-row");
   const caption = label("label", "");
   const choice = document.createElement("select");
@@ -54,7 +54,7 @@ export class Seats {
   private readonly container: HTMLElement;
   private rows: ReturnType<typeof seatRow>[] = [];
   private online = false;
-  private game?: OpenGame["info"];
+  private game?: EngineGame["game"];
 
   constructor(private readonly id: string) {
     this.container = element(id + "-seats");
@@ -69,11 +69,12 @@ export class Seats {
     this.container.replaceChildren();
   }
 
-  render(info: OpenGame["info"], server?: { random: boolean }, initial?: LocalEngines): void {
-    if (this.online !== Boolean(server) || this.game?.id !== info.id) this.reset();
-    if (this.game !== info) {
-      this.game = info;
-      for (const row of this.rows) row.setGame(info);
+  render(definition: EngineGame, server?: { random: boolean }, initial?: LocalEngines): void {
+    const { info } = definition.game;
+    if (this.online !== Boolean(server) || this.game?.info.id !== info.id) this.reset();
+    if (this.game !== definition.game) {
+      this.game = definition.game;
+      for (const row of this.rows) row.setGame(definition);
     }
     this.online = Boolean(server);
     const { seats } = info;
@@ -81,7 +82,7 @@ export class Seats {
     seats.forEach((title, index) => {
       let item = this.rows[index];
       if (!item) {
-        item = seatRow(this.id, index, info, this.online, initial?.[index]);
+        item = seatRow(this.id, index, definition, this.online, initial?.[index]);
         this.rows.push(item);
         this.container.append(item.row);
       }

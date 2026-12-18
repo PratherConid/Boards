@@ -1,5 +1,7 @@
-import { availableEvaluators, checkpointFor } from "../ai/evaluators.js";
-import { engineCheckpointId, sameEngine } from "../ai/settings.js";
+import { checkpointFor } from "../ai/evaluators.js";
+import { engineOptions } from "../ai/options.js";
+import type { ServerInfo } from "../ai/remote.js";
+import { builtInSearch, engineCheckpointId, sameEngine } from "../ai/settings.js";
 import type { ModelLibrary } from "../ai/model-library.js";
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -44,17 +46,19 @@ export class Matches {
   }
 
   constructor(private readonly db: DatabaseSync, private readonly now = Date.now,
-    private readonly random: RandomIndex = uniformIndex, private readonly models: ModelLibrary = new Map()) {
+    private readonly random: RandomIndex = uniformIndex, private readonly models: ModelLibrary = new Map(),
+    private readonly engines: ServerInfo["engines"] = {}) {
     this.store = new MatchStore(db, now);
     this.directory = new Directory(db);
   }
 
-  private evaluators(session: MatchSession) {
-    return availableEvaluators(session.game.info, this.models.get(session.config.game));
+  private options(session: MatchSession) {
+    const id = session.config.game;
+    return engineOptions(session, this.models.get(id), this.engines[id] ?? {});
   }
 
   private room(id: string, session: MatchSession, data: RoomData) {
-    return new Room(id, session, data, new RoomRecords(this.db, id), this.evaluators(session), this.now);
+    return new Room(id, session, data, new RoomRecords(this.db, id), this.options(session), this.now);
   }
 
   private load(id: string) {
@@ -69,12 +73,14 @@ export class Matches {
     const settings = room.activeEngine;
     if (!settings) return;
     const request = requestSearch(id, room.session, room.session.head, settings, [], this.now());
-    return { ...request, checkpoint: checkpointFor(this.models.get(request.config.game), engineCheckpointId(settings)) };
+    const checkpoint = checkpointFor(this.models.get(request.config.game), engineCheckpointId(settings));
+    const fallback = settings.algorithm === "gtp" ? builtInSearch(room.session.game.info.evaluators, settings.visits) : undefined;
+    return { ...request, checkpoint, fallback };
   }
 
   // Deliberately separate from account mutations. No network endpoint can
   // request an engine turn, select a checkpoint or submit on a bot's behalf.
-  playEngine(request: SearchRequest, move: Move) {
+  playEngine(request: SearchRequest, move: Move, playedWith = request.settings) {
     const { root, settings } = request;
     this.edit(root.match, room => {
       const active = room.activeEngine;
@@ -84,7 +90,7 @@ export class Matches {
       const now = this.now();
       if (room.session.expireClock(now)) return;
       room.session.submit(root.revision, move, now);
-      room.recordEngineMove(request);
+      room.recordEngineMove({ root, settings: playedWith });
       room.draw = null;
     });
   }
@@ -137,7 +143,7 @@ export class Matches {
     if (body.randomizeSeats !== undefined && typeof body.randomizeSeats !== "boolean") throw new HttpError(400, "Set how seats are assigned.");
     const session = newSession(title, body.config, body.clock);
     if (session.game.view(session.head).result) throw new HttpError(400, "Start online games from a playable position.");
-    const slots = planSeats(body.seats, session.game.info, this.evaluators(session), user, name => findAccount(this.db, name));
+    const slots = planSeats(body.seats, session.game.info, this.options(session), user, name => findAccount(this.db, name));
     const id = randomBytes(matchIdBytes).toString("hex");
     const room = this.room(id, session, {
       sequence: 0, owner: user, listed: body.listed, randomizeSeats: body.randomizeSeats, slots,

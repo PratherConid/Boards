@@ -51,7 +51,7 @@ export class NativeLine {
   }
 }
 
-export function nativeAgent(backend?: InferenceBackend) {
+export function nativeAlgorithms(backend?: InferenceBackend) {
   const line = new NativeLine();
   const sampling = {
     async search(request: SearchRequest<SamplingId>): Promise<ChosenMove> {
@@ -61,9 +61,13 @@ export function nativeAgent(backend?: InferenceBackend) {
       return { choice, sampled: true };
     },
   };
-  return new SearchAgent({
+  return {
     mcts: new NativeMcts(line, backend),
     random: sampling,
     "random-no-eye-fill": sampling,
-  });
+  };
+}
+
+export function nativeAgent(backend?: InferenceBackend) {
+  return new SearchAgent(nativeAlgorithms(backend));
 }

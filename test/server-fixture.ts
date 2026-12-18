@@ -8,6 +8,7 @@ import {
   applyMatchPatch, sessionParameter, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView, type SignInView,
 } from "../src/match/protocol.js";
 import { createBoardsServer } from "../src/server/create.js";
+import type { EngineRegistry } from "../src/server/external-engines/registry.js";
 import { workDirectory } from "./work-directory.js";
 
 export interface BrowserSession {
@@ -15,7 +16,7 @@ export interface BrowserSession {
   readonly sessionId?: string;
 }
 
-export async function serverFixture(context: TestContext, models?: ModelLibrary) {
+export async function serverFixture(context: TestContext, models?: ModelLibrary, engines?: () => EngineRegistry) {
   const work = await workDirectory("online");
   const database = join(work.path, "test.sqlite");
   let now = 100_000;
@@ -26,7 +27,7 @@ export async function serverFixture(context: TestContext, models?: ModelLibrary)
   });
 
   function createService() {
-    return createBoardsServer({ data: database, models, now: () => now, random: () => 0 });
+    return createBoardsServer({ data: database, models, engines: engines?.(), now: () => now, random: () => 0 });
   }
 
   async function listen() {

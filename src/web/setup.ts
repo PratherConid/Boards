@@ -57,7 +57,7 @@ export function installSetup(create: (request: SetupRequest, signal: AbortSignal
     previewBoard.setAttribute("aria-label", `${info.title} board preview with ${summary}`);
     preview.update(start.view(0), [], []);
     caption.textContent = summary;
-    assignments.render(info, !onlineFields.disabled ? { random: randomized.checked } : undefined);
+    assignments.render({ game: start, config }, !onlineFields.disabled ? { random: randomized.checked } : undefined);
   }
 
   function invalidate(): number {

@@ -1,4 +1,5 @@
 import type { EvaluatorInfo } from "../core/rules.js";
+import type { GtpEngineInfo, GtpOptions, GtpSettings } from "../games/go/gtp/settings.js";
 
 export interface GridSpec {
   readonly sideLens: readonly number[];
@@ -35,12 +36,22 @@ export interface AvailableEvaluator extends EvaluatorInfo {
   readonly checkpoints: readonly CheckpointInfo[];
 }
 
+export interface ExternalEngines {
+  readonly gtp?: readonly GtpEngineInfo[];
+}
+
+export interface EngineOptions {
+  readonly evaluators: readonly AvailableEvaluator[];
+  readonly gtp?: GtpOptions;
+}
+
 export type SeatEngines = readonly (EngineStatus | null)[];
 
 /** These options belong to individual algorithms, not to the match or host. */
 export interface AlgorithmOptions {
   random: {};
   "random-no-eye-fill": {};
+  gtp: GtpSettings;
   mcts: Selection & {
     readonly visits: number;
     readonly temperature: number;

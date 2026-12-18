@@ -8,5 +8,6 @@ target/
 __pycache__/
 .venv/
 /models/
+/external_engines/
 /checkpoints/
 /src/**/model.json

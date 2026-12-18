@@ -12,10 +12,6 @@ export function publicInfo({ id, name, encoder, game, keys, grid }: CheckpointIn
   return { id, name, encoder, game, keys, ...(grid && { grid }) };
 }
 
-export function checkpointLabel(file: CheckpointInfo) {
-  return `${file.name} · ${file.id.slice(0, 8)}`;
-}
-
 const geometryChecks = new WeakMap<BoardGraph, WeakMap<GridSpec, string | null>>();
 
 /** Keep the weak program/rules match independent of a specific board draw.

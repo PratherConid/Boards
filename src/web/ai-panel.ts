@@ -1,4 +1,5 @@
 import type { Analysis } from "../ai/protocol.js";
+import type { Preview } from "../ai/settings.js";
 import type { EngineChoice } from "../ai/types.js";
 import type { AiController } from "./ai-controller.js";
 import { AiPlayers } from "./ai-players.js";
@@ -10,14 +11,16 @@ import type { MatchAccess } from "./match-access.js";
 
 type Snapshot = ReturnType<AiController["snapshot"]>;
 
-function statusText(state: Snapshot, sampling: boolean) {
+function statusText(state: Snapshot, preview: Preview) {
   if (state.error) return state.error;
   if (state.remaining) return `AI moves remaining · ${state.remaining}`;
   if (state.running) return "Searching…";
   if (!state.ready) return "Choose a playable position to analyze.";
   if (state.selfPlay) return state.paused ? "AI paused during self-play." : "Self-play in progress.";
   if (state.choice) return state.choice;
-  if (sampling) return "Each play draws a fresh move without search.";
+  if (preview === "sample") return "Each play draws a fresh move without search.";
+  if (preview === "suggestion") return state.draft.length ? "Finish or cancel the current selection first."
+    : "Ask for a move at the displayed position. Playing requests a fresh move.";
   return state.draft.length ? "Analyze the remaining selections in this move." : "Analyze the position shown on the board.";
 }
 
@@ -61,7 +64,7 @@ export class AiPanel {
     let form = this.forms.get(match);
     if (form) form.refreshBrowserModels();
     else {
-      form = engineFields("ai", match.session.game.info);
+      form = engineFields("ai", match.session);
       this.forms.set(match, form);
       form.fields.onchange = form.fields.oninput = () => {
         if (match === this.match) this.controller.settingsChanged();
@@ -105,14 +108,15 @@ export class AiPanel {
     this.pauseButton.disabled = blocked || Boolean(draft.length || remaining);
     this.pauseButton.textContent = paused ? "Resume AI" : "Pause AI";
     this.players.block(manualBlocked || Boolean(draft.length));
-    this.analyzeButton.disabled = !settings || !ready || manualBlocked;
+    const preview = this.fields!.preview();
+    this.analyzeButton.disabled = !settings || !ready || manualBlocked || (preview === "suggestion" && draft.length > 0);
     this.playButton.disabled = this.analyzeButton.disabled || !state.canPlay;
     this.stopButton.hidden = !running || Boolean(state.automatic);
     element("stop-ai-run").hidden = !remaining;
     this.present(state);
-    const sampling = this.fields!.sampling();
-    this.analyzeButton.textContent = sampling ? "Sample move" : this.shown ? "Analyze again" : "Analyze";
-    if (!this.shown) this.status.textContent = statusText(state, sampling);
+    this.analyzeButton.textContent = preview === "sample" ? "Sample move" : preview === "suggestion" ? "Suggest move"
+      : this.shown ? "Analyze again" : "Analyze";
+    if (!this.shown) this.status.textContent = statusText(state, preview);
   }
 
   temperature(value: number) {

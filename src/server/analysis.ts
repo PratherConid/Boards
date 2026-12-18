@@ -6,7 +6,9 @@ import type { SearchRequest } from "../ai/protocol.js";
 import type { ServerInfo } from "../ai/remote.js";
 import { uniformIndex } from "../core/chance.js";
 import type { GameConfig } from "../games/catalog.js";
-import { spawnAgent } from "./agents.js";
+import { spawnAgent } from "./engine-worker.js";
+import type { EngineRegistry } from "./external-engines/registry.js";
+import { SearchQueue } from "./search-queue.js";
 import { asObject, HttpError, nonnegativeInteger } from "./errors.js";
 
 function readRequest(body: Record<string, unknown>, models: ModelLibrary): SearchRequest {
@@ -30,39 +32,28 @@ function readRequest(body: Record<string, unknown>, models: ModelLibrary): Searc
 /** One bounded review lane, independent of the clocked online seats. A
  * disconnected caller drops out before starting or discards its response. */
 export class ServerAnalysis {
-  private readonly agent = spawnAgent(new URL("./analysis-worker.js", import.meta.url));
-  private tail = Promise.resolve();
-  private queued = 0;
+  private readonly agent;
+  private readonly queue = new SearchQueue(() => this.agent.stop());
   private closed = false;
   readonly info: ServerInfo;
 
-  constructor(private readonly models: ModelLibrary = new Map()) {
+  constructor(engines: EngineRegistry, private readonly models: ModelLibrary = new Map()) {
+    this.agent = spawnAgent(engines, "review");
     const checkpoints = Object.fromEntries(Array.from(models, ([game, files]) =>
       [game, files.map(publicInfo)]));
-    this.info = { version: randomUUID(), checkpoints };
+    this.info = { version: randomUUID(), checkpoints, engines: engines.catalog };
   }
 
-  async search(body: Record<string, unknown>, cancelled: () => boolean) {
-    if (this.queued >= 8) throw new HttpError(429, "Server analysis is busy. Try again shortly.");
-    let request;
+  async search(body: Record<string, unknown>, signal: AbortSignal) {
+    if (this.queue.size >= 8) throw new HttpError(429, "Server analysis is busy. Try again shortly.");
     try {
-      request = readRequest(body, this.models);
+      const request = readRequest(body, this.models);
+      return await this.queue.run(signal, async () => {
+        if (!this.closed) return this.agent.search(request);
+      });
     } catch (error) {
+      if (signal.aborted) return;
       throw new HttpError(400, (error as Error).message);
-    }
-    this.queued++;
-    const previous = this.tail;
-    let release!: () => void;
-    this.tail = new Promise<void>(resolve => { release = resolve; });
-    try {
-      await previous;
-      if (this.closed || cancelled()) return;
-      return await this.agent.search(request);
-    } catch (error) {
-      throw new HttpError(400, (error as Error).message);
-    } finally {
-      this.queued--;
-      release();
     }
   }
 

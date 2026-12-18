@@ -1,6 +1,7 @@
 import { describeEngine } from "../ai/settings.js";
 import type { AccountView } from "../match/protocol.js";
 import { button, element, label } from "./dom.js";
+import { serverInfo } from "./inference.js";
 import { InviteDialog } from "./invite-dialog.js";
 import { MatchRequestPanel } from "./match-request.js";
 import type { RemoteMatch } from "./network.js";
@@ -92,8 +93,9 @@ export class OnlinePanel {
         await this.refreshIfActive(match);
       });
     }
+    const { info } = match.session.game;
     for (const [seat, slot] of view.seats.entries()) {
-      const assignment = slot.engine ? `AI · ${describeEngine(match.session.game.info.evaluators, slot.engine)}`
+      const assignment = slot.engine ? `AI · ${describeEngine(info.evaluators, slot.engine, serverInfo()?.engines[info.id])}`
         : slot.user ?? (slot.invited ? `Invited ${slot.invited}` : slot.reserved ? "Reserved" : "Open");
       rows.push({ key: "seat-" + seat, text: `${slot.label} · ${assignment}`, style: "panel-stat" });
       if (slot.user || slot.engine || view.mode !== "waiting") continue;

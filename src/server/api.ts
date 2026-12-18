@@ -37,7 +37,9 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
       if (!user && peer !== "127.0.0.1" && peer !== "::1" && peer !== "::ffff:127.0.0.1") {
         throw new HttpError(401, "Sign in to use server analysis from another device.");
       }
-      const report = await analysis.search(await jsonBody(request), () => response.destroyed);
+      const abort = new AbortController();
+      response.once("close", () => abort.abort());
+      const report = await analysis.search(await jsonBody(request), abort.signal);
       if (!response.destroyed) {
         if (!report) throw new HttpError(503, "Server analysis stopped.");
         json(response, { report, info: analysis.info });

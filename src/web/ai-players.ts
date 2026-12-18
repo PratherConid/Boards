@@ -1,5 +1,6 @@
 import { describeEngine } from "../ai/settings.js";
 import { element, label } from "./dom.js";
+import { serverInfo } from "./inference.js";
 import type { MatchAccess } from "./match-access.js";
 import { Seats } from "./setup/seats.js";
 
@@ -28,7 +29,7 @@ export class AiPlayers {
     this.form.reset();
     this.editor.reset();
     this.error.textContent = "";
-    if (!match.online) this.editor.render(match.session.game.info, undefined, match.engines);
+    if (!match.online) this.editor.render(match.session, undefined, match.engines);
     this.describe(match);
   }
 
@@ -37,7 +38,8 @@ export class AiPlayers {
     const lines = match.engines?.flatMap((e, index) => {
       if (!e) return [];
       const host = "host" in e ? e.host : "server";
-      return [label("p", `${info.seats[index]} AI · ${host} · ${describeEngine(info.evaluators, e)}`, "panel-note")];
+      const engine = describeEngine(info.evaluators, e, serverInfo()?.engines[info.id]);
+      return [label("p", `${info.seats[index]} AI · ${host} · ${engine}`, "panel-note")];
     }) ?? [];
     element("ai-players").replaceChildren(...lines);
   }

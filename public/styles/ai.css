@@ -17,6 +17,7 @@
 #ai-tab .choice { display: flex; align-items: center; gap: 5px; font-size: .9rem; }
 #ai-samples { margin-top: 5px; }
 #ai-result:empty { display: none; }
+#ai-players { overflow-wrap: anywhere; }
 #ai-players:empty { display: none; }
 #ai-local { font-size: .9rem; border-bottom: 1px solid var(--divider); padding-bottom: 10px; }
 #ai-local summary { cursor: pointer; font-weight: 600; }

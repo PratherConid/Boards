@@ -1,19 +1,19 @@
 import { algorithms, availableAlgorithms, defaultAlgorithm, readEngine } from "../ai/settings.js";
-import type { AlgorithmId, CheckpointInfo, EngineChoice, EngineSettings } from "../ai/types.js";
-import type { OpenGame } from "../games/catalog.js";
+import { engineOptions, type EngineGame } from "../ai/options.js";
+import type { AlgorithmId, EngineChoice, EngineOptions, EngineSettings } from "../ai/types.js";
 import { label } from "./dom.js";
 import { browserModels } from "./browser-models.js";
 import { discoverServer, serverInfo } from "./inference.js";
 import { mctsFields } from "./mcts-fields.js";
+import { gtpFields } from "./gtp-fields.js";
 
 export type Field = <T extends HTMLInputElement | HTMLSelectElement>(title: string, name: string, control: T) => T;
 
 export interface AlgorithmEditor {
   /** Return true when discovery changes the selected settings or model. */
   update(context: {
-    game: OpenGame["info"];
     host: EngineChoice["host"];
-    files: readonly CheckpointInfo[];
+    available: EngineOptions;
     serverChanged: boolean;
   }): boolean;
   enable(enabled: boolean): void;
@@ -24,11 +24,12 @@ export interface AlgorithmEditor {
 
 const editors: Record<AlgorithmId, ((field: Field, initial?: EngineChoice) => AlgorithmEditor) | null> = {
   mcts: mctsFields,
+  gtp: gtpFields,
   random: null,
   "random-no-eye-fill": null,
 };
 
-export function engineFields(prefix: string, game: OpenGame["info"], serverOnly = false, initial?: EngineChoice) {
+export function engineFields(prefix: string, definition: EngineGame, serverOnly = false, initial?: EngineChoice) {
   const fields = label("div", "", "engine-fields");
   function fieldsIn(parent: HTMLElement): Field {
     return (title, name, control) => {
@@ -45,8 +46,6 @@ export function engineFields(prefix: string, game: OpenGame["info"], serverOnly 
   host.append(new Option("Server", "server"));
   host.value = serverOnly ? "server" : initial?.host ?? "browser";
   const algorithm = field("Algorithm", "algorithm", document.createElement("select"));
-  for (const id of availableAlgorithms(game)) algorithm.append(new Option(algorithms[id].label, id));
-  algorithm.value = initial?.algorithm ?? defaultAlgorithm;
   const options = label("div", "", "algorithm-options");
   options.id = prefix + "-algorithm-options";
   options.setAttribute("role", "group");
@@ -55,7 +54,10 @@ export function engineFields(prefix: string, game: OpenGame["info"], serverOnly 
   fields.append(options, note);
   const selectedHost = () => host.value === "server" ? "server" : "browser";
   let editor: AlgorithmEditor | undefined;
-  const sampling = () => game.samplers.includes(algorithm.value);
+  const selectedAlgorithm = () => algorithm.value as AlgorithmId;
+  const selections = new Map<EngineChoice["host"], AlgorithmId>();
+  if (initial) selections.set(initial.host, initial.algorithm);
+  const forms = new Map<AlgorithmId, { rows: Element[]; editor: AlgorithmEditor }>();
 
   function enable() {
     const enabled = !fields.hidden;
@@ -68,10 +70,13 @@ export function engineFields(prefix: string, game: OpenGame["info"], serverOnly 
     const activeHost = selectedHost();
     const remote = activeHost === "server";
     note.hidden = serverOnly || !remote;
-    const files = (remote ? serverInfo()?.checkpoints[game.id] : browserModels.get(game.id)) ?? [];
-    const changed = editor?.update({ game, host: activeHost, files, serverChanged }) ?? false;
     enable();
-    return changed;
+    if (!editor) return false;
+    const id = definition.game.info.id;
+    const server = remote ? serverInfo() : undefined;
+    const files = remote ? server?.checkpoints[id] : browserModels.get(id);
+    const available = engineOptions(definition, files, server ? server.engines[id] ?? {} : undefined);
+    return editor.update({ available, host: activeHost, serverChanged });
   }
 
   function refresh() {
@@ -85,20 +90,34 @@ export function engineFields(prefix: string, game: OpenGame["info"], serverOnly 
   }
 
   function mount() {
-    const id = algorithm.value as AlgorithmId;
-    options.replaceChildren();
+    const id = selectedAlgorithm();
+    const build = editors[id];
+    if (build && !forms.has(id)) {
+      const container = document.createElement("div");
+      const editor = build(fieldsIn(container), initial);
+      forms.set(id, { rows: Array.from(container.children), editor });
+    }
+    const form = forms.get(id);
+    options.replaceChildren(...form?.rows ?? []);
     options.setAttribute("aria-label", algorithms[id].label + " settings");
-    editor = editors[id]?.(fieldsIn(options), initial);
+    editor = form?.editor;
     options.hidden = !editor;
     refresh();
   }
 
-  host.onchange = refresh;
-  algorithm.onchange = mount;
-  mount();
+  function chooseHost() {
+    const available = availableAlgorithms(definition.game.info, selectedHost());
+    const preferred = selections.get(selectedHost()) ?? selectedAlgorithm();
+    algorithm.replaceChildren(...available.map(id => new Option(algorithms[id].label, id)));
+    algorithm.value = available.includes(preferred) ? preferred : defaultAlgorithm;
+    mount();
+  }
+  host.onchange = chooseHost;
+  algorithm.onchange = () => { selections.set(selectedHost(), selectedAlgorithm()); mount(); };
+  chooseHost();
   return {
-    fields, sampling,
-    setGame(next: OpenGame["info"]) { game = next; update(); },
+    fields, preview: () => algorithms[selectedAlgorithm()].preview,
+    setGame(next: EngineGame) { definition = next; update(); },
     refreshBrowserModels() { return selectedHost() === "browser" && update(); },
     show(enabled: boolean) { fields.hidden = !enabled; enable(); },
     setTemperature(value: number) {

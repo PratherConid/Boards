@@ -1,13 +1,13 @@
-import type { CheckpointInfo } from "./types.js";
+import type { CheckpointInfo, EngineSettings, ExternalEngines } from "./types.js";
 import type { RecordEvent } from "../core/game-tree.js";
 import type { GameConfig } from "../games/catalog.js";
-import type { EngineSettings } from "./types.js";
 import type { SearchRequest } from "./protocol.js";
 
-/** Describes a remote evaluator, never the server's private weights. */
+/** Public host capabilities. The server retains the files and launch details. */
 export interface ServerInfo {
   version: string;
   checkpoints: Readonly<Record<string, readonly CheckpointInfo[]>>;
+  engines: Readonly<Record<string, ExternalEngines>>;
 }
 
 /** An explicit projection prevents local weights, credentials, match IDs

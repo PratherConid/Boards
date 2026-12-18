@@ -119,9 +119,13 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
       : this.rules.input.inspect(position, selections);
   }
 
-  encode(id: NodeIndex, move: Move): ActionIndex[] {
+  validate(id: NodeIndex, move: Move): Choice {
     if (this.view(id).result) throw new Error("This game has ended.");
-    const choice = this.rules.input.validate(this.at(id).position, move);
+    return this.rules.input.validate(this.at(id).position, move);
+  }
+
+  encode(id: NodeIndex, move: Move): ActionIndex[] {
+    const choice = this.validate(id, move);
     return [...choice.selections, this.finishId()];
   }
 

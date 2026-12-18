@@ -47,7 +47,7 @@ Playing the same move again reuses its branch. If the move involves chance, such
 
 In **New game → Players**, choose **AI** for any seat. The default MCTS budget is 96 visits per move. Increasing it gives the engine more simulations and takes longer. In a timed game, the AI can stop early to conserve its clock. Every game includes an evaluator that runs without Python or a model download.
 
-- **Algorithm** offers **MCTS** (Monte Carlo tree search) and **Random** in every game. Go also offers **Random no-eye-fill**. Only MCTS uses an evaluator, a visit budget and a temperature.
+- **Algorithm** offers **MCTS** (Monte Carlo tree search) and **Random** in every game. Go also offers **Random no-eye-fill** and, on the server, [**GTP Engines**](#using-katago). MCTS is the default and has its own evaluator and temperature settings.
 - **MCTS evaluator.** Choose separately for each AI seat and for manual play and analysis. See [Built-in evaluators](#built-in-evaluators) for the names and command IDs. Go and Othello also offer **Neural network**. Select a compatible model under **Checkpoint**.
 - **Random** uses the game’s own sampler to complete a legal move, respecting any selections you’ve already made. In Go it chooses a placement whenever possible. In Chess it draws uniformly from complete legal board moves, including each promotion choice. It only considers a draw claim if you select that command first.
 - **Random no-eye-fill** (Go only) draws uniformly from legal placements that leave the acting seat’s single-point eyes empty. An eye is an empty point whose neighbors all belong to one connected group of a color that scores for that seat. The connecting stones can be anywhere on the board. If only eyes remain, the AI passes unless the rules require a placement.
@@ -55,7 +55,7 @@ In **New game → Players**, choose **AI** for any seat. The default MCTS budget
 - **Run AI on.** Choose **Browser** (the default) or **Server** for each local AI seat and separately for analysis and manual AI moves. Browser search works offline once the worker and any required inference runtime have loaded. Server search sends the game configuration, events on the selected branch and current selections to the Boards server. It supports up to 512 visits per move. Sign in when connecting from another device. Online AI seats always run on the server.
 - **Local games.** Set both sides to AI to watch them play. **Pause AI** lets you make their moves, and **Resume AI** returns control to them. In the active game, AI players reply on the live line and on side branches. Play an alternative move or visit an unfinished branch tip to continue there. Browsing earlier moves lets you inspect recorded replies. Side branches leave the live position unchanged. In Quantum Go’s retry mode an automated player passes after three failed placements on the same turn. Human players can keep retrying. Use **AI → Local AI settings** to change seats or budgets during play, including in an imported game. These settings stay in the tab and are left out of game exports.
 - **Online games.** The server plays its own seats even if the creator disconnects. Leave at least one seat for a person. Online seats can use the checkpoints installed on the server. Human players decide rewind votes. The usual clocks and online game availability apply. Quantum Go remains local only.
-- **Review.** Select a position in **History** and choose **AI → Analyze**. You can also select part of a move first. The table ranks complete moves by visits, putting a verified immediate win first. **Next actions** shows the search visits and starting weights for the next selection. **Suggested line** appears when the search found a continuation. It shows up to eight decisions and stops before any random outcome. Values run from −1 to +1, with zero for an even estimate. A value of +0.6 does not indicate a 60% win probability.
+- **MCTS review.** Select a position in **History** and choose **AI → Analyze**. You can also select part of a move first. The table ranks complete moves by visits, putting a verified immediate win first. **Next actions** shows the search visits and starting weights for the next selection. **Suggested line** appears when the search found a continuation. It shows up to eight decisions and stops before any random outcome. Values run from −1 to +1, with zero for an even estimate. A value of +0.6 does not indicate a 60% win probability.
 - **Cached results.** Return to the same node and selections with the same evaluator and visit budget to see the previous analysis immediately. Changing temperature reuses the report and affects the next move choice. **Analyze again** performs another search. Results stay in memory and older entries can be evicted. Switching games, hosts or models keeps their results separate.
 - **Temperature.** Zero plays the top move. At one, the chance of choosing each move is proportional to its visits. Higher values spread the chances more evenly. An immediate win and the Quantum Go retry fallback take priority.
 - **Play AI moves.** Set **Moves to play** in the **AI** tab and press **Play AI move**. The count includes player decisions only. Automatic passes and chance events do not use it up. Starting in review keeps the entire run on a variation even if it reaches the live node. Multi-move runs pause assigned local AI seats. Stop with **Stop AI moves**, Escape or `cancel`. Navigating away also stops the run. A live online move is a real submission, and the run stops at another player's turn.
@@ -104,6 +104,44 @@ Go and Othello can play with a self-contained `.onnx` file exported by [Boards t
 - **Online seats** select a server model by its full content ID. A restart with that file missing or changed shows the temporary built-in evaluator. The server retains the requested ID and records turns played by the substitute. Restoring the original file restores the selection on restart.
 
 To check which programs an export accepts, [inspect the ONNX file](training/Readme.md#run-the-native-tools-directly). The list can include programs added for evaluation. Evaluate playing strength separately on each board family.
+
+### Using KataGo
+
+For Go, select **Run AI on → Server**, then **Algorithm → GTP Engines**. Choose an **Engine**, a **Model** and **Visits per move** (1–512). The same settings work for local seats, online AI seats and the AI tab. **Suggest move** asks for one move at the displayed position without playing it. **Play AI move** asks again and plays the reply. GTP suggestions have no cached analysis table or ownership overlay. Finish or cancel any partial selection first.
+
+The server administrator installs the executable. Only use trusted binaries and configurations. Download a [KataGo release](https://github.com/lightvector/KataGo/releases) for your system and a [KataGo network file](https://katagotraining.org/networks/). For example, a Windows CPU installation can use this layout under the Boards root.
+
+```text
+external_engines/
+  katago-cpu/
+    engine.json
+    katago.exe
+    default_gtp.cfg
+    … DLLs from the release …
+  katago_models/
+    example.bin.gz
+```
+
+Create `external_engines/katago-cpu/engine.json` with the following fields. Adjust the filenames to match your release. On Linux or macOS, make sure the executable has execute permission.
+
+```json
+{
+  "id": "katago-cpu",
+  "name": "KataGo CPU",
+  "type": "katago",
+  "executable": "katago.exe",
+  "config": "default_gtp.cfg",
+  "models": "katago_models"
+}
+```
+
+- Give each installation a unique, stable ID. Use letters, digits, hyphens and underscores, starting with a letter or digit. The executable and GTP config paths start in the installation folder. The models path starts in `external_engines/`, so multiple installations can share networks. Use ordinary files and directories without links or `..`.
+- Keep machine settings such as thread count and GPU selection in the GTP config. Keep all data and output paths inside Boards. Git ignores `external_engines/`. Boards' own ONNX checkpoints belong in `models/`.
+- Restart the Boards server after changing files. Discovery scans each configured model folder recursively for `.bin.gz`, `.bin`, `.txt.gz` and `.txt` files. The short ID distinguishes models with the same name. The first move starts KataGo and loads the network, which can take longer than later moves. Check the server console for skipped installations or engine errors.
+
+Use a rectangular grid of orthogonal edges, at least two rows and columns, within the installed build's size limits. The resolved Cleg graph determines eligibility. Use two alternating players with one stone color each, ordinary captures, voluntary passes, area scoring, no suicide and no placement or ply limits. All three ko settings work. The difference in komi must be a multiple of half a point from −400 to 400. Setup stones must have liberties.
+
+If the engine fails, local play pauses and review reports the error. For an online AI seat the server uses the built-in Go search for that turn, records the fallback and keeps the selected engine and model for future turns. An unavailable installation or model after a restart also shows a temporary substitute.
 
 ### Training an AI
 

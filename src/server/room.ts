@@ -1,5 +1,5 @@
 import { effectiveEngine, sameEngine } from "../ai/settings.js";
-import type { AvailableEvaluator, EngineSettings, EngineStatus } from "../ai/types.js";
+import type { EngineOptions, EngineSettings, EngineStatus } from "../ai/types.js";
 import type { SearchRequest } from "../ai/protocol.js";
 import type { MatchCursor, MatchListing, MatchStatus, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
 import type { RandomIndex } from "../core/chance.js";
@@ -72,7 +72,7 @@ export class Room {
   cancelled: boolean;
 
   constructor(readonly id: string, readonly session: MatchSession, data: RoomData,
-    readonly records: RoomRecords, private readonly evaluators: readonly AvailableEvaluator[], private readonly now: () => number) {
+    readonly records: RoomRecords, private readonly engines: EngineOptions, private readonly now: () => number) {
     this.slots = data.slots.map(slot => ({ ...slot }));
     this.owner = data.owner;
     this.listed = data.listed;
@@ -135,7 +135,7 @@ export class Room {
   private engineStatus(slot: Slot, finished: boolean): EngineStatus | undefined {
     const engine = slot.engine;
     if (!engine) return;
-    const active = finished ? engine : effectiveEngine(engine, this.evaluators);
+    const active = finished ? engine : effectiveEngine(engine, this.engines);
     if (engine !== active) return { ...active, fallbackFor: engine };
     return slot.fallbacks ? { ...active, fallbackTurns: slot.fallbacks.length } : active;
   }
@@ -151,7 +151,7 @@ export class Room {
     if (this.rewind || this.mode !== "playing") return;
     const seat = this.session.game.actor(this.session.head);
     const engine = seat === null ? undefined : this.slots[seat]?.engine;
-    return engine && effectiveEngine(engine, this.evaluators);
+    return engine && effectiveEngine(engine, this.engines);
   }
 
   private header(user: User | undefined): Omit<OnlineMatchView, "game" | "chat"> {
