@@ -96,8 +96,8 @@ class Store:
         return self.root / "data"
 
     @property
-    def warm(self):
-        return self.root / "warm.pt"
+    def initial(self):
+        return self.root / "initial.pt"
 
     @property
     def pointer(self):

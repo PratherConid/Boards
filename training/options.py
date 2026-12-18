@@ -25,7 +25,6 @@ def positive(**fields_to_check):
 
 @dataclass(frozen=True)
 class Search:
-    teacher: str
     teacherPolicy: Literal["fixed", "latest", "promoted"]
     games: int
     visits: int

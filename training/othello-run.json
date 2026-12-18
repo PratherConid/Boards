@@ -35,7 +35,6 @@
     "width": 32
   },
   "search": {
-    "teacher": "position-mobility",
     "games": 384,
     "visits": 128,
     "cheapProbability": 0.25,

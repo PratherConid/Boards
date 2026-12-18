@@ -39,8 +39,6 @@ def check(cfg: dict):
         raise ValueError("Expected booleans for surprise and rawVisits")
     if type(train["augmentGrid"]) is not bool or (train["augmentGrid"] and "grid" not in cfg):
         raise ValueError("augmentGrid must be a boolean and can only be enabled for CNNs")
-    if not isinstance(search["teacher"], str) or not search["teacher"]:
-        raise ValueError("Choose a registered search teacher")
     if search["teacherPolicy"] not in ("fixed", "latest", "promoted"):
         raise ValueError("Choose a fixed, latest or promoted teacherPolicy")
     if gate is None:
@@ -86,9 +84,8 @@ def expand(path: Path):
         learningRate=0.002, decay=1.0, averageDecay=0.98, ownership=0.0, surprise=False,
         validation=0.15, splitBy="game", familyWeights={}, cacheMiB=256, rawVisits=False, augmentGrid=False,
     )
-    cfg["search"] = fields(cfg["search"], ("teacher", "games", "visits"), opening=0, maxEvents=10000,
-                           cheapProbability=0.0, cheapVisits=1,
-                           teacherPolicy="latest" if cfg["evaluation"] is None else "promoted")
+    cfg["search"] = fields(cfg["search"], ("games", "visits"), opening=0, maxEvents=10000,
+                           cheapProbability=0.0, cheapVisits=1, teacherPolicy="latest")
     if cfg["evaluation"] is not None:
         cfg["evaluation"] = fields(cfg["evaluation"], ("pairs", "visits", "opponents", "incumbent"),
                                    opening=4, ms=None, confidencePenalty=0.0, pairsBySource=None, reuseOpenings=True)

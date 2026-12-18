@@ -18,8 +18,13 @@ def grid_args(spec):
 
 @dataclass(frozen=True)
 class Teacher:
-    player: Path | str
-    binding: dict
+    path: Path
+    encoder: str
+    digest: str
+
+    @property
+    def binding(self):
+        return {"id": None, "encoder": self.encoder, "model": self.digest}
 
 
 @dataclass(frozen=True)
@@ -75,7 +80,7 @@ class Runtime:
         for index, tasks in enumerate(task_ranges(indices), start=offset):
             path = folder / f"selfplay-{index:05}.partial"
             stats = self.play(
-                path, "selfplay", *schedule.args(), "--encoder", spec["encoder"], "--model", teacher.player,
+                path, "selfplay", *schedule.args(), "--encoder", spec["encoder"], "--model", teacher.path,
                 "--visits", search.visits, "--opening", search.opening, "--cheap-visits", search.cheapVisits,
                 "--cheap-probability", search.cheapProbability, *grid_args(spec), *tasks,
             )

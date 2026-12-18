@@ -61,6 +61,15 @@ def train_iteration(runtime: Runtime, run: Run, trainer: Trainer, previous: Prog
     return result
 
 
+def load_trainer(run: Run, progress: Progress, device: str) -> Trainer:
+    if not progress.iteration:
+        initial = load_torch(run.store.initial, run.initial_weights)
+        return Trainer(run.spec, run.training, run.seed, device, initial["weights"])
+    trainer = Trainer(run.spec, run.training, run.seed, device)
+    trainer.restore(run.store.restore(progress))
+    return trainer
+
+
 def execute(args):
     folder = inside(args.run)
     runtime = Runtime(args.runner.resolve(), args.workers, args.games_per_worker, args.batch_size, args.device)
@@ -78,10 +87,7 @@ def execute(args):
     if run.retrain and args.iterations != 1:
         raise ValueError("Retraining uses one frozen dataset and one sample budget")
     progress = run.latest()
-    initial = load_torch(run.store.warm, run.warm)["weights"] if run.warm else None
-    trainer = Trainer(run.spec, run.training, run.seed, runtime.device, initial)
-    if progress.iteration:
-        trainer.restore(run.store.restore(progress))
+    trainer = load_trainer(run, progress, runtime.device)
     while progress.iteration < args.iterations:
         progress = train_iteration(runtime, run, trainer, progress)
 

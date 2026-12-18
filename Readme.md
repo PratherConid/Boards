@@ -93,7 +93,7 @@ The [random players](#play-and-analyze-with-ai) use `random` in Chess and `rando
 
 Go and Othello can play with a self-contained `.onnx` file exported by [Boards training](training/Readme.md). The application loads its inference runtime on the first neural search. Ordinary games and built-in evaluators do not download it. No trained model ships in Git.
 
-- Browser inference uses WebAssembly by default. To try WebGPU, open Boards with `?inference=webgpu` at the end of its URL. It falls back to WebAssembly on unsupported devices. See [browser timings](training/Experiments.md#browser-inference).
+- Browser inference uses WebAssembly by default. To try WebGPU, open Boards with `?inference=webgpu` at the end of its URL. It falls back to WebAssembly on unsupported devices.
 - In **New game → Players** or **AI → Local AI settings**, select one or more files together. For online review use **AI → Browser model for analysis**. Local files stay in the tab. Selecting files replaces the previous selection. The app omits them from saved games and requests to the server.
 - For **Go**, match the Cleg program and rules, including komi and placement limits. A model can accept several programs. For example, a [random rectangle recipe](training/go.json) can produce a 5×5 board, but the fixed `rectB(5,5);` program needs its own entry. Changes in whitespace, stone paint or seed preserve the match. **Othello** models accept different board dimensions.
 - A **graph network** uses the exact edges and supports varying vertex and edge counts. A **CNN** for Go or Othello needs each vertex to fit a distinct cell in its saved 2D or 3D grid. A new draw can fail that check. The file picker explains the mismatch. See [grid sizing](training/Readme.md#size-a-grid).
@@ -101,11 +101,11 @@ Go and Othello can play with a self-contained `.onnx` file exported by [Boards t
 - For **server and terminal** play, put files under `models/go/` or `models/othello/` at the repository root and restart the process. Git ignores these directories. `BOARDS_MODEL_DIR` changes the directory scanned for installed models. In the terminal, use `model list`, `model neural=trial`, `model path.onnx` or `model default`.
 - **Online seats** select a server model by its full content ID. A restart with that file missing or changed shows the temporary built-in evaluator. The server retains the requested ID and records turns played by the substitute. Restoring the original file restores the selection on restart.
 
-To check which programs an export accepts, [inspect the ONNX file](training/Readme.md#run-the-native-tools-directly). The list can include programs added for evaluation. For evidence of playing strength, check [results by board family](training/Experiments.md#independent-games).
+To check which programs an export accepts, [inspect the ONNX file](training/Readme.md#run-the-native-tools-directly). The list can include programs added for evaluation. Evaluate playing strength separately on each board family.
 
 ### Training an AI
 
-Start with the [training guide](training/Readme.md#first-run) to train a Go graph network, a [2D or 3D Go CNN](training/Readme.md#convolutional-go) or an Othello network. The [native runner](training/Readme.md#run-the-native-tools-directly) supports self-play and replay for all nine games and can start from a saved variation. The interactive `s` command below plays moves in the current game and does not train a model.
+Start with the [training guide](training/Readme.md#first-run) to train a Go graph network, a [2D or 3D Go CNN](training/Readme.md#convolutional-go) or an Othello network. A fresh run uses a randomly initialized network for the first self-play games. By default, each later iteration uses the latest trained network. The [native runner](training/Readme.md#run-the-native-tools-directly) supports self-play and replay for all nine games and can start from a saved variation. The interactive `s` command below plays moves in the current game and does not train a model.
 
 ### Random self-play
 

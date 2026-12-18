@@ -13,7 +13,7 @@ bootstrap()
 
 import torch
 
-from artifacts import file_digest, inside, save_json, save_torch
+from artifacts import file_digest, inside, load_torch, save_json
 from batches import Batch
 from collection import collect, snapshot
 from dataset import Dataset, partition
@@ -25,7 +25,7 @@ from orientation import reorient
 from portable import export, probe, sample
 from run_state import initialize, resume
 from settings import expand, load
-from train import train_iteration
+from train import load_trainer, train_iteration
 
 
 class Training(unittest.TestCase):
@@ -125,6 +125,7 @@ class Training(unittest.TestCase):
             work = run.store.iteration(1)
             games, _ = collect(run.store, work, runtime, run.collection(run.latest()))
             window, count = snapshot(run.store, work, games, {}, run.training, run.seed)
+            self.assertTrue(all(g["teachers"][0]["model"] == run.initial_weights for g in games))
             # Keep complete records in non-sequential order and interrupt one line.
             shard = work.folder / "selfplay-00000.partial"
             lines = shard.read_bytes().splitlines(keepends=True)
@@ -141,7 +142,9 @@ class Training(unittest.TestCase):
             data = Dataset(run.store, runtime.runner, window, run.training)
             cached = run.store.data / "features" / (data.valid[0]["features"] + ".npz")
             cached.unlink()
-            trainer = Trainer(run.spec, run.training, run.seed, "cpu")
+            trainer = load_trainer(resumed, resumed.latest(), "cpu")
+            initial = load_torch(run.store.initial, run.initial_weights)
+            torch.testing.assert_close(trainer.model.state_dict(), initial["weights"], atol=0, rtol=0)
             batch = Batch(list(islice(data.validation(), 4)), trainer.extras, "cpu")
             self.assertTrue(cached.exists())
             output = trainer.model(*batch.inputs)
@@ -174,9 +177,7 @@ class Training(unittest.TestCase):
         with tempfile.TemporaryDirectory(dir=inside(ROOT / "checkpoints")) as name:
             folder = Path(name)
             run = initialize(folder, runtime, ROOT / "training/go-run.json", None, [])
-            model = create_model(run.spec)
-            weights, games = folder / "test.pt", folder / "games.jsonl"
-            save_torch(weights, {"spec": run.spec, "weights": model.state_dict()})
+            weights, games = run.store.initial, folder / "games.jsonl"
             recipes = folder / "recipes.json"
             stats = runtime.play(
                 games, "selfplay", "--config", recipes, "--model", weights, "--visits", 4,
@@ -207,14 +208,14 @@ class Training(unittest.TestCase):
         alternative = copy.deepcopy(game)
         alternative["board"]["source"] = "rectB(randInt(4, 8), 5);"
         cfg.update(sources=[{"recipe": game}], alternatives=[alternative], grid={"sideLens": [4, 5]}, evaluation=None)
-        cfg["search"].update(teacher="default", games=4, visits=3, cheapProbability=0, cheapVisits=1)
+        cfg["search"].update(games=4, visits=3, cheapProbability=0, cheapVisits=1)
         cfg["network"].update(width=8, layers=1)
         cfg["training"].update(steps=1, batch=2, windowGames=1)
         with tempfile.TemporaryDirectory(dir=inside(ROOT / "checkpoints")) as name:
             config, folder = Path(name) / "input.json", Path(name) / "run"
             save_json(config, cfg)
             run = initialize(folder, runtime, config, None, [])
-            trainer = Trainer(run.spec, run.training, run.seed, "cpu")
+            trainer = load_trainer(run, run.latest(), "cpu")
             first = train_iteration(runtime, run, trainer, run.latest())
             self.assertIsNone(first.incumbent)
             self.assertFalse(list(run.store.iteration(1).folder.glob("*.partial")))
@@ -232,7 +233,9 @@ class Training(unittest.TestCase):
             path = Path(name) / "config.json"
             cfg["evaluation"]["pairs"] = 3
             save_json(path, cfg)
-            self.assertEqual(expand(path)["evaluation"]["pairsBySource"], [1, 1, 1])
+            settings = expand(path)
+            self.assertEqual(settings["evaluation"]["pairsBySource"], [1, 1, 1])
+            self.assertEqual(settings["search"]["teacherPolicy"], "latest")
             cfg["evaluation"]["pairs"] = 2
             save_json(path, cfg)
             with self.assertRaisesRegex(ValueError, "one pair per source"):

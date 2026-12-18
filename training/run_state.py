@@ -6,13 +6,15 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from architectures import create_model
-from artifacts import checked, encoded, file_digest, load_torch, save_json, write, digest
+from artifacts import digest, encoded, file_digest, load_torch, save_json, save_torch
 from collection import CollectionPlan
 from native import Runtime, Teacher, Schedule
 from options import Search, Training, Evaluation
 from run_store import Store, Progress
 from runtime import inside
 from settings import compare, expand, load, versions
+
+RUN_FORMAT = "boards-run-v3"
 
 
 @dataclass(frozen=True)
@@ -25,28 +27,28 @@ class Run:
     search: Search
     training: Training
     evaluation: Evaluation | None
-    initial: Teacher | None
+    initial_weights: str
     retrain: list
-    warm: str | None
 
     @classmethod
     def read(cls, store: Store, manifest: dict):
         cfg = manifest["settings"]
-        initial = manifest["initialTeacher"]
         search = Search(**cfg["search"])
         gate = cfg["evaluation"]
         return cls(store, manifest["id"], digest(encoded(manifest)), cfg["seed"], manifest["spec"],
                    search, Training(**cfg["training"]), Evaluation(**gate) if gate else None,
-                   Teacher(search.teacher, initial) if initial else None, manifest["retrain"], manifest["warm"])
+                   manifest["initialWeights"], manifest["retrain"])
 
     def teacher(self, progress: Progress) -> Teacher | None:
-        if self.retrain or self.search.teacherPolicy == "fixed":
-            return self.initial
-        ref = progress.candidate if self.search.teacherPolicy == "latest" else progress.incumbent
+        if self.retrain:
+            return None
+        ref = {"latest": progress.candidate, "promoted": progress.incumbent,
+               "fixed": None}[self.search.teacherPolicy]
         if ref is None:
-            return self.initial
-        # The runner resolves the encoder to a registration for each game.
-        return Teacher(self.store.candidate(ref), {"id": None, "encoder": self.spec["encoder"], "model": ref.weights})
+            if file_digest(self.store.initial) != self.initial_weights:
+                raise ValueError("Initial network changed since the run was created")
+            return Teacher(self.store.initial, self.spec["encoder"], self.initial_weights)
+        return Teacher(self.store.candidate(ref), self.spec["encoder"], ref.weights)
 
     def collection(self, progress: Progress):
         schedule = Schedule(self.id, self.store.recipes, self.seed, self.search.maxEvents)
@@ -63,18 +65,11 @@ def evaluation_pool(cfg):
                             zip(cfg["sources"], gate["pairsBySource"], strict=True)]}
 
 
-def prepare(store: Store, runtime: Runtime, cfg, warm: Path | None, sources):
-    save_json(store.recipes, {"sources": cfg["sources"]})
-    save_json(store.configs, {"sources": cfg["sources"] + [{"recipe": r} for r in cfg["alternatives"]]})
-    spec = runtime.describe(store.configs, cfg)
-    if cfg["network"].get("auxiliary") and not spec["layout"]["ownership"]:
-        raise ValueError("This game does not provide ownership targets")
-    teacher = None if sources else runtime.bind(store.recipes, "teacher", cfg["search"]["teacher"])
-    if pool := evaluation_pool(cfg):
-        save_json(store.evaluation, pool)
-        for name in cfg["evaluation"]["opponents"]:
-            runtime.bind(store.evaluation, "opponent", name)
+def initialize_network(store: Store, spec: dict, seed: int, device: str, warm: Path | None):
+    """Pin the learner's starting weights before any self-play can start."""
+    import torch
 
+    torch.manual_seed(seed)
     model = create_model(spec)
     parent = None
     if warm:
@@ -83,12 +78,28 @@ def prepare(store: Store, runtime: Runtime, cfg, warm: Path | None, sources):
         for field in ("game", "rulesRevision", "encoder", "layout", "network", "grid"):
             compare(initial["spec"].get(field), spec.get(field), field)
         model.load_state_dict(initial["weights"])
-        write(store.warm, checked(warm, parent))
-    model.to(runtime.device)
+    # A warm start can have different recipes. Bind the weights to this run's spec.
+    save_torch(store.initial, {"spec": spec, "weights": model.state_dict()})
+    model.to(device)
+    return parent
+
+
+def prepare(store: Store, runtime: Runtime, cfg, warm: Path | None, sources):
+    save_json(store.recipes, {"sources": cfg["sources"]})
+    save_json(store.configs, {"sources": cfg["sources"] + [{"recipe": r} for r in cfg["alternatives"]]})
+    spec = runtime.describe(store.configs, cfg)
+    if cfg["network"].get("auxiliary") and not spec["layout"]["ownership"]:
+        raise ValueError("This game does not provide ownership targets")
+    if pool := evaluation_pool(cfg):
+        save_json(store.evaluation, pool)
+        for name in cfg["evaluation"]["opponents"]:
+            runtime.bind(store.evaluation, "opponent", name)
+
+    parent = initialize_network(store, spec, cfg["seed"], runtime.device, warm)
     manifest = {
-        "format": "boards-run-v2", "id": uuid.uuid4().hex, "settings": cfg,
+        "format": RUN_FORMAT, "id": uuid.uuid4().hex, "settings": cfg,
         "spec": spec, "versions": versions(runtime.runner), "device": runtime.device,
-        "initialTeacher": teacher, "warm": parent, "retrain": sources,
+        "initialWeights": file_digest(store.initial), "warm": parent, "retrain": sources,
         "streams": "sha256-splitmix64-v1", "targets": "pruned-visits-v1",
     }
     save_json(store.manifest, manifest)
@@ -118,6 +129,7 @@ def initialize(folder: Path, runtime: Runtime, config: Path, warm: Path | None, 
 def resume(folder: Path, runtime: Runtime, config: Path | None):
     store = Store(inside(folder))
     manifest = load(store.manifest)
+    compare(manifest["format"], RUN_FORMAT, "format")
     cfg = manifest["settings"]
     if config:
         compare(cfg, expand(config))

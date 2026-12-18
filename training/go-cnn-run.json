@@ -25,7 +25,6 @@
     "kernelSize": 3
   },
   "search": {
-    "teacher": "score-atari",
     "games": 32,
     "visits": 48,
     "cheapProbability": 0.25,
