@@ -1,9 +1,10 @@
 import { parentPort, workerData } from "node:worker_threads";
 import { SearchAgent } from "../ai/agent.js";
 import { nativeAlgorithms } from "../ai/native.js";
-import type { SearchRequest } from "../ai/protocol.js";
+import type { ExternalId, ExternalResult, ExternalTurn, ExternalUpdate } from "../ai/external.js";
+import type { Response, SearchRequest } from "../ai/protocol.js";
 import { prepareGame } from "../games/catalog.js";
-import { gtpMove, type GtpTurn } from "../games/go/gtp/turn.js";
+import { gtpMove } from "../games/go/gtp/turn.js";
 import type { ExternalReply, WorkerContext } from "./engine-worker.js";
 
 const { role, external } = workerData as WorkerContext;
@@ -11,12 +12,22 @@ const native = nativeAlgorithms();
 const live = new SearchAgent(native);
 
 // AgentClient permits one outstanding request on this worker.
-function play(turn: GtpTurn) {
-  return new Promise<string>((resolve, reject) => {
-    external.once("message", (reply: ExternalReply) => {
+function runExternal<Id extends ExternalId>(turn: ExternalTurn<Id>, progress: (update: ExternalUpdate<Id>) => void) {
+  return new Promise<ExternalResult<Id>>((resolve, reject) => {
+    function receive(reply: ExternalReply<Id>) {
+      if ("update" in reply) {
+        try { progress(reply.update); }
+        catch (error) {
+          external.off("message", receive);
+          reject(error);
+        }
+        return;
+      }
+      external.off("message", receive);
       if ("error" in reply) reject(new Error(reply.error));
-      else resolve(reply.move);
-    });
+      else resolve(reply.result);
+    }
+    external.on("message", receive);
     external.postMessage(turn);
   });
 }
@@ -35,16 +46,19 @@ function replay({ root, config, line }: SearchRequest) {
 
 parentPort!.on("message", async (request: SearchRequest) => {
   try {
-    if (role === "live" && request.settings.algorithm !== "gtp") {
+    if (role === "live" && Object.hasOwn(native, request.settings.algorithm)) {
       parentPort!.postMessage(await live.respond(request));
       return;
     }
     const position = replay(request);
     const agent = new SearchAgent({
       ...native,
-      gtp: { search: task => gtpMove(position, task, play) },
+      gtp: { search: (task, progress) => gtpMove(position, task, runExternal<"gtp">, progress) },
     });
-    parentPort!.postMessage(await agent.respond({ ...request, config: position.config, line: position.line }));
+    const reply = await agent.respond({ ...request, config: position.config, line: position.line }, progress => {
+      parentPort!.postMessage({ root: request.root, progress } satisfies Response);
+    });
+    parentPort!.postMessage(reply);
   } catch (error) {
     parentPort!.postMessage({ root: request.root, error: (error as Error).message });
   }

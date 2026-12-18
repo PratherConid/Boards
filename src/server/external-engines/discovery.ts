@@ -4,7 +4,7 @@ import { entries } from "../../ai/node-files.js";
 import { kataGo } from "../../games/go/gtp/katago.js";
 import { projectRoot } from "../../project-paths.js";
 import { childPath, EngineDirectories, installationRoot } from "./directory.js";
-import { EngineRegistry, type Installation } from "./registry.js";
+import { EngineRegistry, type InstalledEngine } from "./registry.js";
 
 export interface Manifest extends Record<string, unknown> {
   readonly id: string;
@@ -33,7 +33,7 @@ export function discoverEngines(directory = join(projectRoot, "external_engines"
     console.warn("Cannot open the external engine directory.", error);
     return new EngineRegistry();
   }
-  const found: Installation[] = [];
+  const found: InstalledEngine[] = [];
   for (const entry of entries(dirs.root)) {
     if (!entry.isDirectory()) continue;
     const path = join(dirs.root, entry.name);

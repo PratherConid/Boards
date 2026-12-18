@@ -2,8 +2,9 @@ import assert from "node:assert/strict";
 import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import type { ChosenMove } from "../src/ai/protocol.js";
-import { remoteSearch } from "../src/ai/remote.js";
+import type { ChosenMove, Review } from "../src/ai/protocol.js";
+import { remoteSearch, type RemoteUpdate } from "../src/ai/remote.js";
+import { basicGtp, readGtpCapabilities, type GtpCapabilities } from "../src/games/go/gtp/capabilities.js";
 import { standardGo } from "../src/games/go/config.js";
 import { kataGoMove } from "../src/games/go/gtp/katago.js";
 import { Gtp } from "../src/games/go/gtp/protocol.js";
@@ -38,7 +39,12 @@ test("passive discovery shares model directories, rejects unsafe manifests and e
     }));
   }
   await install("cpu");
-  await install("gpu");
+  await install("gpu", { capabilities: {
+    gtp_list_commands: ["genmove", "kata-genmove_analyze", "private-command"], evaluation: ["visits"],
+  } });
+  await install("boolean", { capabilities: { gtp_list_commands: true } });
+  await install("inject", { capabilities: { gtp_list_commands: ["genmove\nquit"] } });
+  await install("inconsistent", { capabilities: { gtp_list_commands: ["genmove"], evaluation: ["scoreLead"] } });
   await install("escape", { executable: "../gpu/private.exe" });
   await install("unknown", { type: "constructor" });
   await install("duplicate", { id: "cpu" });
@@ -46,15 +52,17 @@ test("passive discovery shares model directories, rejects unsafe manifests and e
   t.after(() => registry.close());
   const engines = registry.catalog.go.gtp!;
   assert.deepEqual(engines.map(e => e.id), ["cpu", "gpu"]);
+  assert.deepEqual(engines[0].capabilities, basicGtp);
+  assert.deepEqual(engines[1].capabilities, { gtp_list_commands: ["genmove", "kata-genmove_analyze"], evaluation: ["visits"] });
   assert.deepEqual(engines[0].models, engines[1].models);
   assert.deepEqual(engines[0].models.map(m => m.name), ["a.bin.gz", "b.txt"]);
   assert.match(engines[0].models[0].id, /^[a-f0-9]{64}$/);
   assert.doesNotMatch(JSON.stringify(registry.catalog), /private|shared|nested|executable|config/);
-  assert.equal(warnings.mock.callCount(), 3);
+  assert.equal(warnings.mock.callCount(), 6);
   await writeFile(join(models, "a.bin.gz"), "different model");
   const settings = { algorithm: "gtp", engineId: "cpu", modelId: engines[0].models[0].id, visits: 5 } as const;
   await assert.rejects(registry.run({
-    game: "go", settings, width: 9, height: 9, ko: "simple", komi: 6.5, initial: [], moves: [], color: "B",
+    game: "go", settings, operation: "play", width: 9, height: 9, ko: "simple", komi: 6.5, initial: [], moves: [], color: "B",
   }, new AbortController().signal), /file changed/);
 });
 
@@ -63,16 +71,38 @@ test("passive discovery shares model directories, rejects unsafe manifests and e
 const script = String.raw`
 let occupied, visits;
 require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
+  if (!line) return process.stdout.write("\r\n");
   const [id, cmd, a, b] = line.split(" ");
   if (cmd === "hold") return;
   if (cmd === "clear_board") occupied = false;
   if (cmd === "play" && b === "D4") occupied = true;
   if (cmd === "kata-set-param" && a === "maxVisits") visits = Number(b);
   if (cmd === "genmove" && visits === 1) process.exit(1);
+  if (cmd === "kata-analyze" || cmd.endsWith("_analyze")) {
+    const snapshot = n => "info move D4 visits 2 scoreStdev 3 prior 0.1 pv D4 pass rootInfo visits " + n +
+      " winrate 0.6 scoreLead -2.5\r\n";
+    process.stdout.write("=" + id + "\r\n" + snapshot(1));
+    if (cmd === "kata-analyze") {
+      setTimeout(() => process.stdout.write(snapshot(visits)), 20);
+    } else process.stdout.write(snapshot(visits) + "play " + (cmd === "kata-search_analyze" ? "pass" : "E5") + "\r\n\r\n");
+    return;
+  }
   const answer = cmd === "protocol_version" ? "2" : cmd === "genmove" ? (occupied ? "pass" : "D4") : "";
   process.stdout.write("=" + id + " " + answer + "\r\n\r\n");
 });`;
 const launch = (cwd: string) => ({ cwd, executable: process.execPath, args: ["-e", script] });
+
+function registryAt(path: string, capabilities: GtpCapabilities = basicGtp) {
+  return new EngineRegistry([{
+    game: "go", algorithm: "gtp", info: {
+      id: "cpu", name: "CPU", type: "katago", models: [{ id: "test", name: "Test" }], capabilities,
+    },
+    task(turn, progress) {
+      if (turn.settings.modelId !== "test") throw new Error("Missing test model.");
+      return { key: "cpu", launch: () => launch(path), run: child => kataGoMove(new Gtp(child), turn, capabilities, progress) };
+    },
+  }]);
+}
 
 test("an expired waiter cannot interrupt a running engine, cancellation retires it, and reuse is keyed", { timeout: 10_000 }, async t => {
   const pool = new EnginePool();
@@ -110,13 +140,9 @@ test("GTP reviews fail explicitly and online turns record a temporary fallback a
   const work = await workDirectory("engines");
   t.mock.method(console, "warn", () => {});
   const settings = { algorithm: "gtp", engineId: "cpu", modelId: "test", visits: 4 } as const;
-  const registry = () => new EngineRegistry([{
-    game: "go", algorithm: "gtp", info: { id: "cpu", name: "CPU", type: "katago", models: [{ id: "test", name: "Test" }] },
-    task: turn => ({ key: "cpu", launch: () => launch(work.path), run: child => kataGoMove(new Gtp(child), turn) }),
-  }]);
   let installed = true;
   const { request, authenticate, watch, restart } = await serverFixture(t, undefined,
-    () => installed ? registry() : new EngineRegistry());
+    () => installed ? registryAt(work.path) : new EngineRegistry());
   t.after(work.remove);
   const config = { game: "go", rules: standardGo() } as const;
   const session = new MatchSession(config, "Review");
@@ -125,7 +151,8 @@ test("GTP reviews fail explicitly and online turns record a temporary fallback a
   const first = await search();
   session.submit(0, first.move);
   assert.deepEqual((await search()).move.fields, {});
-  for (const bad of [{ prefix: [0] }, { actor: 0 }, { settings: { ...settings, executable: "private" } },
+  for (const bad of [{ prefix: [0] }, { actor: 0 }, { operation: "continuous" }, { operation: "kata-analyze" },
+    { settings: { ...settings, executable: "private" } },
     { settings: { ...settings, visits: 513 } }, { settings: { ...settings, modelId: "missing" } }]) {
     await request("/ai", { ...body(), ...bad }, {}, 400);
   }
@@ -150,4 +177,34 @@ test("GTP reviews fail explicitly and online turns record a temporary fallback a
   installed = true;
   await restart();
   assert.deepEqual(await seat(), { ...crash, fallbackTurns: 1 });
+});
+
+test("the same GTP installation can review, stream and play without mixing up evaluation and choice", async t => {
+  const capabilities = readGtpCapabilities({
+    gtp_list_commands: ["genmove", "kata-search_analyze", "kata-genmove_analyze", "kata-analyze"],
+    evaluation: ["visits", "winrate", "scoreLead", "prior", "pv"],
+  });
+  const { request, root } = await serverFixture(t, undefined, () => registryAt(import.meta.dirname, capabilities));
+  const session = new MatchSession({ game: "go", rules: standardGo(9) }, "Analysis");
+  const settings = { algorithm: "gtp", engineId: "cpu", modelId: "test", visits: 8 } as const;
+  const body = remoteSearch(requestSearch("test", session, 0, settings));
+  const review = (await request<{ report: ChosenMove }>("/ai", body)).data.report;
+  assert.deepEqual(review.choice.move.fields, {});
+  assert.equal(review.evaluation?.winrate, .6);
+  assert.equal(review.evaluation?.visits, 8);
+  assert.equal(review.evaluation?.scoreLead, -2.5);
+  assert.equal(review.evaluation?.candidates[0].prior, .1);
+  assert.equal(review.evaluation?.candidates[0].scoreStdev, undefined);
+  const response = await fetch(root() + "/ai", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ...body, operation: "continuous" }), signal: AbortSignal.timeout(5000),
+  });
+  const frames = (await response.text()).trim().split("\n").map(line => JSON.parse(line) as RemoteUpdate);
+  assert.equal(frames.length, 2);
+  assert.ok("progress" in frames[0] && frames[0].progress.visits === 1);
+  assert.ok("report" in frames[1] && !("choice" in frames[1].report));
+  assert.deepEqual((frames[1].report as Review).evaluation, review.evaluation);
+  const play = (await request<{ report: ChosenMove }>("/ai", { ...body, operation: "play" })).data.report;
+  assert.deepEqual(play.choice.selections, [40]);
+  assert.deepEqual(play.evaluation, review.evaluation);
 });

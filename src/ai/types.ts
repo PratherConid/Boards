@@ -1,5 +1,6 @@
 import type { EvaluatorInfo } from "../core/rules.js";
-import type { GtpEngineInfo, GtpOptions, GtpSettings } from "../games/go/gtp/settings.js";
+import type { GtpOptions, GtpSettings } from "../games/go/gtp/settings.js";
+export type { ExternalEngines } from "./external.js";
 
 export interface GridSpec {
   readonly sideLens: readonly number[];
@@ -34,10 +35,6 @@ export interface Selection {
 
 export interface AvailableEvaluator extends EvaluatorInfo {
   readonly checkpoints: readonly CheckpointInfo[];
-}
-
-export interface ExternalEngines {
-  readonly gtp?: readonly GtpEngineInfo[];
 }
 
 export interface EngineOptions {

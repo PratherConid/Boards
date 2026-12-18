@@ -37,6 +37,7 @@ export function gtpBoard(board: BoardGraph) {
   if (!Number.isInteger(height) || height < 2) return;
   const cells: number[] = [];
   const points: string[] = [];
+  const ownershipIndex: number[] = [];
   for (let site = 0; site < a.length; ++site) {
     const x = (a[site] - b[site] + width - 1) / 2;
     const y = a[site] - x;
@@ -45,6 +46,8 @@ export function gtpBoard(board: BoardGraph) {
     if (cells[cell] !== undefined) return;
     cells[cell] = site;
     points[site] = coordinate(x, y);
+    // GTP numbers rows from the bottom. Ownership starts at the top left.
+    ownershipIndex[site] = x + width * (height - 1 - y);
   }
   for (const [cell, site] of cells.entries()) {
     const neighbors = board.neighbors[site];
@@ -54,5 +57,5 @@ export function gtpBoard(board: BoardGraph) {
       || (x + 1 < width && !neighbors.includes(cells[cell + 1]))
       || (cell + width < cells.length && !neighbors.includes(cells[cell + width]))) return;
   }
-  return { width, height, points };
+  return { width, height, points, ownershipIndex };
 }

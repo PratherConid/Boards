@@ -1,7 +1,7 @@
 import { AgentClient } from "../ai/client.js";
-import type { EngineReport, SearchRequest } from "../ai/protocol.js";
+import type { ReportProgress, SearchRequest } from "../ai/protocol.js";
 import type { EngineChoice } from "../ai/types.js";
-import { remoteSearch, type ServerInfo } from "../ai/remote.js";
+import { remoteSearch, type RemoteResult, type RemoteUpdate, type ServerInfo } from "../ai/remote.js";
 import { OnlineClient } from "./online-client.js";
 
 let info: ServerInfo | undefined;
@@ -33,12 +33,25 @@ export class Inference {
   });
   private remote?: AbortController;
 
-  async search(host: EngineChoice["host"], request: SearchRequest) {
-    if (host === "browser") return this.browser.search(request);
+  async search(host: EngineChoice["host"], request: SearchRequest, progress?: ReportProgress) {
+    if (host === "browser") return this.browser.search(request, progress);
     const controller = this.remote = new AbortController();
     try {
-      const result = await OnlineClient.restore().request<{ report: EngineReport; info: ServerInfo }>(
-        "/ai", remoteSearch(request), controller.signal);
+      const client = OnlineClient.restore();
+      const body = remoteSearch(request);
+      if (body.operation === "continuous") {
+        for await (const update of client.stream<RemoteUpdate>("/ai", body, controller.signal)) {
+          if (controller.signal.aborted) return;
+          if ("error" in update) throw new Error(update.error);
+          if ("progress" in update) progress?.(update.progress);
+          else {
+            info = update.info;
+            return update.report;
+          }
+        }
+        throw new Error("The server stopped sending analysis.");
+      }
+      const result = await client.request<RemoteResult>("/ai", body, controller.signal);
       if (controller.signal.aborted) return;
       info = result.info;
       return result.report;

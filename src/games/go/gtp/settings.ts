@@ -1,8 +1,11 @@
-/** Public descriptors contain aliases and IDs only. No paths or launch flags. */
+import type { GtpCapabilities } from "./capabilities.js";
+
+/** Only public descriptors and recognized capabilities reach the browser. */
 export interface GtpEngineInfo {
   readonly id: string;
   readonly name: string;
   readonly type: "katago";
+  readonly capabilities: GtpCapabilities;
   readonly models: readonly { readonly id: string; readonly name: string }[];
 }
 

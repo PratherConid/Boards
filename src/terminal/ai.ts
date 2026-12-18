@@ -90,9 +90,9 @@ export class TerminalAI {
   private async search(session: MatchSession, node: number, prefix: number[], visits: number | undefined, play: boolean) {
     const { settings, model } = this.optionsForMove(session, visits);
     const key: AnalysisKey = { host: "terminal", game: session.game, node, prefix, settings };
-    const cached = this.cache.get(key);
+    const cached = this.cache.reusable(key);
     if (cached) return { report: cached, cached: true, settings };
-    const request = requestSearch("terminal", session, node, settings, prefix, play ? Date.now() : undefined);
+    const request = requestSearch("terminal", session, node, settings, prefix, play ? "play" : "review", Date.now());
     const report = await this.engine.search({ ...request, checkpoint: model });
     this.cache.put(key, report);
     return { report, cached: false, settings };
@@ -110,6 +110,7 @@ export class TerminalAI {
       console.log(describeChoice(report));
       return;
     }
+    if (!("policy" in report)) throw new Error("Expected a native analysis.");
     const actor = game.actor(node)!;
     console.log(`${report.visits} visits · ${report.reusedVisits} reused` + (cached ? " · cached" : ""));
     console.log(report.values.map((value, seat) => game.info.seats[seat] + " " + value.toFixed(3)).join(" · "));

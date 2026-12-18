@@ -1,5 +1,6 @@
 import { recordKey } from "../core/record-key.js";
 import type { EvaluatorInfo } from "../core/rules.js";
+import { gtpOperations } from "../games/go/gtp/capabilities.js";
 import { hasGtpModel, readGtp } from "../games/go/gtp/settings.js";
 import type {
   AlgorithmId, AvailableEvaluator, EngineHost, EngineOptions, EngineSettings, EngineStatus, ExternalEngines, SamplingId, Selection,
@@ -8,11 +9,16 @@ import type {
 type Input = Record<string, unknown>;
 type GameAlgorithms = { readonly id: string; readonly samplers: readonly string[] };
 export type Preview = "analysis" | "sample" | "suggestion";
+interface ReviewOptions {
+  readonly preview: Preview;
+  readonly draft: boolean;
+  readonly continuous: boolean;
+}
 
 function sampler<Id extends SamplingId>(algorithm: Id, label: string) {
   return {
     label,
-    preview: "sample" as const,
+    review: (): ReviewOptions => ({ preview: "sample", draft: true, continuous: false }),
     available: (game: GameAlgorithms) => game.samplers.includes(algorithm),
     read(input: Input) {
       if (Object.keys(input).some(key => key !== "algorithm")) {
@@ -24,12 +30,19 @@ function sampler<Id extends SamplingId>(algorithm: Id, label: string) {
 }
 
 export const algorithms = {
-  mcts: { label: "MCTS", preview: "analysis", available: () => true, read: readMcts },
+  mcts: {
+    label: "MCTS", available: () => true, read: readMcts,
+    review: () => ({ preview: "analysis", draft: true, continuous: false }),
+  },
   random: sampler("random", "Random"),
   "random-no-eye-fill": sampler("random-no-eye-fill", "Random no-eye-fill"),
   gtp: {
     label: "GTP Engines",
-    preview: "suggestion",
+    review(engines, engineId) {
+      const capabilities = engines?.gtp?.find(e => e.id === engineId)?.capabilities;
+      const operations = capabilities && gtpOperations(capabilities);
+      return { preview: operations?.analysis ? "analysis" : "suggestion", draft: false, continuous: !!operations?.continuous };
+    },
     available: (game, host) => game.id === "go" && host === "server",
     read(input, host, available) {
       if (available && !available.gtp) throw new Error("GTP engines are unavailable for this game.");
@@ -39,7 +52,7 @@ export const algorithms = {
 } satisfies {
   [Id in AlgorithmId]: {
     label: string;
-    preview: Preview;
+    review(engines?: ExternalEngines, engineId?: string): ReviewOptions;
     available(game: GameAlgorithms, host: EngineHost): boolean;
     read(input: Input, host: EngineHost, available?: EngineOptions): EngineSettings<Id>;
   };

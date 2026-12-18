@@ -1,4 +1,5 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
+import type { RemoteUpdate } from "../ai/remote.js";
 import { sessionParameter, validMatchId, type MatchCursor, type SignInView } from "../match/protocol.js";
 import { type Accounts, sessionCookie, sessionToken } from "./accounts.js";
 import { HttpError, nonnegativeInteger } from "./errors.js";
@@ -19,6 +20,32 @@ function matchCursor(query: URLSearchParams): MatchCursor | undefined {
   return after === undefined ? undefined : { after, chatVersion: cursor(query, "chat") };
 }
 
+async function serveAnalysis(request: IncomingMessage, response: ServerResponse, analysis: ServerAnalysis) {
+  const abort = new AbortController();
+  response.once("close", () => abort.abort());
+  const body = await jsonBody(request);
+  // Delay headers until the first update so setup errors retain their HTTP
+  // status. Skip stale intermediate frames when a client falls behind.
+  function send(update: RemoteUpdate) {
+    if (!response.headersSent) response.writeHead(200, { "Content-Type": "application/x-ndjson", "Cache-Control": "no-store" });
+    response.write(JSON.stringify(update) + "\n");
+  }
+  try {
+    const report = await analysis.search(body, abort.signal, progress => {
+      if (!response.destroyed && !response.writableNeedDrain) send({ progress });
+    });
+    if (response.destroyed) return;
+    if (!report) throw new HttpError(503, "Server analysis stopped.");
+    const result = { report, info: analysis.info };
+    if (body.operation !== "continuous") return json(response, result);
+    send(result);
+  } catch (error) {
+    if (!response.headersSent) throw error;
+    if (!response.destroyed) send({ error: (error as Error).message });
+  }
+  response.end();
+}
+
 export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEvents, analysis: ServerAnalysis, secureCookies: boolean) {
   return async (request: IncomingMessage, response: ServerResponse, pathname: string): Promise<boolean> => {
     if (!pathname.startsWith("/api/")) return false;
@@ -37,13 +64,7 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
       if (!user && peer !== "127.0.0.1" && peer !== "::1" && peer !== "::ffff:127.0.0.1") {
         throw new HttpError(401, "Sign in to use server analysis from another device.");
       }
-      const abort = new AbortController();
-      response.once("close", () => abort.abort());
-      const report = await analysis.search(await jsonBody(request), abort.signal);
-      if (!response.destroyed) {
-        if (!report) throw new HttpError(503, "Server analysis stopped.");
-        json(response, { report, info: analysis.info });
-      }
+      await serveAnalysis(request, response, analysis);
       return true;
     }
     if (pathname === "/api/me" && get) {

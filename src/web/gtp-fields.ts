@@ -30,6 +30,7 @@ export function gtpFields(field: Field, initial?: EngineChoice): AlgorithmEditor
   model.onchange = () => selections.set(engine.value, model.value);
 
   return {
+    get engineId() { return engine.value; },
     enable(enabled) {
       visits.disabled = engine.disabled = !enabled;
       model.disabled = !enabled || model.parentElement!.hidden;

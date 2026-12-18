@@ -4,7 +4,9 @@ import { setImmediate } from "node:timers/promises";
 import { SearchAgent } from "../src/ai/agent.js";
 import { AnalysisCache } from "../src/ai/cache.js";
 import { AgentClient } from "../src/ai/client.js";
-import type { EngineReport } from "../src/ai/protocol.js";
+import type { EngineReport, ReportProgress } from "../src/ai/protocol.js";
+import { standardGo } from "../src/games/go/config.js";
+import { placeStone } from "../src/games/go/move.js";
 import { engineMove } from "../src/ai/decision.js";
 import { nativeAgent } from "../src/ai/native.js";
 import { requestSearch, searchRoot } from "../src/match/engine.js";
@@ -123,4 +125,31 @@ test("the worker confirms resident models and temperature changes reuse complete
   await client.search({ ...task, settings: { ...settings, evaluator: "neural", checkpointId: a.id }, checkpoint: a });
   assert.equal(copies, 3);
   client.stop();
+});
+
+test("live estimates belong to the displayed node and late updates cannot replace a newer request", async () => {
+  const session = new MatchSession({ game: "go", rules: standardGo(3) }, "Review");
+  const match = new LocalMatch("test", session, [null, null]);
+  const view = (node: number) => ({ match, node, blocked: false, draft: [] });
+  const choice = { algorithm: "gtp", host: "server", engineId: "cpu", modelId: "test", visits: 100 } as const;
+  const streams: ReportProgress[] = [];
+  const controller = new AiController({
+    stop() {}, lookup: () => undefined,
+    start(position, _, options) {
+      streams.push(options.progress!);
+      return { root: searchRoot(match.id, session, position.node, []), result: new Promise<EngineReport>(() => {}), cached: false };
+    },
+  }, { changed() {}, feedback: assert.fail, defer: queueMicrotask, async submit() { assert.fail(); } });
+  controller.positionChanged(view(0));
+  controller.request(choice, "continuous", 1, true);
+  streams[0]({ visits: 5, candidates: [] });
+  assert.equal(controller.snapshot(choice).report?.visits, 5);
+  const node = session.submit(0, placeStone(4, 1));
+  controller.positionChanged(view(node), true);
+  assert.equal(controller.snapshot(choice).report, undefined);
+  controller.request(choice, "continuous", 1, true);
+  streams[1]({ visits: 10, candidates: [] });
+  streams[0]({ visits: 50, candidates: [] });
+  assert.equal(controller.snapshot(choice).report?.visits, 10);
+  controller.stop();
 });

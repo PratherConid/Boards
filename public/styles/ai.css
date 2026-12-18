@@ -12,7 +12,9 @@
 .engine-fields .panel-note { grid-column: 1 / -1; }
 .engine-fields label { display: grid; gap: 4px; min-width: 0; font-size: .85rem; }
 .engine-fields :is(input, select) { width: 100%; min-width: 0; }
-#ai-tab { gap: 10px; }
+/* The panel owns vertical scrolling. A wide results table can scroll
+ * horizontally without shrinking its grid row to zero height. */
+#ai-tab { grid-auto-rows: max-content; gap: 10px; }
 #ai-tab h3 { margin: 2px 0; }
 #ai-tab .choice { display: flex; align-items: center; gap: 5px; font-size: .9rem; }
 #ai-samples { margin-top: 5px; }
@@ -34,7 +36,8 @@
 .ai-actions button { height: max(3rem, var(--button-min-height)); padding: 3px; font-size: .9rem; white-space: normal; }
 .ai-actions:has(#ai-stop:not([hidden])) #ai-play { display: none; }
 #ai-status { height: 2.9em; overflow: auto; overflow-wrap: anywhere; }
-#ai-result { font-size: .87rem; font-variant-numeric: tabular-nums; }
+#ai-result { min-width: 0; overflow-x: auto; font-size: .87rem; font-variant-numeric: tabular-nums; }
+#ai-result .ai-line { margin: 0; padding: 6px 0; border-bottom: 1px solid var(--divider); overflow-wrap: anywhere; }
 #ai-result .ai-values { margin: 0 0 4px; font-weight: 600; color: var(--strong); }
 #ai-result table { border-collapse: collapse; width: 100%; margin: 10px 0; text-align: right; }
 #ai-result :is(th, td) { padding: 7px 4px; border-bottom: 1px solid var(--divider); }

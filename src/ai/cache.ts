@@ -1,5 +1,5 @@
 import type { OpenGame } from "../games/catalog.js";
-import type { Analysis, EngineReport } from "./protocol.js";
+import { evaluationOf, hasPolicy, type Analysis, type EngineReport, type Evaluation } from "./protocol.js";
 import type { EngineHost, EngineSettings } from "./types.js";
 import { analysisIdentity } from "./decision.js";
 
@@ -20,7 +20,7 @@ function keyOf({ node, prefix, settings, host, serverVersion }: AnalysisKey, rep
 }
 
 interface Entry {
-  report: Analysis;
+  report: Evaluation;
   size: number;
 }
 
@@ -38,13 +38,22 @@ export class AnalysisCache {
     return item.report;
   }
 
-  put(key: AnalysisKey, report: EngineReport) {
-    // Only an analysis can be reused. A chosen move belongs to its request.
-    if ("choice" in report) return;
-    const name = keyOf(key, report);
+  /** A stored evaluation can be displayed again. Only a native search
+   * distribution can replace a new request for a move. */
+  reusable(key: AnalysisKey) {
+    if (key.settings.algorithm !== "mcts") return;
+    const report = this.get(key);
+    if (report && hasPolicy(report)) return report;
+  }
+
+  put(key: AnalysisKey, result: EngineReport) {
+    const report = evaluationOf(result);
+    if (!report) return;
+    const name = keyOf(key, hasPolicy(report) ? report : undefined);
     if (!name) return;
-    const size = report.policy.length + (report.ownership?.points.length ?? 0)
-      + report.candidates.reduce((n, c) => n + c.selections.length + c.values.length + 1, 0);
+    const size = (report.ownership?.points.length ?? 0) + (hasPolicy(report)
+      ? report.policy.length + report.candidates.reduce((n, c) => n + c.selections.length + c.values.length + 1, 0)
+      : report.candidates.reduce((n, c) => n + c.selections.length + (c.pv?.length ?? 0) + 1, 0));
     const cache = this.games.get(key.game) ?? { size: 0, entries: new Map<string, Entry>() };
     const { entries } = cache;
     cache.size += size - (entries.get(name)?.size ?? 0);

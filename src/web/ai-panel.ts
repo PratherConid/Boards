@@ -1,4 +1,4 @@
-import type { Analysis } from "../ai/protocol.js";
+import { hasPolicy, type Evaluation } from "../ai/protocol.js";
 import type { Preview } from "../ai/settings.js";
 import type { EngineChoice } from "../ai/types.js";
 import type { AiController } from "./ai-controller.js";
@@ -11,16 +11,26 @@ import type { MatchAccess } from "./match-access.js";
 
 type Snapshot = ReturnType<AiController["snapshot"]>;
 
-function statusText(state: Snapshot, preview: Preview) {
+function statusText(state: Snapshot, preview: Preview, draftAllowed: boolean) {
   if (state.error) return state.error;
   if (state.remaining) return `AI moves remaining · ${state.remaining}`;
+  const { report } = state;
+  if (report) {
+    const parts: string[] = [];
+    if (state.running) parts.push("Searching…");
+    if (state.choice) parts.push(state.choice);
+    if (report.visits !== undefined) parts.push(`${report.visits} ${report.visits === 1 ? "visit" : "visits"}`);
+    if (hasPolicy(report) && report.reusedVisits) parts.push(`${report.reusedVisits} reused`);
+    if (state.cached) parts.push("cached");
+    return parts.join(" · ") || "Position analysis";
+  }
   if (state.running) return "Searching…";
   if (!state.ready) return "Choose a playable position to analyze.";
   if (state.selfPlay) return state.paused ? "AI paused during self-play." : "Self-play in progress.";
-  if (state.choice) return state.choice;
+  if (state.choice) return state.choice + (preview === "analysis" ? " · No estimates returned" : "");
   if (preview === "sample") return "Each play draws a fresh move without search.";
-  if (preview === "suggestion") return state.draft.length ? "Finish or cancel the current selection first."
-    : "Ask for a move at the displayed position. Playing requests a fresh move.";
+  if (!draftAllowed && state.draft.length) return "Finish or cancel the current selection first.";
+  if (preview === "suggestion") return "Ask for a move at the displayed position. Playing requests a fresh move.";
   return state.draft.length ? "Analyze the remaining selections in this move." : "Analyze the position shown on the board.";
 }
 
@@ -29,6 +39,7 @@ export class AiPanel {
   private readonly players = new AiPlayers(() => this.controller.playersChanged());
   private readonly pauseButton = element<HTMLButtonElement>("pause-ai");
   private readonly analyzeButton = element<HTMLButtonElement>("ai-analyze");
+  private readonly live = element<HTMLInputElement>("ai-live");
   private readonly playButton = element<HTMLButtonElement>("ai-play");
   private readonly stopButton = element<HTMLButtonElement>("ai-stop");
   private readonly count = element<HTMLInputElement>("ai-count");
@@ -37,7 +48,7 @@ export class AiPanel {
   private readonly showControl = element<HTMLInputElement>("ai-control");
   private match?: MatchAccess;
   private fields?: ReturnType<typeof engineFields>;
-  private shown?: Analysis;
+  private shown?: Evaluation;
 
   constructor(
     private readonly controller: AiController,
@@ -50,6 +61,7 @@ export class AiPanel {
     this.pauseButton.onclick = () => controller.togglePause();
     this.stopButton.onclick = element("stop-ai-run").onclick = () => { controller.stop(); this.redraw(); };
     this.showControl.onchange = () => this.redraw();
+    this.live.onchange = () => this.redraw();
     this.analyzeButton.onclick = () => this.request(false, undefined, 1, Boolean(this.shown));
     this.playButton.onclick = () => this.request(true, undefined, this.count.valueAsNumber);
     this.count.oninput = () => this.playButton.textContent = this.count.valueAsNumber > 1 ? "Play AI moves" : "Play AI move";
@@ -59,6 +71,7 @@ export class AiPanel {
 
   private open(match: MatchAccess) {
     this.showControl.checked = false;
+    this.live.checked = false;
     this.count.value = "1";
     this.playButton.textContent = "Play AI move";
     let form = this.forms.get(match);
@@ -74,8 +87,9 @@ export class AiPanel {
     element("ai-settings").replaceChildren(form.fields);
   }
 
-  private present({ report, cached, match, node, draft }: Snapshot) {
+  private present({ report, match, node, draft }: Snapshot) {
     if (report === this.shown) return;
+    const expanded = Array.from(this.result.querySelectorAll("details"), item => item.open);
     this.shown = report;
     this.result.replaceChildren();
     element("ai-overlay").hidden = !report?.ownership;
@@ -84,13 +98,12 @@ export class AiPanel {
     if (report.ownership) {
       const pieces = game.view(node).pieces;
       const visible = report.ownership.points.some((point, index) => point && !pieces[index]);
-      element("ai-samples").textContent = visible
-        ? `Larger squares mean stronger agreement across ${report.ownership.samples} search samples.`
-        : "No empty sites have a majority estimate yet.";
+      element("ai-samples").textContent = !visible ? "No empty sites have a majority estimate yet."
+        : report.ownership.samples === undefined ? "Larger squares mean stronger predicted ownership."
+        : `Larger squares mean stronger agreement across ${report.ownership.samples} search samples.`;
     }
     this.result.append(showAnalysis(game, node, draft, report));
-    this.status.textContent = `${report.visits} ${report.visits === 1 ? "visit" : "visits"}` + (report.reusedVisits ? ` · ${report.reusedVisits} reused` : "")
-      + (cached ? " · cached" : "");
+    this.result.querySelectorAll("details").forEach((item, index) => { item.open = expanded[index] ?? false; });
   }
 
   render(match: MatchAccess) {
@@ -108,15 +121,18 @@ export class AiPanel {
     this.pauseButton.disabled = blocked || Boolean(draft.length || remaining);
     this.pauseButton.textContent = paused ? "Resume AI" : "Pause AI";
     this.players.block(manualBlocked || Boolean(draft.length));
-    const preview = this.fields!.preview();
-    this.analyzeButton.disabled = !settings || !ready || manualBlocked || (preview === "suggestion" && draft.length > 0);
+    const options = this.fields!.review();
+    element("ai-live-option").hidden = !options.continuous;
+    this.live.disabled = !options.continuous || manualBlocked;
+    const preview = options.continuous && this.live.checked ? "analysis" : options.preview;
+    this.analyzeButton.disabled = !settings || !ready || manualBlocked || (!options.draft && draft.length > 0);
     this.playButton.disabled = this.analyzeButton.disabled || !state.canPlay;
     this.stopButton.hidden = !running || Boolean(state.automatic);
     element("stop-ai-run").hidden = !remaining;
     this.present(state);
     this.analyzeButton.textContent = preview === "sample" ? "Sample move" : preview === "suggestion" ? "Suggest move"
       : this.shown ? "Analyze again" : "Analyze";
-    if (!this.shown) this.status.textContent = statusText(state, preview);
+    this.status.textContent = statusText(state, preview, options.draft);
   }
 
   temperature(value: number) {
@@ -127,7 +143,9 @@ export class AiPanel {
   request(play: boolean, visits?: number, count = 1, refresh = false) {
     try {
       if (visits !== undefined) this.fields!.setVisits(visits);
-      this.controller.request(this.fields!.read(), play, count, refresh);
+      const settings = this.fields!.read();
+      const live = this.live.checked && this.fields!.review().continuous;
+      this.controller.request(settings, play ? "play" : live ? "continuous" : "review", count, refresh);
     } catch (error) {
       this.controller.fail(error);
     }

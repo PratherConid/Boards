@@ -22,9 +22,13 @@ function environment(cwd: string) {
   };
 }
 
+/** The driver decides when the reply is complete. An interactive command may
+ * need a follow-up line to stop the engine before the final delimiter. */
+type ReceiveLine = (line: string, send: (line: string) => void) => boolean;
+
 interface Reply {
-  readonly end: string;
-  readonly resolve: (text: string) => void;
+  readonly receive: ReceiveLine;
+  readonly resolve: () => void;
   readonly reject: (reason: Error) => void;
 }
 
@@ -55,12 +59,16 @@ export class EngineProcess {
 
   get alive() { return !this.stopped; }
 
-  exchange(line: string, end: string) {
-    if (this.stopped || this.pending) throw new Error("The external engine is unavailable.");
+  private send(line: string) {
     if (/[\r\n\0]/.test(line)) throw new Error("Invalid external engine command.");
-    return new Promise<string>((resolve, reject) => {
-      this.pending = { resolve, reject, end };
-      this.child.stdin.write(line + "\n");
+    this.child.stdin.write(line + "\n");
+  }
+
+  exchange(line: string, receive: ReceiveLine) {
+    if (this.stopped || this.pending) throw new Error("The external engine is unavailable.");
+    return new Promise<void>((resolve, reject) => {
+      this.pending = { resolve, reject, receive };
+      this.send(line);
     });
   }
 
@@ -68,14 +76,26 @@ export class EngineProcess {
     if (this.stopped) return;
     const reply = this.pending;
     this.output += chunk.replaceAll("\r", "");
-    if (!reply || this.output.length > 65536) return this.fail("Unexpected external engine output.");
-    const index = this.output.indexOf(reply.end);
-    if (index < 0) return;
-    if (index + reply.end.length !== this.output.length) return this.fail("Unexpected extra external engine reply.");
-    const text = this.output.slice(0, index);
-    this.output = "";
-    this.pending = undefined;
-    reply.resolve(text);
+    if (!reply) return this.fail("Unexpected external engine output.");
+    // Bound each line independently. Periodic analysis must not accumulate
+    // the whole search in memory or depend on how the OS splits pipe reads.
+    while (true) {
+      const index = this.output.indexOf("\n");
+      if ((index < 0 ? this.output.length : index) > 65536) return this.fail("Unexpected external engine output.");
+      if (index < 0) return;
+      const line = this.output.slice(0, index);
+      this.output = this.output.slice(index + 1);
+      try {
+        if (!reply.receive(line, next => this.send(next))) continue;
+      } catch (error) {
+        void this.close((error as Error).message);
+        return;
+      }
+      if (this.output) return this.fail("Unexpected extra external engine reply.");
+      this.pending = undefined;
+      reply.resolve();
+      return;
+    }
   }
 
   private fail(message: string, cause?: Error) {

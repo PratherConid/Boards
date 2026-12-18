@@ -5,6 +5,7 @@ import type { EngineSettings } from "./types.js";
 /** Keep reuse and move selection together. Temperature changes the draw
  * from a completed search, so it is deliberately absent from the key. */
 export function analysisIdentity(settings: EngineSettings, report?: Analysis) {
+  if (settings.algorithm === "gtp") return [settings.algorithm, settings.engineId, settings.modelId, settings.visits];
   if (settings.algorithm !== "mcts") return;
   // A time-limited result may fall short of the requested budget.
   if (report && report.visits - report.reusedVisits < settings.visits) return;
@@ -15,7 +16,7 @@ export function analysisIdentity(settings: EngineSettings, report?: Analysis) {
  * Review still reports every legal action, ranked by search alone. */
 export function engineMove(report: EngineReport, settings: EngineSettings, random: RandomIndex = uniformIndex) {
   if ("choice" in report) return report.choice.move;
-  if (settings.algorithm !== "mcts") throw new Error("This algorithm must return a complete move.");
+  if (settings.algorithm !== "mcts" || !("policy" in report)) throw new Error("This algorithm must return a complete move.");
   if (report.recovery) return report.recovery.move;
   const { temperature } = settings;
   const best = report.candidates[0];

@@ -1,4 +1,4 @@
-import { sameRoot, type EngineReport, type Response, type SearchRequest, type SearchRoot } from "./protocol.js";
+import { sameRoot, type EngineReport, type ReportProgress, type Response, type SearchRequest, type SearchRoot } from "./protocol.js";
 import { engineCheckpointId } from "./settings.js";
 import type { AlgorithmId } from "./types.js";
 
@@ -17,13 +17,14 @@ export class AgentClient {
   private pending?: {
     root: SearchRoot;
     algorithm: AlgorithmId;
+    progress?: ReportProgress;
     resolve: (report?: EngineReport) => void;
     reject: (error: Error) => void;
   };
 
   constructor(private readonly spawn: Spawn) {}
 
-  search(request: SearchRequest): Promise<EngineReport | undefined> {
+  search(request: SearchRequest, progress?: ReportProgress): Promise<EngineReport | undefined> {
     if (this.pending) this.stop();
     return new Promise((resolve, reject) => {
       if (!this.port) {
@@ -31,10 +32,27 @@ export class AgentClient {
           if (this.port !== port) return;
           const job = this.pending;
           if (!job) return;
+          if (!sameRoot(job.root, reply.root)) {
+            job.reject(new Error("Unexpected engine response for a different position."));
+            this.stop();
+            return;
+          }
+          if ("progress" in reply) {
+            try { job.progress?.(reply.progress); }
+            catch (error) {
+              job.reject(error as Error);
+              this.stop();
+            }
+            return;
+          }
           this.pending = undefined;
           this.resident = undefined;
-          if (!sameRoot(job.root, reply.root)) return job.reject(new Error("Unexpected engine response for a different position."));
-          if ("error" in reply) return job.reject(new Error(reply.error));
+          if ("error" in reply) {
+            // The worker may have rejected a partial update while its
+            // external process is still writing the rest of the response.
+            if (job.progress) this.stop();
+            return job.reject(new Error(reply.error));
+          }
           this.resident = { algorithm: job.algorithm, ids: reply.resident };
           job.resolve(reply.report);
         }, message => {
@@ -45,7 +63,7 @@ export class AgentClient {
         this.port = port;
       }
       const { algorithm } = request.settings;
-      this.pending = { root: request.root, algorithm, resolve, reject };
+      this.pending = { root: request.root, algorithm, progress: request.operation === "continuous" ? progress : undefined, resolve, reject };
       try {
         // Only this algorithm's last successful reply can confirm residency.
         const id = request.checkpoint?.id;

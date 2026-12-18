@@ -72,7 +72,7 @@ export class Matches {
     const room = this.load(id);
     const settings = room.activeEngine;
     if (!settings) return;
-    const request = requestSearch(id, room.session, room.session.head, settings, [], this.now());
+    const request = requestSearch(id, room.session, room.session.head, settings, [], "play", this.now());
     const checkpoint = checkpointFor(this.models.get(request.config.game), engineCheckpointId(settings));
     const fallback = settings.algorithm === "gtp" ? builtInSearch(room.session.game.info.evaluators, settings.visits) : undefined;
     return { ...request, checkpoint, fallback };

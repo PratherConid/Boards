@@ -107,7 +107,11 @@ To check which programs an export accepts, [inspect the ONNX file](training/Read
 
 ### Using KataGo
 
-For Go, select **Run AI on → Server**, then **Algorithm → GTP Engines**. Choose an **Engine**, a **Model** and **Visits per move** (1–512). The same settings work for local seats, online AI seats and the AI tab. **Suggest move** asks for one move at the displayed position without playing it. **Play AI move** asks again and plays the reply. GTP suggestions have no cached analysis table or ownership overlay. Finish or cancel any partial selection first.
+For Go, select **Run AI on → Server**, then **Algorithm → GTP Engines**. Choose an **Engine**, a **Model** and **Visits per move** (1–512). The same settings work for local seats, online AI seats and the AI tab. Finish or cancel any partial selection before asking the engine.
+
+- **Analyze** reviews the displayed position without playing. The table shows estimates for the player to move. A positive lead means that player is ahead by the indicated number of points. Expand **Move estimates** for priors and score spread, or **Suggested lines** for continuations. **Show estimated ownership** marks empty intersections with the predicted owner's color. The available results depend on the installation. A very short search can return just a move.
+- **Live analysis updates** streams estimates during review when available. Use **Stop** to interrupt the search. Boards stops at the first update reaching the visit target, so the final count can exceed it.
+- **Suggest move** appears for installations with move selection only. **Play AI move** always asks the engine for a fresh choice. The tab keeps completed evaluations for review at the same node with the same engine, network and visit budget. They stay out of the database and game exports.
 
 The server administrator installs the executable. Only use trusted binaries and configurations. Download a [KataGo release](https://github.com/lightvector/KataGo/releases) for your system and a [KataGo network file](https://katagotraining.org/networks/). For example, a Windows CPU installation can use this layout under the Boards root.
 
@@ -131,11 +135,16 @@ Create `external_engines/katago-cpu/engine.json` with the following fields. Adju
   "type": "katago",
   "executable": "katago.exe",
   "config": "default_gtp.cfg",
-  "models": "katago_models"
+  "models": "katago_models",
+  "capabilities": {
+    "gtp_list_commands": ["genmove", "kata-genmove_analyze", "kata-search_analyze", "kata-analyze"],
+    "evaluation": ["visits", "winrate", "scoreLead", "scoreStdev", "prior", "pv", "ownership"]
+  }
 }
 ```
 
 - Give each installation a unique, stable ID. Use letters, digits, hyphens and underscores, starting with a letter or digit. The executable and GTP config paths start in the installation folder. The models path starts in `external_engines/`, so multiple installations can share networks. Use ordinary files and directories without links or `..`.
+- List supported search commands in `capabilities.gtp_list_commands` and the measurements to expose in `capabilities.evaluation`. The example lists all recognized fields. Remove unavailable commands and fields for your build. Omitting `capabilities` gives basic `genmove` support. Boards reads these lists at startup without launching the engine.
 - Keep machine settings such as thread count and GPU selection in the GTP config. Keep all data and output paths inside Boards. Git ignores `external_engines/`. Boards' own ONNX checkpoints belong in `models/`.
 - Restart the Boards server after changing files. Discovery scans each configured model folder recursively for `.bin.gz`, `.bin`, `.txt.gz` and `.txt` files. The short ID distinguishes models with the same name. The first move starts KataGo and loads the network, which can take longer than later moves. Check the server console for skipped installations or engine errors.
 

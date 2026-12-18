@@ -1,7 +1,7 @@
 import type { CheckpointInfo, EngineSettings, ExternalEngines } from "./types.js";
 import type { RecordEvent } from "../core/game-tree.js";
 import type { GameConfig } from "../games/catalog.js";
-import type { SearchRequest } from "./protocol.js";
+import type { EngineReport, Evaluation, SearchRequest } from "./protocol.js";
 
 /** Public host capabilities. The server retains the files and launch details. */
 export interface ServerInfo {
@@ -18,13 +18,17 @@ export interface RemoteSearch {
   actor: number;
   prefix: readonly number[];
   settings: EngineSettings;
+  operation: SearchRequest["operation"];
   timeMs?: number;
 }
+
+export interface RemoteResult { report: EngineReport; info: ServerInfo }
+export type RemoteUpdate = { progress: Evaluation } | RemoteResult | { error: string };
 
 export function remoteSearch(request: SearchRequest): RemoteSearch {
   const { config, line, settings, root, stopAt } = request;
   return {
-    config, line, settings, actor: root.actor, prefix: root.prefix,
+    config, line, settings, actor: root.actor, prefix: root.prefix, operation: request.operation,
     timeMs: stopAt === undefined ? undefined : Math.max(0, stopAt - Date.now()),
   };
 }

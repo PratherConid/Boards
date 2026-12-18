@@ -1,5 +1,5 @@
 import { uniformIndex } from "../core/chance.js";
-import { sameRoot, type SearchRequest, type SearchRoot } from "../ai/protocol.js";
+import { sameRoot, type SearchOperation, type SearchRequest, type SearchRoot } from "../ai/protocol.js";
 import type { AlgorithmId, EngineSettings } from "../ai/types.js";
 import { millisecondsLeft } from "./clock.js";
 import type { MatchSession } from "./session.js";
@@ -22,10 +22,11 @@ export function searchRoot(match: string, session: MatchSession, node: number, p
 }
 
 export function requestSearch<Id extends AlgorithmId>(match: string, session: MatchSession, node: number,
-  settings: EngineSettings<Id>, prefix: readonly number[] = [], playAt?: number): SearchRequest<Id> {
+  settings: EngineSettings<Id>, prefix: readonly number[] = [],
+  operation: SearchOperation = "review", playAt?: number): SearchRequest<Id> {
   const { game, config } = session;
   return {
-    stopAt: moveDeadline(session, node, playAt),
+    operation, stopAt: operation === "play" ? moveDeadline(session, node, playAt) : undefined,
     root: searchRoot(match, session, node, prefix),
     config, line: game.lineTo(node), settings, seed: uniformIndex(2 ** 32),
   };

@@ -46,6 +46,7 @@ export async function ai(page) {
   await click("#ai-analyze");
   await waitFor(`${status}.includes("8 visits")`);
   assert.equal(await evaluate(viewedNode), "0");
+  assert.ok(await evaluate('document.getElementById("ai-result").clientHeight > 0'));
   assert.equal(await evaluate('document.querySelector("#ai-result tbody tr td").textContent.includes("e")'), true);
   await click("#ai-play");
   await waitFor(`${viewedNode} === "1"`);

@@ -1,10 +1,14 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { AnalysisCache } from "../src/ai/cache.js";
+import { engineMove } from "../src/ai/decision.js";
 import { engineOptions } from "../src/ai/options.js";
 import { availableAlgorithms, readEngine } from "../src/ai/settings.js";
 import { pass } from "../src/core/move.js";
 import { goRectangle, standardGo } from "../src/games/go/config.js";
 import { gtpCompatibility } from "../src/games/go/gtp/compatibility.js";
+import { kataSnapshot } from "../src/games/go/gtp/analysis.js";
+import { readGtpCapabilities } from "../src/games/go/gtp/capabilities.js";
 import { kataGoMove } from "../src/games/go/gtp/katago.js";
 import { Gtp } from "../src/games/go/gtp/protocol.js";
 import { gtpMove } from "../src/games/go/gtp/turn.js";
@@ -56,15 +60,16 @@ test("KataGo receives the selected branch, setup and rules and must return a leg
   const request = requestSearch<"gtp">("branch", session, node, settings);
   const position = { game: session.game, node };
   const commands: string[] = [];
-  const gtp = new Gtp({ async exchange(line, end) {
-    assert.equal(end, "\n\n");
+  const gtp = new Gtp({ async exchange(line, receive) {
     const id = commands.length + 1;
     assert.ok(line.startsWith(id + " "));
     const command = line.slice(line.indexOf(" ") + 1);
     commands.push(command);
-    return "=" + id + " " + (id === 1 ? "2" : command.startsWith("genmove") ? "j5" : "");
+    assert.equal(receive("=" + id + " " + (id === 1 ? "2" : command.startsWith("genmove") ? "j5" : ""), assert.fail), false);
+    assert.equal(receive("", assert.fail), true);
   } });
   const report = await gtpMove(position, request, turn => kataGoMove(gtp, turn));
+  assert.ok("choice" in report && !report.evaluation);
   assert.deepEqual(report.choice.move, placeStone(44, 1));
   assert.equal(session.head, live);
   assert.deepEqual(commands, [
@@ -74,10 +79,42 @@ test("KataGo receives the selected branch, setup and rules and must return a leg
     "komi 5.5", "set_position W A1", "play B J1", "play W pass",
     "kata-set-param maxVisits 8", "kata-set-param maxTime 60", "genmove B",
   ]);
-  assert.deepEqual((await gtpMove(position, request, async () => "PASS")).choice.move, pass);
+  assert.deepEqual(engineMove(await gtpMove(position, request, async () => ({ move: "PASS" })), settings), pass);
   for (const reply of ["J1", "A1", "I3", "resign", "C4\nplay W D3"]) {
-    await assert.rejects(gtpMove(position, request, async () => reply));
+    await assert.rejects(gtpMove(position, request, async () => ({ move: reply })));
   }
-  const confused = new Gtp({ async exchange() { return "=2 B2"; } });
+  const confused = new Gtp({ async exchange(_, receive) { receive("=2 B2", assert.fail); } });
   await assert.rejects(confused.command("genmove B"), /out-of-order/);
+});
+
+test("GTP evaluations use the acting seat, actual grid order and declared fields, never the cached move", async () => {
+  const session = new MatchSession({ game: "go", rules: standardGo(3) }, "Review");
+  const node = session.submit(0, placeStone(4, 1));
+  const request = requestSearch<"gtp">("test", session, node, settings);
+  const caps = readGtpCapabilities({ gtp_list_commands: ["kata-search_analyze"], evaluation: ["visits", "scoreLead", "pv", "ownership"] });
+  const info = "info move A3 winrate 0.6 visits 6 scoreLead 1.25 prior 0.7 pv A3 C1 pass " +
+    "info move C1 visits 6 isSymmetryOf A3 pv C1 rootInfo scoreLead -0.5 visits 8 winrate 0.4";
+  const { evaluation } = kataSnapshot(info + " ownership 1 0 0 0 0 0 0 0 -0.5", caps.evaluation, 9);
+  const { game } = session;
+  const report = await gtpMove({ game, node }, request, async () => ({ move: "pass", evaluation }));
+  assert.deepEqual(engineMove(report, settings), pass);
+  const review = report.evaluation!;
+  assert.equal(review.visits, 8);
+  assert.equal(review.scoreLead, -0.5);
+  assert.equal("winrate" in review, false);
+  assert.equal("prior" in review.candidates[0], false);
+  assert.deepEqual(review.candidates[0].move, placeStone(6, 2));
+  assert.deepEqual(review.candidates[0].pv, ["A3", "C1", "Pass"]);
+  assert.deepEqual(review.ownership!.points, [null, null, [0, .75], null, null, null, [1, 1], null, null]);
+  assert.throws(() => kataSnapshot(info + " ownership 1 0", caps.evaluation, 9), /dimensions/);
+  assert.throws(() => kataSnapshot("info move A3 visits NaN", caps.evaluation, 9), /value/);
+  const cache = new AnalysisCache();
+  const key = { game, node, settings, host: "server", prefix: [], serverVersion: "a" } as const;
+  cache.put(key, report);
+  assert.equal(cache.get(key), review);
+  assert.equal(cache.reusable(key), undefined);
+  for (const changed of [{ node: session.variation(0, placeStone(2, 1)) }, { serverVersion: "b" },
+    { settings: { ...settings, modelId: "other" } }, { settings: { ...settings, visits: 9 } }]) {
+    assert.equal(cache.get({ ...key, ...changed }), undefined);
+  }
 });

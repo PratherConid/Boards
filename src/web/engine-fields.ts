@@ -10,6 +10,7 @@ import { gtpFields } from "./gtp-fields.js";
 export type Field = <T extends HTMLInputElement | HTMLSelectElement>(title: string, name: string, control: T) => T;
 
 export interface AlgorithmEditor {
+  readonly engineId?: string;
   /** Return true when discovery changes the selected settings or model. */
   update(context: {
     host: EngineChoice["host"];
@@ -116,7 +117,12 @@ export function engineFields(prefix: string, definition: EngineGame, serverOnly 
   algorithm.onchange = () => { selections.set(selectedHost(), selectedAlgorithm()); mount(); };
   chooseHost();
   return {
-    fields, preview: () => algorithms[selectedAlgorithm()].preview,
+    fields,
+    review() {
+      // Editing a visit budget or model must not hide the engine's controls.
+      const engines = selectedHost() === "server" ? serverInfo()?.engines[definition.game.info.id] : undefined;
+      return algorithms[selectedAlgorithm()].review(engines, editor?.engineId);
+    },
     setGame(next: EngineGame) { definition = next; update(); },
     refreshBrowserModels() { return selectedHost() === "browser" && update(); },
     show(enabled: boolean) { fields.hidden = !enabled; enable(); },

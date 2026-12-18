@@ -1,4 +1,4 @@
-import { describeChoice, type Analysis, type SearchRoot } from "../ai/protocol.js";
+import { describeChoice, evaluationOf, type Evaluation, type SearchOperation, type SearchRoot } from "../ai/protocol.js";
 import type { EngineChoice } from "../ai/types.js";
 import type { Move } from "../core/move.js";
 import { engineMove } from "../ai/decision.js";
@@ -30,7 +30,8 @@ export class AiController {
   private sequence?: { remaining: number; variation: boolean };
   private choice?: string;
   private error?: string;
-  private fresh?: Analysis;
+  private fresh?: Evaluation;
+  private interim?: Evaluation;
 
   constructor(private readonly search: Pick<AiSearch, "start" | "lookup" | "stop">, private readonly effects: Effects) {}
 
@@ -59,12 +60,14 @@ export class AiController {
     const { match, node, blocked, draft, selfPlay } = this.context!;
     const ready = !blocked && match.session.game.isDecision(node);
     const manualBlocked = blocked || Boolean(selfPlay) || this.running || this.submitting.has(match);
-    const report = ready && !manualBlocked && !this.error && choice ? this.search.lookup(this.context!, choice) : undefined;
+    const allowCache = !manualBlocked && (!this.choice || this.fresh);
+    const report = ready && !this.error && choice
+      ? this.interim ?? (allowCache ? this.search.lookup(this.context!, choice) : undefined) : undefined;
     return {
       match, node, blocked, draft, selfPlay, ready, manualBlocked, canPlay: this.canPlay,
       paused: this.paused.has(match), remaining: this.sequence?.remaining, running: this.running,
       automatic: this.job?.automatic, error: this.error, choice: this.choice,
-      report, cached: report !== this.fresh,
+      report, cached: !this.interim && report !== this.fresh,
     };
   }
 
@@ -91,11 +94,11 @@ export class AiController {
     const { match, node, draft, blocked, selfPlay } = this.context!;
     if (blocked || draft.length || this.running || this.submitting.has(match) || !match.session.game.isDecision(node)) return;
     const settings = this.automatic(match, node, Boolean(selfPlay));
-    if (settings) this.launch(settings, true, true, false);
+    if (settings) this.launch(settings, "play", true, false);
   }
 
   private resetDisplay() {
-    this.error = this.choice = this.fresh = undefined;
+    this.error = this.choice = this.fresh = this.interim = undefined;
   }
 
   playersChanged() {
@@ -133,8 +136,9 @@ export class AiController {
     this.effects.changed();
   }
 
-  request(settings: EngineChoice, play: boolean, count: number, refresh: boolean) {
+  request(settings: EngineChoice, operation: SearchOperation, count: number, refresh: boolean) {
     const view = this.context;
+    const play = operation === "play";
     if (!view || view.blocked || view.selfPlay || this.running || this.submitting.has(view.match)) {
       throw new Error("A request is already in progress.");
     }
@@ -144,7 +148,7 @@ export class AiController {
       this.pause();
       this.sequence = { remaining: count, variation: view.node !== view.match.session.head };
     }
-    this.launch(settings, play, false, refresh);
+    this.launch(settings, operation, false, refresh);
     this.effects.changed();
   }
 
@@ -154,13 +158,18 @@ export class AiController {
     this.effects.changed();
   }
 
-  private launch(settings: EngineChoice, play: boolean, automatic: boolean, refresh: boolean) {
+  private launch(settings: EngineChoice, operation: SearchOperation, automatic: boolean, refresh: boolean) {
     const context = this.context!;
     const { match } = context;
+    const play = operation === "play";
     const live = play && context.node === match.session.head && !this.sequence?.variation && context.selfPlay !== "variation";
     let task;
     try {
-      task = this.search.start(context, settings, live, refresh);
+      task = this.search.start(context, settings, { operation, live, refresh, progress: update => {
+        if (this.job?.root !== root || !this.current(root)) return;
+        this.interim = update;
+        this.effects.changed();
+      } });
     } catch (error) {
       this.pause();
       this.fail(error);
@@ -173,6 +182,7 @@ export class AiController {
     void result.then(async report => {
       if (this.job?.root !== root) return;
       this.job = undefined;
+      this.interim = undefined;
       if (!report || !this.current(root) || (play && !automatic && !this.canPlay)) {
         this.sequence = undefined;
         return;
@@ -191,13 +201,15 @@ export class AiController {
           this.submitting.delete(match);
           if (match === this.context?.match) this.schedule();
         }
-      } else if ("choice" in report) {
-        this.choice = describeChoice(report);
-        this.effects.feedback(this.choice);
       } else {
-        if (!cached) this.fresh = report;
-        const first = report.candidates[0];
-        this.effects.feedback(`${first.label} · ${first.visits} of ${report.visits} visits`);
+        if (!cached) this.fresh = evaluationOf(report);
+        if ("choice" in report) {
+          this.choice = describeChoice(report);
+          this.effects.feedback(this.choice);
+        } else if ("policy" in report) {
+          const first = report.candidates[0];
+          this.effects.feedback(`${first.label} · ${first.visits} of ${report.visits} visits`);
+        }
       }
     }).catch(error => {
       if (this.job?.root !== root) return;
@@ -222,7 +234,7 @@ export class AiController {
       if (this.sequence !== sequence) return;
       const current = this.context!;
       if (match === current.match && current.node === next.node && revision === match.session.revision
-        && this.canPlay && !current.draft.length) this.launch(settings, true, false, false);
+        && this.canPlay && !current.draft.length) this.launch(settings, "play", false, false);
       else this.sequence = undefined;
       this.effects.changed();
     });

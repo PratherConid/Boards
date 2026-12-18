@@ -234,7 +234,7 @@ test("a timed play can stop early while review still gets the requested visits",
   const session = new MatchSession({ game: "checkers" }, "Clock", undefined, { initialMs: 3000, incrementMs: 0 });
   session.startClock(0);
   const review = request(session, 12);
-  const move = requestSearch("test", session, 0, review.settings, [], 2999);
+  const move = requestSearch("test", session, 0, review.settings, [], "play", 2999);
   assert.equal(review.stopAt, undefined);
   assert.ok(move.stopAt! <= Date.now());
   const report = await new NativeMcts(new NativeLine()).search(move);

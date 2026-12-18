@@ -1,6 +1,6 @@
 import { MessageChannel, Worker, type MessagePort } from "node:worker_threads";
 import { AgentClient } from "../ai/client.js";
-import type { GtpTurn } from "../games/go/gtp/turn.js";
+import type { ExternalId, ExternalResult, ExternalTurn, ExternalUpdate } from "../ai/external.js";
 import type { EngineRegistry } from "./external-engines/registry.js";
 
 export interface WorkerContext {
@@ -8,7 +8,8 @@ export interface WorkerContext {
   readonly external: MessagePort;
 }
 
-export type ExternalReply = { move: string } | { error: string };
+export type ExternalReply<Id extends ExternalId = ExternalId> =
+  { result: ExternalResult<Id> } | { update: ExternalUpdate<Id> } | { error: string };
 
 /** Only normalized turns cross this channel. Keep subprocesses in the server
  * so killing a search worker also cancels its lease on a running engine. */
@@ -19,10 +20,12 @@ export function spawnAgent(engines: EngineRegistry, role: WorkerContext["role"])
     const worker = new Worker(new URL("./ai-worker.js", import.meta.url), {
       workerData: { role, external: port2 } satisfies WorkerContext, transferList: [port2],
     });
-    port1.on("message", async (turn: GtpTurn) => {
+    port1.on("message", async (turn: ExternalTurn) => {
       try {
-        const move = await engines.run(turn, cancelled.signal);
-        port1.postMessage({ move } satisfies ExternalReply);
+        const result = await engines.run(turn, cancelled.signal, update => {
+          port1.postMessage({ update } satisfies ExternalReply);
+        });
+        port1.postMessage({ result } satisfies ExternalReply);
       } catch (error) {
         if (cancelled.signal.aborted) return;
         // OS failures may contain local paths. Only protocol-level feedback
