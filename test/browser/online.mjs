@@ -33,6 +33,11 @@ export async function rooms(page) {
   await page.activate("#new-game");
   await setupFields({ "setup-game": "chess", "setup-mode": "online", "setup-title": "Delayed" });
   await waitFor('!document.getElementById("setup-submit").disabled');
+  await setupFields({ "setup-seat-1": "ai" });
+  assert.deepEqual(await evaluate(`["host", "algorithm"].map(name => {
+    const field = document.getElementById("setup-seat-1-" + name);
+    return [field.value, field.disabled];
+  })`), [["server", true], ["mcts", false]]);
   await page.activate("#setup-submit");
   await waitFor("window.replyPaused");
   await page.activate("#setup-dialog .dialog-close");

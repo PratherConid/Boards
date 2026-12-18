@@ -1,7 +1,7 @@
 import { checkpointFor, publicInfo } from "../ai/evaluators.js";
 import type { ModelLibrary } from "../ai/node-models.js";
 import { randomUUID } from "node:crypto";
-import { onlineVisitLimit, readEngine } from "../ai/settings.js";
+import { engineCheckpointId, readEngine } from "../ai/settings.js";
 import type { SearchRequest } from "../ai/protocol.js";
 import type { ServerInfo } from "../ai/remote.js";
 import { uniformIndex } from "../core/chance.js";
@@ -18,11 +18,11 @@ function readRequest(body: Record<string, unknown>, models: ModelLibrary): Searc
   }
   const actor = nonnegativeInteger(body.actor, "acting seat");
   const ms = body.timeMs === undefined ? undefined : nonnegativeInteger(body.timeMs, "time allowance");
-  const settings = readEngine(body.settings, undefined, onlineVisitLimit);
+  const settings = readEngine(body.settings, "server");
   return {
     root: { match: randomUUID(), revision: 0, actor, node: line.length, prefix },
     config: config as unknown as GameConfig, settings, line, seed: uniformIndex(2 ** 32), includeOwnership: true,
-    checkpoint: checkpointFor(models.get(config.game), settings),
+    checkpoint: checkpointFor(models.get(config.game), engineCheckpointId(settings)),
     stopAt: ms === undefined ? undefined : Date.now() + ms,
   };
 }

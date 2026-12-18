@@ -32,6 +32,13 @@ impl Default for Policy {
 }
 
 impl Policy {
+    pub fn adaptive() -> Self {
+        Self {
+            adaptive: true,
+            ..Self::default()
+        }
+    }
+
     pub fn scale(&self, visits: u32, deviations: Option<f32>) -> f32 {
         let base = self.puct * ((visits + 1) as f32).sqrt();
         let Some(sum) = deviations.filter(|_| visits > 1) else {

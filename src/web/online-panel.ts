@@ -1,4 +1,4 @@
-import { describeEngine } from "../ai/evaluators.js";
+import { describeEngine } from "../ai/settings.js";
 import type { AccountView } from "../match/protocol.js";
 import { button, element, label } from "./dom.js";
 import { InviteDialog } from "./invite-dialog.js";

@@ -1,4 +1,4 @@
-import { describeEngine } from "../ai/evaluators.js";
+import { describeEngine } from "../ai/settings.js";
 import { element, label } from "./dom.js";
 import type { MatchAccess } from "./match-access.js";
 import { Seats } from "./setup/seats.js";

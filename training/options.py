@@ -26,12 +26,20 @@ def positive(**fields_to_check):
 @dataclass(frozen=True)
 class Search:
     teacherPolicy: Literal["fixed", "latest", "promoted"]
+    initialGames: int
     games: int
     visits: int
     cheapProbability: float
     cheapVisits: int
     opening: int
     maxEvents: int
+
+    def indices(self, iteration: int) -> range:
+        """Task indices stay continuous across the switch and across retries."""
+        if iteration == 1:
+            return range(self.initialGames)
+        start = self.initialGames + (iteration - 2) * self.games
+        return range(start, start + self.games)
 
     def plan(self):
         return dict(visits=self.visits, opening=self.opening, cheapVisits=self.cheapVisits,

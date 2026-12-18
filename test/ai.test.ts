@@ -2,25 +2,26 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { testCheckpoint } from "./ai-fixture.js";
 import { availableEvaluators, incompatibility, publicInfo } from "../src/ai/evaluators.js";
-import { SearchAgent } from "../src/ai/agent.js";
+import { NativeMcts, nativeAgent } from "../src/ai/mcts.js";
+import { engineMove } from "../src/ai/decision.js";
 import { AgentClient } from "../src/ai/client.js";
-import { currentRoot, engineMove, requestSearch } from "../src/match/engine.js";
+import { currentRoot, requestSearch } from "../src/match/engine.js";
 import type { Response, SearchRequest } from "../src/ai/protocol.js";
 import { parseCommand } from "../src/core/commands.js";
 import { compileClegBoard } from "../src/core/cleg/index.js";
 import { standardGo } from "../src/games/go/config.js";
 import { MatchSession } from "../src/match/session.js";
 
-class AnalysisAgent extends SearchAgent {
-  override async search(task: SearchRequest) {
+class AnalysisAgent extends NativeMcts {
+  override async search(task: SearchRequest<"mcts">) {
     const report = await super.search(task);
-    assert.ok(!("sample" in report), "Expected a search report");
+    assert.ok(!("choice" in report), "Expected a search report");
     return report;
   }
 }
 
 function request(session: MatchSession, visits: number, draft: number[] = [], node = session.head) {
-  const settings = { evaluator: session.game.info.evaluators[0].id, temperature: 0, visits };
+  const settings = { algorithm: "mcts", evaluator: session.game.info.evaluators[0].id, temperature: 0, visits } as const;
   return { ...requestSearch("test", session, node, settings, draft), seed: 12345 };
 }
 
@@ -80,13 +81,13 @@ test("search stays outside the recorded tree and returns complete legal moves in
 
 test("Random draws complete chess moves and honors a selected source", async () => {
   const game = new MatchSession({ game: "chess" }, "Chess");
-  const agent = new SearchAgent();
+  const agent = nativeAgent();
   const draw = async (prefix: number[], seed: number) => {
     const task = request(game, 64, prefix);
     const report = await agent.search({ ...task, seed, settings: { ...task.settings, evaluator: "random" } });
-    assert.ok("sample" in report);
-    assert.deepEqual(engineMove(report), report.sample.move);
-    return report.sample.selections;
+    assert.ok("choice" in report);
+    assert.deepEqual(engineMove(report, task.settings), report.choice.move);
+    return report.choice.selections;
   };
   const moves = [];
   for (let seed = 0; seed < 160; seed++) moves.push(await draw([], seed));
@@ -109,7 +110,7 @@ test("neural evaluation is repeatable, reuses the played subtree, and rebuilds a
   const checkpoint = testCheckpoint();
   assert.throws(() => testCheckpoint(0.3, "bad-shape", 17), /ONNX shape/);
   const neural = (visits: number) => ({
-    ...request(session, visits), settings: { evaluator: "neural", checkpointId: checkpoint.id, temperature: 0, visits }, checkpoint,
+    ...request(session, visits), settings: { ...task.settings, evaluator: "neural", checkpointId: checkpoint.id, visits }, checkpoint,
   });
   await assert.rejects(agent.search({ ...neural(8), checkpoint: undefined }), /model is unavailable/);
   await assert.rejects(agent.search({ ...neural(8), checkpoint: testCheckpoint(-0.3) }), /model changed/);
@@ -131,14 +132,15 @@ test("neural evaluation is repeatable, reuses the played subtree, and rebuilds a
 
 test("move temperature samples by visits and leaves the analysis intact", async () => {
   const session = new MatchSession({ game: "othello" }, "Sampling");
-  const report = await new AnalysisAgent().search(request(session, 24));
+  const task = request(session, 24);
+  const report = await new AnalysisAgent().search(task);
   const [first, second] = report.candidates;
   const choices = { ...report, candidates: [{ ...first, visits: 3 }, { ...second, visits: 1 }] };
-  const pick = (temperature: number) => engineMove(choices, temperature, size => Math.floor(0.8 * size));
+  const pick = (temperature: number) => engineMove(choices, { ...task.settings, temperature }, size => Math.floor(0.8 * size));
   assert.deepEqual(pick(0), first.move);
   assert.deepEqual(pick(0.5), first.move);
   assert.deepEqual(pick(1), second.move);
-  assert.deepEqual(engineMove({ ...choices, recovery: first }, 1, size => size - 1), first.move);
+  assert.deepEqual(engineMove({ ...choices, recovery: first }, { ...task.settings, temperature: 1 }, size => size - 1), first.move);
   assert.deepEqual(parseCommand("em 4"), { kind: "ai", count: 4 });
   assert.deepEqual(parseCommand("ai 24 3"), { kind: "ai", visits: 24, count: 3 });
   for (const text of ["ai 10 0", "em 2.5", "temp -1", "temp Infinity"]) assert.throws(() => parseCommand(text));
@@ -192,11 +194,12 @@ test("an automated retry can always leave a position where every placement fails
     assert.equal((await agent.search(request(session, 4))).recovery, undefined);
     session.submit(session.revision, failed);
   }
-  const report = await agent.search(request(session, 16));
+  const task = request(session, 16);
+  const report = await agent.search(task);
   assert.ok(report.policy.some(p => p.action === 0));
   assert.equal((await agent.search(request(session, 4, [0]))).recovery, undefined);
-  assert.deepEqual(engineMove(report), { fields: {} });
-  session.submit(session.revision, engineMove(report));
+  assert.deepEqual(engineMove(report, task.settings), { fields: {} });
+  session.submit(session.revision, engineMove(report, task.settings));
   assert.equal((await agent.search(request(session, 4))).recovery, undefined);
 });
 
@@ -246,7 +249,7 @@ test("stopping a search drops its late reply even after another job has started"
   client.stop();
   const latest = client.search(task);
   callbacks[0]({ root: task.root, error: "obsolete" });
-  const reply = await new SearchAgent().respond(task);
+  const reply = await nativeAgent().respond(task);
   callbacks[1](reply);
   assert.equal(await old, undefined);
   const report = await latest;

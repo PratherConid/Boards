@@ -114,27 +114,34 @@ class Training(unittest.TestCase):
         config = load(ROOT / "training/go-run.json")
         for row in config["sources"]:
             row["recipe"] = load(ROOT / "training" / row["recipe"])
-        config["search"].update(games=6, visits=8, cheapProbability=0)
+        config["search"].update(games=4, visits=8, cheapProbability=0)
         config["training"].update(steps=2, batch=4)
         config["evaluation"] = None
         with tempfile.TemporaryDirectory(dir=inside(ROOT / "checkpoints")) as name:
             base = Path(name)
             source, folder = base / "config.json", base / "run"
             save_json(source, config)
-            run = initialize(folder, runtime, source, None, [])
+            run = initialize(folder, runtime, source, None, [], initial_games=6)
             work = run.store.iteration(1)
-            games, _ = collect(run.store, work, runtime, run.collection(run.latest()))
+            games, reports = collect(run.store, work, runtime, run.collection(run.latest()))
             window, count = snapshot(run.store, work, games, {}, run.training, run.seed)
-            self.assertTrue(all(g["teachers"][0]["model"] == run.initial_weights for g in games))
+            self.assertEqual([g["key"][2] for g in games], list(range(6)))
+            self.assertEqual(reports[0]["inference"], [])
+            self.assertGreater(count, 0)
+            for game in games:
+                teacher, = game["teachers"]
+                self.assertEqual((teacher["id"], teacher["model"], teacher["encoder"], teacher["direct"]),
+                                 ("uniform", None, None, False))
             # Keep complete records in non-sequential order and interrupt one line.
             shard = work.folder / "selfplay-00000.partial"
             lines = shard.read_bytes().splitlines(keepends=True)
             shard.write_bytes(lines[3] + lines[1] + lines[0][:10])
             shard.with_suffix(".stats").unlink()
-            resumed = resume(folder, Runtime(default_runner(), 2, 1, 4, "cpu"), source)
+            restarted = Runtime(default_runner(), 2, 1, 4, "cpu")
+            resumed = resume(folder, restarted, None)
             # Serialization order is significant for the exported checkpoint ID.
             self.assertEqual(json.dumps(run.spec), json.dumps(resumed.spec))
-            repaired, stats = collect(resumed.store, work, runtime, resumed.collection(resumed.latest()))
+            repaired, stats = collect(resumed.store, work, restarted, resumed.collection(resumed.latest()))
             self.assertEqual(stats[0]["games"], 4)
             self.assertEqual(games, repaired)
             self.assertEqual((window, count), snapshot(resumed.store, work, repaired, {}, resumed.training, resumed.seed))
@@ -167,10 +174,12 @@ class Training(unittest.TestCase):
             torch.testing.assert_close(trainer.candidate().state_dict(), restored.candidate().state_dict())
             export(base / "candidate.onnx", restored.candidate(), run.spec, batch.inputs)
 
+            with self.assertRaisesRegex(ValueError, "settings.search.initialGames"):
+                resume(folder, runtime, None, initial_games=5)
             config["search"]["visits"] += 1
             save_json(source, config)
             with self.assertRaisesRegex(ValueError, "settings.search.visits"):
-                resume(folder, runtime, source)
+                resume(folder, runtime, source, initial_games=6)
 
     def test_rust_selfplay_through_resident_pytorch(self):
         runtime = Runtime(default_runner(), 1, 3, 3, "cpu")
@@ -208,7 +217,7 @@ class Training(unittest.TestCase):
         alternative = copy.deepcopy(game)
         alternative["board"]["source"] = "rectB(randInt(4, 8), 5);"
         cfg.update(sources=[{"recipe": game}], alternatives=[alternative], grid={"sideLens": [4, 5]}, evaluation=None)
-        cfg["search"].update(games=4, visits=3, cheapProbability=0, cheapVisits=1)
+        cfg["search"].update(initialGames=3, games=4, visits=3, cheapProbability=0, cheapVisits=1)
         cfg["network"].update(width=8, layers=1)
         cfg["training"].update(steps=1, batch=2, windowGames=1)
         with tempfile.TemporaryDirectory(dir=inside(ROOT / "checkpoints")) as name:
@@ -217,14 +226,19 @@ class Training(unittest.TestCase):
             run = initialize(folder, runtime, config, None, [])
             trainer = load_trainer(run, run.latest(), "cpu")
             first = train_iteration(runtime, run, trainer, run.latest())
+            self.assertEqual(len(load(run.store.iteration(1).dataset)["fresh"]), 3)
             self.assertIsNone(first.incumbent)
             self.assertFalse(list(run.store.iteration(1).folder.glob("*.partial")))
             run = resume(folder, runtime, config)
             work = run.store.iteration(2)
             fresh, _ = collect(run.store, work, runtime, run.collection(run.latest()))
+            self.assertEqual([g["key"][2] for g in fresh], [3, 4, 5, 6])
             self.assertTrue(all(g["teachers"][0]["model"] == first.candidate.weights for g in fresh))
             window, _ = snapshot(run.store, work, fresh, run.store.window(first), run.training, run.seed)
             self.assertEqual([g["partition"] for g in window], ["train", "valid"])
+
+            warm = initialize(folder.parent / "warm", runtime, config, run.store.iteration(1).weights, [])
+            self.assertEqual(warm.teacher(warm.latest()).binding["model"], warm.initial_weights)
 
     def test_match_coverage_is_independent_of_training_weights(self):
         cfg = load(ROOT / "training/othello-run.json")
@@ -236,6 +250,9 @@ class Training(unittest.TestCase):
             settings = expand(path)
             self.assertEqual(settings["evaluation"]["pairsBySource"], [1, 1, 1])
             self.assertEqual(settings["search"]["teacherPolicy"], "latest")
+            self.assertEqual(settings["search"]["initialGames"], settings["search"]["games"])
+            with self.assertRaisesRegex(ValueError, "initialGames"):
+                expand(path, initial_games=0)
             cfg["evaluation"]["pairs"] = 2
             save_json(path, cfg)
             with self.assertRaisesRegex(ValueError, "one pair per source"):

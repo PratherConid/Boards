@@ -9,6 +9,17 @@ import type { MatchAccess } from "./match-access.js";
 
 type Snapshot = ReturnType<AiController["snapshot"]>;
 
+function statusText(state: Snapshot, direct: boolean) {
+  if (state.error) return state.error;
+  if (state.remaining) return `AI moves remaining · ${state.remaining}`;
+  if (state.running) return "Searching…";
+  if (!state.ready) return "Choose a playable position to analyze.";
+  if (state.selfPlay) return state.paused ? "AI paused during self-play." : "Self-play in progress.";
+  if (state.choice) return state.choice;
+  if (direct) return "Each play draws a fresh move without search.";
+  return state.draft.length ? "Analyze the remaining selections in this move." : "Analyze the position shown on the board.";
+}
+
 export class AiPanel {
   private readonly forms = new WeakMap<MatchAccess, ReturnType<typeof engineFields>>();
   private readonly players = new AiPlayers(() => {
@@ -87,7 +98,7 @@ export class AiPanel {
     try { settings = this.fields!.read(); }
     catch { /* A setting may be mid-edit. */ }
     const state = this.controller.snapshot(settings);
-    const { blocked, node, draft, selfPlay, paused, ready, manualBlocked, remaining, running } = state;
+    const { blocked, node, draft, paused, ready, manualBlocked, remaining, running } = state;
     this.pauseButton.hidden = match.online || !match.engines?.some(Boolean) || !match.session.game.isDecision(node);
     this.pauseButton.disabled = blocked || Boolean(draft.length || remaining);
     this.pauseButton.textContent = paused ? "Resume AI" : "Pause AI";
@@ -99,22 +110,17 @@ export class AiPanel {
     this.present(state);
     const direct = this.fields!.direct();
     this.analyzeButton.textContent = direct ? "Sample move" : this.shown ? "Analyze again" : "Analyze";
-    if (!this.shown) this.status.textContent = state.error ?? (remaining ? `AI moves remaining · ${remaining}`
-      : running ? "Searching…" : !ready ? "Choose a playable position to analyze."
-      : selfPlay && paused ? "AI paused during self-play." : selfPlay ? "Self-play in progress."
-      : direct ? state.sample ?? "Each play draws a fresh move without search."
-      : draft.length ? "Analyze the remaining selections in this move." : "Analyze the position shown on the board.");
+    if (!this.shown) this.status.textContent = statusText(state, direct);
   }
 
   temperature(value: number) {
-    this.fields!.temperature.value = String(value);
-    this.fields!.temperature.dispatchEvent(new Event("change", { bubbles: true }));
+    this.fields!.setTemperature(value);
     this.feedback(`Temperature set to ${value}.`);
   }
 
   request(play: boolean, visits?: number, count = 1, refresh = false) {
     try {
-      if (visits !== undefined) this.fields!.visits.value = String(visits);
+      if (visits !== undefined) this.fields!.setVisits(visits);
       this.controller.request(this.fields!.read(), play, count, refresh);
     } catch (error) {
       this.controller.fail(error);

@@ -18,6 +18,12 @@ export async function ai(page) {
   const idle = 'document.getElementById("ai-stop").hidden';
   const status = 'document.getElementById("ai-status").textContent';
   await click("#ai-tab-button");
+  const algorithm = id => evaluate(`(() => {
+    const field = document.getElementById("${id}-algorithm");
+    return [field.labels[0].firstChild.textContent, field.value, Array.from(field.options, o => o.text), field.disabled];
+  })()`);
+  const mcts = ["Algorithm", "mcts", ["MCTS"], false];
+  assert.deepEqual(await algorithm("ai"), mcts);
   const choices = 'Array.from(document.querySelector("#ai-evaluator").options, o => o.value)';
   assert.deepEqual(await evaluate(choices), ["positional", "material", "random"]);
   await square("e2");
@@ -46,6 +52,7 @@ export async function ai(page) {
   await setupFields({ "ai-temperature": 0 });
   await waitFor(`${status}.includes("cached")`);
   await setupFields({ "ai-evaluator": "random" });
+  assert.equal(await evaluate('document.getElementById("ai-algorithm").parentElement.hidden'), true);
   assert.equal(await evaluate('document.querySelector("#ai-visits").disabled'), true);
   await click("#ai-analyze");
   await waitFor(`${status}.includes("Sampled move")`);
@@ -62,6 +69,7 @@ export async function ai(page) {
   await waitFor('document.querySelector("#ai-players").textContent.includes("Random no-eye-fill")');
   await click("#ai-local summary");
   await setupFields({ "ai-seat-1-evaluator": "score-atari" });
+  assert.deepEqual(await algorithm("ai-seat-1"), mcts);
   assert.equal(await evaluate('document.querySelector("#ai-seat-1-visits").value'), defaultVisits);
   await click("#ai-apply");
   await waitFor(`document.querySelector("#ai-players").textContent.includes("Score and atari · ${defaultVisits} visits")`);
@@ -70,7 +78,9 @@ export async function ai(page) {
   await setupFields({ "setup-game": "othello" });
   await waitFor('document.getElementById("setup-seat-1")?.value === "host"');
   await setupFields({ "setup-seat-1": "ai", "setup-seat-1-visits": 8 });
+  assert.deepEqual(await algorithm("setup-seat-1"), mcts);
   await submitSetup();
+  await waitFor('document.getElementById("ai-players").textContent.includes("MCTS · Position and mobility · 8 visits")');
   await waitFor('document.querySelector("#board [data-label=D3]")');
   await square("D3");
   await waitFor(`${viewedNode} === "2"`);

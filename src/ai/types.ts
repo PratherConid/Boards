@@ -37,17 +37,28 @@ export interface AvailableEvaluator extends EvaluatorInfo {
 
 export type SeatEngines = readonly (EngineStatus | null)[];
 
-export interface EngineSettings extends Selection {
-  readonly visits: number;
-  readonly temperature: number;
+/** These options belong to individual algorithms, not to the match or host. */
+export interface AlgorithmOptions {
+  mcts: Selection & {
+    readonly visits: number;
+    readonly temperature: number;
+  };
 }
+
+export type AlgorithmId = keyof AlgorithmOptions;
+export type EngineSettings<Id extends AlgorithmId = AlgorithmId> = {
+  [K in Id]: { readonly algorithm: K } & AlgorithmOptions[K];
+}[Id];
 
 /** View-only information about an online seat with a missing model. */
-export interface EngineStatus extends EngineSettings {
-  readonly fallbackFor?: Selection;
+export type EngineStatus = EngineSettings & {
+  readonly fallbackFor?: EngineSettings;
   readonly fallbackTurns?: number;
-}
+};
 
-export interface EngineChoice extends EngineSettings {
-  readonly host: "browser" | "server";
-}
+export type EngineHost = "browser" | "server" | "terminal";
+
+/** The browser can run a seat locally or delegate it to the server. */
+export type EngineChoice = EngineSettings & {
+  readonly host: Exclude<EngineHost, "terminal">;
+};

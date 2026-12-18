@@ -5,18 +5,43 @@ import { SearchAgent } from "../src/ai/agent.js";
 import { AnalysisCache } from "../src/ai/cache.js";
 import { AgentClient } from "../src/ai/client.js";
 import type { EngineReport } from "../src/ai/protocol.js";
+import { engineMove } from "../src/ai/decision.js";
+import { nativeAgent } from "../src/ai/mcts.js";
 import { requestSearch, searchRoot } from "../src/match/engine.js";
 import { MatchSession } from "../src/match/session.js";
 import { AiController } from "../src/web/ai-controller.js";
 import { LocalMatch } from "../src/web/match-access.js";
 import { testCheckpoint } from "./ai-fixture.js";
 
-const settings = { host: "browser", evaluator: "position-mobility", visits: 16, temperature: 0 } as const;
+const settings = { host: "browser", algorithm: "mcts", evaluator: "position-mobility", visits: 16, temperature: 0 } as const;
+
+test("a worker can return a move without a native search, model or cacheable analysis", async () => {
+  const session = new MatchSession({ game: "othello" }, "Move only");
+  const task = requestSearch("test", session, 0, settings);
+  await assert.rejects(new SearchAgent({}).search(task), /unavailable on this host/);
+  const move = { fields: { at: { kind: "vertex", id: 19 } } } as const;
+  const agent = new SearchAgent({
+    mcts: { async search(request) {
+      assert.equal(request, task);
+      return { choice: { move, label: "D3", selections: [19] } };
+    } },
+  });
+  const reply = await agent.respond(task);
+  assert.ok("report" in reply);
+  assert.deepEqual(reply.resident, []);
+  const cache = new AnalysisCache();
+  const key = { game: session.game, node: 0, prefix: [], settings, host: settings.host };
+  cache.put(key, reply.report);
+  assert.equal(cache.get(key), undefined);
+  assert.equal(session.head, 0);
+  session.submit(0, engineMove(reply.report, { ...settings, temperature: 1 }, () => assert.fail("A chosen move cannot be resampled.")));
+  assert.equal(session.head, 1);
+});
 
 test("match events schedule one turn, pause invalidates its reply, and unfinished branches can play", async () => {
   const session = new MatchSession({ game: "othello" }, "Controller");
   const match = new LocalMatch("test", session, { players: [settings, null] });
-  const report = await new SearchAgent().search(requestSearch(match.id, session, 0, settings));
+  const report = await nativeAgent().search(requestSearch(match.id, session, 0, settings));
   assert.ok("candidates" in report);
   const jobs: ((report: EngineReport) => void)[] = [];
   let moves = 0;
@@ -69,7 +94,7 @@ test("the worker confirms resident models and temperature changes reuse complete
   const cache = new AnalysisCache();
   let copies = 0;
   const client = new AgentClient(receive => {
-    const agent = new SearchAgent();
+    const agent = nativeAgent();
     return {
       send(request) {
         if (request.checkpoint) copies++;
@@ -86,6 +111,12 @@ test("the worker confirms resident models and temperature changes reuse complete
     const key = { game: session.game, node: 0, prefix: [], settings: choice, host: settings.host };
     cache.put(key, report);
     assert.equal(cache.get({ ...key, settings: { ...choice, temperature: 1 } }), report);
+    if (checkpoint === a) {
+      const remote = { ...key, host: "server", serverVersion: "one" } as const;
+      cache.put(remote, report);
+      assert.equal(cache.get(remote), report);
+      assert.equal(cache.get({ ...remote, serverVersion: "two" }), undefined);
+    }
   }
   assert.equal(copies, 2);
   client.stop();

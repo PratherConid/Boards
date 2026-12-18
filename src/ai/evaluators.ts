@@ -1,7 +1,7 @@
 import { checkEmbedding } from "#engine";
 import type { BoardGraph } from "../core/board.js";
 import type { EvaluatorInfo } from "../core/rules.js";
-import type { AvailableEvaluator, Checkpoint, CheckpointInfo, EngineStatus, GridSpec, Selection } from "./types.js";
+import type { AvailableEvaluator, Checkpoint, CheckpointInfo, GridSpec } from "./types.js";
 
 interface GameInfo {
   readonly evaluators: readonly EvaluatorInfo[];
@@ -47,36 +47,9 @@ export function availableEvaluators(game: GameInfo, files: readonly CheckpointIn
   });
 }
 
-export function preferred(entries: readonly AvailableEvaluator[]): Selection {
-  const models = entries.filter(e => e.checkpoints.length);
-  const entry = models.length === 1 && models[0].checkpoints.length === 1 ? models[0] : entries[0];
-  return { evaluator: entry.id, checkpointId: entry.checkpoints[0]?.id };
-}
-
-export function supports(entries: readonly AvailableEvaluator[], selection: Selection): boolean {
-  const entry = entries.find(e => e.id === selection.evaluator);
-  if (!entry) return false;
-  return entry.encoder ? entry.checkpoints.some(file => file.id === selection.checkpointId)
-    : selection.checkpointId === undefined;
-}
-
-export function checkpointFor(files: readonly Checkpoint[] | undefined, settings: Selection) {
-  if (settings.checkpointId === undefined) return;
-  const file = files?.find(file => file.id === settings.checkpointId);
+export function checkpointFor(files: readonly Checkpoint[] | undefined, id: string | undefined) {
+  if (id === undefined) return;
+  const file = files?.find(file => file.id === id);
   if (!file) throw new Error("The selected checkpoint is unavailable.");
   return file;
-}
-
-export function describeEngine(registry: readonly EvaluatorInfo[], settings: EngineStatus) {
-  const entry = registry.find(e => e.id === settings.evaluator);
-  const name = entry?.label ?? settings.evaluator;
-  const file = settings.checkpointId ? " / " + settings.checkpointId.slice(0, 8) : "";
-  const description = entry?.direct ? name : `${name}${file} · ${settings.visits} visits · T ${settings.temperature}`;
-  if (settings.fallbackFor) return `${description} (temporary, ${describeEvaluator(settings.fallbackFor)} unavailable)`;
-  const n = settings.fallbackTurns;
-  return n ? `${description} (${n} turn${n === 1 ? "" : "s"} played by a fallback)` : description;
-}
-
-export function describeEvaluator(selection: Selection) {
-  return selection.evaluator + (selection.checkpointId ? " / " + selection.checkpointId.slice(0, 8) : "");
 }

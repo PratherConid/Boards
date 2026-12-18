@@ -1,7 +1,7 @@
 import type { RecordEvent } from "../core/game-tree.js";
 import type { MoveChoice } from "../core/move.js";
 import type { GameConfig } from "../games/catalog.js";
-import type { Checkpoint, EngineSettings } from "./types.js";
+import type { AlgorithmId, Checkpoint, EngineSettings } from "./types.js";
 
 export interface SearchRoot {
   readonly match: string;
@@ -11,11 +11,11 @@ export interface SearchRoot {
   readonly prefix: readonly number[];
 }
 
-export interface SearchRequest {
+export interface SearchRequest<Id extends AlgorithmId = AlgorithmId> {
   readonly root: SearchRoot;
   readonly config: GameConfig;
   readonly line: readonly RecordEvent[];
-  readonly settings: EngineSettings;
+  readonly settings: EngineSettings<Id>;
   readonly seed: number;
   /** Host-local wall clock deadline for a live move. Never part of a saved seat. */
   readonly stopAt?: number;
@@ -47,12 +47,23 @@ export interface Analysis {
   readonly policy: readonly { readonly action: number; readonly visits: number; readonly prior: number }[];
 }
 
-/** Direct policies sample a complete choice without simulated visits or values. */
-export type EngineReport = Analysis | { readonly sample: MoveChoice };
+/** An algorithm can return a complete choice without reporting search statistics. */
+export interface ChosenMove {
+  readonly choice: MoveChoice;
+  readonly sampled?: boolean;
+}
 
+/** Every algorithm can select a move. Only MCTS has a policy for converting
+ * a visit distribution into a move after a cache lookup. */
+export type EngineReport<Id extends AlgorithmId = AlgorithmId> =
+  ChosenMove | (Id extends "mcts" ? Analysis : never);
+
+export function describeChoice(report: ChosenMove) {
+  return (report.sampled ? "Sampled move · " : "Selected move · ") + report.choice.label;
+}
 
 export type Response = { root: SearchRoot } &
-  ({ analysis: EngineReport; resident: readonly string[] } | { error: string });
+  ({ report: EngineReport; resident: readonly string[] } | { error: string });
 
 export function sameRoot(a: SearchRoot, b: SearchRoot): boolean {
   return a.match === b.match && a.revision === b.revision && a.node === b.node && a.actor === b.actor

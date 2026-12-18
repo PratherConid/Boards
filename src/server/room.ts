@@ -1,4 +1,4 @@
-import { supports } from "../ai/evaluators.js";
+import { effectiveEngine, sameEngine } from "../ai/settings.js";
 import type { AvailableEvaluator, EngineSettings, EngineStatus } from "../ai/types.js";
 import type { SearchRequest } from "../ai/protocol.js";
 import type { MatchCursor, MatchListing, MatchStatus, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
@@ -10,7 +10,7 @@ import { HttpError } from "./errors.js";
 
 export interface Slot {
   readonly engine?: EngineSettings;
-  fallbacks?: readonly { revision: number; node: number; evaluator: string }[];
+  fallbacks?: readonly { revision: number; node: number; settings: EngineSettings }[];
   user: User | null;
   invitation: User | null;
 }
@@ -132,32 +132,26 @@ export class Room {
     return this.session.game.view(this.session.head).result ? "finished" : "playing";
   }
 
-  // An operator can remove a checkpoint between server starts. Keep the
-  // saved preference and report the same effective settings that will play.
-  private effectiveEngine(engine?: EngineSettings): EngineSettings | undefined {
-    if (!engine || supports(this.evaluators, engine)) return engine;
-    return { evaluator: this.evaluators[0].id, visits: engine.visits, temperature: engine.temperature };
-  }
-
   private engineStatus(slot: Slot, finished: boolean): EngineStatus | undefined {
     const engine = slot.engine;
     if (!engine) return;
-    const active = finished ? engine : this.effectiveEngine(engine)!;
+    const active = finished ? engine : effectiveEngine(engine, this.evaluators);
     if (engine !== active) return { ...active, fallbackFor: engine };
     return slot.fallbacks ? { ...active, fallbackTurns: slot.fallbacks.length } : active;
   }
 
   recordEngineMove({ root, settings }: Pick<SearchRequest, "root" | "settings">) {
     const slot = this.slots[root.actor];
-    if (slot.engine?.evaluator === settings.evaluator && slot.engine.checkpointId === settings.checkpointId) return;
-    const turn = { revision: root.revision, node: this.session.head, evaluator: settings.evaluator };
+    if (slot.engine && sameEngine(slot.engine, settings)) return;
+    const turn = { revision: root.revision, node: this.session.head, settings };
     slot.fallbacks = [...slot.fallbacks ?? [], turn];
   }
 
   get activeEngine() {
     if (this.rewind || this.mode !== "playing") return;
     const seat = this.session.game.actor(this.session.head);
-    return seat === null ? undefined : this.effectiveEngine(this.slots[seat]?.engine);
+    const engine = seat === null ? undefined : this.slots[seat]?.engine;
+    return engine && effectiveEngine(engine, this.evaluators);
   }
 
   private header(user: User | undefined): Omit<OnlineMatchView, "game" | "chat"> {

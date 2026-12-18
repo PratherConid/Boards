@@ -127,10 +127,7 @@ impl<G: Evaluate> Registration<G> {
                 encoder: Some(codec.contract.encoder.clone()),
                 key: Some(codec.key.clone()),
             },
-            policy: Policy {
-                adaptive: true,
-                ..Policy::default()
-            },
+            policy: Policy::adaptive(),
             factory: Factory::Network(Rc::new(codec)),
         }
     }
@@ -184,10 +181,15 @@ pub struct Registry<G: Game>(Vec<Registration<G>>);
 
 impl<G: Evaluate> Registry<G> {
     pub fn new(game: &G) -> Result<Self> {
-        let entries = game.evaluators();
+        Self::with_extra(game, None)
+    }
+
+    pub(super) fn with_extra(game: &G, extra: Option<Registration<G>>) -> Result<Self> {
+        let mut entries = game.evaluators();
         if entries.first().is_none_or(|e| e.info.encoder.is_some()) {
             return Err("The default evaluator must work without a checkpoint.".into());
         }
+        entries.extend(extra);
         for (i, entry) in entries.iter().enumerate() {
             let id = entry.info.id;
             if matches!(id, "" | "default" | "list")

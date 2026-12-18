@@ -1,4 +1,5 @@
 import { availableEvaluators, checkpointFor } from "../ai/evaluators.js";
+import { engineCheckpointId, sameEngine } from "../ai/settings.js";
 import type { ModelLibrary } from "../ai/node-models.js";
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
@@ -68,7 +69,7 @@ export class Matches {
     const settings = room.activeEngine;
     if (!settings) return;
     const request = requestSearch(id, room.session, room.session.head, settings, [], this.now());
-    return { ...request, checkpoint: checkpointFor(this.models.get(request.config.game), settings) };
+    return { ...request, checkpoint: checkpointFor(this.models.get(request.config.game), engineCheckpointId(settings)) };
   }
 
   // Deliberately separate from account mutations. No network endpoint can
@@ -77,8 +78,7 @@ export class Matches {
     const { root, settings } = request;
     this.edit(root.match, room => {
       const active = room.activeEngine;
-      if (!active || active.evaluator !== settings.evaluator || active.checkpointId !== settings.checkpointId
-        || !currentRoot(root, room.id, room.session)) {
+      if (!active || !sameEngine(active, settings) || !currentRoot(root, room.id, room.session)) {
         throw new HttpError(409, "The AI turn has changed.");
       }
       const now = this.now();

@@ -8,13 +8,13 @@ from pathlib import Path
 from architectures import create_model
 from artifacts import digest, encoded, file_digest, load_torch, save_json, save_torch
 from collection import CollectionPlan
-from native import Runtime, Teacher, Schedule
+from native import NetworkTeacher, Runtime, Schedule, Teacher, UniformTeacher
 from options import Search, Training, Evaluation
 from run_store import Store, Progress
 from runtime import inside
 from settings import compare, expand, load, versions
 
-RUN_FORMAT = "boards-run-v3"
+RUN_FORMAT = "boards-run-v4"
 
 
 @dataclass(frozen=True)
@@ -28,6 +28,7 @@ class Run:
     training: Training
     evaluation: Evaluation | None
     initial_weights: str
+    warm_start: bool
     retrain: list
 
     @classmethod
@@ -37,18 +38,20 @@ class Run:
         gate = cfg["evaluation"]
         return cls(store, manifest["id"], digest(encoded(manifest)), cfg["seed"], manifest["spec"],
                    search, Training(**cfg["training"]), Evaluation(**gate) if gate else None,
-                   manifest["initialWeights"], manifest["retrain"])
+                   manifest["initialWeights"], manifest["warm"] is not None, manifest["retrain"])
 
     def teacher(self, progress: Progress) -> Teacher | None:
         if self.retrain:
             return None
         ref = {"latest": progress.candidate, "promoted": progress.incumbent,
                "fixed": None}[self.search.teacherPolicy]
-        if ref is None:
-            if file_digest(self.store.initial) != self.initial_weights:
-                raise ValueError("Initial network changed since the run was created")
-            return Teacher(self.store.initial, self.spec["encoder"], self.initial_weights)
-        return Teacher(self.store.candidate(ref), self.spec["encoder"], ref.weights)
+        if ref is not None:
+            return NetworkTeacher(self.store.candidate(ref), self.spec["encoder"], ref.weights)
+        if not self.warm_start:
+            return UniformTeacher()
+        if file_digest(self.store.initial) != self.initial_weights:
+            raise ValueError("Warm-start network changed since the run was created")
+        return NetworkTeacher(self.store.initial, self.spec["encoder"], self.initial_weights)
 
     def collection(self, progress: Progress):
         schedule = Schedule(self.id, self.store.recipes, self.seed, self.search.maxEvents)
@@ -106,9 +109,14 @@ def prepare(store: Store, runtime: Runtime, cfg, warm: Path | None, sources):
     save_json(store.pointer, {"iteration": 0, "runDigest": digest(encoded(manifest)), "manifest": None})
 
 
-def initialize(folder: Path, runtime: Runtime, config: Path, warm: Path | None, retrain: list[Path]):
+def initialize(folder: Path, runtime: Runtime, config: Path, warm: Path | None, retrain: list[Path],
+               *, initial_games: int | None = None):
     folder = inside(folder)
-    cfg = expand(config)
+    cfg = expand(config, initial_games=initial_games)
+    if retrain and initial_games is not None:
+        raise ValueError("--retrain imports a dataset and cannot use --initial-games")
+    if not retrain and cfg["search"]["teacherPolicy"] == "promoted" and cfg["evaluation"] is None:
+        raise ValueError("The promoted teacher policy requires evaluation")
     sources = [{"path": str(p.resolve()), "digest": file_digest(p)} for p in retrain]
     if any(p.stat().st_size == 0 for p in retrain):
         raise ValueError("Empty retraining source. Self-play was not started.")
@@ -126,13 +134,15 @@ def initialize(folder: Path, runtime: Runtime, config: Path, warm: Path | None, 
     return Run.read(store, load(store.manifest))
 
 
-def resume(folder: Path, runtime: Runtime, config: Path | None):
+def resume(folder: Path, runtime: Runtime, config: Path | None, *, initial_games: int | None = None):
     store = Store(inside(folder))
     manifest = load(store.manifest)
     compare(manifest["format"], RUN_FORMAT, "format")
     cfg = manifest["settings"]
     if config:
-        compare(cfg, expand(config))
+        compare(cfg, expand(config, initial_games=initial_games))
+    elif initial_games is not None:
+        compare(cfg["search"]["initialGames"], initial_games, "settings.search.initialGames")
     compare(manifest["device"], runtime.device, "device")
     compare(load(store.recipes), {"sources": cfg["sources"]}, "recipes")
     if pool := evaluation_pool(cfg):

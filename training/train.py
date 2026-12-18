@@ -1,20 +1,21 @@
 """Run a complete iteration, including collection, optimization, export and promotion."""
 
-import argparse
 from copy import deepcopy
 from itertools import islice
-from pathlib import Path
 
 from runtime import bootstrap, inside
 
 if __name__ == "__main__":
+    # Help and argument errors need neither framework imports nor a cache directory.
+    from cli import parse_args
+    args = parse_args()
     bootstrap()
 
 from artifacts import load_torch, save_json, save_torch, staging
 from batches import Batch
 from collection import collect, snapshot
 from dataset import Dataset
-from native import Runtime, Schedule, default_runner
+from native import Runtime, Schedule
 from optimizer import Trainer
 from options import positive
 from portable import export
@@ -28,7 +29,11 @@ def train_iteration(runtime: Runtime, run: Run, trainer: Trainer, previous: Prog
     store = run.store
     work = store.iteration(previous.iteration + 1)
     plan = run.collection(previous)
-    print(f"Iteration {work.number}   teacher {plan.teacher}", flush=True)
+    if plan.teacher:
+        count = len(plan.search.indices(work.number))
+        print(f"Iteration {work.number}   games {count}   teacher {plan.teacher.argument}", flush=True)
+    else:
+        print(f"Iteration {work.number}   offline replay", flush=True)
     fresh, reports = collect(store, work, runtime, plan)
     window, rows = snapshot(store, work, fresh, store.window(previous), run.training, run.seed,
                             offline=bool(run.retrain))
@@ -77,13 +82,13 @@ def execute(args):
     if args.resume:
         if args.retrain or args.warm_start:
             raise ValueError("Resume restores the committed data and optimizer")
-        run = resume(folder, runtime, args.config)
+        run = resume(folder, runtime, args.config, initial_games=args.initial_games)
     else:
         if not args.config:
             raise ValueError("Specify --config for a new run")
         if args.retrain and args.iterations != 1:
             raise ValueError("Retraining uses one frozen dataset and one sample budget")
-        run = initialize(folder, runtime, args.config, args.warm_start, args.retrain)
+        run = initialize(folder, runtime, args.config, args.warm_start, args.retrain, initial_games=args.initial_games)
     if run.retrain and args.iterations != 1:
         raise ValueError("Retraining uses one frozen dataset and one sample budget")
     progress = run.latest()
@@ -92,21 +97,5 @@ def execute(args):
         progress = train_iteration(runtime, run, trainer, progress)
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--run", type=Path, required=True)
-    parser.add_argument("--config", type=Path)
-    parser.add_argument("--runner", type=Path, default=default_runner())
-    parser.add_argument("--resume", action="store_true")
-    parser.add_argument("--warm-start", type=Path)
-    parser.add_argument("--retrain", type=Path, nargs="+", default=[])
-    parser.add_argument("--iterations", type=int, default=1, help="Total iterations to complete, including any already committed")
-    parser.add_argument("--workers", type=int, default=2)
-    parser.add_argument("--games-per-worker", type=int, default=3)
-    parser.add_argument("--batch-size", type=int, default=16)
-    parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu")
-    execute(parser.parse_args())
-
-
 if __name__ == "__main__":
-    main()
+    execute(args)

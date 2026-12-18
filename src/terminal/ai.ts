@@ -1,17 +1,19 @@
 import { basename } from "node:path";
-import { availableEvaluators, checkpointFor, describeEvaluator, incompatibility, preferred } from "../ai/evaluators.js";
+import { availableEvaluators, checkpointFor, incompatibility } from "../ai/evaluators.js";
 import type { Checkpoint, Selection } from "../ai/types.js";
 import { readFile } from "node:fs/promises";
-import { SearchAgent } from "../ai/agent.js";
+import { nativeAgent } from "../ai/mcts.js";
+import { engineMove } from "../ai/decision.js";
+import { describeChoice } from "../ai/protocol.js";
 import { AnalysisCache, type AnalysisKey } from "../ai/cache.js";
 import { readCheckpoint } from "../ai/checkpoint.js";
 import { loadModels } from "../ai/node-models.js";
-import { defaultVisits } from "../ai/settings.js";
-import { engineMove, requestSearch } from "../match/engine.js";
+import { defaultAlgorithm, defaultVisits, describeEvaluator, preferred, readEngine } from "../ai/settings.js";
+import { requestSearch } from "../match/engine.js";
 import type { MatchSession } from "../match/session.js";
 
 export class TerminalAI {
-  private readonly engine = new SearchAgent();
+  private readonly engine = nativeAgent();
   private readonly cache = new AnalysisCache();
   private readonly models = loadModels();
   private choice?: { selection: Selection; model?: Checkpoint };
@@ -28,7 +30,7 @@ export class TerminalAI {
 
   private defaultChoice(session: MatchSession) {
     const selection = preferred(this.options(session));
-    return { selection, model: checkpointFor(this.models.get(session.config.game), selection) };
+    return { selection, model: checkpointFor(this.models.get(session.config.game), selection.checkpointId) };
   }
 
   async select(name: string, session: MatchSession) {
@@ -48,32 +50,34 @@ export class TerminalAI {
       if (files.length > 1) throw new Error("Several models match. Choose a model from model list.");
       if (!files.length && split >= 0) throw new Error("The selected checkpoint is unavailable for this evaluator.");
       const selection = { evaluator: id, checkpointId: files[0]?.id };
-      this.choice = { selection, model: checkpointFor(this.models.get(session.config.game), selection) };
+      this.choice = { selection, model: checkpointFor(this.models.get(session.config.game), selection.checkpointId) };
     }
     return describeEvaluator((this.choice ?? this.defaultChoice(session)).selection);
   }
 
   private async search(session: MatchSession, node: number, prefix: number[], visits: number | undefined, play: boolean) {
     const { selection, model } = this.choice ?? this.defaultChoice(session);
-    const settings = { ...selection, temperature: this.temperature, visits: visits ?? defaultVisits };
-    const key: AnalysisKey = { host: "terminal", game: session.game, node, prefix, settings, model };
+    const settings = readEngine({ algorithm: defaultAlgorithm, ...selection, temperature: this.temperature,
+      visits: visits ?? defaultVisits }, "terminal");
+    const key: AnalysisKey = { host: "terminal", game: session.game, node, prefix, settings };
     const cached = this.cache.get(key);
-    if (cached) return { report: cached, cached: true };
+    if (cached) return { report: cached, cached: true, settings };
     const request = requestSearch("terminal", session, node, settings, prefix, play ? Date.now() : undefined);
     const report = await this.engine.search({ ...request, checkpoint: model });
     this.cache.put(key, report);
-    return { report, cached: false };
+    return { report, cached: false, settings };
   }
 
   async move(session: MatchSession, node: number, prefix: number[], visits?: number) {
-    return engineMove((await this.search(session, node, prefix, visits, true)).report, this.temperature);
+    const { report, settings } = await this.search(session, node, prefix, visits, true);
+    return engineMove(report, settings);
   }
 
   async analyze(session: MatchSession, node: number, prefix: number[], visits?: number) {
     const { report, cached } = await this.search(session, node, prefix, visits, false);
     const { game } = session;
-    if ("sample" in report) {
-      console.log("Sampled move · " + report.sample.label);
+    if ("choice" in report) {
+      console.log(describeChoice(report));
       return;
     }
     const actor = game.actor(node)!;

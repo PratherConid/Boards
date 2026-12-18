@@ -61,12 +61,13 @@ class CollectionPlan:
 
 def collect(store: Store, work: Iteration, runtime: Runtime, plan: CollectionPlan):
     search, schedule, teacher = plan.search, plan.schedule, plan.teacher
-    first = (work.number - 1) * search.games
-    expected = set(range(first, first + search.games))
+    expected = search.indices(work.number) if not plan.retrain else range(0)
     binding = teacher.binding if teacher else None
     ledger = work.collection
     identity = {"run": schedule.run, "iteration": work.number, "teacher": binding,
                 "teacherPolicy": search.teacherPolicy}
+    if not plan.retrain:
+        identity.update(startIndex=expected.start, games=len(expected))
     if ledger.exists():
         compare(load(ledger), identity)
     else:
@@ -114,14 +115,17 @@ def collect(store: Store, work: Iteration, runtime: Runtime, plan: CollectionPla
             stats = path.with_suffix(".stats")
             if stats.exists():
                 reports.append(load(stats))
-        missing = sorted(expected - {key[2] for key in indexed})
+        # The normal path sends a start and count without materializing every index.
+        missing = expected
+        if indexed:
+            missing = [i for i in expected if (schedule.run, "train", i) not in indexed]
         if teacher is None:
             raise ValueError("Missing self-play teacher")
         for path, stats in runtime.selfplay(work.folder, len(attempts), missing, schedule, search, plan.spec, teacher):
             save_json(path.with_suffix(".stats"), stats)
             reports.append(stats)
             ingest(path)
-        if len(indexed) != search.games:
+        if len(indexed) != len(expected):
             raise ValueError("Incomplete scheduled iteration")
     return [indexed[k] for k in sorted(indexed)], reports
 

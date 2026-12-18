@@ -1,9 +1,30 @@
-import { availableEvaluators, checkpointLabel, preferred, supports } from "../ai/evaluators.js";
-import type { CheckpointInfo, EngineChoice, Selection } from "../ai/types.js";
+import { algorithms, defaultAlgorithm } from "../ai/settings.js";
+import type { AlgorithmId, CheckpointInfo, EngineChoice, EngineSettings } from "../ai/types.js";
 import type { OpenGame } from "../games/catalog.js";
-import { defaultVisits, localVisitLimit, onlineVisitLimit, readEngine } from "../ai/settings.js";
 import { label } from "./dom.js";
 import { discoverServer, serverInfo } from "./inference.js";
+import { mctsFields } from "./mcts-fields.js";
+
+export type Field = <T extends HTMLInputElement | HTMLSelectElement>(title: string, name: string, control: T) => T;
+
+export interface AlgorithmEditor {
+  /** Return true when discovery changes the selected settings or model. */
+  update(context: {
+    game: OpenGame["info"];
+    host: EngineChoice["host"];
+    files: readonly CheckpointInfo[];
+    serverChanged: boolean;
+  }): boolean;
+  enable(enabled: boolean): void;
+  read(): EngineSettings;
+  direct?(): boolean;
+  setTemperature?(value: number): void;
+  setVisits?(value: number): void;
+}
+
+const editors: Record<AlgorithmId, (field: Field, initial?: EngineChoice) => AlgorithmEditor> = {
+  mcts: mctsFields,
+};
 
 export function engineFields(prefix: string, game: OpenGame["info"], browserFiles: readonly CheckpointInfo[] = [],
   serverOnly = false, initial?: EngineChoice) {
@@ -19,90 +40,69 @@ export function engineFields(prefix: string, game: OpenGame["info"], browserFile
   if (!serverOnly) host.append(new Option("Browser", "browser"));
   host.append(new Option("Server", "server"));
   host.value = serverOnly ? "server" : initial?.host ?? "browser";
-  host.disabled = serverOnly;
-  const evaluator = field("Evaluator", "evaluator", document.createElement("select"));
-  const checkpoint = field("Checkpoint", "checkpoint", document.createElement("select"));
-  const visits = field("Visits per move", "visits", document.createElement("input"));
-  visits.type = "number";
-  visits.min = "1";
-  visits.value = String(initial?.visits ?? defaultVisits);
-  visits.required = true;
-  const temperature = field("Temperature", "temperature", document.createElement("input"));
-  temperature.type = "number";
-  temperature.min = "0";
-  temperature.step = "any";
-  temperature.value = String(initial?.temperature ?? 0);
-  temperature.required = true;
-  temperature.title = "0 plays the top move. 1 samples in proportion to visits.";
+  const algorithm = field("Algorithm", "algorithm", document.createElement("select"));
+  for (const [id, { label }] of Object.entries(algorithms)) algorithm.append(new Option(label, id));
+  algorithm.value = initial?.algorithm ?? defaultAlgorithm;
+  const header = Array.from(fields.children);
   const note = label("p", "Server search sends this position’s setup, history and selections to the server.", "panel-note");
-  fields.append(note);
+  const selectedHost = () => host.value === "server" ? "server" : "browser";
+  let editor: AlgorithmEditor;
+  const direct = () => editor.direct?.() ?? false;
 
-  const remote = () => host.value === "server";
-  const entries = () => availableEvaluators(game, remote() ? serverInfo()?.checkpoints[game.id] : browserFiles);
-  const limit = () => remote() ? onlineVisitLimit : localVisitLimit;
-  const selections = new Map<string, Selection>();
-  if (initial) selections.set(initial.host, initial);
-  const selection = (): Selection => ({ evaluator: evaluator.value, checkpointId: checkpoint.value || undefined });
-
-  const direct = () => Boolean(game.evaluators.find(e => e.id === evaluator.value)?.direct);
-  function updateFields(id?: string) {
-    const sample = direct();
-    visits.parentElement!.hidden = temperature.parentElement!.hidden = sample;
-    visits.disabled = temperature.disabled = fields.hidden || sample;
-    const files = entries().find(e => e.id === evaluator.value)?.checkpoints ?? [];
-    checkpoint.replaceChildren(...files.map(file => new Option(checkpointLabel(file), file.id)));
-    if (files.length > 1) checkpoint.prepend(new Option("Choose a model…", ""));
-    checkpoint.required = files.length > 1;
-    checkpoint.value = id && files.some(file => file.id === id) ? id : files.length === 1 ? files[0].id : "";
-    checkpoint.parentElement!.hidden = !files.length;
-    checkpoint.disabled = fields.hidden || !files.length;
+  function enable() {
+    const enabled = !fields.hidden;
+    host.disabled = !enabled || serverOnly;
+    const hideAlgorithm = algorithm.options.length === 1 && direct();
+    algorithm.parentElement!.hidden = hideAlgorithm;
+    algorithm.disabled = !enabled || hideAlgorithm;
+    editor.enable(enabled);
   }
 
-  function update() {
-    note.hidden = serverOnly || !remote();
-    visits.max = String(limit());
-    const options = entries();
-    const saved = selections.get(host.value);
-    const selected = saved && supports(options, saved) ? saved : preferred(options);
-    evaluator.replaceChildren(...options.map(e => new Option(e.label, e.id)));
-    evaluator.value = selected.evaluator;
-    updateFields(selected.checkpointId);
+  function update(serverChanged = false) {
+    const activeHost = selectedHost();
+    const remote = activeHost === "server";
+    note.hidden = serverOnly || !remote;
+    const files = remote ? serverInfo()?.checkpoints[game.id] ?? [] : browserFiles;
+    const changed = editor.update({ game, host: activeHost, files, serverChanged });
+    enable();
+    return changed;
   }
 
   function refresh() {
     update();
     const version = serverInfo()?.version;
-    if (remote()) void discoverServer().then(() => {
-      if (!remote()) return;
-      const before = selection();
-      update();
-      if (before.evaluator !== evaluator.value || before.checkpointId !== selection().checkpointId
-        || (checkpoint.value && version !== serverInfo()?.version)) {
+    if (selectedHost() === "server") void discoverServer().then(() => {
+      if (selectedHost() === "server" && update(version !== serverInfo()?.version)) {
         fields.dispatchEvent(new Event("change", { bubbles: true }));
       }
     });
   }
-  evaluator.onchange = () => { updateFields(); selections.set(host.value, selection()); };
-  checkpoint.onchange = () => selections.set(host.value, selection());
+
+  function mount() {
+    fields.replaceChildren(...header);
+    editor = editors[algorithm.value as AlgorithmId](field, initial);
+    fields.append(note);
+    refresh();
+  }
+
   host.onchange = refresh;
-  refresh();
+  algorithm.onchange = mount;
+  fields.addEventListener("change", enable);
+  mount();
   return {
-    fields, temperature, visits, direct,
+    fields, direct,
     setGame(next: OpenGame["info"]) { game = next; update(); },
     setFiles(files: readonly CheckpointInfo[] = []) { browserFiles = files; update(); },
-    show(enabled: boolean) {
-      fields.hidden = evaluator.disabled = !enabled;
-      visits.disabled = temperature.disabled = !enabled || direct();
-      checkpoint.disabled = !enabled || checkpoint.parentElement!.hidden;
-      host.disabled = !enabled || serverOnly;
+    show(enabled: boolean) { fields.hidden = !enabled; enable(); },
+    setTemperature(value: number) {
+      if (!editor.setTemperature) throw new Error("This algorithm does not use temperature.");
+      editor.setTemperature(value);
+      fields.dispatchEvent(new Event("change", { bubbles: true }));
     },
-    read(): EngineChoice {
-      // Direct players ignore search settings. Reopening the seat editor uses
-      // these values if the player switches back to a search evaluator.
-      const search = direct() ? { visits: defaultVisits, temperature: 0 }
-        : { visits: visits.valueAsNumber, temperature: temperature.valueAsNumber };
-      const settings = readEngine({ ...selection(), ...search }, entries(), limit());
-      return { ...settings, host: remote() ? "server" : "browser" };
+    setVisits(value: number) {
+      if (!editor.setVisits) throw new Error("This algorithm does not use visits.");
+      editor.setVisits(value);
     },
+    read(): EngineChoice { return { ...editor.read(), host: selectedHost() }; },
   };
 }

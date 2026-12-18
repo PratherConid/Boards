@@ -10,7 +10,7 @@ use crate::{
         report::Candidate,
         search::DecisionOptions,
         task::{Port, Task},
-        Budget, Evaluate, Registry, Search, Strategy,
+        Budget, Evaluate, Search, Strategy,
     },
     game::Sampler,
     moves::Choice,
@@ -73,7 +73,7 @@ impl Run<'_> {
             players,
         } = self;
         let training = o.against.is_none();
-        let registry = Registry::new(&game)?;
+        let registry = super::lineup::registry(&game)?;
         let encoder = registry.training_encoder(o.encoder.as_deref())?;
         // Binding the teacher below validates its grid. A built-in teacher
         // or one using a different grid still needs the learner's fit check.

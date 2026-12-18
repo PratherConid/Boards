@@ -2,10 +2,30 @@
 //! turn it into a concrete player identity.
 use super::{record::Teacher, Options, Player, Service};
 use crate::{
-    ai::{Evaluate, Registration, Registry},
+    ai::{policy::Policy, Evaluate, Evaluation, Registration, Registry},
+    game::Position,
     GameOperation, Result,
 };
 use serde::{Deserialize, Serialize};
+
+pub(super) const UNIFORM: &str = "uniform";
+
+fn uniform<G: Evaluate>(
+    game: &G,
+    _: &Position<G::State>,
+    _: &[usize],
+    actions: &[usize],
+) -> Evaluation {
+    Evaluation::uniform(vec![0.; game.info().seats.len()], actions)
+}
+
+/// The runner adds one training baseline without changing the game's interactive
+/// evaluators. Keep the same search policy when a network takes over.
+pub(super) fn registry<G: Evaluate>(game: &G) -> Result<Registry<G>> {
+    let mut baseline = Registration::builtin(UNIFORM, "Uniform", |_| Box::new(uniform::<G>));
+    baseline.policy = Policy::adaptive();
+    Registry::with_extra(game, Some(baseline))
+}
 
 #[derive(Clone, Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -61,7 +81,7 @@ struct Check<'a> {
 impl GameOperation for Check<'_> {
     type Output = ();
     fn apply<G: Evaluate>(self, game: G) -> Result<()> {
-        let registry = Registry::new(&game)?;
+        let registry = registry(&game)?;
         let (entry, identity) = self.player.selection.resolve(&registry)?;
         if !self.teacher && game.info().seats.len() != 2 {
             return Err(

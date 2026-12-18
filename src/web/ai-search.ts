@@ -1,4 +1,5 @@
 import { checkpointFor } from "../ai/evaluators.js";
+import { engineCheckpointId } from "../ai/settings.js";
 import { AnalysisCache, type AnalysisKey } from "../ai/cache.js";
 import { requestSearch, searchRoot } from "../match/engine.js";
 import type { EngineChoice } from "../ai/types.js";
@@ -12,9 +13,9 @@ export interface Position {
 }
 
 function key({ match, node, draft }: Position, choice: EngineChoice): AnalysisKey {
-  const model = !choice.checkpointId ? undefined
-    : choice.host === "server" ? serverInfo()?.version : checkpointFor(match.localAI.checkpoints, choice);
-  return { game: match.session.game, node, prefix: [...draft], settings: choice, host: choice.host, model };
+  const { host, ...settings } = choice;
+  const serverVersion = host === "server" && engineCheckpointId(settings) ? serverInfo()?.version : undefined;
+  return { game: match.session.game, node, prefix: [...draft], settings, host, serverVersion };
 }
 
 export class AiSearch {
@@ -29,19 +30,21 @@ export class AiSearch {
 
   start(position: Position, choice: EngineChoice, play: boolean, refresh: boolean) {
     const { match, node, draft } = position;
-    const { host, ...settings } = choice;
     const target = key(position, choice);
+    const { settings } = target;
+    const { host } = choice;
     const cached = !refresh && this.cache.get(target);
     if (cached) {
       const root = searchRoot(match.id, match.session, node, draft);
       return { root, result: Promise.resolve(cached), cached: true };
     }
     const task = requestSearch(match.id, match.session, node, settings, draft, play ? match.clockTime() : undefined);
-    const checkpoint = typeof target.model === "object" ? target.model : undefined;
+    const id = engineCheckpointId(settings);
+    const checkpoint = host === "browser" ? checkpointFor(match.localAI.checkpoints, id) : undefined;
     const result = this.inference.search(host, { ...task, checkpoint, includeOwnership: true }).then(report => {
       if (match.session.game !== target.game) return;
       if (report) {
-        if (host === "server" && settings.checkpointId) target.model = serverInfo()?.version;
+        if (host === "server" && id) target.serverVersion = serverInfo()?.version;
         this.cache.put(target, report);
       }
       return report;

@@ -1,89 +1,31 @@
-import { Networks, type InferenceBackend, type Observation } from "./inference.js";
-import type { Id64 } from "../core/id.js";
-import type { RecordEvent } from "../core/game-tree.js";
-import { recordKey } from "../core/record-key.js";
-import { channel } from "../engine/transport.js";
 import type { EngineReport, Response, SearchRequest } from "./protocol.js";
+import type { AlgorithmId } from "./types.js";
 
-interface Pending {
-  readonly ticket: Id64;
-  readonly evaluation: Observation;
+/** One instance per algorithm per worker. Only the match host can commit a move. */
+export interface Algorithm<Id extends AlgorithmId> {
+  search(request: SearchRequest<Id>): Promise<EngineReport<Id>>;
+  resident?(): readonly string[];
 }
 
-/** An isolated native or WebAssembly rules instance. Replay only the supplied
- * line. No clock, chat, account data or unrelated variation enters a worker. */
+type Algorithms = { [Id in AlgorithmId]?: Algorithm<Id> };
+
 export class SearchAgent {
-  private readonly send = channel();
-  private identity?: string;
-  private evaluatorKey?: string;
-  private readonly networks: Networks;
-  private events: string[] = [];
+  constructor(private readonly algorithms: Algorithms) {}
 
-  constructor(backend: InferenceBackend = "wasm") { this.networks = new Networks(backend); }
-
-  private advance(event: RecordEvent) {
-    switch (event.kind) {
-      case "move": return { op: "play", move: event.move };
-      case "chance": return { op: "resolve", outcome: event.outcome };
-      case "timeout":
-      case "resign": return { op: event.kind, actor: event.actor };
-      default: throw new Error("Cannot search past the end of a game.");
-    }
-  }
-
-  async search({ root, config, line, settings, checkpoint, seed, stopAt, includeOwnership }: SearchRequest): Promise<EngineReport> {
-    if (checkpoint && settings.checkpointId !== checkpoint.id) throw new Error("The selected model changed.");
-    const model = checkpoint ?? (settings.checkpointId ? this.networks.get(settings.checkpointId)?.model : undefined);
-    if (model?.id !== settings.checkpointId) throw new Error("The selected model is unavailable.");
-    const identity = JSON.stringify([root.match, config]);
-    if (this.identity !== identity) {
-      this.send({ op: "init", config });
-      this.events = [];
-      this.evaluatorKey = undefined;
-      this.identity = identity;
-    }
-    const serialized = line.map(recordKey);
-    let shared = 0;
-    while (shared < serialized.length && this.events[shared] === serialized[shared]) shared++;
-    if (shared < this.events.length) {
-      this.send({ op: "rollback", length: shared + 1 });
-      this.events.length = shared;
-    }
-    for (let i = shared; i < line.length; ++i) {
-      this.send({ position: i, ...this.advance(line[i]) });
-      this.events.push(serialized[i]);
-    }
-
-    const position = line.length;
-    if (this.send({ position, op: "actor" }) !== root.actor) throw new Error("The search root has changed.");
-    const key = JSON.stringify([settings.evaluator, settings.checkpointId]);
-    if (this.evaluatorKey !== key) {
-      this.send({ op: "evaluator", id: settings.evaluator, checkpoint: model?.spec });
-      this.evaluatorKey = key;
-    }
-    const network = model && await this.networks.load(model);
-    // Worker startup and branch replay also consume the live clock.
-    const timeMs = stopAt === undefined ? undefined : Math.max(0, stopAt - Date.now());
-    let result = this.send<EngineReport | Pending>({ position, op: "analyze", seed, timeMs, visits: settings.visits, actions: root.prefix, ownership: includeOwnership });
-    try {
-      while ("evaluation" in result) {
-        if (!network) throw new Error("Missing neural model for search.");
-        const prediction = await network.predict(result.evaluation);
-        result = this.send<EngineReport | Pending>({ op: "resume", ticket: result.ticket, prediction });
-      }
-      return result;
-    } catch (error) {
-      this.send({ op: "cancel" });
-      throw error;
-    }
+  async search<Id extends AlgorithmId>(request: SearchRequest<Id>): Promise<EngineReport<Id>> {
+    const id: Id = request.settings.algorithm;
+    const algorithm = Object.hasOwn(this.algorithms, id) && this.algorithms[id];
+    if (!algorithm) throw new Error("This AI algorithm is unavailable on this host.");
+    return algorithm.search(request);
   }
 
   async respond(request: SearchRequest): Promise<Response> {
     try {
-      const analysis = await this.search(request);
-      return { root: request.root, analysis, resident: this.networks.ids() };
+      const report = await this.search(request);
+      const resident = this.algorithms[request.settings.algorithm]?.resident?.() ?? [];
+      return { root: request.root, report, resident };
     } catch (error) {
-      return { root: request.root, error: (error as Error).message };
+      return { root: request.root, error: error instanceof Error ? error.message : String(error) };
     }
   }
 }

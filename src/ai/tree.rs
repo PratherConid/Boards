@@ -10,7 +10,7 @@ pub enum Branch {
     Decision {
         sparse: bool,
         // Sum of squared deviations from the actor's running mean.
-        // Only the neural evaluator has been tuned for this adjustment.
+        // Present only when the evaluator opts into adaptive exploration.
         deviations: Option<f32>,
         actor: usize,
         complete: Option<Choice>,

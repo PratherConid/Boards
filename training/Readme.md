@@ -23,9 +23,24 @@ $run = ".\checkpoints\go\trial"
 
 To train Othello, use `--config training/othello-run.json` and a different run directory. The [Othello starter](othello-run.json) evaluates candidates against Position and mobility on 6×6, 8×8 and 8×10. Start with CPU. Pass `--device cuda` with a CUDA-enabled PyTorch installation to use a GPU for training and PyTorch self-play. Export checks and automatic promotion matches use CPU ONNX Runtime. No download of a trained model is required.
 
-The [small Go run](go-run.json) uses a freshly initialized PyTorch network to play 32 games across [random rectangles](go.json) and the default 9×9 board. It replays every event in Rust, trains on verified decisions, evaluates held-out rows, exports a candidate and plays reversed pairs against two built-ins. Eight pairs are a smoke test. Use larger, independent samples to assess strength.
+The [small Go run](go-run.json) starts with 32 games of uniform MCTS across [random rectangles](go.json) and the default 9×9 board. It replays every event in Rust, trains on verified decisions, evaluates held-out rows, exports a candidate and plays reversed pairs against two built-ins. Eight pairs are a smoke test. Use larger, independent samples to assess strength.
 
 One **iteration** covers self-play, training and export. If evaluation is enabled, matches determine whether the candidate becomes the incumbent. The trainer saves every completed iteration. See `i-000001/matches.json` for the scores and `i-000001/manifest.json` for the candidate and incumbent. The candidate can be opened in the browser under **AI → Local AI settings**. Use standard Go rules with the default 9×9 preset or the program `rectB(randInt(5, 7), randInt(5, 7));`.
+
+### Command-line options
+
+Run `python -B training/train.py --help` for the [trainer options](cli.py) or `& $runner --help` for the [standalone tools](#run-the-native-tools-directly). The trainer takes runtime options on the command line and reads the experiment settings from [the run JSON](#configure-a-run).
+
+If you use [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L101-L169), pay particular attention to the two batch sizes and the unit used for the first collection.
+
+| Setting | Goes trainer | Boards trainer |
+| --- | --- | --- |
+| Data before the first update | `--min-rows` counts training rows | [`--initial-games N`](#choose-the-self-play-teacher) or `search.initialGames` counts complete games |
+| Games per subsequent iteration | `--games-per-iteration` | `search.games` |
+| Full search budget | `--full-visits` | `search.visits` |
+| Concurrent games | `--gamegen-batch-size` | Up to `--workers` × `--games-per-worker` |
+| Maximum inference batch | `--nn-max-batch` | `--batch-size` |
+| Optimizer batch | `--batch-size` | `training.batch` |
 
 ### Choose a network
 
@@ -90,16 +105,16 @@ To compare architectures on identical data, use `--retrain` with a dataset snaps
 
 ## Run files and recovery
 
-Run artifacts stay under the repository root in ignored directories. Each run has its own ID even when the recipe and seed are identical. The current formats are `boards-run-v3`, `boards-dataset-v2` and `boards-selfplay-v2`. The ONNX model format remains `boards-model-v1`. The directory names below follow the first example.
+Run artifacts stay under the repository root in ignored directories. Each run has its own ID even when the recipe and seed are identical. The current formats are `boards-run-v4`, `boards-dataset-v2` and `boards-selfplay-v2`. The ONNX model format remains `boards-model-v1`. The directory names below follow the first example.
 
 | Under `checkpoints/go/trial/` | Purpose |
 | --- | --- |
 | `run.json` | Expanded settings, model specification, random stream version, source and dependency versions, seed, run ID and any warm-start or offline inputs. |
-| `initial.pt` | Starting model and its input specification. The `initialWeights` digest in `run.json` identifies the exact file. |
+| `initial.pt` | Learner's starting weights and input specification. The `initialWeights` digest in `run.json` identifies the exact file. Only a warm start uses this file for self-play. |
 | `recipes.json`, `model-configs.json` | Scheduled training sources and the full set of supported sources including alternatives, respectively. |
 | `evaluation.json` | When evaluation is enabled, the source quotas for a complete paired comparison. |
 | `data/games/`, `data/features/` | Immutable raw records addressed by digest and derived feature files. Each game stores its topology once. |
-| `i-000001/collection.json`, `i-000001/dataset.json` | Pinned teacher and iteration identity, then the replay window, per-game digests, split assignments and fresh-data summary. |
+| `i-000001/collection.json`, `i-000001/dataset.json` | Pinned teacher, iteration and scheduled game range, then the replay window, per-game digests, split assignments and fresh-data summary. |
 | `i-000001/state.pt`, `i-000001/metrics.json` | Optimizer, schedule, sampler, random state, live and averaged weights, counters and measurements. |
 | `i-000001/candidate.pt`, `i-000001/candidate.onnx` | PyTorch self-play weights and the portable inference graph. Their file digests differ. |
 | `i-000001/matches.json`, `i-000001/manifest.json` | Comparison results, file hashes, candidate and incumbent identities and promotion decision. |
@@ -137,23 +152,33 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 | `encoder` | Registered Rust encoder. Both Go networks use `go-graph-v1`, which encodes observations in vertex order. Othello uses `othello-v1`. All sources and alternatives must have compatible ordered channel layouts. |
 | `network` | `residual-graph-v1` takes `width` and `layers`. `residual-cnn-v1` defaults to `width` 64, `layers` equal to the longest side and `kernelSize` 3 (odd and at least 3). `pointwise-v1` takes `width` and requires a single value and a single extra action. |
 | `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
-| `search` | Set `games`, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. Choose `teacherPolicy` as described below. |
+| `search` | Set `games` per iteration, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. Choose [`initialGames` and `teacherPolicy`](#choose-the-self-play-teacher) for self-play. |
 | `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. `windowGames` bounds the training games in the replay window. `samplesPerFresh` limits optimizer rows per new training row in that window. |
 | `evaluation` | Set `pairs`, `visits`, optional `ms` for a second comparison, `opening`, a map of `opponents` to thresholds and the `incumbent` threshold. Set the entire section to `null` for training without automatic promotion, including multiplayer Go. |
 
 ### Choose the self-play teacher
 
-The teacher is the network MCTS uses to generate games. A fresh run initializes the configured network from the run seed and saves it as `initial.pt`. The first self-play games and the optimizer use those same weights, even if collection is interrupted. `--warm-start` explicitly replaces the random weights. Built-in heuristics can be evaluation opponents. The trainer rejects `search.teacher`.
+The teacher is the evaluator used inside MCTS. A fresh run starts with **uniform MCTS** entirely in Rust. At each decision the evaluator assigns equal priors to legal next actions and estimates zero utility for every seat. Search still uses terminal results, exploration noise and visit counts. For example, a Go site choice and a subsequent color choice each get their own uniform prior. The seeded `initial.pt` initializes the learner. A `--warm-start` run uses the supplied weights for both the initial teacher and the learner.
 
-`search.teacherPolicy` controls which network plays subsequent games.
+Set `search.initialGames` to a positive integer, or override it with `--initial-games N`. The default is `search.games`. The trainer collects exactly N games in iteration one before training. Each subsequent iteration collects `search.games` games. With the Go starter, this command collects 50 games, trains once, then uses the new network for 32 games and trains again.
+
+```powershell
+& $python -B training/train.py --config training/go-run.json --run checkpoints/go/first50 --initial-games 50 --iterations 2
+```
+
+The first collection uses game indices 0–49 and the second uses 50–81. The source schedule and seed streams continue across this boundary. The count includes games held out for validation and games without targets. The [replay window](#sampling-and-validation) still limits the data used for training. If the first collection has no trainable decisions the run stops with an error.
+
+The effective count is saved in `run.json`. Resume with `--run <directory> --resume` to reuse it. If you repeat `--config` for verification, repeat any command-line override too. Offline `--retrain` runs skip self-play.
+
+`search.teacherPolicy` controls which evaluator plays subsequent games.
 
 | Policy | Teacher after the first iteration |
 | --- | --- |
 | `latest` (default) | Use the latest committed candidate regardless of evaluation results. |
-| `fixed` | Keep using `initial.pt` throughout training. |
-| `promoted` | Use the latest promoted network. Until a candidate passes evaluation, keep using `initial.pt`. |
+| `fixed` | Keep the initial teacher throughout training, either uniform or the warm-start network. |
+| `promoted` | Keep the initial teacher until a candidate passes evaluation, then use the latest promoted network. Requires evaluation. |
 
-The optimizer always resumes from the most recently committed training state. Changing the teacher policy requires a new run. Each collection pins the requested teacher and weight digest, and each game records the resolved player, seat map and search parameters.
+The optimizer always resumes from the most recently committed training state. Changing the teacher policy requires a new run. Each collection pins its evaluator and, for a network, its weight digest. Each game records the resolved player, seat map and search parameters. Built-in heuristics can be evaluation opponents. The trainer rejects `search.teacher`.
 
 ### How training examples are formed
 
@@ -209,17 +234,19 @@ New-Item -ItemType Directory -Force -Path $lab | Out-Null
 & $runner describe --config training/go.json --encoder go-graph-v1
 $info = & $runner inspect "$run\i-000001\candidate.onnx" | ConvertFrom-Json
 $info.spec.gameConfigs | ConvertTo-Json -Depth 20
-& $runner selfplay --config training/go.json --python $python --model "$run\initial.pt" --games 8 --visits 48 --seed 431 --output "$lab\games.jsonl"
+& $runner selfplay --config training/go.json --model uniform --games 8 --visits 48 --seed 431 --output "$lab\games.jsonl"
 & $runner replay --input "$lab\games.jsonl"
 & $runner replay --input "$lab\games.jsonl" --audit training/go.json
 & $runner replay --input "$lab\games.jsonl" --extract 0 "$lab\review.json"
-& $runner selfplay --config "$lab\review.json" --branch 3 --python $python --model "$run\initial.pt" --games 4 --output "$lab\branches.jsonl"
+& $runner selfplay --config "$lab\review.json" --branch 3 --model uniform --games 4 --output "$lab\branches.jsonl"
 & $runner selfplay --config training/go.json --python $python --model "$run\i-000001\candidate.pt" --games 12 --workers 2 --games-per-worker 3 --batch-size 6 --output "$lab\network.jsonl"
 & $runner match --config training/go.json --python $python --model "$run\i-000001\candidate.onnx" --against score-atari --visits 64 --games 60 --opening 4 --output "$lab\match.jsonl"
 & $python -B training/evaluate.py "$lab\match.jsonl"
 ```
 
-`bind teacher` and `bind opponent` check registrations against the supplied recipes. Use `--model default`, an evaluator ID or a checkpoint path. `describe` prints the required input and output layout for a configuration. `inspect` uses the application’s model reader and prints the content ID, matching keys, network and supported configurations without running inference. Cleg sources appear as normalized token sequences.
+Standalone `selfplay` defaults to `--model uniform`. Use `--model default` to request the game's usual evaluator, or supply a registered ID or checkpoint path. Each invocation generates `--games` games with one evaluator. The Python trainer coordinates the switch between iterations.
+
+`bind teacher` and `bind opponent` check registrations against the supplied recipes. `describe` prints the required input and output layout for a configuration. `inspect` uses the application’s model reader and prints the content ID, matching keys, network and supported configurations without running inference. Cleg sources appear as normalized token sequences.
 
 Runner outputs are created exclusively. Choose new names when repeating a command. Use `--run` and `--start-index` or sorted `--indices` to give independently recorded self-play tasks unique IDs. The default split names are `train` and `match`. For equal-time matches replace `--visits` with `--ms`. The runner gives each worker one timed game and still batches across workers. Match game counts and starting indices must be even. Use `--opening 0` to let players act from the start.
 

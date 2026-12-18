@@ -8,7 +8,7 @@ use super::{
     verify::Audit,
 };
 use crate::{
-    ai::{evaluation::utilities, tensors::Topology, Evaluate, Registry},
+    ai::{evaluation::utilities, tensors::Topology, Evaluate},
     game::Position,
     GameOperation, Id, Result,
 };
@@ -53,7 +53,7 @@ impl GameOperation for Replay<'_> {
     fn apply<G: Evaluate>(self, game: G) -> Result<Value> {
         let r = self.record;
         check_header(r, &game)?;
-        let registry = Registry::new(&game)?;
+        let registry = super::lineup::registry(&game)?;
         if let Some(expected) = self.teacher {
             let (_, teacher) = expected.resolve(&registry)?;
             if teacher.direct || r.teachers != [teacher] {

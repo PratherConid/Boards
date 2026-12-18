@@ -3,6 +3,43 @@ use crate::graph::Grid;
 use serde_json::Value;
 
 #[test]
+fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
+    use crate::{
+        ai::{task::Task, tree::Node, Strategy},
+        game::Game,
+        go::Go,
+    };
+
+    let game = Go::new(json!({
+        "board":Grid::square(3).graph().unwrap(), "seatCount":3,
+        "stones":["#000000","#ffffff","#ff0000"],
+        "turns":[{"player":0,"stones":[1,2]}, {"player":1,"stones":[2]}, {"player":2,"stones":[3]}]
+    }))
+    .unwrap();
+    assert!(Registry::new(&game).unwrap().get("uniform").is_err());
+    let registry = lineup::registry(&game).unwrap();
+    let teacher = registry.get("uniform").unwrap();
+    assert_eq!(teacher.policy, registry.get("neural").unwrap().policy);
+    let bind = teacher.prepare(&game, None).unwrap();
+    Task::new(|port| async move {
+        let Strategy::Search(mut scorer) = bind(&game, port, 0) else {
+            panic!("Uniform play must still search");
+        };
+        let position = game.initial()?;
+        // Nine sites plus pass, then two color choices at the selected site.
+        for (prefix, count) in [(&[][..], 10), (&[0][..], 2)] {
+            let node = Node::expand(&game, &position, prefix, &mut scorer).await?;
+            assert_eq!(node.values, [0.; 3]);
+            assert_eq!(node.edges.len(), count);
+            assert!(node.edges.iter().all(|e| e.prior == 1. / count as f32));
+        }
+        Ok(())
+    })
+    .run(|_, _| panic!("Unexpected neural inference"))
+    .unwrap();
+}
+
+#[test]
 fn othello_rejects_unregistered_random_opponent() {
     let args = "match --sizes 4 --games 2 --against random";
     // Both workers reject the opponent. Either task can report first.
@@ -22,6 +59,7 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
             .into_iter(),
     )
     .unwrap();
+    assert_eq!(options.model, "uniform");
     let config = json!({
         "game":"quantum-go", "players":2, "board":Grid::square(4).graph().unwrap(),
         "resolution":"random", "resolutionOrder":"opponents-first", "resolveSameColor":true,

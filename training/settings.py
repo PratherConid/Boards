@@ -19,7 +19,8 @@ def load(path: Path):
 def check(cfg: dict):
     train, search, gate = cfg["training"], cfg["search"], cfg["evaluation"]
     positive(steps=train["steps"], batch=train["batch"],
-             replay=train["windowGames"], games=search["games"], visits=search["visits"],
+             replay=train["windowGames"], games=search["games"], initialGames=search["initialGames"],
+             visits=search["visits"],
              cheapVisits=search["cheapVisits"], maxEvents=search["maxEvents"],
              cache=train["cacheMiB"])
     if train["splitBy"] not in ("game", "topology") or not 0 <= train["validation"] < 1:
@@ -64,7 +65,7 @@ def check(cfg: dict):
         raise ValueError("The confidence penalty requires at least two pairs")
 
 
-def expand(path: Path):
+def expand(path: Path, *, initial_games: int | None = None):
     cfg = fields(load(path), ("seed", "sources", "encoder", "network", "search", "training", "evaluation"),
                  alternatives=[], grid=None)
     if not cfg["sources"]:
@@ -84,8 +85,13 @@ def expand(path: Path):
         learningRate=0.002, decay=1.0, averageDecay=0.98, ownership=0.0, surprise=False,
         validation=0.15, splitBy="game", familyWeights={}, cacheMiB=256, rawVisits=False, augmentGrid=False,
     )
-    cfg["search"] = fields(cfg["search"], ("games", "visits"), opening=0, maxEvents=10000,
-                           cheapProbability=0.0, cheapVisits=1, teacherPolicy="latest")
+    search = fields(cfg["search"], ("games", "visits"), initialGames=None, opening=0, maxEvents=10000,
+                    cheapProbability=0.0, cheapVisits=1, teacherPolicy="latest")
+    if initial_games is not None:
+        search["initialGames"] = initial_games
+    elif "initialGames" not in cfg["search"]:
+        search["initialGames"] = search["games"]
+    cfg["search"] = search
     if cfg["evaluation"] is not None:
         cfg["evaluation"] = fields(cfg["evaluation"], ("pairs", "visits", "opponents", "incumbent"),
                                    opening=4, ms=None, confidencePenalty=0.0, pairsBySource=None, reuseOpenings=True)

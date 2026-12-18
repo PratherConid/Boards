@@ -47,6 +47,7 @@ Playing the same move again reuses its branch. If the move involves chance, such
 
 In **New game → Players**, choose **AI** for any seat. The default budget is 96 visits per move. Increasing it gives the engine more simulations and takes longer. In a timed game, the AI can stop early to conserve its clock. Every game includes an evaluator that runs without Python or a model download.
 
+- **Algorithm** chooses how the AI finds a move. The only option today is **MCTS** (Monte Carlo tree search). It explores possible continuations using the selected evaluator. Random players pick a move directly, so the form hides the search controls for them.
 - **Evaluator.** Choose separately for each AI seat and for manual play and analysis. See [Built-in evaluators](#built-in-evaluators) for the names and command IDs. Go and Othello also offer **Neural network** when a matching ONNX model is available. Select the file under **Checkpoint**.
 - **Random players.** In Chess, **Random** draws uniformly from complete legal board moves, including each promotion choice. It only considers a draw claim if you select that command first. In Go, **Random no-eye-fill** draws uniformly from legal placements that leave the acting seat’s single-point eyes empty. An eye is an empty point whose neighbors all belong to one connected group of a color that scores for that seat. The connecting stones can be anywhere on the board. If only eyes remain, the AI passes unless the rules require a placement.
 - **Sample move** previews a random choice. **Play AI move** draws again. Neither random player uses search visits, temperature, or cached results.
@@ -105,7 +106,9 @@ To check which programs an export accepts, [inspect the ONNX file](training/Read
 
 ### Training an AI
 
-Start with the [training guide](training/Readme.md#first-run) to train a Go graph network, a [2D or 3D Go CNN](training/Readme.md#convolutional-go) or an Othello network. A fresh run uses a randomly initialized network for the first self-play games. By default, each later iteration uses the latest trained network. The [native runner](training/Readme.md#run-the-native-tools-directly) supports self-play and replay for all nine games and can start from a saved variation. The interactive `s` command below plays moves in the current game and does not train a model.
+Start with the [training guide](training/Readme.md#first-run) to train a Go graph network, a [2D or 3D Go CNN](training/Readme.md#convolutional-go) or an Othello network. Fresh runs start with MCTS using uniform legal priors and neutral values. Set [`--initial-games N`](training/Readme.md#choose-the-self-play-teacher) to choose how many games to collect before the first training update. By default this is one iteration, and each later iteration uses the latest trained network.
+
+The [native runner](training/Readme.md#run-the-native-tools-directly) supports self-play and replay for all nine games and can start from a saved variation. The interactive `s` command below plays moves in the current game and does not train a model.
 
 ### Random self-play
 

@@ -242,7 +242,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
                 Some("opponent") => false,
                 _ => return Err("Expected bind teacher or bind opponent.".into()),
             };
-            lineup::check(&Options::parse(Mode::Bind, args)?, teacher)
+            lineup::check(&Options::parse(Mode::Bind { teacher }, args)?, teacher)
         }
         Some("describe") => describe(&Options::parse(Mode::Describe, args)?),
         Some("selfplay") => generate(&Options::parse(Mode::Selfplay, args)?),

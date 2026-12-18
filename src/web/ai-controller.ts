@@ -1,7 +1,8 @@
-import type { Analysis, SearchRoot } from "../ai/protocol.js";
+import { describeChoice, type Analysis, type SearchRoot } from "../ai/protocol.js";
 import type { EngineChoice } from "../ai/types.js";
 import type { Move } from "../core/move.js";
-import { currentRoot, engineMove } from "../match/engine.js";
+import { engineMove } from "../ai/decision.js";
+import { currentRoot } from "../match/engine.js";
 import type { RandomSelfPlay } from "../match/self-play.js";
 import type { AiSearch, Position } from "./ai-search.js";
 import type { MatchAccess } from "./match-access.js";
@@ -27,7 +28,7 @@ export class AiController {
   private readonly submitting = new WeakSet<MatchAccess>();
   private job?: { root: SearchRoot; automatic: boolean };
   private sequence?: { remaining: number; variation: boolean };
-  private sample?: string;
+  private choice?: string;
   private error?: string;
   private fresh?: Analysis;
 
@@ -63,7 +64,7 @@ export class AiController {
     return {
       match, node, blocked, draft, selfPlay, ready, manualBlocked, canPlay: this.canPlay,
       paused: this.paused.has(match), remaining: this.sequence?.remaining, running: this.running,
-      automatic: this.job?.automatic, error: this.error, sample: this.sample,
+      automatic: this.job?.automatic, error: this.error, choice: this.choice,
       report, cached: report !== this.fresh,
     };
   }
@@ -95,7 +96,7 @@ export class AiController {
   }
 
   private resetDisplay() {
-    this.error = this.sample = this.fresh = undefined;
+    this.error = this.choice = this.fresh = undefined;
   }
 
   playersChanged() {
@@ -180,7 +181,7 @@ export class AiController {
       if (play) {
         this.submitting.add(match);
         try {
-          await this.effects.submit(engineMove(report, settings.temperature), sequence?.variation ?? false);
+          await this.effects.submit(engineMove(report, settings), sequence?.variation ?? false);
           if (sequence && this.sequence === sequence) this.continueSequence(match, root, settings);
         } catch (error) {
           if (match === this.context?.match) {
@@ -191,9 +192,9 @@ export class AiController {
           this.submitting.delete(match);
           if (match === this.context?.match) this.schedule();
         }
-      } else if ("sample" in report) {
-        this.sample = "Sampled move · " + report.sample.label;
-        this.effects.feedback(this.sample);
+      } else if ("choice" in report) {
+        this.choice = describeChoice(report);
+        this.effects.feedback(this.choice);
       } else {
         if (!cached) this.fresh = report;
         const first = report.candidates[0];

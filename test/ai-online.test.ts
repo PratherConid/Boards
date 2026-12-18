@@ -41,7 +41,7 @@ test("server analysis replays a private line without accepting checkpoints or co
   const session = new MatchSession({ game: "othello" }, "Local only");
   const { data: info } = await request<ServerInfo>("/ai");
   assert.deepEqual(info.checkpoints.othello, files.map(publicInfo));
-  const settings = { evaluator: "neural", checkpointId: files[1].id, temperature: 0, visits: 8 };
+  const settings = { algorithm: "mcts", evaluator: "neural", checkpointId: files[1].id, temperature: 0, visits: 8 } as const;
   const body = () => remoteSearch({ ...requestSearch("private", session, session.head, settings), checkpoint: files[1] });
   assert.ok(!("checkpoint" in body()) && !("root" in body()));
   const { data } = await request<{ report: Analysis }>("/ai", body());
@@ -49,10 +49,13 @@ test("server analysis replays a private line without accepting checkpoints or co
   assert.equal(session.head, 0);
   session.submit(0, data.report.candidates[0].move);
   const next = body();
+  assert.equal(next.settings.algorithm, "mcts");
   const { data: reply } = await request<{ report: Analysis }>("/ai", next);
   session.submit(1, reply.report.candidates[0].move);
   assert.ok(!JSON.stringify(reply).includes("gameConfigs"));
   for (const bad of [{ checkpoint: testCheckpoint() }, { actor: 0 }, { settings: { ...settings, visits: 513 } },
+    { settings: { ...settings, algorithm: "unknown" } },
+    { settings: { ...settings, algorithm: "constructor" } },
     { settings: { ...settings, evaluator: "mobility" } }, { settings: { ...settings, checkpointId: "missing" } },
     { settings: { ...settings, temperature: -1 } }, { line: [{ kind: "chance", outcome: "bad" }] }]) {
     await request("/ai", { ...next, ...bad }, {}, 400);
@@ -67,11 +70,11 @@ test("the server samples a Go placement and rejects drafts that fill an eye", as
   const rules = { ...standardGo(3), setup: [0, 1, 1, 1, 1, 0, 1, 1, 0] };
   const session = new MatchSession({ game: "go", rules }, "One eye");
   const body = remoteSearch(requestSearch("go", session, 0, {
-    evaluator: "random-no-eye-fill", temperature: 0, visits: 50,
+    algorithm: "mcts", evaluator: "random-no-eye-fill", temperature: 0, visits: 50,
   }));
   const { data } = await request<{ report: EngineReport }>("/ai", body);
-  assert.ok("sample" in data.report);
-  assert.ok([5, 8].includes(data.report.sample.selections[0]));
+  assert.ok("choice" in data.report);
+  assert.ok([5, 8].includes(data.report.choice.selections[0]));
   await request("/ai", { ...body, prefix: [0] }, {}, 400);
 });
 
@@ -80,7 +83,7 @@ test("online AI seats are server controlled and resume after a restart", { timeo
   t.after(() => db.close());
   const host = { key: "alpha", name: "Alpha" };
   const trial = testCheckpoint(0.3, "trial");
-  const engine = { evaluator: "neural", checkpointId: trial.id, visits: 16, temperature: 0.6 };
+  const engine = { algorithm: "mcts", evaluator: "neural", checkpointId: trial.id, visits: 16, temperature: 0.6 } as const;
   const setup = { config: { game: "othello" }, title: "Analysis", listed: true, seats: [{ engine }, "open"] };
   const dir = await workDirectory("models");
   t.after(dir.remove);
@@ -88,6 +91,7 @@ test("online AI seats are server controlled and resume after a restart", { timeo
   await writeFile(join(dir.path, "othello", "trial.onnx"), trial.bytes);
   await writeFile(join(dir.path, "othello", "another.onnx"), testCheckpoint(0.4).bytes);
   const original = new Matches(db, undefined, undefined, loadModels(dir.path));
+  assert.throws(() => original.create(host, { ...setup, seats: [{ engine: { ...engine, algorithm: "unknown" } }, "host"] }), /algorithm/);
   assert.throws(() => original.create(host, { ...setup, seats: [{ engine: { ...engine, visits: 513 } }, "host"] }), /budget/);
   assert.throws(() => original.create(host, { ...setup, seats: [{ engine: { ...engine, evaluator: "material" } }, "host"] }), /unavailable/);
   const room = original.create(host, setup);
@@ -102,9 +106,9 @@ test("online AI seats are server controlled and resume after a restart", { timeo
   const other = original.create(host, { ...setup, seats: [{ engine }, "host"] });
   const offline = new Matches(db, undefined, undefined, loadModels(dir.path));
   assert.throws(() => offline.create(host, setup), /unavailable/);
-  assert.equal(offline.view(room.id, host).seats[0].engine?.evaluator, "position-mobility");
-  assert.equal(offline.engineRequest(room.id)!.settings.evaluator, "position-mobility");
-  assert.equal(offline.view(room.id, host).seats[0].engine?.fallbackFor?.checkpointId, trial.id);
+  const replacement = { algorithm: "mcts", evaluator: "position-mobility", visits: 16, temperature: 0.6 };
+  assert.deepEqual(offline.engineRequest(room.id)!.settings, replacement);
+  assert.deepEqual(offline.view(room.id, host).seats[0].engine, { ...replacement, fallbackFor: engine });
   const fallback = offline.engineRequest(other.id)!;
   offline.playEngine(fallback, { fields: { at: { kind: "vertex", id: 19 } } });
   await writeFile(join(dir.path, "othello", "trial.onnx"), trial.bytes);
@@ -112,6 +116,7 @@ test("online AI seats are server controlled and resume after a restart", { timeo
   assert.deepEqual(matches.view(other.id, host).seats[0].engine, { ...engine, fallbackTurns: 1 });
   const request = matches.engineRequest(room.id)!;
   assert.deepEqual(request.settings, engine);
+  assert.throws(() => matches.playEngine({ ...request, settings: { ...engine, visits: 9 } }, { fields: {} }), /turn has changed/);
   assert.throws(() => offline.playEngine(request, { fields: {} }), /turn has changed/);
   assert.equal(request.checkpoint?.id, trial.id);
   assert.ok(!JSON.stringify(matches.view(room.id)).includes("othello-v1"));

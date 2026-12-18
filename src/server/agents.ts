@@ -1,6 +1,6 @@
 import { Worker } from "node:worker_threads";
 import { AgentClient } from "../ai/client.js";
-import { engineMove } from "../match/engine.js";
+import { engineMove } from "../ai/decision.js";
 import type { SearchRoot } from "../ai/protocol.js";
 import type { Matches } from "./matches.js";
 import { HttpError } from "./errors.js";
@@ -62,7 +62,7 @@ export class ServerAgents {
         this.active = request.root;
         const report = await this.client.search(request);
         this.active = undefined;
-        if (report && !this.closed) this.matches.playEngine(request, engineMove(report, request.settings.temperature));
+        if (report && !this.closed) this.matches.playEngine(request, engineMove(report, request.settings));
       } catch (error) {
         this.active = undefined;
         if (!(error instanceof HttpError && error.status === 409)) {
