@@ -1,5 +1,5 @@
 import { availableEvaluators, checkpointLabel } from "../ai/evaluators.js";
-import { defaultVisits, mctsVisitLimit, preferred, readEngine, supports } from "../ai/settings.js";
+import { defaultEvaluator, defaultVisits, mctsVisitLimit, readEngine } from "../ai/settings.js";
 import type { AvailableEvaluator, EngineChoice, Selection } from "../ai/types.js";
 import type { AlgorithmEditor, Field } from "./engine-fields.js";
 
@@ -33,12 +33,15 @@ export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEdito
   }
 
   function showModels(id?: string) {
-    const files = current()?.checkpoints ?? [];
+    const entry = current();
+    const files = entry?.checkpoints ?? [];
+    checkpoint.parentElement!.hidden = !entry?.encoder;
+    checkpoint.required = Boolean(entry?.encoder);
     checkpoint.replaceChildren(...files.map(file => new Option(checkpointLabel(file), file.id)));
-    if (files.length > 1) checkpoint.prepend(new Option("Choose a model…", ""));
-    checkpoint.required = files.length > 1;
+    if (entry?.encoder && files.length !== 1) {
+      checkpoint.prepend(new Option(files.length ? "Choose a model…" : "No compatible checkpoints", ""));
+    }
     checkpoint.value = id && files.some(file => file.id === id) ? id : files.length === 1 ? files[0].id : "";
-    checkpoint.parentElement!.hidden = !files.length;
     updateControls();
   }
 
@@ -56,10 +59,11 @@ export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEdito
       entries = availableEvaluators(context.game, context.files);
       visits.max = String(mctsVisitLimit(host));
       const saved = selections.get(host);
-      const selected = saved && supports(entries, saved) ? saved : preferred(entries);
+      const selected = saved && entries.some(e => e.id === saved.evaluator) ? saved : undefined;
       evaluator.replaceChildren(...entries.map(e => new Option(e.label, e.id)));
-      evaluator.value = selected.evaluator;
-      showModels(selected.checkpointId);
+      evaluator.value = selected?.evaluator ?? defaultEvaluator(context.game.evaluators);
+      showModels(selected?.checkpointId);
+      if (checkpoint.value) selections.set(host, selection());
       return before.evaluator !== evaluator.value || before.checkpointId !== selection().checkpointId
         || Boolean(checkpoint.value && context.serverChanged);
     },

@@ -2,6 +2,7 @@ import type { Analysis } from "../ai/protocol.js";
 import type { EngineChoice } from "../ai/types.js";
 import type { AiController } from "./ai-controller.js";
 import { AiPlayers } from "./ai-players.js";
+import { onBrowserModelsChanged } from "./browser-models.js";
 import { showAnalysis } from "./analysis.js";
 import { element } from "./dom.js";
 import { engineFields } from "./engine-fields.js";
@@ -22,10 +23,7 @@ function statusText(state: Snapshot, sampling: boolean) {
 
 export class AiPanel {
   private readonly forms = new WeakMap<MatchAccess, ReturnType<typeof engineFields>>();
-  private readonly players = new AiPlayers(() => {
-    this.fields?.setFiles(this.match?.localAI.checkpoints);
-    this.controller.playersChanged();
-  });
+  private readonly players = new AiPlayers(() => this.controller.playersChanged());
   private readonly pauseButton = element<HTMLButtonElement>("pause-ai");
   private readonly analyzeButton = element<HTMLButtonElement>("ai-analyze");
   private readonly playButton = element<HTMLButtonElement>("ai-play");
@@ -43,6 +41,9 @@ export class AiPanel {
     private readonly redraw: () => void,
     private readonly feedback: (message: string) => void,
   ) {
+    onBrowserModelsChanged(() => {
+      if (this.fields?.refreshBrowserModels()) this.redraw();
+    });
     this.pauseButton.onclick = () => controller.togglePause();
     this.stopButton.onclick = element("stop-ai-run").onclick = () => { controller.stop(); this.redraw(); };
     this.showControl.onchange = () => this.redraw();
@@ -58,8 +59,9 @@ export class AiPanel {
     this.count.value = "1";
     this.playButton.textContent = "Play AI move";
     let form = this.forms.get(match);
-    if (!form) {
-      form = engineFields("ai", match.session.game.info, match.localAI.checkpoints);
+    if (form) form.refreshBrowserModels();
+    else {
+      form = engineFields("ai", match.session.game.info);
       this.forms.set(match, form);
       form.fields.onchange = form.fields.oninput = () => {
         if (match === this.match) this.controller.settingsChanged();
@@ -103,7 +105,7 @@ export class AiPanel {
     this.pauseButton.disabled = blocked || Boolean(draft.length || remaining);
     this.pauseButton.textContent = paused ? "Resume AI" : "Pause AI";
     this.players.block(manualBlocked || Boolean(draft.length));
-    this.analyzeButton.disabled = !ready || manualBlocked;
+    this.analyzeButton.disabled = !settings || !ready || manualBlocked;
     this.playButton.disabled = this.analyzeButton.disabled || !state.canPlay;
     this.stopButton.hidden = !running || Boolean(state.automatic);
     element("stop-ai-run").hidden = !remaining;

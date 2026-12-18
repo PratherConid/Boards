@@ -1,7 +1,7 @@
 import type { NodeIndex } from "../core/game-tree.js";
 import { mergeChat, patchOverview, type ActivityChange, type ActivityUpdate, type ChatMessage, type MatchMutation, type MatchOverview, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
 import { MatchSession, type Decision } from "../match/session.js";
-import type { LocalAI, OnlineMatchAccess } from "./match-access.js";
+import type { OnlineMatchAccess } from "./match-access.js";
 import { OnlineRequestError, type OnlineClient } from "./online-client.js";
 
 function requestId(): string {
@@ -10,7 +10,6 @@ function requestId(): string {
 
 export class RemoteMatch implements OnlineMatchAccess {
   readonly online = true;
-  readonly localAI: Pick<LocalAI, "checkpoints"> = {};
   private updates?: EventSource;
   private retry?: ReturnType<typeof setTimeout>;
   private state: MatchOverview;

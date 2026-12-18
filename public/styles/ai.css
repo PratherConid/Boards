@@ -20,13 +20,12 @@
 #ai-players:empty { display: none; }
 #ai-local { font-size: .9rem; border-bottom: 1px solid var(--divider); padding-bottom: 10px; }
 #ai-local summary { cursor: pointer; font-weight: 600; }
-#ai-local-form, #ai-seats, .checkpoint-picker { display: grid; min-width: 0; gap: 10px; }
+#ai-local-form, #ai-seats { display: grid; min-width: 0; gap: 10px; }
 #ai-local-form { margin: 10px 0 0; }
 #ai-local .seat-row { grid-template-columns: minmax(0, 1fr) 6.5rem; }
 #ai-local .seat-row > select { width: 100%; }
-.checkpoint-picker label { display: grid; gap: 5px; min-width: 0; }
-.checkpoint-picker input { width: 100%; min-width: 0; font-size: .82rem; }
-.checkpoint-picker .panel-note { overflow-wrap: anywhere; }
+#ai-import-status:empty { display: none; }
+#ai-import-error { white-space: pre-line; overflow-wrap: anywhere; }
 #ai-error { font-size: .85rem; }
 .ai-count { display: flex; align-items: center; gap: 8px; font-size: .85rem; }
 .ai-count input { width: 6rem; min-width: 0; }

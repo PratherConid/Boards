@@ -40,7 +40,7 @@ test("a worker can return a move without a native search, model or cacheable ana
 
 test("match events schedule one turn, pause invalidates its reply, and unfinished branches can play", async () => {
   const session = new MatchSession({ game: "othello" }, "Controller");
-  const match = new LocalMatch("test", session, { players: [settings, null] });
+  const match = new LocalMatch("test", session, [settings, null]);
   const report = await nativeAgent().search(requestSearch(match.id, session, 0, settings));
   assert.ok("candidates" in report);
   const jobs: ((report: EngineReport) => void)[] = [];
@@ -76,7 +76,7 @@ test("match events schedule one turn, pause invalidates its reply, and unfinishe
   jobs[1](report);
   await setImmediate();
   assert.equal(moves, 1);
-  match.localAI.players = [settings, settings];
+  match.engines = [settings, settings];
   node = 0;
   controller.positionChanged(view(), true);
   assert.equal(jobs.length, 2);

@@ -1,4 +1,4 @@
-import type { ModelLibrary } from "../ai/node-models.js";
+import type { ModelLibrary } from "../ai/model-library.js";
 import { createServer } from "node:http";
 import type { RandomIndex } from "../core/chance.js";
 import { Accounts } from "./accounts.js";

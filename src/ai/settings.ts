@@ -68,13 +68,12 @@ export function engineCheckpointId(settings: EngineSettings) {
   return settings.algorithm === "mcts" ? settings.checkpointId : undefined;
 }
 
-export function preferred(entries: readonly AvailableEvaluator[]): Selection {
-  const models = entries.filter(e => e.checkpoints.length);
-  const entry = models.length === 1 && models[0].checkpoints.length === 1 ? models[0] : entries[0];
-  return { evaluator: entry.id, checkpointId: entry.checkpoints[0]?.id };
+/** The game registry requires its first evaluator to work without a checkpoint. */
+export function defaultEvaluator(entries: readonly EvaluatorInfo[]) {
+  return entries[0].id;
 }
 
-export function supports(entries: readonly AvailableEvaluator[], selection: Selection): boolean {
+function supports(entries: readonly AvailableEvaluator[], selection: Selection): boolean {
   const entry = entries.find(e => e.id === selection.evaluator);
   if (!entry) return false;
   return entry.encoder ? entry.checkpoints.some(file => file.id === selection.checkpointId)
@@ -84,7 +83,7 @@ export function supports(entries: readonly AvailableEvaluator[], selection: Sele
 /** A missing model changes the effective evaluator only. Keep the requested seat intact. */
 export function effectiveEngine(engine: EngineSettings, available: readonly AvailableEvaluator[]): EngineSettings {
   if (engine.algorithm !== "mcts" || supports(available, engine)) return engine;
-  return { algorithm: engine.algorithm, evaluator: available[0].id, visits: engine.visits, temperature: engine.temperature };
+  return { algorithm: engine.algorithm, evaluator: defaultEvaluator(available), visits: engine.visits, temperature: engine.temperature };
 }
 
 export function sameEngine(a: EngineSettings, b: EngineSettings) {

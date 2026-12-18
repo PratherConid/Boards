@@ -1,5 +1,5 @@
 import type { MatchSession } from "../match/session.js";
-import { LocalMatch, type LocalAI } from "./match-access.js";
+import { LocalMatch, type LocalEngines } from "./match-access.js";
 
 export class LocalLibrary {
   private readonly games = new Map<string, LocalMatch>();
@@ -23,9 +23,9 @@ export class LocalLibrary {
     return match;
   }
 
-  add(session: MatchSession, ai?: LocalAI): string {
+  add(session: MatchSession, engines?: LocalEngines): string {
     const id = `local-${this.nextId++}`;
-    this.games.set(id, new LocalMatch(id, session, ai));
+    this.games.set(id, new LocalMatch(id, session, engines));
     return id;
   }
 }

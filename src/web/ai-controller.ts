@@ -37,14 +37,13 @@ export class AiController {
   get running() { return Boolean(this.job || this.sequence); }
 
   private automatic(match: MatchAccess, node: number, selfPlay = false) {
-    const { players } = match.localAI;
-    if (!players || this.paused.has(match)) return;
+    if (match.online || this.paused.has(match)) return;
     const { game, head } = match.session;
     const actor = game.actor(node);
-    if (actor === null || !players[actor]) return;
+    if (actor === null || !match.engines[actor]) return;
     // A running variation can reuse recorded nodes without becoming passive review.
     if (!selfPlay && node !== head && (node === this.reviewNode || game.isAncestor(node, head))) return;
-    return players[actor];
+    return match.engines[actor];
   }
 
   controls(match: MatchAccess, node: number) {
@@ -100,7 +99,7 @@ export class AiController {
   }
 
   playersChanged() {
-    // Discard the previous seats' trees and release any removed models.
+    // Discard the previous seats' search trees.
     // The next search starts with the new roster, even if the worker was idle.
     this.stop();
     this.resetDisplay();
@@ -122,7 +121,7 @@ export class AiController {
 
   pause() {
     const match = this.context?.match;
-    if (match?.localAI.players?.some(Boolean)) this.paused.add(match);
+    if (match && !match.online && match.engines.some(Boolean)) this.paused.add(match);
     if (this.running) this.stop();
   }
 

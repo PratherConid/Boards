@@ -56,6 +56,7 @@
       </section>
       <div class="library-footer">
         <button type="button" id="import-game" class="quiet">Import game or preset</button>
+        <button type="button" id="import-ai-resources" class="quiet" aria-haspopup="dialog" aria-controls="ai-resources-dialog">Import AI resources</button>
         <button type="button" id="open-help" class="quiet">Command reference</button>
         <input id="import-file" type="file" hidden>
       </div>
@@ -238,6 +239,22 @@
     </aside>
     <button type="button" id="panel-backdrop" class="panel-backdrop" aria-label="Close overlay" hidden></button>
   </div>
+
+  <dialog id="ai-resources-dialog" aria-labelledby="ai-resources-heading">
+    <div class="dialog-grid">
+      <div class="dialog-heading">
+        <h2 id="ai-resources-heading">Import AI resources</h2>
+        <button type="button" class="close-button dialog-close" aria-label="Close AI resources">
+          <svg aria-hidden="true"><use href="#close-icon"/></svg>
+        </button>
+      </div>
+      <button type="button" class="primary" id="import-browser-networks" aria-describedby="browser-network-note">Import browser networks</button>
+      <input id="browser-network-files" type="file" accept=".onnx" multiple hidden>
+      <p class="panel-note" id="browser-network-note">Choose Boards ONNX files for any game. Networks stay in this tab until you reload or close it.</p>
+      <p class="panel-note" id="ai-import-status" role="status"></p>
+      <p class="error" id="ai-import-error" role="alert"></p>
+    </div>
+  </dialog>
 
   <dialog id="setup-dialog" aria-labelledby="setup-heading">
     <form id="setup-form" class="dialog-grid">

@@ -42,7 +42,7 @@ export function installCommandBar(playroom: Playroom) {
       const command = parseCommand(line);
       switch (command.kind) {
         case "algorithm": throw new Error("Use the AI tab to choose an algorithm.");
-        case "model": throw new Error("Use the AI tab to choose an evaluator and load compatible checkpoints.");
+        case "model": throw new Error("Load browser networks in Games → Import AI resources. Choose an evaluator in the AI tab.");
         case "temp": playroom.temperature(command.temperature); break;
         case "ai": playroom.search(true, command.visits, command.count); break;
         case "analyze": playroom.search(false, command.visits); break;

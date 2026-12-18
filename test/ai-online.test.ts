@@ -35,6 +35,20 @@ test("both ONNX loaders can fetch the runtime they request", async t => {
   }
 });
 
+test("server discovery groups root and nested models by metadata and deduplicates copies", async t => {
+  const dir = await workDirectory("models");
+  t.after(dir.remove);
+  const nested = join(dir.path, "go", "Trial 2");
+  await mkdir(nested, { recursive: true });
+  const first = testCheckpoint(0.3, "candidate"), second = testCheckpoint(-0.3, "candidate");
+  await writeFile(join(dir.path, "candidate.onnx"), first.bytes);
+  await writeFile(join(nested, "candidate.ONNX"), second.bytes);
+  await writeFile(join(nested, "copy.onnx"), first.bytes);
+  const { request } = await serverFixture(t, loadModels(dir.path));
+  const { data } = await request<ServerInfo>("/ai");
+  assert.deepEqual(data.checkpoints, { othello: [publicInfo(first), publicInfo(second)] });
+});
+
 test("server analysis replays a private line without accepting checkpoints or committing moves", async t => {
   const files = [testCheckpoint(0.3, "a"), testCheckpoint(-0.3, "b")];
   const { request } = await serverFixture(t, new Map([["othello", files]]));

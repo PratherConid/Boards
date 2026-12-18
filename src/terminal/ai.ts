@@ -8,7 +8,7 @@ import { describeChoice } from "../ai/protocol.js";
 import { AnalysisCache, type AnalysisKey } from "../ai/cache.js";
 import { readCheckpoint } from "../ai/checkpoint.js";
 import { loadModels } from "../ai/node-models.js";
-import { algorithms, availableAlgorithms, defaultAlgorithm, defaultVisits, describeEvaluator, preferred } from "../ai/settings.js";
+import { algorithms, availableAlgorithms, defaultAlgorithm, defaultEvaluator, defaultVisits, describeEvaluator } from "../ai/settings.js";
 import { requestSearch } from "../match/engine.js";
 import type { MatchSession } from "../match/session.js";
 
@@ -39,22 +39,28 @@ export class TerminalAI {
   }
 
   list(session: MatchSession) {
-    return this.options(session).flatMap(e => e.encoder
-      ? e.checkpoints.map(c => `${e.id}=${c.name} (${e.label} · ${c.id.slice(0, 8)})`) : [`${e.id} (${e.label})`]).join("\n");
+    return this.options(session).flatMap(e => {
+      if (!e.encoder) return [`${e.id} (${e.label})`];
+      if (!e.checkpoints.length) return [`${e.id} (${e.label} · no compatible checkpoints)`];
+      const names = new Map<string, number>();
+      for (const file of e.checkpoints) names.set(file.name, (names.get(file.name) ?? 0) + 1);
+      return e.checkpoints.map(c => names.get(c.name) === 1
+        ? `${e.id}=${c.name} (${e.label} · ${c.id.slice(0, 8)})`
+        : `${e.id}=${c.id} (${e.label} · ${c.name})`);
+    }).join("\n");
   }
 
-  private defaultChoice(session: MatchSession) {
-    const selection = preferred(this.options(session));
-    return { selection, model: checkpointFor(this.models.get(session.config.game), selection.checkpointId) };
+  private selection(session: MatchSession): Selection {
+    return this.choice?.selection ?? { evaluator: defaultEvaluator(session.game.info.evaluators) };
   }
 
   async select(name: string, session: MatchSession) {
     if (name === "default") this.choice = undefined;
     else if (name.toLowerCase().endsWith(".onnx")) {
       const file = readCheckpoint(await readFile(name), basename(name));
-      const selection = preferred(availableEvaluators(session.game.info, [file]));
-      if (!selection.checkpointId) throw new Error(incompatibility(session.game.info, file) ?? "This model does not match the current game and rules.");
-      this.choice = { selection, model: file };
+      const entry = availableEvaluators(session.game.info, [file]).find(e => e.checkpoints.length);
+      if (!entry) throw new Error(incompatibility(session.game.info, file) ?? "This model does not match the current game and rules.");
+      this.choice = { selection: { evaluator: entry.id, checkpointId: file.id }, model: file };
     } else {
       const split = name.indexOf("=");
       const id = split < 0 ? name : name.slice(0, split);
@@ -63,12 +69,12 @@ export class TerminalAI {
       const requested = name.slice(split + 1);
       const files = split < 0 ? entry.checkpoints : entry.checkpoints.filter(c => c.id === requested || c.name === requested);
       if (files.length > 1) throw new Error("Several models match. Choose a model from model list.");
-      if (!files.length && split >= 0) throw new Error("The selected checkpoint is unavailable for this evaluator.");
+      if (!files.length && (entry.encoder || split >= 0)) throw new Error("The selected checkpoint is unavailable for this evaluator.");
       const selection = { evaluator: id, checkpointId: files[0]?.id };
       this.choice = { selection, model: checkpointFor(this.models.get(session.config.game), selection.checkpointId) };
     }
     this.algorithm = defaultAlgorithm;
-    return describeEvaluator((this.choice ?? this.defaultChoice(session)).selection);
+    return describeEvaluator(this.selection(session));
   }
 
   private optionsForMove(session: MatchSession, visits?: number): { settings: EngineSettings; model?: Checkpoint } {
@@ -77,9 +83,8 @@ export class TerminalAI {
       if (visits !== undefined) throw new Error("This algorithm does not use visits.");
       return { settings: { algorithm } };
     }
-    const { selection, model } = this.choice ?? this.defaultChoice(session);
-    const settings = algorithms.mcts.read({ ...selection, temperature: this.temperature, visits: visits ?? defaultVisits }, "terminal");
-    return { settings, model };
+    const settings = algorithms.mcts.read({ ...this.selection(session), temperature: this.temperature, visits: visits ?? defaultVisits }, "terminal");
+    return { settings, model: this.choice?.model };
   }
 
   private async search(session: MatchSession, node: number, prefix: number[], visits: number | undefined, play: boolean) {

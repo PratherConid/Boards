@@ -1,6 +1,6 @@
 import { availableEvaluators, checkpointFor } from "../ai/evaluators.js";
 import { engineCheckpointId, sameEngine } from "../ai/settings.js";
-import type { ModelLibrary } from "../ai/node-models.js";
+import type { ModelLibrary } from "../ai/model-library.js";
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import { currentRoot, requestSearch } from "../match/engine.js";

@@ -5,15 +5,25 @@ import { openLocal } from "./page.mjs";
 export async function ai(page) {
   const { click, evaluate, waitFor, setupFields, submitSetup, square, viewedNode, phone } = page;
   const modelA = testCheckpoint(), modelB = testCheckpoint(-0.75);
-  const selectModel = (prefix, files) => evaluate(`(() => {
-    const transfer = new DataTransfer();
-    for (const [name, data] of ${JSON.stringify(files.map(({ name, bytes }) => [name, [...bytes]]))}) {
-      transfer.items.add(new File([new Uint8Array(data)], name + ".onnx"));
-    }
-    const input = document.getElementById("${prefix}-model-file");
-    input.files = transfer.files;
-    input.dispatchEvent(new Event("change", { bubbles: true }));
-  })()`);
+  const importModels = async files => {
+    await page.activate("#import-ai-resources");
+    await waitFor('document.querySelector("#ai-resources-dialog").open');
+    await evaluate(`(() => {
+      const input = document.getElementById("browser-network-files");
+      input.addEventListener("click", event => {
+        event.preventDefault();
+        const transfer = new DataTransfer();
+        for (const [name, data] of ${JSON.stringify(files.map(({ name, bytes }) => [name, [...bytes]]))}) {
+          transfer.items.add(new File([new Uint8Array(data)], name + ".onnx"));
+        }
+        input.files = transfer.files;
+        input.dispatchEvent(new Event("change", { bubbles: true }));
+      }, { once: true });
+    })()`);
+    await page.activate("#import-browser-networks");
+    await waitFor('document.querySelector("#ai-import-status").textContent.startsWith("Imported")');
+    await page.activate("#ai-resources-dialog .dialog-close");
+  };
   await openLocal(page);
   const idle = 'document.getElementById("ai-stop").hidden';
   const status = 'document.getElementById("ai-status").textContent';
@@ -68,6 +78,7 @@ export async function ai(page) {
   await click("#new-game");
   await setupFields({ "setup-game": "go" });
   await waitFor('document.querySelector("#setup-seat-1-algorithm option[value=random-no-eye-fill]")');
+  assert.equal(await evaluate('document.querySelector("#setup-seats input[type=file]")'), null);
   const defaultVisits = await evaluate('document.querySelector("#setup-seat-1-visits").value');
   await setupFields({ "setup-seat-1": "ai", "setup-seat-1-algorithm": "random-no-eye-fill" });
   assert.deepEqual(await algorithm("setup-seat-1"), noEyes);
@@ -77,9 +88,17 @@ export async function ai(page) {
   assert.deepEqual(await algorithm("ai-seat-1"), noEyes);
   await setupFields({ "ai-seat-1-algorithm": "mcts" });
   assert.deepEqual(await algorithm("ai-seat-1"), goMcts);
+  assert.deepEqual(await evaluate('Array.from(document.querySelector("#ai-seat-1-evaluator").options, o => o.value)'),
+    ["score-atari", "neural"]);
   assert.equal(await evaluate('document.querySelector("#ai-seat-1-visits").value'), defaultVisits);
   await click("#ai-apply");
   await waitFor(`document.querySelector("#ai-players").textContent.includes("Score and atari · ${defaultVisits} visits")`);
+  // Import an Othello network while playing Go, alongside an invalid file.
+  await setupFields({ "ai-evaluator": "neural" });
+  await importModels([{ name: "invalid", bytes: [0] }, modelA]);
+  assert.match(await evaluate('document.querySelector("#ai-import-error").textContent'), /invalid.onnx/);
+  assert.equal(await evaluate('document.querySelector("#ai-checkpoint").selectedOptions[0].text'), "No compatible checkpoints");
+  assert.ok(await evaluate('document.querySelector("#ai-analyze").disabled'));
   // An assigned AI should answer an alternative move without changing Live.
   await click("#new-game");
   await setupFields({ "setup-game": "othello" });
@@ -106,9 +125,13 @@ export async function ai(page) {
   await setupFields({ "setup-game": "othello" });
   await waitFor('document.getElementById("setup-seat-0")?.value === "host"');
   await setupFields({ "setup-seat-0": "ai", "setup-seat-0-visits": 32 });
-  assert.equal(await evaluate('document.getElementById("setup-seat-0-evaluator").value'), "position-mobility");
-  await selectModel("setup", [modelA]);
-  await waitFor('document.getElementById("setup-seat-0-evaluator").value === "neural"');
+  const evaluator = 'document.querySelector("#setup-seat-0-evaluator")';
+  const checkpoint = 'document.querySelector("#setup-seat-0-checkpoint")';
+  assert.equal(await evaluate('document.querySelector("#setup-seats input[type=file]")'), null);
+  assert.equal(await evaluate(`${evaluator}.value`), "position-mobility");
+  assert.ok(await evaluate(`${evaluator}.querySelector("option[value=neural]") !== null`));
+  await setupFields({ "setup-seat-0-evaluator": "neural" });
+  assert.equal(await evaluate(`${checkpoint}.value`), modelA.id);
   await submitSetup();
   await waitFor(`${viewedNode} === "1" && document.getElementById("turn-status").textContent.includes("White")`);
   await click("#previous-node");
@@ -118,23 +141,19 @@ export async function ai(page) {
   await click("#pause-ai");
   await click("#live-node");
   await waitFor(`${viewedNode} === "1"`);
-  // Change an existing game to two human players and load a local
-  // checkpoint without submitting a move or modifying the game config.
+  // Adding another network updates existing forms and preserves seat choices.
   await click("#ai-local summary");
+  await importModels([modelA, { ...modelB, name: "alternate" }]);
+  assert.match(await evaluate('document.querySelector("#ai-import-status").textContent'), /1 network\. 1 already loaded/);
+  assert.equal(await evaluate('document.querySelector("#ai-seat-0-checkpoint").value'), modelA.id);
+  assert.equal(await evaluate('document.querySelector("#ai-seat-0-checkpoint").options.length'), 3);
   await setupFields({ "ai-seat-0": "host" });
-  await click("#ai-remove-model");
   await click("#ai-apply");
-  await waitFor('document.querySelector("#ai-evaluator").value === "position-mobility"');
-  await click("#ai-local summary");
-  await selectModel("ai", [{ name: "invalid", bytes: [0] }]);
-  await click("#ai-apply");
-  await waitFor('document.querySelector("#ai-error").textContent.length > 0');
-  await selectModel("ai", [modelA, { ...modelB, name: "alternate" }]);
-  await click("#ai-apply");
-  await waitFor('document.querySelector("#ai-evaluator option[value=neural]")');
+  await waitFor('!document.querySelector("#ai-local").open');
   assert.equal(await evaluate('document.querySelector("#ai-evaluator").value'), "position-mobility");
   await setupFields({ "ai-evaluator": "neural" });
   await waitFor('document.querySelector("#ai-checkpoint").options.length === 3');
+  assert.ok(await evaluate('document.querySelector("#ai-analyze").disabled'));
   await setupFields({ "ai-checkpoint": modelA.id });
   assert.ok(await evaluate('document.querySelector("#pause-ai").hidden'));
   assert.equal(await evaluate('document.querySelector("#ai-evaluator").value'), "neural");

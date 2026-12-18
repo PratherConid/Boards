@@ -1,4 +1,4 @@
-import type { ModelLibrary } from "../src/ai/node-models.js";
+import type { ModelLibrary } from "../src/ai/model-library.js";
 import assert from "node:assert/strict";
 import { once } from "node:events";
 import type { AddressInfo } from "node:net";

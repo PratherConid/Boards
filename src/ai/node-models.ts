@@ -1,10 +1,8 @@
 import { readFileSync, readdirSync } from "node:fs";
-import { join } from "node:path";
+import { basename, join, relative } from "node:path";
 import { projectRoot } from "../project-paths.js";
 import { readCheckpoint } from "./checkpoint.js";
-import type { Checkpoint } from "./types.js";
-
-export type ModelLibrary = ReadonlyMap<string, readonly Checkpoint[]>;
+import { ModelIndex, type ModelLibrary } from "./model-library.js";
 
 function entries(directory: string) {
   try {
@@ -15,26 +13,25 @@ function entries(directory: string) {
   }
 }
 
-/** Install private files under models/<game>/<name>.onnx. A client can
- * select a known name, but that name is never interpreted as a path. */
-export function loadModels(directory = process.env.BOARDS_MODEL_DIR ?? join(projectRoot, "models")): ModelLibrary {
-  const models = new Map<string, Checkpoint[]>();
-  if (!directory) return models;
-  for (const folder of entries(directory)) {
-    if (!folder.isDirectory() || !/^[a-z][a-z0-9-]*$/.test(folder.name)) continue;
-    const path = join(directory, folder.name);
-    const files: Checkpoint[] = [];
-    for (const file of entries(path)) {
-      if (!file.isFile() || !file.name.toLowerCase().endsWith(".onnx")) continue;
-      try {
-        const model = readCheckpoint(readFileSync(join(path, file.name)), file.name);
-        if (model.game !== folder.name) throw new Error(`Expected a ${folder.name} model, found ${model.game}.`);
-        if (!files.some(current => current.id === model.id)) files.push(model);
-      } catch (error) {
-        console.warn(`Skipping AI model ${folder.name}/${file.name}: ${(error as Error).message}`);
-      }
-    }
-    if (files.length) models.set(folder.name, files);
+function* modelPaths(directory: string): Generator<string> {
+  for (const entry of entries(directory)) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) yield* modelPaths(path);
+    else if (entry.isFile() && entry.name.toLowerCase().endsWith(".onnx")) yield path;
   }
-  return models;
+}
+
+/** Group private checkpoints by the game declared in their ONNX metadata.
+ * Only the filename and content ID identify a model to clients. */
+export function loadModels(directory = process.env.BOARDS_MODEL_DIR ?? join(projectRoot, "models")): ModelLibrary {
+  const index = new ModelIndex();
+  if (!directory) return index.byGame;
+  for (const path of modelPaths(directory)) {
+    try {
+      index.add(readCheckpoint(readFileSync(path), basename(path)));
+    } catch (error) {
+      console.warn(`Skipping AI model ${relative(directory, path)}: ${(error as Error).message}`);
+    }
+  }
+  return index.byGame;
 }

@@ -2,6 +2,7 @@ import { algorithms, availableAlgorithms, defaultAlgorithm, readEngine } from ".
 import type { AlgorithmId, CheckpointInfo, EngineChoice, EngineSettings } from "../ai/types.js";
 import type { OpenGame } from "../games/catalog.js";
 import { label } from "./dom.js";
+import { browserModels } from "./browser-models.js";
 import { discoverServer, serverInfo } from "./inference.js";
 import { mctsFields } from "./mcts-fields.js";
 
@@ -27,8 +28,7 @@ const editors: Record<AlgorithmId, ((field: Field, initial?: EngineChoice) => Al
   "random-no-eye-fill": null,
 };
 
-export function engineFields(prefix: string, game: OpenGame["info"], browserFiles: readonly CheckpointInfo[] = [],
-  serverOnly = false, initial?: EngineChoice) {
+export function engineFields(prefix: string, game: OpenGame["info"], serverOnly = false, initial?: EngineChoice) {
   const fields = label("div", "", "engine-fields");
   function fieldsIn(parent: HTMLElement): Field {
     return (title, name, control) => {
@@ -68,7 +68,7 @@ export function engineFields(prefix: string, game: OpenGame["info"], browserFile
     const activeHost = selectedHost();
     const remote = activeHost === "server";
     note.hidden = serverOnly || !remote;
-    const files = remote ? serverInfo()?.checkpoints[game.id] ?? [] : browserFiles;
+    const files = (remote ? serverInfo()?.checkpoints[game.id] : browserModels.get(game.id)) ?? [];
     const changed = editor?.update({ game, host: activeHost, files, serverChanged }) ?? false;
     enable();
     return changed;
@@ -99,7 +99,7 @@ export function engineFields(prefix: string, game: OpenGame["info"], browserFile
   return {
     fields, sampling,
     setGame(next: OpenGame["info"]) { game = next; update(); },
-    setFiles(files: readonly CheckpointInfo[] = []) { browserFiles = files; update(); },
+    refreshBrowserModels() { return selectedHost() === "browser" && update(); },
     show(enabled: boolean) { fields.hidden = !enabled; enable(); },
     setTemperature(value: number) {
       if (!editor?.setTemperature) throw new Error("This algorithm does not use temperature.");

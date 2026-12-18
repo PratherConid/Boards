@@ -1,12 +1,12 @@
-import type { Checkpoint, EngineChoice } from "../../ai/types.js";
+import type { EngineChoice } from "../../ai/types.js";
 import type { OpenGame } from "../../games/catalog.js";
 import type { SeatPlan } from "../../match/protocol.js";
-import { checkpointPicker } from "../checkpoint-picker.js";
-import type { LocalAI } from "../match-access.js";
+import { onBrowserModelsChanged } from "../browser-models.js";
+import type { LocalEngines } from "../match-access.js";
 import { engineFields } from "../engine-fields.js";
 import { element, label } from "../dom.js";
 
-function seatRow(id: string, index: number, game: OpenGame["info"], files: readonly Checkpoint[], online: boolean, initial?: EngineChoice | null) {
+function seatRow(id: string, index: number, game: OpenGame["info"], online: boolean, initial?: EngineChoice | null) {
   const row = label("div", "", "seat-row");
   const caption = label("label", "");
   const choice = document.createElement("select");
@@ -15,7 +15,7 @@ function seatRow(id: string, index: number, game: OpenGame["info"], files: reado
   else choice.append(new Option("Human", "host"));
   choice.append(new Option("AI", "ai"));
   choice.value = initial ? "ai" : online && index ? "open" : "host";
-  const engine = engineFields(choice.id, game, files, online, initial ?? undefined);
+  const engine = engineFields(choice.id, game, online, initial ?? undefined);
   const name = document.createElement("input");
   name.id = id + "-invite-" + index;
   name.autocomplete = "off";
@@ -33,7 +33,7 @@ function seatRow(id: string, index: number, game: OpenGame["info"], files: reado
   update();
   row.append(caption, choice, name, engine.fields);
   return {
-    row, setFiles: engine.setFiles, setGame: engine.setGame,
+    row, refreshBrowserModels: engine.refreshBrowserModels, setGame: engine.setGame,
     describe(title: string) {
       caption.textContent = title;
       name.setAttribute("aria-label", "Invite to " + title);
@@ -52,40 +52,36 @@ function seatRow(id: string, index: number, game: OpenGame["info"], files: reado
 
 export class Seats {
   private readonly container: HTMLElement;
-
-  constructor(private readonly id: string) { this.container = element(id + "-seats"); }
   private rows: ReturnType<typeof seatRow>[] = [];
   private online = false;
-  private picker?: ReturnType<typeof checkpointPicker>;
-  private files: readonly Checkpoint[] = [];
-  private game?: string;
-  private registry?: string;
+  private game?: OpenGame["info"];
+
+  constructor(private readonly id: string) {
+    this.container = element(id + "-seats");
+    onBrowserModelsChanged(() => {
+      for (const row of this.rows) row.refreshBrowserModels();
+    });
+  }
 
   reset(): void {
     this.rows = [];
-    this.picker = undefined;
-    this.files = [];
-    this.game = this.registry = undefined;
+    this.game = undefined;
     this.container.replaceChildren();
   }
 
-  render(info: OpenGame["info"], server?: { random: boolean }, initial?: LocalAI): void {
-    const registry = JSON.stringify([info.id, info.samplers, info.evaluators]);
-    if (this.online !== Boolean(server) || this.game !== info.id) this.reset();
-    this.game = info.id;
-    if (this.registry !== registry) {
-      this.registry = registry;
-      this.picker?.setGame(info);
+  render(info: OpenGame["info"], server?: { random: boolean }, initial?: LocalEngines): void {
+    if (this.online !== Boolean(server) || this.game?.id !== info.id) this.reset();
+    if (this.game !== info) {
+      this.game = info;
       for (const row of this.rows) row.setGame(info);
     }
     this.online = Boolean(server);
-    if (!server && info.evaluators.some(e => e.encoder) && !this.picker) this.showModels(info, initial?.checkpoints);
     const { seats } = info;
     for (const removed of this.rows.splice(seats.length)) removed.row.remove();
     seats.forEach((title, index) => {
       let item = this.rows[index];
       if (!item) {
-        item = seatRow(this.id, index, info, this.files, this.online, initial?.players[index]);
+        item = seatRow(this.id, index, info, this.online, initial?.[index]);
         this.rows.push(item);
         this.container.append(item.row);
       }
@@ -93,19 +89,7 @@ export class Seats {
     });
   }
 
-  showModels(info: OpenGame["info"], current?: readonly Checkpoint[]) {
-    this.picker = checkpointPicker(this.id, info, current, files => {
-      this.files = files;
-      for (const row of this.rows) row.setFiles(files);
-    });
-    this.container.append(this.picker.fields);
-  }
-
   read(): SeatPlan[] { return this.rows.map(item => item.read()); }
 
-  async local(): Promise<LocalAI> {
-    const checkpoints = await this.picker?.read();
-    const players = this.rows.map(item => item.local());
-    return { players, checkpoints };
-  }
+  local(): LocalEngines { return this.rows.map(item => item.local()); }
 }

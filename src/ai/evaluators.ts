@@ -41,10 +41,10 @@ function matches(entry: EvaluatorInfo, file: CheckpointInfo) {
 }
 
 export function availableEvaluators(game: GameInfo, files: readonly CheckpointInfo[] = []) {
-  return game.evaluators.flatMap(entry => {
-    const checkpoints = files.filter(file => matches(entry, file) && !embeddingIssue(game.board, file.grid)).map(publicInfo);
-    return entry.encoder && !checkpoints.length ? [] : [{ ...entry, checkpoints }];
-  });
+  return game.evaluators.map(entry => ({
+    ...entry,
+    checkpoints: files.filter(file => matches(entry, file) && !embeddingIssue(game.board, file.grid)).map(publicInfo),
+  }));
 }
 
 export function checkpointFor(files: readonly Checkpoint[] | undefined, id: string | undefined) {

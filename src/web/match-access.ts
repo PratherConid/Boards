@@ -1,4 +1,4 @@
-import type { Checkpoint, EngineChoice, SeatEngines } from "../ai/types.js";
+import type { EngineChoice, SeatEngines } from "../ai/types.js";
 import type { NodeIndex } from "../core/game-tree.js";
 import type { ChatMessage } from "../match/protocol.js";
 import type { Decision, MatchSession } from "../match/session.js";
@@ -14,15 +14,9 @@ export interface MatchChat {
   loadEarlier?(): Promise<void>;
 }
 
-export interface LocalAI {
-  players: readonly (EngineChoice | null)[];
-  checkpoints?: readonly Checkpoint[];
-}
+export type LocalEngines = readonly (EngineChoice | null)[];
 
 interface SharedMatchAccess extends MatchChat {
-  readonly engines?: SeatEngines;
-  /** Every open game can use private checkpoints. Only local games own seat assignments. */
-  readonly localAI: Partial<LocalAI>;
   readonly session: MatchSession;
   readonly names?: readonly (string | null)[];
   readonly notice?: string;
@@ -37,6 +31,7 @@ interface SharedMatchAccess extends MatchChat {
 
 interface LocalMatchAccess extends SharedMatchAccess {
   readonly online: false;
+  engines: LocalEngines;
   tick(): boolean;
   startSelfPlay(from: NodeIndex): RandomSelfPlay;
   agreeDraw(revision: number): Promise<void>;
@@ -44,6 +39,7 @@ interface LocalMatchAccess extends SharedMatchAccess {
 
 export interface OnlineMatchAccess extends SharedMatchAccess {
   readonly online: true;
+  readonly engines?: SeatEngines;
   readonly pendingRewindTarget?: NodeIndex;
   rewindTarget(viewed: NodeIndex): NodeIndex | null;
   /** A completed rewind returns its settled node. A pending vote has no node yet. */
@@ -55,13 +51,8 @@ export type MatchAccess = LocalMatchAccess | OnlineMatchAccess;
 export class LocalMatch implements LocalMatchAccess {
   readonly online = false;
 
-  readonly localAI: LocalAI;
-
-  constructor(readonly id: string, readonly session: MatchSession, ai?: LocalAI) {
-    this.localAI = ai ?? { players: session.game.info.seats.map(() => null) };
-  }
-
-  get engines() { return this.localAI.players; }
+  constructor(readonly id: string, readonly session: MatchSession,
+    public engines: LocalEngines = session.game.info.seats.map(() => null)) {}
 
   get names() {
     return this.engines.map((engine, index) => engine ? this.session.game.info.seats[index] + " AI" : null);

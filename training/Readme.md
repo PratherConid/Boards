@@ -63,7 +63,7 @@ $cnn = ".\checkpoints\go\cnn"
 & $python -B training/train.py --config training/go-cnn-run.json --run $cnn
 ```
 
-Open `i-000001/candidate.onnx` from that run under **New game → Players → Browser checkpoints**. Choose standard Go on 9×9. Assign an AI seat and select **Neural network**. Deployment is identical for graph and convolutional models. The full [play instructions](../Readme.md#using-a-neural-model) also cover the server and terminal.
+Open **Games → Import AI resources → Import browser networks** and select `i-000001/candidate.onnx` from that run. Start a new game of standard Go on 9×9. Under **Players**, assign an AI seat and select **Neural network**. Deployment is identical for graph and convolutional models. The full [play instructions](../Readme.md#using-a-neural-model) also cover the server and terminal.
 
 ### Size a grid
 
@@ -120,7 +120,7 @@ Run artifacts stay under the repository root in ignored directories. Each run ha
 | `i-000001/matches.json`, `i-000001/manifest.json` | Comparison results, file hashes, candidate and incumbent identities and promotion decision. |
 | `latest.json` | Number and manifest digest of the last committed iteration. The incumbent can come from an older iteration. |
 
-The [initializer](run_state.py) checks the network and evaluation opponents in a staging directory before publishing a new run. The [run store](run_store.py) commits the iteration manifest before atomically replacing the pointer. Successful commits retire collection scratch files. Keep the raw games for retained snapshots. Missing feature files are regenerated on demand from verified records, and a digest mismatch stops training. A raw record can outlive its encoder, and offline retraining rebuilds the features for the new learner. Only [published ONNX files](#publish-a-promoted-export) belong under `models/<game>/`.
+The [initializer](run_state.py) checks the network and evaluation opponents in a staging directory before publishing a new run. The [run store](run_store.py) commits the iteration manifest before atomically replacing the pointer. Successful commits retire collection scratch files. Keep the raw games for retained snapshots. Missing feature files are regenerated on demand from verified records, and a digest mismatch stops training. A raw record can outlive its encoder, and offline retraining rebuilds the features for the new learner. Only [published ONNX files](#publish-a-promoted-export) belong under `models/`.
 
 ## Continue, initialize or reuse data
 
@@ -267,9 +267,9 @@ $manifest = Get-Content "$run\$dir\manifest.json" -Raw | ConvertFrom-Json
 if ($manifest.incumbent) {
   $source = Join-Path $run ("i-{0:D6}\candidate.onnx" -f $manifest.incumbent.iteration)
   if ((Get-FileHash -LiteralPath $source -Algorithm SHA256).Hash -ne $manifest.incumbent.onnx) { throw "Unexpected model digest" }
-  New-Item -ItemType Directory -Force -Path models/go | Out-Null
-  Copy-Item -LiteralPath $source -Destination ("models/go/" + $manifest.incumbent.onnx + ".onnx")
+  New-Item -ItemType Directory -Force -Path models | Out-Null
+  Copy-Item -LiteralPath $source -Destination ("models/" + $manifest.incumbent.onnx + ".onnx")
 }
 ```
 
-Use `models/othello/` for Othello. A descriptive filename is fine too. Restart the server or terminal after installing files. Browser players can select the export directly. Matching uses the game contract and content ID. The model file stays on the host running inference.
+You can use descriptive filenames and organize exports in any subfolders of `models/`. The server and terminal scan recursively at startup and read the game from each export. Restart the process after installing files. For browser inference, select the export in **Games → Import AI resources → Import browser networks**. Matching uses the game contract and content ID. The model file stays on the host running inference.

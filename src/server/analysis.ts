@@ -1,5 +1,5 @@
 import { checkpointFor, publicInfo } from "../ai/evaluators.js";
-import type { ModelLibrary } from "../ai/node-models.js";
+import type { ModelLibrary } from "../ai/model-library.js";
 import { randomUUID } from "node:crypto";
 import { engineCheckpointId, readEngine } from "../ai/settings.js";
 import type { SearchRequest } from "../ai/protocol.js";

@@ -13,61 +13,49 @@ export class AiPlayers {
   private readonly error = element("ai-error");
   private match?: MatchAccess;
   private blocked = false;
-  private loading = false;
 
   constructor(private readonly changed: () => void) {
     this.form.onsubmit = event => {
       event.preventDefault();
-      void this.save();
+      this.save();
     };
   }
 
   open(match: MatchAccess) {
     this.match = match;
     this.panel.open = false;
-    const { info } = match.session.game;
-    const supportsFiles = info.evaluators.some(e => e.encoder);
-    this.panel.hidden = match.online && !supportsFiles;
-    this.panel.querySelector("summary")!.textContent = match.online ? "Browser model for analysis" : "Local AI settings";
+    this.panel.hidden = match.online;
     this.form.reset();
     this.editor.reset();
     this.error.textContent = "";
-    const { checkpoints, players } = match.localAI;
-    if (players) this.editor.render(info, undefined, { checkpoints, players });
-    else if (supportsFiles) this.editor.showModels(info, checkpoints);
+    if (!match.online) this.editor.render(match.session.game.info, undefined, match.engines);
     this.describe(match);
   }
 
   describe(match: MatchAccess) {
     const { info } = match.session.game;
-    const lines = match.engines?.flatMap((e, index) => !e ? [] : [
-      label("p", `${info.seats[index]} AI · ${match.localAI.players?.[index]?.host ?? "server"} · ${describeEngine(info.evaluators, e)}`, "panel-note"),
-    ]) ?? [];
+    const lines = match.engines?.flatMap((e, index) => {
+      if (!e) return [];
+      const host = "host" in e ? e.host : "server";
+      return [label("p", `${info.seats[index]} AI · ${host} · ${describeEngine(info.evaluators, e)}`, "panel-note")];
+    }) ?? [];
     element("ai-players").replaceChildren(...lines);
   }
 
   block(value: boolean) {
     this.blocked = value;
-    this.apply.disabled = this.blocked || this.loading;
+    this.apply.disabled = this.blocked;
   }
 
-  private async save() {
+  private save() {
     const match = this.match;
-    if (!match || this.blocked || this.loading) return;
-    const { localAI } = match;
-    this.loading = this.apply.disabled = true;
+    if (!match || match.online || this.blocked) return;
     try {
-      const settings = await this.editor.local();
-      if (this.match !== match || this.blocked) return;
-      localAI.checkpoints = settings.checkpoints;
-      if (!match.online) localAI.players = settings.players;
+      match.engines = this.editor.local();
       this.open(match);
       this.changed();
     } catch (error) {
-      if (this.match === match) this.error.textContent = (error as Error).message;
-    } finally {
-      this.loading = false;
-      this.apply.disabled = this.blocked;
+      this.error.textContent = (error as Error).message;
     }
   }
 }

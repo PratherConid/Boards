@@ -4,6 +4,7 @@ import { AnalysisCache, type AnalysisKey } from "../ai/cache.js";
 import { requestSearch, searchRoot } from "../match/engine.js";
 import type { EngineChoice } from "../ai/types.js";
 import { Inference, serverInfo } from "./inference.js";
+import { browserModels } from "./browser-models.js";
 import type { MatchAccess } from "./match-access.js";
 
 export interface Position {
@@ -40,7 +41,7 @@ export class AiSearch {
     }
     const task = requestSearch(match.id, match.session, node, settings, draft, play ? match.clockTime() : undefined);
     const id = engineCheckpointId(settings);
-    const checkpoint = host === "browser" ? checkpointFor(match.localAI.checkpoints, id) : undefined;
+    const checkpoint = host === "browser" ? checkpointFor(browserModels.get(match.session.game.info.id), id) : undefined;
     const result = this.inference.search(host, { ...task, checkpoint, includeOwnership: true }).then(report => {
       if (match.session.game !== target.game) return;
       if (report) {
