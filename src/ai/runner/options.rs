@@ -13,7 +13,7 @@ Common options: --games 16 --workers 2 --visits 64 --seed 1 --max-events 10000
 Use --start-index N or --indices 0,2,4 for task scheduling. Use --branch N with saved records.
 Use --config FILE for a Boards game configuration or record, or --sizes 6,8,6x8 for Othello.
 Self-play and bind teacher default to uniform MCTS. Use --model default for the game's evaluator.
-Choose a registered evaluator ID, a PyTorch .pt or ONNX .onnx path, or ID=PATH. Matches alternate colors in pairs with identical random openings.
+Choose a registered evaluator ID, a PyTorch .pt or ONNX .onnx path, or ID=PATH. Matches also accept random and game-specific samplers as players. Matches alternate colors in pairs with identical random openings.
 Use --python PATH --device cpu|cuda --games-per-worker N --batch-size N --wait-us N --cache-mib N --batch-mib N.
 Use --ms for an equal wall-time budget per move instead of --visits.";
 

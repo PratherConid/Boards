@@ -1,7 +1,7 @@
 use super::{
     task::{Port, Task},
     tree::{Branch, Edge, Node},
-    Budget, Registry, Strategy,
+    Budget, Registry,
 };
 use crate::{
     game::{Chance, Game, Sampler},
@@ -128,14 +128,10 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
             let mut tree = Search::default();
             let registry = Registry::new(&game).unwrap();
 
-            let Strategy::Search(mut evaluator) =
-                registry
-                    .get(registry.default_id())
-                    .unwrap()
-                    .prepare(&game, None)?(&game, port, 0)
-            else {
-                unreachable!()
-            };
+            let mut evaluator = registry
+                .get(registry.default_id())
+                .unwrap()
+                .prepare(&game, None)?(&game, port, 0);
             let mut rng = Sampler(1350);
             tree.start(&game, 0usize.into(), &position, &[], &mut evaluator)
                 .await?;

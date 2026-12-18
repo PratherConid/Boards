@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::{Evaluate, Evaluation, Registration};
+use crate::ai::{Evaluate, Evaluation, MoveSampler, Registration};
 
 impl Go {
     pub(crate) fn control(&self, cells: &[u64]) -> Vec<u64> {
@@ -44,12 +44,17 @@ impl Evaluate for Go {
             Registration::builtin("score-atari", "Score and atari", |_| {
                 Box::new(Self::score_and_atari)
             }),
-            Registration::direct(
-                "random-no-eye-fill",
-                "Random no-eye-fill",
-                Self::random_no_eye_fill,
-            ),
             Registration::neural("neural", "Neural network", self.codec()),
+        ]
+    }
+
+    fn samplers(&self) -> &'static [MoveSampler<Self>] {
+        &[
+            MoveSampler::RANDOM,
+            MoveSampler {
+                id: "random-no-eye-fill",
+                pick: Self::random_no_eye_fill,
+            },
         ]
     }
 
@@ -133,7 +138,7 @@ impl Go {
         if legal.pass_allowed {
             Ok(Choice::pass())
         } else {
-            self.random_move(p, rng)
+            self.random_move(p, &[], rng)
         }
     }
 

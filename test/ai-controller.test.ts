@@ -6,7 +6,7 @@ import { AnalysisCache } from "../src/ai/cache.js";
 import { AgentClient } from "../src/ai/client.js";
 import type { EngineReport } from "../src/ai/protocol.js";
 import { engineMove } from "../src/ai/decision.js";
-import { nativeAgent } from "../src/ai/mcts.js";
+import { nativeAgent } from "../src/ai/native.js";
 import { requestSearch, searchRoot } from "../src/match/engine.js";
 import { MatchSession } from "../src/match/session.js";
 import { AiController } from "../src/web/ai-controller.js";
@@ -17,11 +17,11 @@ const settings = { host: "browser", algorithm: "mcts", evaluator: "position-mobi
 
 test("a worker can return a move without a native search, model or cacheable analysis", async () => {
   const session = new MatchSession({ game: "othello" }, "Move only");
-  const task = requestSearch("test", session, 0, settings);
+  const task = requestSearch("test", session, 0, { algorithm: "random" });
   await assert.rejects(new SearchAgent({}).search(task), /unavailable on this host/);
   const move = { fields: { at: { kind: "vertex", id: 19 } } } as const;
   const agent = new SearchAgent({
-    mcts: { async search(request) {
+    random: { async search(request) {
       assert.equal(request, task);
       return { choice: { move, label: "D3", selections: [19] } };
     } },
@@ -30,11 +30,11 @@ test("a worker can return a move without a native search, model or cacheable ana
   assert.ok("report" in reply);
   assert.deepEqual(reply.resident, []);
   const cache = new AnalysisCache();
-  const key = { game: session.game, node: 0, prefix: [], settings, host: settings.host };
+  const key = { game: session.game, node: 0, prefix: [], settings: task.settings, host: settings.host };
   cache.put(key, reply.report);
   assert.equal(cache.get(key), undefined);
   assert.equal(session.head, 0);
-  session.submit(0, engineMove(reply.report, { ...settings, temperature: 1 }, () => assert.fail("A chosen move cannot be resampled.")));
+  session.submit(0, engineMove(reply.report, task.settings, () => assert.fail("A chosen move cannot be resampled.")));
   assert.equal(session.head, 1);
 });
 

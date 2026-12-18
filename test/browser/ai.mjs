@@ -20,12 +20,17 @@ export async function ai(page) {
   await click("#ai-tab-button");
   const algorithm = id => evaluate(`(() => {
     const field = document.getElementById("${id}-algorithm");
-    return [field.labels[0].firstChild.textContent, field.value, Array.from(field.options, o => o.text), field.disabled];
+    const options = document.getElementById(field.getAttribute("aria-controls"));
+    return { name: field.labels[0].firstChild.textContent, selected: field.value,
+      choices: Array.from(field.options, o => o.text), enabled: field.checkVisibility() && !field.disabled,
+      evaluator: options.contains(document.getElementById("${id}-evaluator")) };
   })()`);
-  const mcts = ["Algorithm", "mcts", ["MCTS"], false];
+  const mcts = { name: "Algorithm", selected: "mcts", choices: ["MCTS", "Random"], enabled: true, evaluator: true };
+  const goMcts = { ...mcts, choices: [...mcts.choices, "Random no-eye-fill"] };
+  const noEyes = { ...goMcts, selected: "random-no-eye-fill", evaluator: false };
   assert.deepEqual(await algorithm("ai"), mcts);
   const choices = 'Array.from(document.querySelector("#ai-evaluator").options, o => o.value)';
-  assert.deepEqual(await evaluate(choices), ["positional", "material", "random"]);
+  assert.deepEqual(await evaluate(choices), ["positional", "material"]);
   await square("e2");
   await setupFields({ "ai-visits": 8 });
   await click("#ai-analyze");
@@ -51,25 +56,27 @@ export async function ai(page) {
   assert.ok(await evaluate(`${status}.includes("cached")`));
   await setupFields({ "ai-temperature": 0 });
   await waitFor(`${status}.includes("cached")`);
-  await setupFields({ "ai-evaluator": "random" });
-  assert.equal(await evaluate('document.getElementById("ai-algorithm").parentElement.hidden'), true);
-  assert.equal(await evaluate('document.querySelector("#ai-visits").disabled'), true);
+  await setupFields({ "ai-algorithm": "random" });
+  assert.deepEqual(await algorithm("ai"), { ...mcts, selected: "random", evaluator: false });
+  assert.equal(await evaluate('document.querySelector("#ai-visits, #ai-temperature, #ai-checkpoint")'), null);
   await click("#ai-analyze");
   await waitFor(`${status}.includes("Sampled move")`);
   assert.equal(await evaluate(viewedNode), "0");
   await click("#ai-play");
   await waitFor(`Number(${viewedNode}) > 0`);
-  // Reopening a direct player's settings must leave a normal budget for search.
+  // Switching a random seat back to MCTS starts with a valid search budget.
   await click("#new-game");
   await setupFields({ "setup-game": "go" });
-  await waitFor('document.querySelector("#setup-seat-1-evaluator option[value=random-no-eye-fill]")');
+  await waitFor('document.querySelector("#setup-seat-1-algorithm option[value=random-no-eye-fill]")');
   const defaultVisits = await evaluate('document.querySelector("#setup-seat-1-visits").value');
-  await setupFields({ "setup-seat-1": "ai", "setup-seat-1-evaluator": "random-no-eye-fill" });
+  await setupFields({ "setup-seat-1": "ai", "setup-seat-1-algorithm": "random-no-eye-fill" });
+  assert.deepEqual(await algorithm("setup-seat-1"), noEyes);
   await submitSetup();
   await waitFor('document.querySelector("#ai-players").textContent.includes("Random no-eye-fill")');
   await click("#ai-local summary");
-  await setupFields({ "ai-seat-1-evaluator": "score-atari" });
-  assert.deepEqual(await algorithm("ai-seat-1"), mcts);
+  assert.deepEqual(await algorithm("ai-seat-1"), noEyes);
+  await setupFields({ "ai-seat-1-algorithm": "mcts" });
+  assert.deepEqual(await algorithm("ai-seat-1"), goMcts);
   assert.equal(await evaluate('document.querySelector("#ai-seat-1-visits").value'), defaultVisits);
   await click("#ai-apply");
   await waitFor(`document.querySelector("#ai-players").textContent.includes("Score and atari · ${defaultVisits} visits")`);

@@ -196,8 +196,13 @@ impl Game for Quantum {
     fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
         self.choices(p, a)
     }
-    fn random_move(&self, p: &Position<State>, rng: &mut Sampler) -> Result<Choice> {
-        self.sample(p, rng)
+    fn random_move(
+        &self,
+        p: &Position<State>,
+        prefix: &[usize],
+        rng: &mut Sampler,
+    ) -> Result<Choice> {
+        self.sample(p, prefix, rng)
     }
     fn actor(&self, p: &Position<State>) -> Option<crate::Id> {
         (p.result.is_none() && !self.automatic(p)).then_some(p.actor)

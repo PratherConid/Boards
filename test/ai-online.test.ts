@@ -56,6 +56,8 @@ test("server analysis replays a private line without accepting checkpoints or co
   for (const bad of [{ checkpoint: testCheckpoint() }, { actor: 0 }, { settings: { ...settings, visits: 513 } },
     { settings: { ...settings, algorithm: "unknown" } },
     { settings: { ...settings, algorithm: "constructor" } },
+    { settings: { ...settings, algorithm: "random" } },
+    { settings: { algorithm: "random-no-eye-fill" } },
     { settings: { ...settings, evaluator: "mobility" } }, { settings: { ...settings, checkpointId: "missing" } },
     { settings: { ...settings, temperature: -1 } }, { line: [{ kind: "chance", outcome: "bad" }] }]) {
     await request("/ai", { ...next, ...bad }, {}, 400);
@@ -70,7 +72,7 @@ test("the server samples a Go placement and rejects drafts that fill an eye", as
   const rules = { ...standardGo(3), setup: [0, 1, 1, 1, 1, 0, 1, 1, 0] };
   const session = new MatchSession({ game: "go", rules }, "One eye");
   const body = remoteSearch(requestSearch("go", session, 0, {
-    algorithm: "mcts", evaluator: "random-no-eye-fill", temperature: 0, visits: 50,
+    algorithm: "random-no-eye-fill",
   }));
   const { data } = await request<{ report: EngineReport }>("/ai", body);
   assert.ok("choice" in data.report);
@@ -94,6 +96,7 @@ test("online AI seats are server controlled and resume after a restart", { timeo
   assert.throws(() => original.create(host, { ...setup, seats: [{ engine: { ...engine, algorithm: "unknown" } }, "host"] }), /algorithm/);
   assert.throws(() => original.create(host, { ...setup, seats: [{ engine: { ...engine, visits: 513 } }, "host"] }), /budget/);
   assert.throws(() => original.create(host, { ...setup, seats: [{ engine: { ...engine, evaluator: "material" } }, "host"] }), /unavailable/);
+  assert.throws(() => original.create(host, { ...setup, seats: [{ engine: { algorithm: "random-no-eye-fill" } }, "host"] }), /unavailable/);
   const room = original.create(host, setup);
   assert.equal(room.mode, "waiting");
   assert.throws(() => original.join(room.id, host, 0), /unavailable/);
@@ -112,7 +115,10 @@ test("online AI seats are server controlled and resume after a restart", { timeo
   const fallback = offline.engineRequest(other.id)!;
   offline.playEngine(fallback, { fields: { at: { kind: "vertex", id: 19 } } });
   await writeFile(join(dir.path, "othello", "trial.onnx"), trial.bytes);
+  const random = { algorithm: "random" };
+  const sampled = original.create(host, { ...setup, seats: [{ engine: random }, "host"] });
   const matches = new Matches(db, undefined, undefined, loadModels(dir.path));
+  assert.deepEqual(matches.engineRequest(sampled.id)!.settings, random);
   assert.deepEqual(matches.view(other.id, host).seats[0].engine, { ...engine, fallbackTurns: 1 });
   const request = matches.engineRequest(room.id)!;
   assert.deepEqual(request.settings, engine);
@@ -120,12 +126,14 @@ test("online AI seats are server controlled and resume after a restart", { timeo
   assert.throws(() => offline.playEngine(request, { fields: {} }), /turn has changed/);
   assert.equal(request.checkpoint?.id, trial.id);
   assert.ok(!JSON.stringify(matches.view(room.id)).includes("othello-v1"));
-  const moved = new Promise<void>(resolve => {
-    matches.onCommit(current => { if (current.session.head > 0) resolve(); });
-  });
+  const moved = Promise.all([room.id, sampled.id].map(id => new Promise<void>(resolve => {
+    matches.onCommit(current => { if (current.id === id && current.session.head > 0) resolve(); });
+  })));
   const agents = new ServerAgents(matches);
   try {
     await moved;
+    assert.deepEqual(matches.view(sampled.id, host).seats[0].engine, random);
+    assert.equal(matches.view(sampled.id, host).game.head, 1);
     const view = matches.view(room.id, host);
     assert.deepEqual(view.viewerSeats, [1]);
     assert.equal(view.seats[0].user, null);

@@ -130,8 +130,8 @@ class Training(unittest.TestCase):
             self.assertGreater(count, 0)
             for game in games:
                 teacher, = game["teachers"]
-                self.assertEqual((teacher["id"], teacher["model"], teacher["encoder"], teacher["direct"]),
-                                 ("uniform", None, None, False))
+                self.assertEqual((teacher["evaluator"], teacher["model"], teacher["encoder"], teacher["kind"]),
+                                 ("uniform", None, None, "mcts"))
             # Keep complete records in non-sequential order and interrupt one line.
             shard = work.folder / "selfplay-00000.partial"
             lines = shard.read_bytes().splitlines(keepends=True)
@@ -201,8 +201,8 @@ class Training(unittest.TestCase):
             for _, record, decoded in verified(runtime.runner, games, folder / "run.json", recipes):
                 teacher, = record["teachers"]
                 self.assertTrue(teacher["policy"]["adaptive"])
-                self.assertEqual((teacher["model"], teacher["encoder"], teacher["direct"]),
-                                 (service["model"], run.spec["encoder"], False))
+                self.assertEqual((teacher["model"], teacher["encoder"], teacher["kind"]),
+                                 (service["model"], run.spec["encoder"], "mcts"))
                 self.assertEqual(len(record["examples"]), len(decoded["features"]))
                 seen.add(record["index"])
             self.assertEqual(seen, {1, 3, 6})

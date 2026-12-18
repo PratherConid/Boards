@@ -61,7 +61,6 @@ export interface VertexMarker {
 export interface EvaluatorInfo {
   readonly id: string;
   readonly label: string;
-  readonly direct: boolean;
   readonly encoder?: string;
   /** Opaque game-specific configuration and tensor contract. */
   readonly key?: string;
@@ -71,6 +70,7 @@ export interface Rules<Position, Choice extends MoveChoice = MoveChoice> {
   readonly id: string;
   readonly version: number;
   readonly title: string;
+  readonly samplers: readonly string[];
   readonly evaluators: readonly EvaluatorInfo[];
   readonly board: BoardGraph;
   readonly seats: readonly string[];

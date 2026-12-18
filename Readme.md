@@ -45,11 +45,12 @@ Playing the same move again reuses its branch. If the move involves chance, such
 
 ### Play and analyze with AI
 
-In **New game → Players**, choose **AI** for any seat. The default budget is 96 visits per move. Increasing it gives the engine more simulations and takes longer. In a timed game, the AI can stop early to conserve its clock. Every game includes an evaluator that runs without Python or a model download.
+In **New game → Players**, choose **AI** for any seat. The default MCTS budget is 96 visits per move. Increasing it gives the engine more simulations and takes longer. In a timed game, the AI can stop early to conserve its clock. Every game includes an evaluator that runs without Python or a model download.
 
-- **Algorithm** chooses how the AI finds a move. The only option today is **MCTS** (Monte Carlo tree search). It explores possible continuations using the selected evaluator. Random players pick a move directly, so the form hides the search controls for them.
-- **Evaluator.** Choose separately for each AI seat and for manual play and analysis. See [Built-in evaluators](#built-in-evaluators) for the names and command IDs. Go and Othello also offer **Neural network** when a matching ONNX model is available. Select the file under **Checkpoint**.
-- **Random players.** In Chess, **Random** draws uniformly from complete legal board moves, including each promotion choice. It only considers a draw claim if you select that command first. In Go, **Random no-eye-fill** draws uniformly from legal placements that leave the acting seat’s single-point eyes empty. An eye is an empty point whose neighbors all belong to one connected group of a color that scores for that seat. The connecting stones can be anywhere on the board. If only eyes remain, the AI passes unless the rules require a placement.
+- **Algorithm** offers **MCTS** (Monte Carlo tree search) and **Random** in every game. Go also offers **Random no-eye-fill**. Only MCTS uses an evaluator, a visit budget and a temperature.
+- **MCTS evaluator.** Choose separately for each AI seat and for manual play and analysis. See [Built-in evaluators](#built-in-evaluators) for the names and command IDs. Go and Othello also offer **Neural network** when a matching ONNX model is available. Select the file under **Checkpoint**.
+- **Random** uses the game’s own sampler to complete a legal move, respecting any selections you’ve already made. In Go it chooses a placement whenever possible. In Chess it draws uniformly from complete legal board moves, including each promotion choice. It only considers a draw claim if you select that command first.
+- **Random no-eye-fill** (Go only) draws uniformly from legal placements that leave the acting seat’s single-point eyes empty. An eye is an empty point whose neighbors all belong to one connected group of a color that scores for that seat. The connecting stones can be anywhere on the board. If only eyes remain, the AI passes unless the rules require a placement.
 - **Sample move** previews a random choice. **Play AI move** draws again. Neither random player uses search visits, temperature, or cached results.
 - **Run AI on.** Choose **Browser** (the default) or **Server** for each local AI seat and separately for analysis and manual AI moves. Browser search works offline once the worker and any required inference runtime have loaded. Server search sends the game configuration, events on the selected branch and current selections to the Boards server. It supports up to 512 visits per move. Sign in when connecting from another device. Online AI seats always run on the server.
 - **Local games.** Set both sides to AI to watch them play. **Pause AI** lets you make their moves, and **Resume AI** returns control to them. In the active game, AI players reply on the live line and on side branches. Play an alternative move or visit an unfinished branch tip to continue there. Browsing earlier moves lets you inspect recorded replies. Side branches leave the live position unchanged. In Quantum Go’s retry mode an automated player passes after three failed placements on the same turn. Human players can keep retrying. Use **AI → Local AI settings** to change seats or budgets during play, including in an imported game. These settings stay in the tab and are left out of game exports.
@@ -71,7 +72,7 @@ The browser command bar and terminal share these commands. A reused search tree 
 
 ### Built-in evaluators
 
-The first evaluator for each game is its default without a checkpoint. In the terminal, use `model list` to see the choices and `model score-atari` to select **Score and atari** in Go. The [native runner](training/Readme.md) accepts the same IDs.
+The first evaluator for each game is the MCTS default without a checkpoint. In the terminal, use `model list` to see the choices and `model score-atari` to select **Score and atari** in Go. The [native runner](training/Readme.md) accepts the same IDs.
 
 | Game | Evaluator | ID | What it considers |
 | --- | --- | --- | --- |
@@ -88,7 +89,7 @@ The first evaluator for each game is its default without a checkpoint. In the te
 | Othello | Corner control | `corners` | Occupied corners and chances to claim one. |
 | Quantum Go | Area and open space | `area-space` | Area score, open neighbors and failed placement retries. |
 
-The [random players](#play-and-analyze-with-ai) use `random` in Chess and `random-no-eye-fill` in Go.
+In the terminal, use `algorithm list` to see the algorithms for the current game. Choose `algorithm random`, `algorithm random-no-eye-fill` (Go only), or `algorithm mcts`. Choosing an evaluator with `model` also selects MCTS. Use `analyze` to preview a move and `ai` to play one.
 
 ### Using a neural model
 

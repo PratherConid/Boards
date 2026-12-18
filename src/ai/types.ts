@@ -39,6 +39,8 @@ export type SeatEngines = readonly (EngineStatus | null)[];
 
 /** These options belong to individual algorithms, not to the match or host. */
 export interface AlgorithmOptions {
+  random: {};
+  "random-no-eye-fill": {};
   mcts: Selection & {
     readonly visits: number;
     readonly temperature: number;
@@ -46,6 +48,7 @@ export interface AlgorithmOptions {
 }
 
 export type AlgorithmId = keyof AlgorithmOptions;
+export type SamplingId = "random" | "random-no-eye-fill";
 export type EngineSettings<Id extends AlgorithmId = AlgorithmId> = {
   [K in Id]: { readonly algorithm: K } & AlgorithmOptions[K];
 }[Id];

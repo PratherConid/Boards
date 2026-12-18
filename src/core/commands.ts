@@ -8,7 +8,7 @@ export type Command =
   | { kind: "play"; targets: string[] }
   | { kind: "go"; node: number }
   | { kind: "s" | "pass" | "finish" | "cancel" | "resign" | "draw" | "back" | "next" | "live" | "rewind" | "help" | "moves" | "board" | "quit" }
-  | { kind: "save" | "load" | "model"; path: string };
+  | { kind: "save" | "load" | "model" | "algorithm"; path: string };
 
 function positive(input: string, name: string) {
   if (!/^[1-9]\d*$/.test(input) || !Number.isSafeInteger(Number(input))) {
@@ -45,6 +45,9 @@ export function parseCommand(text: string): Command {
     case "goto":
       if (args.length !== 1 || !/^\d+$/.test(args[0])) throw new Error("Use goto followed by a history node ID.");
       return { kind: "go", node: Number(args[0]) };
+    case "algorithm":
+      if (args.length !== 1) throw new Error("Use algorithm list or algorithm ID.");
+      return { kind: "algorithm", path: args[0] };
     case "model":
       if (args.length !== 1) throw new Error("Use model list, model ID[=CHECKPOINT], model file.onnx or model default.");
       return { kind: "model", path: args[0] };

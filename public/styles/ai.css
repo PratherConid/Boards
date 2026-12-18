@@ -1,4 +1,14 @@
-.engine-fields { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr)); gap: 8px; }
+.engine-fields, .algorithm-options {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
+  gap: 8px;
+}
+.algorithm-options {
+  grid-column: 1 / -1;
+  min-width: 0;
+  padding-inline-start: 10px;
+  border-inline-start: 2px solid var(--divider);
+}
 .engine-fields .panel-note { grid-column: 1 / -1; }
 .engine-fields label { display: grid; gap: 4px; min-width: 0; font-size: .85rem; }
 .engine-fields :is(input, select) { width: 100%; min-width: 0; }

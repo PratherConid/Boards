@@ -3,7 +3,7 @@
 use super::Contract;
 use super::{
     recipes::digest,
-    record::{self, Event, Record},
+    record::{self, Event, Record, Teacher},
     streams,
     verify::Audit,
 };
@@ -55,8 +55,8 @@ impl GameOperation for Replay<'_> {
         check_header(r, &game)?;
         let registry = super::lineup::registry(&game)?;
         if let Some(expected) = self.teacher {
-            let (_, teacher) = expected.resolve(&registry)?;
-            if teacher.direct || r.teachers != [teacher] {
+            let (_, teacher) = expected.resolve_mcts(&registry)?;
+            if r.teachers != [teacher] {
                 return Err("Unexpected teacher for scheduled game.".into());
             }
         }
@@ -152,10 +152,14 @@ fn check_header<G: Evaluate>(r: &Record, game: &G) -> Result<()> {
     if !lineup
         || r.seat_players.len() != game.info().seats.len()
         || r.branch_length > r.events.len()
-        || r.teachers.iter().any(|t| {
-            t.id.is_empty()
-                || t.model.is_some() != t.encoder.is_some()
-                || t.direct && t.model.is_some()
+        || r.teachers.iter().any(|t| match t {
+            Teacher::Mcts {
+                evaluator,
+                model,
+                encoder,
+                ..
+            } => evaluator.is_empty() || model.is_some() != encoder.is_some(),
+            Teacher::Sample { algorithm } => algorithm.is_empty() || r.teachers.len() == 1,
         })
         || r.plan.time_ms == Some(0)
         || r.plan.visits == 0

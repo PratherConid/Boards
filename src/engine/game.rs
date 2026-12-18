@@ -170,9 +170,14 @@ pub trait Game {
         p.result.is_none().then_some(p.actor)
     }
     fn draft(&self, p: &Position<Self::State>, prefix: &[usize]) -> Draft;
-    /// Sample a complete move. Override when draft branches have different weights.
-    fn random_move(&self, p: &Position<Self::State>, rng: &mut Sampler) -> Result<Choice> {
-        rng.complete(self, p, vec![])
+    /// Sample a complete move continuing this draft. Override for unequal branch weights.
+    fn random_move(
+        &self,
+        p: &Position<Self::State>,
+        prefix: &[usize],
+        rng: &mut Sampler,
+    ) -> Result<Choice> {
+        rng.complete(self, p, prefix.to_vec())
     }
     fn play(&self, p: &Position<Self::State>, choice: &Choice) -> Result<Position<Self::State>>;
     fn fields(&self) -> &[&str] {

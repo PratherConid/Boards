@@ -3,7 +3,7 @@ import type { Response, SearchRequest } from "../ai/protocol.js";
 // Register the listener synchronously. The browser can deliver the first
 // request while the rules module is still awaiting WebAssembly startup.
 const backend = new URLSearchParams(location.search).get("inference") === "webgpu" ? "webgpu" : "wasm";
-const ready = import("../ai/mcts.js").then(({ nativeAgent }) => nativeAgent(backend));
+const ready = import("../ai/native.js").then(({ nativeAgent }) => nativeAgent(backend));
 self.onmessage = async ({ data }: MessageEvent<SearchRequest>) => {
   let reply: Response;
   try {

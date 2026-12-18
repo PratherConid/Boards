@@ -1,16 +1,17 @@
 use super::{
     branch,
     recipes::Setup,
-    record::{Decision, Event, Record},
+    record::{Decision, Event, Record, Teacher},
     streams::Streams,
     Options, Player,
 };
 use crate::{
     ai::{
         report::Candidate,
+        scorer::Scorer,
         search::DecisionOptions,
         task::{Port, Task},
-        Budget, Evaluate, Search, Strategy,
+        Budget, Evaluate, MoveSampler, Search,
     },
     game::Sampler,
     moves::Choice,
@@ -31,6 +32,23 @@ fn choose(candidates: &[Candidate], sample: bool, rng: &mut Sampler) -> Choice {
         }
     }
     candidates[0].choice.clone()
+}
+
+enum Strategy<G: Evaluate> {
+    Mcts {
+        evaluator: Scorer<G>,
+        tree: Box<Search>,
+    },
+    Sample(&'static MoveSampler<G>),
+}
+
+impl<G: Evaluate> Strategy<G> {
+    fn tree(&mut self) -> Option<&mut Search> {
+        match self {
+            Self::Mcts { tree, .. } => Some(tree),
+            Self::Sample(_) => None,
+        }
+    }
 }
 
 struct Run<'a> {
@@ -88,9 +106,19 @@ impl Run<'_> {
         let mut strategies = Vec::with_capacity(players.len());
         let mut teachers = Vec::with_capacity(players.len());
         for (k, player) in players.iter().enumerate() {
-            let (entry, identity) = player.selection.resolve(&registry)?;
+            if let Some(sampler) = player.selection.sampler(&game, training)? {
+                strategies.push(Strategy::Sample(sampler));
+                teachers.push(Teacher::Sample {
+                    algorithm: sampler.id.into(),
+                });
+                continue;
+            }
+            let (entry, identity) = player.selection.resolve_mcts(&registry)?;
             let start = entry.prepare(&game, player.model.as_ref().map(|m| &m.contract))?;
-            strategies.push(start(&game, port.clone(), k));
+            strategies.push(Strategy::Mcts {
+                evaluator: start(&game, port.clone(), k),
+                tree: Box::default(),
+            });
             teachers.push(identity);
         }
         let mut record = Record::new(
@@ -111,9 +139,6 @@ impl Run<'_> {
             line.push(next);
             record.events.push(saved);
         }
-        let mut trees = (0..players.len())
-            .map(|_| Search::default())
-            .collect::<Vec<_>>();
         while line.last().unwrap().result.is_none() {
             let node = record.events.len();
             if node >= o.max_events {
@@ -127,7 +152,7 @@ impl Run<'_> {
                 let table = ChanceTable::new(outcomes)?;
                 let outcome = table.ids()[table.draw(&mut chance_rng)].clone();
                 line.push(game.resolve(position, &outcome)?);
-                for tree in &mut trees {
+                for tree in strategies.iter_mut().filter_map(Strategy::tree) {
                     tree.resolved(id, next_id, &outcome);
                 }
                 record.events.push(Event::Chance { outcome });
@@ -142,17 +167,23 @@ impl Run<'_> {
                 (game.validate(position, &m)?, Decision::Forced)
             } else if position.ply < o.opening {
                 (
-                    game.random_move(position, &mut open_rng)?,
+                    game.random_move(position, &[], &mut open_rng)?,
                     Decision::Opening,
                 )
             } else {
                 match (&mut strategies[k], game.recovery_move(position)) {
-                    (Strategy::Direct(pick), _) => (
-                        pick(&game, position, &[], &mut streams.game("direct", node))?,
-                        Decision::Direct,
-                    ),
                     (_, Some(recovery)) => (recovery, Decision::Recovery),
-                    (Strategy::Search(eval), None) => {
+                    (Strategy::Sample(sampler), None) => (
+                        (sampler.pick)(&game, position, &[], &mut streams.game("sample", node))?,
+                        Decision::Sample,
+                    ),
+                    (
+                        Strategy::Mcts {
+                            evaluator: eval,
+                            tree,
+                        },
+                        None,
+                    ) => {
                         let start = Instant::now();
                         let full = !training
                             || streams.game("budget", node).fraction() >= o.cheap_probability;
@@ -168,7 +199,6 @@ impl Run<'_> {
                             force_visits: training && full,
                             record_paths: sample,
                         };
-                        let tree = &mut trees[k];
                         let stats = tree.decision(&game, id, &line, eval, options).await?;
                         record.searches[k] += 1;
                         record.visits[k] += u64::from(stats.added);
@@ -204,7 +234,7 @@ impl Run<'_> {
             // path selected in the search tree for conditional training targets.
             let checked = game.validate(position, &choice.r#move)?;
             let next = game.play(position, &checked)?;
-            for tree in &mut trees {
+            for tree in strategies.iter_mut().filter_map(Strategy::tree) {
                 tree.played(id, next_id, &checked, finish);
             }
             record

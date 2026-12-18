@@ -69,13 +69,20 @@ impl Game for Amazons {
     fn fields(&self) -> &[&str] {
         &["route", "arrow"]
     }
-    fn random_move(&self, p: &Board, rng: &mut Sampler) -> Result<Choice> {
-        let route = rng.choose(p.state.routes.iter().flat_map(|(&from, landings)| {
-            landings
+    fn random_move(&self, p: &Board, prefix: &[usize], rng: &mut Sampler) -> Result<Choice> {
+        let route = rng.choose(
+            p.state
+                .routes
                 .iter()
-                .flat_map(move |(&to, shots)| shots.iter().map(move |&arrow| [from, to, arrow]))
-        }))?;
-        rng.complete(self, p, route.map(Id::index).to_vec())
+                .flat_map(|(&from, landings)| {
+                    landings.iter().flat_map(move |(&to, shots)| {
+                        shots.iter().map(move |&arrow| [from, to, arrow])
+                    })
+                })
+                .map(|route| route.map(Id::index))
+                .filter(|route| route.starts_with(prefix)),
+        )?;
+        rng.complete(self, p, route.to_vec())
     }
     fn draft(&self, p: &Board, a: &[usize]) -> Draft {
         let routes = &p.state.routes;

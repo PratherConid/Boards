@@ -203,7 +203,15 @@ impl Game for Go {
         }
         Ok(a)
     }
-    fn random_move(&self, p: &Position<State>, rng: &mut Sampler) -> Result<Choice> {
+    fn random_move(
+        &self,
+        p: &Position<State>,
+        prefix: &[usize],
+        rng: &mut Sampler,
+    ) -> Result<Choice> {
+        if !prefix.is_empty() {
+            return rng.complete(self, p, prefix.to_vec());
+        }
         let legal = &p.state.legal;
         if legal.placements.is_empty() {
             return Ok(Choice::pass());

@@ -70,7 +70,7 @@ export class Seats {
   }
 
   render(info: OpenGame["info"], server?: { random: boolean }, initial?: LocalAI): void {
-    const registry = JSON.stringify([info.id, info.evaluators]);
+    const registry = JSON.stringify([info.id, info.samplers, info.evaluators]);
     if (this.online !== Boolean(server) || this.game !== info.id) this.reset();
     this.game = info.id;
     if (this.registry !== registry) {

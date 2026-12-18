@@ -137,7 +137,7 @@ export class Matches {
     if (body.randomizeSeats !== undefined && typeof body.randomizeSeats !== "boolean") throw new HttpError(400, "Set how seats are assigned.");
     const session = newSession(title, body.config, body.clock);
     if (session.game.view(session.head).result) throw new HttpError(400, "Start online games from a playable position.");
-    const slots = planSeats(body.seats, session.game.info.seats.length, this.evaluators(session), user, name => findAccount(this.db, name));
+    const slots = planSeats(body.seats, session.game.info, this.evaluators(session), user, name => findAccount(this.db, name));
     const id = randomBytes(matchIdBytes).toString("hex");
     const room = this.room(id, session, {
       sequence: 0, owner: user, listed: body.listed, randomizeSeats: body.randomizeSeats, slots,

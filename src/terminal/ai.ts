@@ -1,14 +1,14 @@
 import { basename } from "node:path";
 import { availableEvaluators, checkpointFor, incompatibility } from "../ai/evaluators.js";
-import type { Checkpoint, Selection } from "../ai/types.js";
+import type { AlgorithmId, Checkpoint, EngineSettings, Selection } from "../ai/types.js";
 import { readFile } from "node:fs/promises";
-import { nativeAgent } from "../ai/mcts.js";
+import { nativeAgent } from "../ai/native.js";
 import { engineMove } from "../ai/decision.js";
 import { describeChoice } from "../ai/protocol.js";
 import { AnalysisCache, type AnalysisKey } from "../ai/cache.js";
 import { readCheckpoint } from "../ai/checkpoint.js";
 import { loadModels } from "../ai/node-models.js";
-import { defaultAlgorithm, defaultVisits, describeEvaluator, preferred, readEngine } from "../ai/settings.js";
+import { algorithms, availableAlgorithms, defaultAlgorithm, defaultVisits, describeEvaluator, preferred } from "../ai/settings.js";
 import { requestSearch } from "../match/engine.js";
 import type { MatchSession } from "../match/session.js";
 
@@ -17,7 +17,22 @@ export class TerminalAI {
   private readonly cache = new AnalysisCache();
   private readonly models = loadModels();
   private choice?: { selection: Selection; model?: Checkpoint };
-  temperature = 0;
+  private algorithm: AlgorithmId = defaultAlgorithm;
+  private temperature = 0;
+
+  selectAlgorithm(name: string, session: MatchSession) {
+    const options = availableAlgorithms(session.game.info);
+    if (name === "list") return options.map(id => `${id} (${algorithms[id].label})`).join("\n");
+    const selected = options.find(id => id === name);
+    if (!selected) throw new Error("Use algorithm list to see available algorithms.");
+    this.algorithm = selected;
+    return "Algorithm set to " + algorithms[selected].label;
+  }
+
+  setTemperature(value: number) {
+    if (this.algorithm !== "mcts") throw new Error("This algorithm does not use temperature.");
+    this.temperature = value;
+  }
 
   private options(session: MatchSession) {
     return availableEvaluators(session.game.info, this.models.get(session.config.game));
@@ -52,13 +67,23 @@ export class TerminalAI {
       const selection = { evaluator: id, checkpointId: files[0]?.id };
       this.choice = { selection, model: checkpointFor(this.models.get(session.config.game), selection.checkpointId) };
     }
+    this.algorithm = defaultAlgorithm;
     return describeEvaluator((this.choice ?? this.defaultChoice(session)).selection);
   }
 
-  private async search(session: MatchSession, node: number, prefix: number[], visits: number | undefined, play: boolean) {
+  private optionsForMove(session: MatchSession, visits?: number): { settings: EngineSettings; model?: Checkpoint } {
+    const algorithm = this.algorithm;
+    if (algorithm !== "mcts") {
+      if (visits !== undefined) throw new Error("This algorithm does not use visits.");
+      return { settings: { algorithm } };
+    }
     const { selection, model } = this.choice ?? this.defaultChoice(session);
-    const settings = readEngine({ algorithm: defaultAlgorithm, ...selection, temperature: this.temperature,
-      visits: visits ?? defaultVisits }, "terminal");
+    const settings = algorithms.mcts.read({ ...selection, temperature: this.temperature, visits: visits ?? defaultVisits }, "terminal");
+    return { settings, model };
+  }
+
+  private async search(session: MatchSession, node: number, prefix: number[], visits: number | undefined, play: boolean) {
+    const { settings, model } = this.optionsForMove(session, visits);
     const key: AnalysisKey = { host: "terminal", game: session.game, node, prefix, settings };
     const cached = this.cache.get(key);
     if (cached) return { report: cached, cached: true, settings };

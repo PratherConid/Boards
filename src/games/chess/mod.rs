@@ -167,7 +167,15 @@ impl Game for Chess {
     fn fields(&self) -> &[&str] {
         &["command", "squares", "promotion"]
     }
-    fn random_move(&self, p: &Position<State>, rng: &mut Sampler) -> Result<Choice> {
+    fn random_move(
+        &self,
+        p: &Position<State>,
+        prefix: &[usize],
+        rng: &mut Sampler,
+    ) -> Result<Choice> {
+        if !prefix.is_empty() {
+            return self.random_continuation(p, prefix, rng);
+        }
         let moves = &p.state.moves;
         Ok(self.choice(moves[rng.index(moves.len())], false))
     }

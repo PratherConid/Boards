@@ -128,7 +128,15 @@ impl Game for Dots {
     fn fields(&self) -> &[&str] {
         &["edge"]
     }
-    fn random_move(&self, p: &Position<Claims>, rng: &mut Sampler) -> Result<Choice> {
+    fn random_move(
+        &self,
+        p: &Position<Claims>,
+        prefix: &[usize],
+        rng: &mut Sampler,
+    ) -> Result<Choice> {
+        if !prefix.is_empty() {
+            return rng.complete(self, p, prefix.to_vec());
+        }
         let pair = rng.choose(
             self.info
                 .board

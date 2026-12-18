@@ -2,7 +2,7 @@
 //! turn it into a concrete player identity.
 use super::{record::Teacher, Options, Player, Service};
 use crate::{
-    ai::{policy::Policy, Evaluate, Evaluation, Registration, Registry},
+    ai::{policy::Policy, Evaluate, Evaluation, MoveSampler, Registration, Registry},
     game::Position,
     GameOperation, Result,
 };
@@ -44,7 +44,27 @@ impl Selection {
         }
     }
 
-    pub fn resolve<'a, G: Evaluate>(
+    /// Bare names in a match can select a sampling algorithm. Models and
+    /// ID=PATH always bind to an evaluator under MCTS.
+    pub fn sampler<G: Evaluate>(
+        &self,
+        game: &G,
+        training: bool,
+    ) -> Result<Option<&'static MoveSampler<G>>> {
+        if self.model.is_some() || self.encoder.is_some() {
+            return Ok(None);
+        }
+        let sampler = game
+            .samplers()
+            .iter()
+            .find(|s| Some(s.id) == self.id.as_deref());
+        if training && sampler.is_some() {
+            return Err("A sampling algorithm cannot produce search targets.".into());
+        }
+        Ok(sampler)
+    }
+
+    pub fn resolve_mcts<'a, G: Evaluate>(
         &self,
         registry: &'a Registry<G>,
     ) -> Result<(&'a Registration<G>, Teacher)> {
@@ -52,9 +72,8 @@ impl Selection {
             return Err("Incomplete model identity.".into());
         }
         let entry = registry.resolve(self.id.as_deref(), self.encoder.as_deref())?;
-        let teacher = Teacher {
-            id: entry.info.id.into(),
-            direct: entry.info.direct,
+        let teacher = Teacher::Mcts {
+            evaluator: entry.info.id.into(),
             policy: entry.policy,
             encoder: entry.info.encoder.clone(),
             model: self.model.clone(),
@@ -81,16 +100,21 @@ struct Check<'a> {
 impl GameOperation for Check<'_> {
     type Output = ();
     fn apply<G: Evaluate>(self, game: G) -> Result<()> {
-        let registry = registry(&game)?;
-        let (entry, identity) = self.player.selection.resolve(&registry)?;
         if !self.teacher && game.info().seats.len() != 2 {
             return Err(
                 "Paired matches need two seats. Set evaluation to null for training only.".into(),
             );
         }
-        if self.teacher && identity.direct {
-            return Err("A direct player cannot produce search targets.".into());
+        if self
+            .player
+            .selection
+            .sampler(&game, self.teacher)?
+            .is_some()
+        {
+            return Ok(());
         }
+        let registry = registry(&game)?;
+        let (entry, _) = self.player.selection.resolve_mcts(&registry)?;
         if let Some(model) = &self.player.model {
             entry
                 .codec()

@@ -1,17 +1,35 @@
 import { recordKey } from "../core/record-key.js";
 import type { EvaluatorInfo } from "../core/rules.js";
-import type { AlgorithmId, AvailableEvaluator, EngineHost, EngineSettings, EngineStatus, Selection } from "./types.js";
+import type { AlgorithmId, AvailableEvaluator, EngineHost, EngineSettings, EngineStatus, SamplingId, Selection } from "./types.js";
 
 type Input = Record<string, unknown>;
 
+function sampler<Id extends SamplingId>(algorithm: Id, label: string) {
+  return {
+    label,
+    read(input: Input) {
+      if (Object.keys(input).some(key => key !== "algorithm")) {
+        throw new Error("A sampling algorithm takes no search settings.");
+      }
+      return { algorithm };
+    },
+  };
+}
+
 export const algorithms = {
   mcts: { label: "MCTS", read: readMcts },
+  random: sampler("random", "Random"),
+  "random-no-eye-fill": sampler("random-no-eye-fill", "Random no-eye-fill"),
 } satisfies {
   [Id in AlgorithmId]: {
     label: string;
     read(input: Input, host: EngineHost, available?: readonly AvailableEvaluator[]): EngineSettings<Id>;
   };
 };
+
+export function availableAlgorithms(game: { readonly samplers: readonly string[] }): AlgorithmId[] {
+  return (Object.keys(algorithms) as AlgorithmId[]).filter(id => id === "mcts" || game.samplers.includes(id));
+}
 
 export const defaultAlgorithm = "mcts" as const;
 export const defaultVisits = 96;
@@ -83,8 +101,7 @@ export function describeEngine(registry: readonly EvaluatorInfo[], settings: Eng
   const entry = registry.find(e => e.id === settings.evaluator);
   const name = entry?.label ?? settings.evaluator;
   const file = settings.checkpointId ? " / " + settings.checkpointId.slice(0, 8) : "";
-  const description = entry?.direct ? name
-    : `${algorithm} · ${name}${file} · ${settings.visits} visits · T ${settings.temperature}`;
+  const description = `${algorithm} · ${name}${file} · ${settings.visits} visits · T ${settings.temperature}`;
   if (settings.fallbackFor?.algorithm === "mcts") {
     return `${description} (temporary, ${describeEvaluator(settings.fallbackFor)} unavailable)`;
   }

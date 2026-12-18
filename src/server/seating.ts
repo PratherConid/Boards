@@ -1,11 +1,13 @@
 import type { AvailableEvaluator } from "../ai/types.js";
-import { readEngine } from "../ai/settings.js";
+import { availableAlgorithms, readEngine } from "../ai/settings.js";
+import type { OpenGame } from "../games/catalog.js";
 import type { User } from "./accounts.js";
 import { asObject, HttpError } from "./errors.js";
 import type { Room, Slot } from "./room.js";
 
-export function planSeats(input: unknown, seatCount: number, evaluators: readonly AvailableEvaluator[], host: User, lookup: (name: unknown) => User): Slot[] {
-  if (!Array.isArray(input) || input.length !== seatCount) throw new HttpError(400, "Choose an assignment for every seat.");
+export function planSeats(input: unknown, game: OpenGame["info"], evaluators: readonly AvailableEvaluator[],
+  host: User, lookup: (name: unknown) => User): Slot[] {
+  if (!Array.isArray(input) || input.length !== game.seats.length) throw new HttpError(400, "Choose an assignment for every seat.");
   const slots: Slot[] = input.map(entry => {
     if (entry === "open") return { user: null, invitation: null };
     if (entry === "host") return { user: host, invitation: null };
@@ -13,7 +15,9 @@ export function planSeats(input: unknown, seatCount: number, evaluators: readonl
     if ("engine" in data) {
       if ("invite" in data) throw new HttpError(400, "Choose either a player or an AI.");
       try {
-        return { engine: readEngine(data.engine, "server", evaluators), user: null, invitation: null };
+        const engine = readEngine(data.engine, "server", evaluators);
+        if (!availableAlgorithms(game).includes(engine.algorithm)) throw new Error("This AI algorithm is unavailable for this game.");
+        return { engine, user: null, invitation: null };
       } catch (error) {
         throw new HttpError(400, (error as Error).message);
       }

@@ -1,7 +1,7 @@
 //! Check conditional visits against each exact parent, before playing the
 //! event. Rule ply can differ from displayed ply during a pending move.
 use super::{
-    record::{Decision, Record},
+    record::{Decision, Record, Teacher},
     targets::Example,
 };
 use crate::{ai::Evaluate, game::Position, moves::Choice, Id, Result};
@@ -45,7 +45,6 @@ impl<'a> Audit<'a> {
         let r = self.record;
         let training = r.teachers.len() == 1;
         let k = r.seat_players[p.actor.index()];
-        let direct = r.teachers[k].direct;
         let forced = game.forced(p);
         if forced.as_ref().is_some_and(|m| *m != choice.r#move) {
             return Err("Wrong forced move.".into());
@@ -56,14 +55,12 @@ impl<'a> Audit<'a> {
             Decision::Forced
         } else if p.ply < r.plan.opening {
             Decision::Opening
-        } else if direct {
-            Decision::Direct
         } else if let Some(recovery) = game.recovery_move(p) {
             if recovery.r#move != choice.r#move {
                 return Err("Wrong recovery move.".into());
             }
             Decision::Recovery
-        } else {
+        } else if let Teacher::Mcts { policy, .. } = &r.teachers[k] {
             let Decision::Search {
                 full,
                 inherited,
@@ -89,13 +86,15 @@ impl<'a> Audit<'a> {
             self.searches[k] += 1;
             self.visits[k] += u64::from(*added);
             let total = u64::from(*inherited) + u64::from(*added);
-            if training && r.teachers[k].policy.sample(p.ply, game.info().board.len()) {
+            if training && policy.sample(p.ply, game.info().board.len()) {
                 let completed = u64::from(*inherited_complete) + u64::from(*added);
                 check_sampling(game, p, sampled, choice, completed, total)?;
             } else if !sampled.is_empty() {
                 return Err("Unexpected move sampling.".into());
             }
             return Ok((training && *full).then_some(total));
+        } else {
+            Decision::Sample
         };
         if *decision != expected {
             return Err("Incorrect decision mode.".into());

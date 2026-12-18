@@ -23,8 +23,8 @@ export async function selfPlay(page) {
   // without a second command, including two more random human turns.
   await click("#new-game");
   await page.setupFields({ "setup-game": "go", "go-cleg-source": "rectB(5, 5);", "go-plies": "6" });
-  await waitFor('document.querySelector("#setup-seat-1-evaluator option[value=random-no-eye-fill]")');
-  await page.setupFields({ "setup-seat-1": "ai", "setup-seat-1-evaluator": "random-no-eye-fill" });
+  await waitFor('document.querySelector("#setup-seat-1-algorithm option[value=random-no-eye-fill]")');
+  await page.setupFields({ "setup-seat-1": "ai", "setup-seat-1-algorithm": "random-no-eye-fill" });
   await page.submitSetup();
   await waitFor('!document.getElementById("setup-dialog").open');
   await page.activate("#pause-ai");

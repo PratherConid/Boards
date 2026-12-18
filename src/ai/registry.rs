@@ -8,24 +8,16 @@ use super::{
     Evaluate, Evaluation, Evaluator,
 };
 use crate::{
-    game::{Game, Position, Sampler},
-    moves::Choice,
+    game::{Game, Position},
     Result,
 };
 use serde::Serialize;
 use std::{cell::OnceCell, rc::Rc};
 
 type State<G> = Position<<G as Game>::State>;
-type Pick<G> = fn(&G, &State<G>, &[usize], &mut Sampler) -> Result<Choice>;
-
-/// A direct player draws a complete move without creating a search tree.
-pub enum Strategy<G: Game> {
-    Search(Scorer<G>),
-    Direct(Pick<G>),
-}
 
 /// One model bound to one game. Each search gets its own port and player.
-pub type Binding<G> = Box<dyn Fn(&G, Port, usize) -> Strategy<G>>;
+pub type Binding<G> = Box<dyn Fn(&G, Port, usize) -> Scorer<G>>;
 
 type Build<G> = dyn Fn(&G) -> Box<dyn Evaluator<G>>;
 type Score<G, T> = fn(&G, &T, &State<G>, &[usize], &[usize]) -> Result<Evaluation>;
@@ -34,7 +26,6 @@ type Score<G, T> = fn(&G, &T, &State<G>, &[usize], &[usize]) -> Result<Evaluatio
 pub struct Descriptor {
     pub id: &'static str,
     pub label: &'static str,
-    pub direct: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encoder: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -49,7 +40,6 @@ pub struct Registration<G: Game> {
 
 enum Factory<G: Game> {
     Builtin(Rc<Build<G>>),
-    Direct(Pick<G>),
     Network(Rc<Codec<G>>),
 }
 
@@ -80,7 +70,6 @@ impl<G: Evaluate> Registration<G> {
             info: Descriptor {
                 id,
                 label,
-                direct: false,
                 encoder: None,
                 key: None,
             },
@@ -104,26 +93,11 @@ impl<G: Evaluate> Registration<G> {
         })
     }
 
-    pub fn direct(id: &'static str, label: &'static str, pick: Pick<G>) -> Self {
-        Self {
-            info: Descriptor {
-                id,
-                label,
-                direct: true,
-                encoder: None,
-                key: None,
-            },
-            policy: Policy::default(),
-            factory: Factory::Direct(pick),
-        }
-    }
-
     pub fn neural(id: &'static str, label: &'static str, codec: Codec<G>) -> Self {
         Self {
             info: Descriptor {
                 id,
                 label,
-                direct: false,
                 encoder: Some(codec.contract.encoder.clone()),
                 key: Some(codec.key.clone()),
             },
@@ -146,32 +120,24 @@ impl<G: Evaluate> Registration<G> {
                 codec.check(model)?;
                 let topology = Topology::new(&game.info().board, model.grid.as_ref())?;
                 let codec = Rc::clone(codec);
-                Ok(Box::new(move |_, port, player| {
-                    Strategy::Search(Scorer {
-                        policy,
-                        backend: Backend::Neural {
-                            codec: Rc::clone(&codec),
-                            topology: topology.clone(),
-                            port,
-                            player,
-                        },
-                    })
+                Ok(Box::new(move |_, port, player| Scorer {
+                    policy,
+                    backend: Backend::Neural {
+                        codec: Rc::clone(&codec),
+                        topology: topology.clone(),
+                        port,
+                        player,
+                    },
                 }))
             }
             (Factory::Network(_), None) => Err("Load a neural model before searching.".into()),
             (_, Some(_)) => Err("This evaluator does not accept a checkpoint.".into()),
             (Factory::Builtin(build), None) => {
                 let build = Rc::clone(build);
-                Ok(Box::new(move |game, _, _| {
-                    Strategy::Search(Scorer {
-                        policy,
-                        backend: Backend::Builtin(build(game)),
-                    })
+                Ok(Box::new(move |game, _, _| Scorer {
+                    policy,
+                    backend: Backend::Builtin(build(game)),
                 }))
-            }
-            (Factory::Direct(pick), None) => {
-                let pick = *pick;
-                Ok(Box::new(move |_, _, _| Strategy::Direct(pick)))
             }
         }
     }
@@ -190,15 +156,21 @@ impl<G: Evaluate> Registry<G> {
             return Err("The default evaluator must work without a checkpoint.".into());
         }
         entries.extend(extra);
-        for (i, entry) in entries.iter().enumerate() {
+        // The native match CLI accepts both kinds of player by name.
+        let mut ids = std::collections::HashSet::from(["", "default", "list", "mcts"]);
+        for sampler in game.samplers() {
+            if !ids.insert(sampler.id) {
+                return Err(format!("Invalid or duplicate algorithm '{}'.", sampler.id));
+            }
+        }
+        for entry in &entries {
             let id = entry.info.id;
-            if matches!(id, "" | "default" | "list")
+            if !ids.insert(id)
                 || entry.info.encoder.as_deref() == Some("")
                 || entry.info.label.trim().is_empty()
                 || !id
                     .bytes()
                     .all(|c| c.is_ascii_alphanumeric() || matches!(c, b'-' | b'_'))
-                || entries[..i].iter().any(|e| e.info.id == id)
             {
                 return Err(format!("Invalid or duplicate evaluator '{id}'."));
             }

@@ -5,7 +5,7 @@ use serde_json::Value;
 #[test]
 fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
     use crate::{
-        ai::{task::Task, tree::Node, Strategy},
+        ai::{task::Task, tree::Node},
         game::Game,
         go::Go,
     };
@@ -22,9 +22,7 @@ fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
     assert_eq!(teacher.policy, registry.get("neural").unwrap().policy);
     let bind = teacher.prepare(&game, None).unwrap();
     Task::new(|port| async move {
-        let Strategy::Search(mut scorer) = bind(&game, port, 0) else {
-            panic!("Uniform play must still search");
-        };
+        let mut scorer = bind(&game, port, 0);
         let position = game.initial()?;
         // Nine sites plus pass, then two color choices at the selected site.
         for (prefix, count) in [(&[][..], 10), (&[0][..], 2)] {
@@ -40,12 +38,12 @@ fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
 }
 
 #[test]
-fn othello_rejects_unregistered_random_opponent() {
-    let args = "match --sizes 4 --games 2 --against random";
+fn othello_rejects_go_only_sampler() {
+    let args = "match --sizes 4 --games 2 --against random-no-eye-fill";
     // Both workers reject the opponent. Either task can report first.
     let error = run(args.split_whitespace().map(String::from)).unwrap_err();
     assert!(
-        error.ends_with("Unknown evaluator 'random' for this game."),
+        error.ends_with("Unknown evaluator 'random-no-eye-fill' for this game."),
         "{error}"
     );
 }
@@ -187,7 +185,10 @@ fn archived_teachers_are_optional_but_sampled_paths_are_evidence() {
     .unwrap()
     .run(|_, _| unreachable!())
     .unwrap();
-    r.teachers[0].id = "retired".into();
+    let record::Teacher::Mcts { evaluator, .. } = &mut r.teachers[0] else {
+        unreachable!()
+    };
+    *evaluator = "retired".into();
     replay::validate(&r).unwrap();
     let row = r
         .examples

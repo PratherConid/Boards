@@ -9,14 +9,14 @@ import type { MatchAccess } from "./match-access.js";
 
 type Snapshot = ReturnType<AiController["snapshot"]>;
 
-function statusText(state: Snapshot, direct: boolean) {
+function statusText(state: Snapshot, sampling: boolean) {
   if (state.error) return state.error;
   if (state.remaining) return `AI moves remaining · ${state.remaining}`;
   if (state.running) return "Searching…";
   if (!state.ready) return "Choose a playable position to analyze.";
   if (state.selfPlay) return state.paused ? "AI paused during self-play." : "Self-play in progress.";
   if (state.choice) return state.choice;
-  if (direct) return "Each play draws a fresh move without search.";
+  if (sampling) return "Each play draws a fresh move without search.";
   return state.draft.length ? "Analyze the remaining selections in this move." : "Analyze the position shown on the board.";
 }
 
@@ -108,9 +108,9 @@ export class AiPanel {
     this.stopButton.hidden = !running || Boolean(state.automatic);
     element("stop-ai-run").hidden = !remaining;
     this.present(state);
-    const direct = this.fields!.direct();
-    this.analyzeButton.textContent = direct ? "Sample move" : this.shown ? "Analyze again" : "Analyze";
-    if (!this.shown) this.status.textContent = statusText(state, direct);
+    const sampling = this.fields!.sampling();
+    this.analyzeButton.textContent = sampling ? "Sample move" : this.shown ? "Analyze again" : "Analyze";
+    if (!this.shown) this.status.textContent = statusText(state, sampling);
   }
 
   temperature(value: number) {

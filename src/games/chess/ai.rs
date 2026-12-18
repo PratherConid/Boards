@@ -39,7 +39,6 @@ impl Evaluate for Chess {
             Registration::builtin("material", "Material only", |_| {
                 Box::new(Self::material_only)
             }),
-            Registration::direct("random", "Random", Self::random_continuation),
         ]
     }
 }
@@ -48,15 +47,12 @@ impl Chess {
     /// Draw from complete steps, so a piece with two destinations does
     /// not have the same probability as a piece with ten. Draw claims
     /// are commands, and are considered only after selecting that command.
-    fn random_continuation(
+    pub(super) fn random_continuation(
         &self,
         p: &Position<State>,
         prefix: &[usize],
         rng: &mut Sampler,
     ) -> Result<Choice> {
-        if prefix.is_empty() {
-            return self.random_move(p, rng);
-        }
         let claim = prefix[0] == self.info.finish() - 1;
         let steps = if claim {
             &p.state.claims

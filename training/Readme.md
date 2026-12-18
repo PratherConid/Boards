@@ -105,7 +105,7 @@ To compare architectures on identical data, use `--retrain` with a dataset snaps
 
 ## Run files and recovery
 
-Run artifacts stay under the repository root in ignored directories. Each run has its own ID even when the recipe and seed are identical. The current formats are `boards-run-v4`, `boards-dataset-v2` and `boards-selfplay-v2`. The ONNX model format remains `boards-model-v1`. The directory names below follow the first example.
+Run artifacts stay under the repository root in ignored directories. Each run has its own ID even when the recipe and seed are identical. The current formats are `boards-run-v4`, `boards-dataset-v2` and `boards-selfplay-v3`. The ONNX model format remains `boards-model-v1`. The directory names below follow the first example.
 
 | Under `checkpoints/go/trial/` | Purpose |
 | --- | --- |
@@ -182,7 +182,7 @@ The optimizer always resumes from the most recently committed training state. Ch
 
 ### How training examples are formed
 
-1. The [runner](../src/ai/runner/play.rs) schedules whole games and fixes the teacher for the iteration. A direct player such as Random no-eye-fill can serve as an opponent but supplies no visit distribution.
+1. The [runner](../src/ai/runner/play.rs) schedules whole games and fixes the teacher for the iteration. Matches accept `--against random` in every game and `--against random-no-eye-fill` in Go. These algorithms supply no visit distribution and cannot act as training teachers.
 2. Training mixes 20% Dirichlet noise into root priors. Early self-play samples complete moves by visit count, then chooses the leading candidate once the ply reaches half the vertex count rounded down. Opening moves, forced moves, recovery, chance events and cheap searches stay in the [record](../Architecture.md#self-play-records-and-replay) without policy targets.
 3. At each genuine choice along the selected path, [Rust](../src/ai/runner/targets.rs) records legal actions and raw and adjusted visits. It subtracts forced exploration from lower-visit actions at the root. A legal action can have zero target mass. One search budget covers the full decision, so later choices may have much less evidence.
 4. The [objective](batches.py) combines masked policy cross-entropy, mean squared error across utility channels and optional ownership cross-entropy averaged over real vertices. Each decision divides its weight equally among trained prefixes. Go targets use stable seat order. A sole winner receives +1, tied leaders 0 and other seats −1. A draw gives everyone 0. Othello uses the acting seat's scalar.
@@ -250,7 +250,7 @@ Standalone `selfplay` defaults to `--model uniform`. Use `--model default` to re
 
 Runner outputs are created exclusively. Choose new names when repeating a command. Use `--run` and `--start-index` or sorted `--indices` to give independently recorded self-play tasks unique IDs. The default split names are `train` and `match`. For equal-time matches replace `--visits` with `--ms`. The runner gives each worker one timed game and still batches across workers. Match game counts and starting indices must be even. Use `--opening 0` to let players act from the start.
 
-- A fixed input is a full game configuration. A saved game uses the selected head, or a node specified by `--branch`. This restores the actual path, including chance, automatic moves and repetition history. Earlier moves receive no new targets. All current games can play with their [registered built-ins](../Readme.md#built-in-evaluators). Direct players generate no search targets. The `--sizes 6,8,6x8` shortcut is specific to Othello.
+- A fixed input is a full game configuration. A saved game uses the selected head, or a node specified by `--branch`. This restores the actual path, including chance, automatic moves and repetition history. Earlier moves receive no new targets. All current games can play with their [registered built-ins](../Readme.md#built-in-evaluators). Sampling algorithms are available in matches only. The `--sizes 6,8,6x8` shortcut is specific to Othello.
 - [Generated inputs](go.json) use a Cleg board with `"sampling": "per-game"` or `"sampling": "fixed"` plus a 32-bit `seed`. For Quantum Go supply its ordinary configuration fields under `rules`, excluding the board and game ID. For Dots and Boxes use `"rules": {"selector": "(all quad)"}`. For graph Chess and Amazons use their graph settings and optionally `"randomized": true`. A separate stream controls opening or face generation. A failed setup reports the task and seed.
 - **Replay** verifies masks, selected paths, visits, actors, chance outcomes, positions and terminal supervision. The saved board and events are sufficient. `--audit` also reruns the recipe. `--features` emits re-encoded observations, optionally with `--encoder ID` or `--learner run.json`. `--extract` writes a normal game JSON file for the Boards UI.
 - **Batching** uses `--workers` native threads with `--games-per-worker` independent games each. A game awaits one evaluation at a time. `--batch-size` limits positions, `--batch-mib` limits packed input payload and `--cache-mib` budgets prediction caching. The default `--wait-us 0` takes all ready inputs without an intentional delay. Start small. Keep total AI parallelism on this laptop [below 16](../Architecture.md#contract-checks), including library threads.

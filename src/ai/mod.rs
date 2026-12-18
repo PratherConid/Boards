@@ -25,9 +25,9 @@ mod tree;
 
 pub(crate) use analysis::{Analysis, Settings};
 pub(crate) use budget::Budget;
-pub(crate) use evaluation::{Evaluate, Evaluation, Evaluator};
+pub(crate) use evaluation::{Evaluate, Evaluation, Evaluator, MoveSampler};
 pub(crate) use model::{Contract, Layout};
-pub(crate) use registry::{Registration, Registry, Strategy};
+pub(crate) use registry::{Registration, Registry};
 pub(crate) use scorer::{Codec, ValueHead};
 pub(crate) use search::Search;
 pub(crate) use tensors::{Features, Prediction};

@@ -31,6 +31,11 @@ pub enum Request {
     RandomMove {
         seed: u32,
     },
+    Sample {
+        algorithm: String,
+        seed: u32,
+        actions: Vec<Id>,
+    },
     Evaluator {
         id: String,
         checkpoint: Option<Value>,
@@ -105,6 +110,12 @@ impl crate::GameOperation for Open {
 impl<G: Evaluate> Runtime for Store<G> {
     fn info(&self) -> Value {
         let mut info = self.game.info().view();
+        info["samplers"] = json!(self
+            .game
+            .samplers()
+            .iter()
+            .map(|s| s.id)
+            .collect::<Vec<_>>());
         info["evaluators"] = json!(self.analysis.registry.descriptors());
         info
     }
@@ -190,11 +201,41 @@ impl<G: Evaluate> Runtime for Store<G> {
                 }
                 return result;
             }
+            Request::Sample {
+                algorithm,
+                seed,
+                actions: ids,
+            } => {
+                if game.actor(p).is_none()
+                    || game.forced(p).is_some()
+                    || !game.outcomes(p).is_empty()
+                {
+                    return Err("Choose a playable position for the engine.".into());
+                }
+                let sampler = game
+                    .samplers()
+                    .iter()
+                    .find(|s| s.id == algorithm)
+                    .ok_or("This algorithm is unavailable for this game.")?;
+                let prefix =
+                    Id::checked_offsets(&ids, game.info().finish()).ok_or("Invalid action ID.")?;
+                if prefix.is_empty() {
+                    if let Some(choice) = game.recovery_move(p) {
+                        return Ok(json!(choice));
+                    }
+                }
+                return Ok(json!((sampler.pick)(
+                    game,
+                    p,
+                    &prefix,
+                    &mut Sampler(seed.into())
+                )?));
+            }
             Request::RandomMove { seed } => {
                 if game.actor(p).is_none() || game.forced(p).is_some() {
                     return Ok(Value::Null);
                 }
-                let choice = game.random_move(p, &mut Sampler(seed.into()))?;
+                let choice = game.random_move(p, &[], &mut Sampler(seed.into()))?;
                 let value = json!(choice.r#move);
                 self.validated = Some((id, choice));
                 return Ok(value);

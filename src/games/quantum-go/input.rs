@@ -119,16 +119,26 @@ impl Quantum {
     }
 
     // Each fixed site and optional pass contributes one move. Each regular size k
-    // contributes C(n,k) moves. None leaves the draw in the single-choice pool.
+    // contributes C(n,k-selected) completions among n remaining sites.
+    // None leaves the draw in the single-choice pool.
     // C(n,k) can exceed f64 on large graphs. Scale the running weights by
     // the largest allowed binomial coefficient seen so far.
-    fn sample_size(&self, n: usize, singles: usize, rng: &mut Sampler) -> Option<usize> {
+    fn sample_size(
+        &self,
+        n: usize,
+        selected: usize,
+        singles: usize,
+        rng: &mut Sampler,
+    ) -> Option<usize> {
         let mut log_count = 0.0;
         let mut log_scale = 0.0;
         let mut total = singles as f64;
         let mut chosen = None;
         let mut previous = 0;
         for &size in &self.group_sizes {
+            let Some(size) = size.checked_sub(selected) else {
+                continue;
+            };
             if size > n {
                 break;
             }
@@ -149,16 +159,36 @@ impl Quantum {
         chosen
     }
 
-    pub(super) fn sample(&self, p: &Position<State>, rng: &mut Sampler) -> Result<Choice> {
+    pub(super) fn sample(
+        &self,
+        p: &Position<State>,
+        prefix: &[usize],
+        rng: &mut Sampler,
+    ) -> Result<Choice> {
         if p.state.active().is_some() {
-            return rng.complete(self, p, vec![]);
+            return rng.complete(self, p, prefix.to_vec());
         }
-        let PlacementSites { mut regular, fixed } = self.placement_sites(p);
+        let PlacementSites { mut regular, fixed } = if prefix.is_empty() {
+            self.placement_sites(p)
+        } else {
+            let draft = self.choices(p, prefix);
+            if draft.next.is_empty() {
+                return draft
+                    .complete
+                    .ok_or_else(|| "No legal group continues these selections.".into());
+            }
+            PlacementSites {
+                regular: draft.next,
+                fixed: vec![],
+            }
+        };
         // Every placement can fail, even on a nonempty board. Include a voluntary
         // pass on retries so self-play can leave such a position.
-        let retry = self.failure_rule == FailedPlacement::Retry && p.state.failure.is_some();
+        let retry = prefix.is_empty()
+            && self.failure_rule == FailedPlacement::Retry
+            && p.state.failure.is_some();
         let singles = fixed.len() + usize::from(retry);
-        let Some(size) = self.sample_size(regular.len(), singles, rng) else {
+        let Some(size) = self.sample_size(regular.len(), prefix.len(), singles, rng) else {
             if singles == 0 {
                 return Ok(Choice::pass());
             }
@@ -167,9 +197,10 @@ impl Quantum {
                 None => Choice::pass(),
             });
         };
-        let chosen = (0..size)
-            .map(|_| regular.swap_remove(rng.index(regular.len())))
-            .collect();
+        let mut chosen = prefix.to_vec();
+        for _ in 0..size {
+            chosen.push(regular.swap_remove(rng.index(regular.len())));
+        }
         Ok(self.placement(chosen))
     }
 }

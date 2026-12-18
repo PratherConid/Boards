@@ -1,4 +1,4 @@
-import { algorithms, defaultAlgorithm } from "../ai/settings.js";
+import { algorithms, availableAlgorithms, defaultAlgorithm, readEngine } from "../ai/settings.js";
 import type { AlgorithmId, CheckpointInfo, EngineChoice, EngineSettings } from "../ai/types.js";
 import type { OpenGame } from "../games/catalog.js";
 import { label } from "./dom.js";
@@ -17,45 +17,51 @@ export interface AlgorithmEditor {
   }): boolean;
   enable(enabled: boolean): void;
   read(): EngineSettings;
-  direct?(): boolean;
   setTemperature?(value: number): void;
   setVisits?(value: number): void;
 }
 
-const editors: Record<AlgorithmId, (field: Field, initial?: EngineChoice) => AlgorithmEditor> = {
+const editors: Record<AlgorithmId, ((field: Field, initial?: EngineChoice) => AlgorithmEditor) | null> = {
   mcts: mctsFields,
+  random: null,
+  "random-no-eye-fill": null,
 };
 
 export function engineFields(prefix: string, game: OpenGame["info"], browserFiles: readonly CheckpointInfo[] = [],
   serverOnly = false, initial?: EngineChoice) {
   const fields = label("div", "", "engine-fields");
-  function field<T extends HTMLInputElement | HTMLSelectElement>(title: string, name: string, control: T) {
-    const row = label("label", title);
-    control.id = prefix + "-" + name;
-    row.append(control);
-    fields.append(row);
-    return control;
+  function fieldsIn(parent: HTMLElement): Field {
+    return (title, name, control) => {
+      const row = label("label", title);
+      control.id = prefix + "-" + name;
+      row.append(control);
+      parent.append(row);
+      return control;
+    };
   }
+  const field = fieldsIn(fields);
   const host = field("Run AI on", "host", document.createElement("select"));
   if (!serverOnly) host.append(new Option("Browser", "browser"));
   host.append(new Option("Server", "server"));
   host.value = serverOnly ? "server" : initial?.host ?? "browser";
   const algorithm = field("Algorithm", "algorithm", document.createElement("select"));
-  for (const [id, { label }] of Object.entries(algorithms)) algorithm.append(new Option(label, id));
+  for (const id of availableAlgorithms(game)) algorithm.append(new Option(algorithms[id].label, id));
   algorithm.value = initial?.algorithm ?? defaultAlgorithm;
-  const header = Array.from(fields.children);
+  const options = label("div", "", "algorithm-options");
+  options.id = prefix + "-algorithm-options";
+  options.setAttribute("role", "group");
+  algorithm.setAttribute("aria-controls", options.id);
   const note = label("p", "Server search sends this position’s setup, history and selections to the server.", "panel-note");
+  fields.append(options, note);
   const selectedHost = () => host.value === "server" ? "server" : "browser";
-  let editor: AlgorithmEditor;
-  const direct = () => editor.direct?.() ?? false;
+  let editor: AlgorithmEditor | undefined;
+  const sampling = () => game.samplers.includes(algorithm.value);
 
   function enable() {
     const enabled = !fields.hidden;
     host.disabled = !enabled || serverOnly;
-    const hideAlgorithm = algorithm.options.length === 1 && direct();
-    algorithm.parentElement!.hidden = hideAlgorithm;
-    algorithm.disabled = !enabled || hideAlgorithm;
-    editor.enable(enabled);
+    algorithm.disabled = !enabled;
+    editor?.enable(enabled);
   }
 
   function update(serverChanged = false) {
@@ -63,7 +69,7 @@ export function engineFields(prefix: string, game: OpenGame["info"], browserFile
     const remote = activeHost === "server";
     note.hidden = serverOnly || !remote;
     const files = remote ? serverInfo()?.checkpoints[game.id] ?? [] : browserFiles;
-    const changed = editor.update({ game, host: activeHost, files, serverChanged });
+    const changed = editor?.update({ game, host: activeHost, files, serverChanged }) ?? false;
     enable();
     return changed;
   }
@@ -71,7 +77,7 @@ export function engineFields(prefix: string, game: OpenGame["info"], browserFile
   function refresh() {
     update();
     const version = serverInfo()?.version;
-    if (selectedHost() === "server") void discoverServer().then(() => {
+    if (editor && selectedHost() === "server") void discoverServer().then(() => {
       if (selectedHost() === "server" && update(version !== serverInfo()?.version)) {
         fields.dispatchEvent(new Event("change", { bubbles: true }));
       }
@@ -79,30 +85,35 @@ export function engineFields(prefix: string, game: OpenGame["info"], browserFile
   }
 
   function mount() {
-    fields.replaceChildren(...header);
-    editor = editors[algorithm.value as AlgorithmId](field, initial);
-    fields.append(note);
+    const id = algorithm.value as AlgorithmId;
+    options.replaceChildren();
+    options.setAttribute("aria-label", algorithms[id].label + " settings");
+    editor = editors[id]?.(fieldsIn(options), initial);
+    options.hidden = !editor;
     refresh();
   }
 
   host.onchange = refresh;
   algorithm.onchange = mount;
-  fields.addEventListener("change", enable);
   mount();
   return {
-    fields, direct,
+    fields, sampling,
     setGame(next: OpenGame["info"]) { game = next; update(); },
     setFiles(files: readonly CheckpointInfo[] = []) { browserFiles = files; update(); },
     show(enabled: boolean) { fields.hidden = !enabled; enable(); },
     setTemperature(value: number) {
-      if (!editor.setTemperature) throw new Error("This algorithm does not use temperature.");
+      if (!editor?.setTemperature) throw new Error("This algorithm does not use temperature.");
       editor.setTemperature(value);
       fields.dispatchEvent(new Event("change", { bubbles: true }));
     },
     setVisits(value: number) {
-      if (!editor.setVisits) throw new Error("This algorithm does not use visits.");
+      if (!editor?.setVisits) throw new Error("This algorithm does not use visits.");
       editor.setVisits(value);
     },
-    read(): EngineChoice { return { ...editor.read(), host: selectedHost() }; },
+    read(): EngineChoice {
+      const host = selectedHost();
+      const settings = editor?.read() ?? readEngine({ algorithm: algorithm.value }, host);
+      return { ...settings, host };
+    },
   };
 }

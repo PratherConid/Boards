@@ -56,7 +56,7 @@ export interface ChosenMove {
 /** Every algorithm can select a move. Only MCTS has a policy for converting
  * a visit distribution into a move after a cache lookup. */
 export type EngineReport<Id extends AlgorithmId = AlgorithmId> =
-  ChosenMove | (Id extends "mcts" ? Analysis : never);
+  Id extends "mcts" ? Analysis : ChosenMove;
 
 export function describeChoice(report: ChosenMove) {
   return (report.sampled ? "Sampled move · " : "Selected move · ") + report.choice.label;

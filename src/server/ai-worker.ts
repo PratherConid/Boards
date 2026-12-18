@@ -1,5 +1,5 @@
 import { parentPort } from "node:worker_threads";
-import { nativeAgent } from "../ai/mcts.js";
+import { nativeAgent } from "../ai/native.js";
 import type { SearchRequest } from "../ai/protocol.js";
 
 const agent = nativeAgent();

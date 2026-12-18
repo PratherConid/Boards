@@ -5,7 +5,7 @@ use super::{
     registry::Binding,
     task::{Request, Step, Task},
     tensors::Batch,
-    Budget, Contract, Evaluate, Prediction, Registry, Search, Strategy,
+    Budget, Contract, Evaluate, Prediction, Registry, Search,
 };
 use crate::{
     game::{Position, Sampler},
@@ -94,23 +94,10 @@ impl<G: Evaluate> Analysis<G> {
         // Binding owns the prepared evaluator. No references to the registry
         // or the host session can escape into the suspended future.
         let job = Job::new(|port| {
-            let strategy = (self.bind)(&game, port, 0);
+            let mut evaluator = (self.bind)(&game, port, 0);
             async move {
                 let p = &line[id.index()];
                 let mut rng = Sampler(settings.seed.into());
-                let mut evaluator = match strategy {
-                    Strategy::Direct(pick) => {
-                        if game.actor(p).is_none()
-                            || game.forced(p).is_some()
-                            || !game.outcomes(p).is_empty()
-                        {
-                            return Err("Choose a playable position for the engine.".into());
-                        }
-                        let sample = pick(&game, p, &prefix, &mut rng)?;
-                        return Ok((tree, json!({"sample": sample})));
-                    }
-                    Strategy::Search(eval) => eval,
-                };
                 let budget = Budget::new(settings.visits, settings.time_ms);
                 tree.start(&*game, id, p, &prefix, &mut evaluator).await?;
                 tree.observe_ownership(settings.ownership);

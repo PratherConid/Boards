@@ -1,5 +1,6 @@
 use super::registry::Registration;
-use crate::game::{Game, Outcome, Position};
+use crate::game::{Game, Outcome, Position, Sampler};
+use crate::moves::Choice;
 use crate::Result;
 
 /// Values have stable seat order. In a multiplayer tie, tied leaders get
@@ -62,15 +63,34 @@ impl Evaluation {
     }
 }
 
+type Pick<G> = fn(&G, &Position<<G as Game>::State>, &[usize], &mut Sampler) -> Result<Choice>;
+
+/// Sampling algorithms choose a complete move without an evaluator or a tree.
+pub struct MoveSampler<G: Game> {
+    pub id: &'static str,
+    pub pick: Pick<G>,
+}
+
+impl<G: Game> MoveSampler<G> {
+    pub const RANDOM: Self = Self {
+        id: "random",
+        pick: G::random_move,
+    };
+}
+
 /// This interface depends on the rules. The rules never invoke search.
 pub trait Evaluate: Game + Sized + 'static {
     /// The first registration is the fallback and must work without a file.
     /// Games can condition the list on their actual board and rules.
     fn evaluators(&self) -> Vec<Registration<Self>>;
 
+    fn samplers(&self) -> &'static [MoveSampler<Self>] {
+        &[MoveSampler::RANDOM]
+    }
+
     /// An automatic player can need a fallback when a legal decision
     /// repeatedly fails to advance play. Analysis retains the full mask.
-    fn recovery_move(&self, _p: &Position<Self::State>) -> Option<crate::moves::Choice> {
+    fn recovery_move(&self, _p: &Position<Self::State>) -> Option<Choice> {
         None
     }
 

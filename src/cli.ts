@@ -114,14 +114,17 @@ for await (const input of reader) {
     switch (command.kind) {
       case "quit": reader.close(); break;
       case "help":
-        console.log("play e2 e4 | play Nf3 | play D4 [stone] | pass | finish | cancel | analyze [visits] | ai [visits] [moves] | em [moves] | temp value | model list | model ID[=CHECKPOINT] | model file.onnx | model default | s (toggle random self-play) | moves | board | back | next | goto id | live | resign | draw | save file | load file | quit");
+        console.log("play e2 e4 | play Nf3 | play D4 [stone] | pass | finish | cancel | analyze [visits] | ai [visits] [moves] | em [moves] | temp value | algorithm list | algorithm ID | model list | model ID[=CHECKPOINT] | model file.onnx | model default | s (toggle random self-play) | moves | board | back | next | goto id | live | resign | draw | save file | load file | quit");
+        break;
+      case "algorithm":
+        console.log(ai.selectAlgorithm(command.path, session));
         break;
       case "model":
-        console.log(command.path === "list" ? ai.list(session) : "Evaluator set to " + await ai.select(command.path, session));
+        console.log(command.path === "list" ? ai.list(session) : "MCTS evaluator set to " + await ai.select(command.path, session));
         break;
       case "temp":
-        ai.temperature = command.temperature;
-        console.log(`Temperature set to ${ai.temperature}.`);
+        ai.setTemperature(command.temperature);
+        console.log(`Temperature set to ${command.temperature}.`);
         break;
       case "ai":
         await playAI(command.count, command.visits, viewed !== head);

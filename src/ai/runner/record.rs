@@ -14,7 +14,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v2";
+pub const FORMAT: &str = "boards-selfplay-v3";
 pub const TARGETS: &str = "pruned-visits-v1";
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
@@ -23,7 +23,7 @@ pub enum Decision {
     Recorded,
     Forced,
     Opening,
-    Direct,
+    Sample,
     Recovery,
     Search {
         full: bool,
@@ -79,13 +79,17 @@ impl Event {
 }
 
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct Teacher {
-    pub direct: bool,
-    pub policy: crate::ai::policy::Policy,
-    pub encoder: Option<String>,
-    pub id: String,
-    pub model: Option<String>,
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+pub enum Teacher {
+    Mcts {
+        evaluator: String,
+        policy: crate::ai::policy::Policy,
+        encoder: Option<String>,
+        model: Option<String>,
+    },
+    Sample {
+        algorithm: String,
+    },
 }
 
 #[derive(Serialize, Deserialize)]

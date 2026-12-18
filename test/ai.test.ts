@@ -2,23 +2,17 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { testCheckpoint } from "./ai-fixture.js";
 import { availableEvaluators, incompatibility, publicInfo } from "../src/ai/evaluators.js";
-import { NativeMcts, nativeAgent } from "../src/ai/mcts.js";
+import { NativeMcts } from "../src/ai/mcts.js";
+import { NativeLine, nativeAgent } from "../src/ai/native.js";
 import { engineMove } from "../src/ai/decision.js";
 import { AgentClient } from "../src/ai/client.js";
 import { currentRoot, requestSearch } from "../src/match/engine.js";
-import type { Response, SearchRequest } from "../src/ai/protocol.js";
+import type { Response } from "../src/ai/protocol.js";
 import { parseCommand } from "../src/core/commands.js";
 import { compileClegBoard } from "../src/core/cleg/index.js";
 import { standardGo } from "../src/games/go/config.js";
 import { MatchSession } from "../src/match/session.js";
 
-class AnalysisAgent extends NativeMcts {
-  override async search(task: SearchRequest<"mcts">) {
-    const report = await super.search(task);
-    assert.ok(!("choice" in report), "Expected a search report");
-    return report;
-  }
-}
 
 function request(session: MatchSession, visits: number, draft: number[] = [], node = session.head) {
   const settings = { algorithm: "mcts", evaluator: session.game.info.evaluators[0].id, temperature: 0, visits } as const;
@@ -42,7 +36,8 @@ test("model discovery checks the resolved embedding separately from the Go progr
 });
 
 test("search stays outside the recorded tree and returns complete legal moves in all games", async () => {
-  const agent = new AnalysisAgent();
+  const agent = new NativeMcts(new NativeLine());
+  const random = nativeAgent();
   for (const config of [
     { game: "othello", dimensions: { width: 6, height: 8 } }, { game: "go", rules: standardGo(5) },
     { game: "hex", size: 5 }, { game: "gomoku", size: 7 }, { game: "chess" }, { game: "dots" },
@@ -57,6 +52,17 @@ test("search stays outside the recorded tree and returns complete legal moves in
       assert.equal(report.ownership.points.length, game.info.board.vertices.length);
     } else if (config.game !== "quantum-go") assert.equal(report.ownership, undefined);
     assert.equal(game.size, 1, config.game);
+    assert.deepEqual(game.info.samplers, config.game === "go" ? ["random", "random-no-eye-fill"] : ["random"]);
+    assert.ok(game.info.evaluators.every(e => !game.info.samplers.includes(e.id)));
+    const sampled = await random.search({ ...root, settings: { algorithm: "random" } });
+    assert.ok("choice" in sampled && game.actions(0, sampled.choice.selections).canFinish, config.game);
+    const site = report.candidates.find(c => c.selections.length > 1)?.selections[0];
+    if (site !== undefined) {
+      const task = requestSearch("test", session, 0, { algorithm: "random" }, [site]);
+      const partial = await random.search(task);
+      assert.ok("choice" in partial && partial.choice.selections.includes(site));
+      assert.ok(game.actions(0, partial.choice.selections).canFinish);
+    }
     const replay = new MatchSession(config, config.game);
     assert.deepEqual(report.line[0].move, report.candidates[0].move);
     for (const step of report.line) {
@@ -83,8 +89,8 @@ test("Random draws complete chess moves and honors a selected source", async () 
   const game = new MatchSession({ game: "chess" }, "Chess");
   const agent = nativeAgent();
   const draw = async (prefix: number[], seed: number) => {
-    const task = request(game, 64, prefix);
-    const report = await agent.search({ ...task, seed, settings: { ...task.settings, evaluator: "random" } });
+    const task = requestSearch("test", game, 0, { algorithm: "random" }, prefix);
+    const report = await agent.search({ ...task, seed });
     assert.ok("choice" in report);
     assert.deepEqual(engineMove(report, task.settings), report.choice.move);
     return report.choice.selections;
@@ -98,7 +104,7 @@ test("Random draws complete chess moves and honors a selected source", async () 
 
 test("neural evaluation is repeatable, reuses the played subtree, and rebuilds after rewind", async () => {
   const session = new MatchSession({ game: "othello" }, "Othello");
-  const agent = new AnalysisAgent();
+  const agent = new NativeMcts(new NativeLine());
   const task = request(session, 64);
   assert.equal(task.settings.evaluator, "position-mobility");
   const search = (evaluator: string) => agent.search({ ...task, settings: { ...task.settings, evaluator } });
@@ -115,7 +121,7 @@ test("neural evaluation is repeatable, reuses the played subtree, and rebuilds a
   await assert.rejects(agent.search({ ...neural(8), checkpoint: undefined }), /model is unavailable/);
   await assert.rejects(agent.search({ ...neural(8), checkpoint: testCheckpoint(-0.3) }), /model changed/);
   const first = await agent.search(neural(64));
-  assert.deepEqual(first, await new AnalysisAgent().search(neural(64)));
+  assert.deepEqual(first, await new NativeMcts(new NativeLine()).search(neural(64)));
   const best = first.candidates[0];
   session.submit(0, best.move);
   const next = neural(16);
@@ -133,7 +139,7 @@ test("neural evaluation is repeatable, reuses the played subtree, and rebuilds a
 test("move temperature samples by visits and leaves the analysis intact", async () => {
   const session = new MatchSession({ game: "othello" }, "Sampling");
   const task = request(session, 24);
-  const report = await new AnalysisAgent().search(task);
+  const report = await new NativeMcts(new NativeLine()).search(task);
   const [first, second] = report.candidates;
   const choices = { ...report, candidates: [{ ...first, visits: 3 }, { ...second, visits: 1 }] };
   const pick = (temperature: number) => engineMove(choices, { ...task.settings, temperature }, size => Math.floor(0.8 * size));
@@ -150,7 +156,7 @@ test("a verified back-rank mate ranks ahead of popular nonwinning moves", async 
   const session = new MatchSession({ game: "chess", fen: "6k1/5ppp/8/8/8/3Q4/6PP/6K1 w - - 0 1" }, "Mate");
   // Use uniform priors so tuning Positional doesn't change which moves the test explores.
   const task = request(session, 96);
-  const [best, ...others] = (await new AnalysisAgent().search({
+  const [best, ...others] = (await new NativeMcts(new NativeLine()).search({
     ...task, settings: { ...task.settings, evaluator: "material" },
   })).candidates;
   assert.equal(best.winsNow, true);
@@ -162,7 +168,7 @@ test("a verified back-rank mate ranks ahead of popular nonwinning moves", async 
 test("a Quantum Go draft can finish or continue, and sampled collapses replay on the selected branch", async () => {
   const session = new MatchSession({ game: "quantum-go", board: compileClegBoard("rectB(3, 3);"),
     resolution: "random", touchAutocollapse: false }, "Groups");
-  const agent = new AnalysisAgent();
+  const agent = new NativeMcts(new NativeLine());
   const task = request(session, 128, [8, 0]);
   const opening = await agent.search(task);
   assert.ok(opening.policy.some(p => p.action === 9 && p.visits));
@@ -182,13 +188,13 @@ test("a Quantum Go draft can finish or continue, and sampled collapses replay on
   const other = session.variation(branch, [4, 9]);
   const alternative = request(session, 12, [], other);
   assert.equal(alternative.line.length, 2);
-  assert.deepEqual(await agent.search(alternative), await new AnalysisAgent().search(alternative));
+  assert.deepEqual(await agent.search(alternative), await new NativeMcts(new NativeLine()).search(alternative));
 });
 
 test("an automated retry can always leave a position where every placement fails", async () => {
   const session = new MatchSession({ game: "quantum-go", board: compileClegBoard("rectB(1,1);"),
     failedPlacement: "retry" }, "Retry");
-  const agent = new AnalysisAgent();
+  const agent = new NativeMcts(new NativeLine());
   const failed = [0, 1];
   for (let i = 0; i < 3; i++) {
     assert.equal((await agent.search(request(session, 4))).recovery, undefined);
@@ -217,7 +223,7 @@ test("analysis respects superko even when a different history reaches the same b
   after[13] = 2;
   const fresh = new MatchSession({ game: "go", rules: { ...rules, setup: after } }, "Set up");
   assert.deepEqual(played.game.view(played.head).pieces, fresh.game.view(0).pieces);
-  const agent = new AnalysisAgent();
+  const agent = new NativeMcts(new NativeLine());
   for (const session of [played, fresh, played]) {
     const report = await agent.search(request(session, 12));
     assert.equal(report.policy.some(p => p.action === 12), session === fresh);
@@ -231,10 +237,10 @@ test("a timed play can stop early while review still gets the requested visits",
   const move = requestSearch("test", session, 0, review.settings, [], 2999);
   assert.equal(review.stopAt, undefined);
   assert.ok(move.stopAt! <= Date.now());
-  const report = await new AnalysisAgent().search(move);
+  const report = await new NativeMcts(new NativeLine()).search(move);
   assert.equal(report.visits, 1);
   assert.ok(session.game.actions(0, report.candidates[0].selections).canFinish);
-  assert.equal((await new AnalysisAgent().search(review)).visits, 12);
+  assert.equal((await new NativeMcts(new NativeLine()).search(review)).visits, 12);
 });
 
 test("stopping a search drops its late reply even after another job has started", async () => {
