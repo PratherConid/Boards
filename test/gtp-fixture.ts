@@ -8,6 +8,13 @@ export const plainGtp = {
   board_sizes: [9, 13, 19],
 };
 
+export const tunableGtp = {
+  ...plainGtp,
+  "gnu-go-level": true,
+  "gnu-go-monte-carlo": true,
+  "gnu-go-mc-games-per-level": true,
+};
+
 export const extendedGtp = {
   gtp_list_commands: [...plainGtp.gtp_list_commands, "rectangular_boardsize", "set_position", "kata-set-rules", "kata-set-param"],
   kata_set_params: ["maxVisits", "maxTime"],
@@ -52,6 +59,10 @@ export function registryAt(path: string, capabilities: unknown = extendedGtp) {
       info: { id: "plain", name: "Plain" },
       launch: () => launch(path, "plain"),
     }, plainGtp),
+    installGtp({
+      info: { id: "tunable", name: "Tunable" },
+      launch: () => launch(path, "plain"),
+    }, tunableGtp),
     installGtp({
       info: { id: "cpu", name: "CPU", models: [{ id: "test", name: "Test" }] },
       launch: () => launch(path),

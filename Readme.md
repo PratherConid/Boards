@@ -109,7 +109,7 @@ To check which programs an export accepts, [inspect the ONNX file](training/Read
 
 ### Using GTP engines
 
-For Go, select **Run AI on → Server**, then **Algorithm → GTP Engines**. Choose an **Engine**. Boards shows **Model** and **Visits per move** (1–512) only when the selected installation uses them. The same settings work for local seats, online AI seats and the AI tab. Finish or cancel any partial selection before asking the engine.
+For Go, select **Run AI on → Server**, then **Algorithm → GTP Engines**. Choose an **Engine**. Boards shows the controls supported by that installation, such as **Model**, **Visits per move** (1–512) or [GNU Go's level and Monte Carlo options](#using-gnu-go). The same settings work for local seats, online AI seats and the AI tab. Finish or cancel any partial selection before asking the engine.
 
 - **Analyze** reviews the displayed position without playing. Estimates are for the player to move. A positive lead means that player is ahead by the indicated number of points. Expand **Move estimates** for priors and score spread, or **Suggested lines** for continuations. **Show estimated ownership** marks empty intersections with the predicted owner's color. A very short search can return just a move.
 - **Live analysis updates** streams estimates during review when available. Use **Stop** to interrupt the search. Boards stops at the first update reaching the visit target or time allowance, so the final count can exceed the target.
@@ -145,6 +145,40 @@ Here is a complete example for a GTP v2 engine configured for situational superk
 - Declare the actual scoring rule, suicide setting and ko rules. A fixed configuration needs exactly one ko rule. The supported `kata-set-rules` extension allows switching ko with area scoring and suicide disabled. Optional `board_sizes` lists side lengths or gives an inclusive range. Optional `komi` limits the second seat's komi minus the first seat's, with an optional step.
 - Declare writable `kata-set-param` settings in `kata_set_params`. Only `maxVisits` enables a visit control. `maxTime` lets Boards send the remaining time. List only measurements the engine can return under `evaluation`. The [protocol design](Architecture.md#external-engines) describes how Boards selects commands.
 - Use ordinary files and directories without links or `..`. On Linux and macOS, grant the executable permission to run. Disable resignation and pondering and keep all output and cache paths inside Boards. Git ignores `external_engines/`.
+
+#### Using GNU Go
+
+For GNU Go 3.8, put the executable in `external_engines/gnugo/` and use the following `engine.json` alongside it. Adjust the executable name for your system. The arguments select GTP v2, match Boards' default Go rules and ask GNU Go to capture dead stones before passing.
+
+```json
+{
+  "id": "gnugo",
+  "name": "GNU Go",
+  "protocol": "gtp",
+  "executable": "gnugo.exe",
+  "args": [
+    "--mode", "gtp", "--gtp-version", "2",
+    "--chinese-rules", "--situational-superko", "--forbid-suicide",
+    "--never-resign", "--capture-all-dead"
+  ],
+  "capabilities": {
+    "gtp_list_commands": ["protocol_version", "boardsize", "clear_board", "komi", "play", "genmove"],
+    "gnu-go-level": true,
+    "gnu-go-monte-carlo": true,
+    "gnu-go-mc-games-per-level": true,
+    "rules": { "ko": ["situational"], "scoring": "area", "suicide": false },
+    "board_sizes": { "min": 2, "max": 19 }
+  }
+}
+```
+
+| Control | Capability | Behavior |
+| --- | --- | --- |
+| **Level** | `gnu-go-level` | Integer from 0 to 10, initially 10. Lower levels generally play faster. |
+| **Monte Carlo** | `gnu-go-monte-carlo` | Off by default. Enable it on square boards up to 9×9. |
+| **Monte Carlo per Level** | `gnu-go-mc-games-per-level` | Requires the Monte Carlo capability and appears when checked. Boards accepts 1 to 100,000 simulations per level, initially 8,000. |
+
+GNU Go multiplies the per-level budget by the level, counting level 0 as 1. For example, level 3 with 500 games per level gives a budget of 1,500 simulations. Boards caps the budget because GNU Go allocates the search tree up front. Leave the corresponding [GNU Go flags](https://www.chiark.greenend.org.uk/doc/gnugo/html/gnugo_3.html) out of `args` when exposing these controls. Boards adds them at launch.
 
 #### Using KataGo
 

@@ -89,19 +89,31 @@ export async function ai(page) {
   const engine = 'document.querySelector("#setup-seat-1-engine")';
   await waitFor(`${engine}.querySelector('option[value="plain"]')`);
   assert.equal(await evaluate(`${engine}.checkValidity()`), false);
-  const controls = () => evaluate(`["model", "visits"].map(id => {
+  const controls = () => evaluate(`["model", "visits", "level", "monte-carlo", "mc-games-per-level"].map(id => {
     const input = document.getElementById("setup-seat-1-" + id);
-    return [input.parentElement.hidden, input.disabled];
+    if (input.parentElement.hidden !== input.disabled) throw new Error("Unexpected control state for " + id);
+    return input.disabled ? null : input.type === "checkbox" ? input.checked : input.value;
   })`);
   await setupFields({ "setup-seat-1-engine": "plain" });
   assert.equal(await evaluate(`${engine}.checkValidity()`), true);
-  assert.deepEqual(await controls(), [[true, true], [true, true]]);
+  assert.deepEqual(await controls(), [null, null, null, null, null]);
+  await setupFields({ "setup-seat-1-engine": "tunable" });
+  assert.deepEqual(await controls(), [null, null, "10", false, null]);
+  await setupFields({ "setup-seat-1-level": 0, "setup-seat-1-monte-carlo": true });
+  assert.deepEqual(await controls(), [null, null, "0", true, "8000"]);
+  await setupFields({ "setup-seat-1-mc-games-per-level": 250, "go-board-preset": "rect_13_13" });
+  await waitFor(`${engine}.validationMessage.includes("9×9")`);
+  await setupFields({ "setup-seat-1-monte-carlo": false });
+  assert.equal(await evaluate(`${engine}.checkValidity()`), true);
+  assert.deepEqual(await controls(), [null, null, "0", false, null]);
+  await setupFields({ "go-board-preset": "rect_9_9", "setup-seat-1-monte-carlo": true });
+  await waitFor(`${engine}.checkValidity()`);
+  assert.deepEqual(await controls(), [null, null, "0", true, "250"]);
   await setupFields({ "go-ko": "simple" });
   await waitFor(`${engine}.validationMessage.includes("ko")`);
   await setupFields({ "setup-seat-1-engine": "cpu" });
   assert.equal(await evaluate(`${engine}.checkValidity()`), true);
-  assert.deepEqual(await controls(), [[false, false], [false, false]]);
-  assert.equal(await evaluate('document.getElementById("setup-seat-1-model").value'), "test");
+  assert.deepEqual(await controls(), ["test", defaultVisits, null, null, null]);
   await setupFields({ "go-suicide": true });
   await waitFor(`${engine}.validationMessage.includes("suicide")`);
   await setupFields({ "go-suicide": false, "go-ko": "situational", "setup-seat-1-host": "browser" });

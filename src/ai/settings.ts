@@ -1,6 +1,6 @@
 import { recordKey } from "../core/record-key.js";
 import type { EvaluatorInfo } from "../core/rules.js";
-import { gtpSelectionIssue, readGtp } from "../games/go/gtp/settings.js";
+import { describeGtp, gtpSelectionIssue, readGtp } from "../games/go/gtp/settings.js";
 import type {
   AlgorithmId, AvailableEvaluator, EngineHost, EngineOptions, EngineSettings, EngineStatus, ExternalEngines, SamplingId, Selection,
 } from "./types.js";
@@ -133,11 +133,7 @@ function engineLabel(registry: readonly EvaluatorInfo[], settings: EngineSetting
   const algorithm = algorithms[settings.algorithm]?.label ?? "Unknown AI algorithm";
   if (settings.algorithm === "gtp") {
     const engine = installed?.gtp?.find(e => e.id === settings.engineId);
-    const model = engine?.models?.find(m => m.id === settings.modelId);
-    const name = engine?.name ?? settings.engineId;
-    const file = settings.modelId ? " / " + (model ? model.name + " · " : "") + settings.modelId.slice(0, 8) : "";
-    const budget = settings.visits === undefined ? "" : ` · ${settings.visits} visits`;
-    return `${algorithm} · ${name}${file}${budget}`;
+    return `${algorithm} · ${describeGtp(settings, engine)}`;
   }
   if (settings.algorithm !== "mcts") return algorithm;
   const entry = registry.find(e => e.id === settings.evaluator);

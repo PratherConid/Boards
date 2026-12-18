@@ -71,10 +71,13 @@ export function inspectGtpGame(rules: GoConfig, board: BoardGraph) {
 
 /** Use the same check for the browser, saved seats and the normalized turn
  * received by the server. Never infer an engine's limits from its name. */
-export function gtpPositionIssue(position: GtpPosition, capabilities: GtpCapabilities): string | undefined {
+export function gtpPositionIssue(position: GtpPosition, capabilities: GtpCapabilities, gnuGoMonteCarlo = false): string | undefined {
   const { width, height, ko, scoring, suicide, komi, initial } = position;
   const { rules, boardSizes, komi: range } = capabilities;
   if (width !== height && !capabilities.rectangular) return "This engine needs a square board.";
+  if (gnuGoMonteCarlo && (width !== height || width > 9)) {
+    return "Monte Carlo needs a square board up to 9×9. Turn it off or choose a smaller square board.";
+  }
   if (boardSizes) {
     if ("min" in boardSizes) {
       if (Math.min(width, height) < boardSizes.min || Math.max(width, height) > boardSizes.max) {

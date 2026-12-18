@@ -1,13 +1,19 @@
 import { defaultVisits } from "../ai/settings.js";
 import type { Field } from "./engine-fields.js";
 
-export function visitsField(field: Field, initial = defaultVisits) {
-  const visits = field("Visits per move", "visits", document.createElement("input"));
-  visits.type = "number";
-  visits.min = "1";
-  visits.value = String(initial);
-  visits.required = true;
-  return visits;
+export function integerField(field: Field, title: string, name: string,
+  range: { min: number; max?: number; default: number }, initial?: number) {
+  const input = field(title, name, document.createElement("input"));
+  input.type = "number";
+  input.min = String(range.min);
+  if (range.max !== undefined) input.max = String(range.max);
+  input.value = String(initial ?? range.default);
+  input.required = true;
+  return input;
+}
+
+export function visitsField(field: Field, initial?: number) {
+  return integerField(field, "Visits per move", "visits", { min: 1, default: defaultVisits }, initial);
 }
 
 type Resource = { readonly id: string; readonly name: string };

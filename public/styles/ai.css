@@ -11,7 +11,7 @@
 }
 .engine-fields .panel-note { grid-column: 1 / -1; }
 .engine-fields label { display: grid; gap: 4px; min-width: 0; font-size: .85rem; }
-.engine-fields :is(input, select) { width: 100%; min-width: 0; }
+.engine-fields :is(input:not([type="checkbox"]), select) { width: 100%; min-width: 0; }
 /* The panel owns vertical scrolling. A wide results table can scroll
  * horizontally without shrinking its grid row to zero height. */
 #ai-tab { grid-auto-rows: max-content; gap: 10px; }

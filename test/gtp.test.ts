@@ -10,12 +10,13 @@ import { gtpPositionIssue, inspectGtpGame } from "../src/games/go/gtp/compatibil
 import { kataSnapshot } from "../src/games/go/gtp/analysis.js";
 import { resolveGtpCapabilities } from "../src/games/go/gtp/capabilities.js";
 import { prepareGtpSearch } from "../src/games/go/gtp/commands.js";
+import { installGtp } from "../src/games/go/gtp/installation.js";
 import { Gtp } from "../src/games/go/gtp/protocol.js";
 import { gtpMove } from "../src/games/go/gtp/turn.js";
 import { placeStone } from "../src/games/go/move.js";
 import { requestSearch } from "../src/match/engine.js";
 import { MatchSession } from "../src/match/session.js";
-import { extendedGtp, plainGtp } from "./gtp-fixture.js";
+import { extendedGtp, plainGtp, tunableGtp } from "./gtp-fixture.js";
 
 const settings = { algorithm: "gtp", engineId: "cpu", modelId: "test", visits: 8 } as const;
 
@@ -65,7 +66,7 @@ test("eligibility and settings depend on the chosen installation, including fixe
   assert.deepEqual(readEngine(basic, "server", available), basic);
   assert.equal(describeEngine([], basic, external), "GTP Engines · Plain");
   assert.deepEqual(readEngine(settings, "server", available), settings);
-  for (const extra of [{ visits: 3 }, { modelId: "test" }]) {
+  for (const extra of [{ visits: 3 }, { modelId: "test" }, { gnuGoLevel: 0 }, { gnuGoMonteCarlo: true }]) {
     assert.throws(() => readEngine({ ...basic, ...extra }, "server", available));
   }
   const changed = new MatchSession({ game: "go", rules: { ...standardGo(9), koRule: "simple" } }, "Ko");
@@ -82,6 +83,36 @@ test("eligibility and settings depend on the chosen installation, including fixe
   for (const change of [{ komi: 6.1 }, { komi: 401 }, { width: 20 }, { suicide: true }, { scoring: "territory" as const }]) {
     assert.ok(gtpPositionIssue({ ...position, ...change }, extended));
   }
+});
+
+test("GTP launch options follow capabilities, board size and the process reuse key", () => {
+  assert.throws(() => resolveGtpCapabilities({ ...plainGtp, "gnu-go-level": 10 }), /boolean/);
+  assert.throws(() => resolveGtpCapabilities({ ...plainGtp, "gnu-go-mc-games-per-level": true }), /requires/);
+  const engine = installGtp({
+    info: { id: "other", name: "Other" },
+    launch: () => ({ executable: "other", cwd: ".", args: ["--mode", "gtp"] }),
+  }, tunableGtp);
+  const game = (size: number) => new MatchSession({ game: "go", rules: standardGo(size) }, "Grid");
+  const options = (size: number) => engineOptions(game(size), [], { gtp: [engine.info] });
+  const small = options(9), large = options(13);
+  const base = { algorithm: "gtp", engineId: "other", gnuGoLevel: 0, gnuGoMonteCarlo: false } as const;
+  const mc = { ...base, gnuGoLevel: 4, gnuGoMonteCarlo: true, gnuGoMcGamesPerLevel: 250 };
+  assert.deepEqual(readEngine(base, "server", large), base);
+  assert.deepEqual(readEngine(mc, "server", small), mc);
+  assert.throws(() => readEngine(mc, "server", large), /9×9/);
+  for (const extra of [{ gnuGoLevel: -1 }, { gnuGoLevel: 11 }, { gnuGoLevel: 1.5 }, { gnuGoMonteCarlo: "yes" },
+    { gnuGoMonteCarlo: false }, { gnuGoMcGamesPerLevel: 0 }, { gnuGoMcGamesPerLevel: 100001 }]) {
+    assert.throws(() => readEngine({ ...mc, ...extra }, "server", small));
+  }
+  const turn = { ...small.gtp!.position!, game: "go", operation: "play", color: "B", moves: [] } as const;
+  const ordinary = engine.task({ ...turn, settings: base });
+  const enabled = engine.task({ ...turn, settings: mc });
+  assert.deepEqual(ordinary.launch().args, ["--mode", "gtp", "--level", "0"]);
+  assert.deepEqual(enabled.launch().args, ["--mode", "gtp", "--level", "4", "--monte-carlo", "--mc-games-per-level", "250"]);
+  for (const settings of [{ ...mc, gnuGoLevel: 5 }, { ...mc, gnuGoMcGamesPerLevel: 251 }, { ...base, gnuGoLevel: 4 }]) {
+    assert.notEqual(engine.task({ ...turn, settings }).key, enabled.key);
+  }
+  assert.throws(() => engine.task({ ...turn, ...large.gtp!.position!, settings: mc }), /9×9/);
 });
 
 test("GTP extensions replay the selected branch, setup and rules and must return a legal move", async () => {
@@ -168,7 +199,8 @@ test("GTP evaluations use the acting seat, actual grid order and declared fields
   assert.equal(cache.get(key), review);
   assert.equal(cache.reusable(key), undefined);
   for (const changed of [{ node: session.variation(0, placeStone(2, 1)) }, { serverVersion: "b" },
-    { settings: { ...settings, modelId: "other" } }, { settings: { ...settings, visits: 9 } }]) {
+    { settings: { ...settings, modelId: "other" } }, { settings: { ...settings, visits: 9 } },
+    { settings: { ...settings, gnuGoLevel: 0 } }, { settings: { ...settings, gnuGoMonteCarlo: true } }]) {
     assert.equal(cache.get({ ...key, ...changed }), undefined);
   }
 });

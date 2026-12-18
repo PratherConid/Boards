@@ -10,6 +10,9 @@ export interface GtpCapabilities extends GtpLimits {
   readonly rectangular: boolean;
   readonly setup: boolean;
   readonly visits: boolean;
+  readonly gnuGoLevel: boolean;
+  readonly gnuGoMonteCarlo: boolean;
+  readonly gnuGoMcGamesPerLevel: boolean;
   readonly analysis: boolean;
   readonly continuous: boolean;
   readonly evaluation: readonly GtpField[];
@@ -36,10 +39,25 @@ function names(value: unknown, key: string) {
   return new Set<string>(value);
 }
 
+const launchFeatures = ["gnu-go-level", "gnu-go-monte-carlo", "gnu-go-mc-games-per-level"] as const;
+
+function readLaunchFeatures(data: Record<string, unknown>) {
+  for (const key of launchFeatures) {
+    if (data[key] !== undefined && typeof data[key] !== "boolean") {
+      throw new Error(`Expected a boolean in capabilities.${key}.`);
+    }
+  }
+  const gnuGoLevel = data["gnu-go-level"] === true;
+  const gnuGoMonteCarlo = data["gnu-go-monte-carlo"] === true;
+  const gnuGoMcGamesPerLevel = data["gnu-go-mc-games-per-level"] === true;
+  if (gnuGoMcGamesPerLevel && !gnuGoMonteCarlo) throw new Error("gnu-go-mc-games-per-level requires gnu-go-monte-carlo.");
+  return { gnuGoLevel, gnuGoMonteCarlo, gnuGoMcGamesPerLevel };
+}
+
 /** A manifest may include a complete list_commands response. Unknown commands
  * grant no behavior. Every command sent during replay must be declared too. */
 export function resolveGtpCapabilities(input: unknown): GtpPlan {
-  const keys = ["gtp_list_commands", "kata_set_params", "evaluation", "rules", "board_sizes", "komi"];
+  const keys = ["gtp_list_commands", "kata_set_params", "evaluation", "rules", "board_sizes", "komi", ...launchFeatures];
   if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => !keys.includes(key))) {
     throw new Error("Invalid GTP capabilities.");
   }
@@ -73,6 +91,7 @@ export function resolveGtpCapabilities(input: unknown): GtpPlan {
   const setRules = commands.has("kata-set-rules");
   const capabilities: GtpCapabilities = {
     ...readLimits(data, setRules),
+    ...readLaunchFeatures(data),
     rectangular: commands.has("rectangular_boardsize"), setup: commands.has("set_position"),
     visits: params.has("maxVisits"), analysis, continuous: !!continuous, evaluation,
   };
