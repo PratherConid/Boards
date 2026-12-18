@@ -87,11 +87,24 @@ export async function ai(page) {
   await setupFields({ "setup-seat-1-algorithm": "gtp" });
   assert.deepEqual(await algorithm("setup-seat-1"), { ...goServer, selected: "gtp", evaluator: false });
   const engine = 'document.querySelector("#setup-seat-1-engine")';
-  await waitFor(`${engine}.selectedOptions[0].text === "No engines installed"`);
+  await waitFor(`${engine}.querySelector('option[value="plain"]')`);
   assert.equal(await evaluate(`${engine}.checkValidity()`), false);
+  const controls = () => evaluate(`["model", "visits"].map(id => {
+    const input = document.getElementById("setup-seat-1-" + id);
+    return [input.parentElement.hidden, input.disabled];
+  })`);
+  await setupFields({ "setup-seat-1-engine": "plain" });
+  assert.equal(await evaluate(`${engine}.checkValidity()`), true);
+  assert.deepEqual(await controls(), [[true, true], [true, true]]);
+  await setupFields({ "go-ko": "simple" });
+  await waitFor(`${engine}.validationMessage.includes("ko")`);
+  await setupFields({ "setup-seat-1-engine": "cpu" });
+  assert.equal(await evaluate(`${engine}.checkValidity()`), true);
+  assert.deepEqual(await controls(), [[false, false], [false, false]]);
+  assert.equal(await evaluate('document.getElementById("setup-seat-1-model").value'), "test");
   await setupFields({ "go-suicide": true });
   await waitFor(`${engine}.validationMessage.includes("suicide")`);
-  await setupFields({ "go-suicide": false, "setup-seat-1-host": "browser" });
+  await setupFields({ "go-suicide": false, "go-ko": "situational", "setup-seat-1-host": "browser" });
   assert.deepEqual(await algorithm("setup-seat-1"), goMcts);
   await setupFields({ "setup-seat-1-algorithm": "random-no-eye-fill" });
   assert.deepEqual(await algorithm("setup-seat-1"), noEyes);

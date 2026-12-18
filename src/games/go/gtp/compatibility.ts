@@ -1,9 +1,22 @@
 import type { BoardGraph } from "../../../core/board.js";
-import type { GoConfig } from "../config.js";
+import type { GoConfig, KoRule, ScoreRule } from "../config.js";
 import { gtpBoard } from "./board.js";
+import type { GtpCapabilities } from "./capabilities.js";
 
-// KataGo's set_position accepts only setup stones connected through their
-// own color to an empty neighbor. Boards can start with other setups.
+export interface GtpPosition {
+  readonly width: number;
+  readonly height: number;
+  readonly ko: KoRule;
+  readonly scoring: ScoreRule;
+  readonly suicide: boolean;
+  readonly komi: number;
+  readonly initial: readonly string[];
+}
+
+export const gtpColor = (seat: number) => seat === 0 ? "B" : "W";
+
+// The supported set_position format requires setup stones connected through
+// their own color to an empty neighbor. Boards can start with other setups.
 function validSetup(stones: readonly number[], board: BoardGraph) {
   const reachable = new Set<number>();
   stones.forEach((color, site) => {
@@ -30,29 +43,57 @@ function inspect(rules: GoConfig, board: BoardGraph) {
     || rules.playerLimits?.some(row => row.some(n => n != null))) {
     return { error: "GTP needs voluntary passes and no placement or ply limits." } as const;
   }
-  if ((rules.scoreRule ?? "area") !== "area" || rules.allowSuicide) {
-    return { error: "Use area scoring and disable suicide for GTP play." } as const;
-  }
-  const komi = (rules.komi?.[1] ?? 0) - (rules.komi?.[0] ?? 0);
-  if (!Number.isInteger(komi * 2) || Math.abs(komi) > 400) {
-    return { error: "KataGo needs a komi difference in half points between −400 and 400." } as const;
-  }
   const grid = gtpBoard(board);
   if (!grid) return { error: "GTP needs a rectangular grid with ordinary orthogonal edges." } as const;
   if (rules.setup?.some(Boolean) && !validSetup(rules.setup, board)) {
-    return { error: "KataGo needs every group of setup stones to have a liberty." } as const;
+    return { error: "GTP set_position needs every group of setup stones to have a liberty." } as const;
   }
-  return { grid, komi, ko: rules.koRule ?? "situational" };
+  const position: GtpPosition = {
+    width: grid.width, height: grid.height, ko: rules.koRule ?? "situational",
+    scoring: rules.scoreRule ?? "area", suicide: rules.allowSuicide ?? false,
+    komi: (rules.komi?.[1] ?? 0) - (rules.komi?.[0] ?? 0),
+    initial: rules.setup?.flatMap((stone, i) => stone ? [gtpColor(stone - 1) + " " + grid.points[i]] : []) ?? [],
+  };
+  return { grid, position };
 }
 
 // Game definitions are immutable. A new draw of the same Cleg program
 // has a new board, so it must pass the topology check independently.
 const checked = new WeakMap<BoardGraph, { rules: GoConfig; result: ReturnType<typeof inspect> }>();
 
-export function gtpCompatibility(rules: GoConfig, board: BoardGraph) {
+export function inspectGtpGame(rules: GoConfig, board: BoardGraph) {
   const previous = checked.get(board);
   if (previous?.rules === rules) return previous.result;
   const result = inspect(rules, board);
   checked.set(board, { rules, result });
   return result;
+}
+
+/** Use the same check for the browser, saved seats and the normalized turn
+ * received by the server. Never infer an engine's limits from its name. */
+export function gtpPositionIssue(position: GtpPosition, capabilities: GtpCapabilities): string | undefined {
+  const { width, height, ko, scoring, suicide, komi, initial } = position;
+  const { rules, boardSizes, komi: range } = capabilities;
+  if (width !== height && !capabilities.rectangular) return "This engine needs a square board.";
+  if (boardSizes) {
+    if ("min" in boardSizes) {
+      if (Math.min(width, height) < boardSizes.min || Math.max(width, height) > boardSizes.max) {
+        return `This engine supports side lengths from ${boardSizes.min} to ${boardSizes.max}.`;
+      }
+    } else if (!boardSizes.includes(width) || !boardSizes.includes(height)) {
+      return `This engine supports side lengths of ${boardSizes.join(", ")}.`;
+    }
+  }
+  if (!rules.ko.includes(ko)) return `This engine supports these ko rules only — ${rules.ko.join(", ")}.`;
+  if (scoring !== rules.scoring) return `This engine needs ${rules.scoring} scoring.`;
+  if (suicide !== rules.suicide) return `This engine needs suicide ${rules.suicide ? "enabled" : "disabled"}.`;
+  if (!Number.isFinite(komi)) return "GTP needs a finite komi difference.";
+  if (range) {
+    if (komi < range.min || komi > range.max) return `This engine needs komi between ${range.min} and ${range.max}.`;
+    if (range.step) {
+      const n = komi / range.step;
+      if (Math.abs(n - Math.round(n)) > 1e-9) return `This engine needs komi in multiples of ${range.step}.`;
+    }
+  }
+  if (initial.length && !capabilities.setup) return "This engine cannot load setup stones.";
 }

@@ -1,30 +1,47 @@
+import type { ProgramInfo } from "../../../ai/external.js";
+import type { BoardGraph } from "../../../core/board.js";
+import type { GoConfig } from "../config.js";
 import type { GtpCapabilities } from "./capabilities.js";
+import { gtpPositionIssue, inspectGtpGame } from "./compatibility.js";
 
-/** Only public descriptors and recognized capabilities reach the browser. */
-export interface GtpEngineInfo {
-  readonly id: string;
-  readonly name: string;
-  readonly type: "katago";
+export interface GtpEngineInfo extends ProgramInfo {
   readonly capabilities: GtpCapabilities;
-  readonly models: readonly { readonly id: string; readonly name: string }[];
 }
 
 export interface GtpSettings {
   readonly engineId: string;
-  readonly modelId: string;
-  readonly visits: number;
+  readonly modelId?: string;
+  readonly visits?: number;
 }
 
 export interface GtpOptions {
-  readonly engines: readonly GtpEngineInfo[];
+  readonly engines: readonly (GtpEngineInfo & { readonly issue?: string })[];
   readonly issue?: string;
 }
 
 export const gtpVisitLimit = 512;
 
-export function hasGtpModel(options: GtpOptions | undefined, selection: GtpSettings) {
-  return options && !options.issue && options.engines.some(engine =>
-    engine.id === selection.engineId && engine.models.some(model => model.id === selection.modelId));
+export function gtpOptions(rules: GoConfig, board: BoardGraph, engines: readonly GtpEngineInfo[]): GtpOptions {
+  const { position, error } = inspectGtpGame(rules, board);
+  return {
+    issue: error,
+    engines: engines.map(engine => ({ ...engine, issue: position && gtpPositionIssue(position, engine.capabilities) })),
+  };
+}
+
+export function gtpSettingsIssue(engine: GtpEngineInfo, { modelId, visits }: GtpSettings) {
+  if (engine.models) {
+    if (!modelId || !engine.models.some(file => file.id === modelId)) return "Choose an available GTP model.";
+  } else if (modelId !== undefined) return "This engine has no model selection.";
+  if (engine.capabilities.visits) {
+    if (visits === undefined) return "Choose a GTP visit budget.";
+  } else if (visits !== undefined) return "This engine has no visit setting.";
+}
+
+export function gtpSelectionIssue(options: GtpOptions | undefined, selection: GtpSettings) {
+  const entry = options?.engines.find(engine => engine.id === selection.engineId);
+  if (!entry) return "The selected GTP engine is unavailable.";
+  return options?.issue ?? entry.issue ?? gtpSettingsIssue(entry, selection);
 }
 
 export function readGtp(input: Record<string, unknown>, host: string, options?: GtpOptions) {
@@ -33,13 +50,15 @@ export function readGtp(input: Record<string, unknown>, host: string, options?: 
     throw new Error("Unknown GTP setting.");
   }
   const { engineId, modelId, visits } = input;
-  if (typeof engineId !== "string" || !engineId || typeof modelId !== "string" || !modelId) {
-    throw new Error("Choose a GTP engine and model.");
-  }
-  if (typeof visits !== "number" || !Number.isSafeInteger(visits) || visits < 1 || visits > gtpVisitLimit) {
+  if (typeof engineId !== "string" || !engineId) throw new Error("Choose a GTP engine.");
+  if (modelId !== undefined && (typeof modelId !== "string" || !modelId)) throw new Error("Choose a GTP model.");
+  if (visits !== undefined && (typeof visits !== "number" || !Number.isSafeInteger(visits) || visits < 1 || visits > gtpVisitLimit)) {
     throw new Error(`Choose a search budget of 1 to ${gtpVisitLimit} visits.`);
   }
-  const settings = { algorithm: "gtp", engineId, modelId, visits } as const;
-  if (options && !hasGtpModel(options, settings)) throw new Error(options.issue ?? "The GTP engine or model is unavailable.");
+  const settings = {
+    algorithm: "gtp", engineId, ...(modelId !== undefined && { modelId }), ...(visits !== undefined && { visits }),
+  } as const;
+  const issue = options && gtpSelectionIssue(options, settings);
+  if (issue) throw new Error(issue);
   return settings;
 }

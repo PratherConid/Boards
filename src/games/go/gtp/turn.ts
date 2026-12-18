@@ -3,27 +3,19 @@ import type { EngineReport, Evaluation, ReportProgress, SearchRequest } from "..
 import { indexOfId } from "../../../core/id.js";
 import { pass } from "../../../core/move.js";
 import type { OpenGame } from "../../catalog.js";
-import type { KoRule } from "../config.js";
 import { placeStone } from "../move.js";
 import type { GtpEvaluation } from "./analysis.js";
-import { gtpCompatibility } from "./compatibility.js";
+import { gtpColor, inspectGtpGame, type GtpPosition } from "./compatibility.js";
 
-export interface GtpTurn {
+export interface GtpTurn extends GtpPosition {
   readonly game: "go";
   readonly settings: SearchRequest<"gtp">["settings"];
   readonly operation: SearchRequest["operation"];
   readonly includeOwnership?: boolean;
   readonly stopAt?: number;
-  readonly width: number;
-  readonly height: number;
-  readonly ko: KoRule;
-  readonly komi: number;
-  readonly initial: readonly string[];
   readonly moves: readonly string[];
   readonly color: string;
 }
-
-const color = (seat: number) => seat === 0 ? "B" : "W";
 
 /** Use the replayed branch's canonical events. No UI labels, Cleg source
  * or raw user input is ever interpolated into a protocol command. */
@@ -32,20 +24,19 @@ export async function gtpMove({ game, node }: { game: OpenGame; node: number }, 
   const { config, line, root, settings, stopAt, operation, includeOwnership } = request;
   if (config.game !== "go") throw new Error("GTP is only available for Go.");
   if (root.prefix.length) throw new Error("Finish or cancel the current selection before requesting a GTP move.");
-  const setup = gtpCompatibility(config.rules, game.info.board);
+  const setup = inspectGtpGame(config.rules, game.info.board);
   if (setup.error) throw new Error(setup.error);
-  const { width, height, points, ownershipIndex } = setup.grid;
-  const initial = config.rules.setup?.flatMap((stone, i) => stone ? [color(stone - 1) + " " + points[i]] : []) ?? [];
+  const { points, ownershipIndex } = setup.grid;
   const moves = line.map(event => {
     if (event.kind !== "move") throw new Error("GTP cannot replay this game event.");
     const { at } = event.move.fields;
-    return color(event.actor) + " " + (at?.kind === "vertex" ? points[indexOfId(at.id)] : "pass");
+    return gtpColor(event.actor) + " " + (at?.kind === "vertex" ? points[indexOfId(at.id)] : "pass");
   });
   const sites = new Map(points.map((point, index) => [point, index]));
   function site(coordinate: string) {
     const point = coordinate.trim().toUpperCase();
     if (point === "PASS") return;
-    if (point === "RESIGN") throw new Error("The engine resigned despite resignation being disabled.");
+    if (point === "RESIGN") throw new Error("The engine resigned. Disable resignation in its configuration.");
     const index = sites.get(point);
     if (index === undefined) throw new Error("The GTP engine returned an invalid coordinate.");
     return index;
@@ -75,8 +66,7 @@ export async function gtpMove({ game, node }: { game: OpenGame; node: number }, 
     };
   }
   const result = await run({
-    game: config.game, settings, stopAt, operation, includeOwnership, width, height, ko: setup.ko, komi: setup.komi,
-    initial, moves, color: color(root.actor),
+    game: config.game, settings, stopAt, operation, includeOwnership, ...setup.position, moves, color: gtpColor(root.actor),
   }, update => progress?.(translate(update)));
   const evaluation = result.evaluation && translate(result.evaluation);
   if (operation === "continuous" && evaluation) return { evaluation };

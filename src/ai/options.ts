@@ -1,5 +1,5 @@
 import type { GameConfig, OpenGame } from "../games/catalog.js";
-import { gtpCompatibility } from "../games/go/gtp/compatibility.js";
+import { gtpOptions } from "../games/go/gtp/settings.js";
 import { availableEvaluators } from "./evaluators.js";
 import type { CheckpointInfo, EngineOptions, ExternalEngines } from "./types.js";
 
@@ -15,6 +15,5 @@ export function engineOptions({ config, game }: EngineGame, files?: readonly Che
   const info = game.info;
   const evaluators = availableEvaluators(info, files);
   if (config.game !== "go" || !external) return { evaluators };
-  const { error } = gtpCompatibility(config.rules, info.board);
-  return { evaluators, gtp: { engines: external.gtp ?? [], issue: error } };
+  return { evaluators, gtp: gtpOptions(config.rules, info.board, external.gtp ?? []) };
 }

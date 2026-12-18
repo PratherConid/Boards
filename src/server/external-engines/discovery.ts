@@ -1,27 +1,22 @@
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { entries } from "../../ai/node-files.js";
-import { kataGo } from "../../games/go/gtp/katago.js";
+import { installGtp } from "../../games/go/gtp/installation.js";
 import { projectRoot } from "../../project-paths.js";
 import { childPath, EngineDirectories, installationRoot } from "./directory.js";
+import { readProgram } from "./program.js";
 import { EngineRegistry, type InstalledEngine } from "./registry.js";
 
-export interface Manifest extends Record<string, unknown> {
-  readonly id: string;
-  readonly name: string;
-  readonly type: string;
-}
+const protocols = { gtp: installGtp };
 
-const drivers = { katago: kataGo };
-
-function readManifest(directory: string): Manifest {
+function install(dirs: EngineDirectories, directory: string): InstalledEngine {
   const raw = JSON.parse(readFileSync(childPath(directory, "engine.json"), "utf8").replace(/^\uFEFF/, ""));
-  if (typeof raw?.id !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_-]*$/.test(raw.id)
-    || typeof raw.name !== "string" || !raw.name.trim() || typeof raw.type !== "string") {
-    throw new Error("An engine needs an ID, a display name and a driver type.");
+  if (typeof raw?.protocol !== "string" || !Object.hasOwn(protocols, raw.protocol)) {
+    throw new Error("Unknown external engine protocol.");
   }
-  if (!Object.hasOwn(drivers, raw.type)) throw new Error("Unknown external engine type.");
-  return raw;
+  const { protocol, capabilities, ...program } = raw;
+  const register = protocols[protocol as keyof typeof protocols];
+  return register(readProgram(dirs, directory, program), capabilities);
 }
 
 export function discoverEngines(directory = join(projectRoot, "external_engines")) {
@@ -39,9 +34,7 @@ export function discoverEngines(directory = join(projectRoot, "external_engines"
     const path = join(dirs.root, entry.name);
     if (!existsSync(join(path, "engine.json"))) continue;
     try {
-      const manifest = readManifest(path);
-      const install = drivers[manifest.type as keyof typeof drivers];
-      found.push(install(dirs, path, manifest));
+      found.push(install(dirs, path));
     } catch (error) {
       console.warn(`Skipping external engine ${entry.name}.`, error);
     }

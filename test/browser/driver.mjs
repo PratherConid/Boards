@@ -56,10 +56,10 @@ function connect(socket) {
   return { send, on, evaluate, waitFor, exceptions };
 }
 
-export async function withBrowser(chrome, scenario) {
+export async function withBrowser(chrome, scenario, engines) {
   const work = await workDirectory("browser");
   const profile = work.path;
-  const service = createBoardsServer({ data: ":memory:" });
+  const service = createBoardsServer({ data: ":memory:", engines: engines?.(profile) });
   let processHandle;
   let socket;
   let launchFailure;

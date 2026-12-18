@@ -3,18 +3,19 @@ import test from "node:test";
 import { AnalysisCache } from "../src/ai/cache.js";
 import { engineMove } from "../src/ai/decision.js";
 import { engineOptions } from "../src/ai/options.js";
-import { availableAlgorithms, readEngine } from "../src/ai/settings.js";
+import { availableAlgorithms, describeEngine, effectiveEngine, readEngine } from "../src/ai/settings.js";
 import { pass } from "../src/core/move.js";
 import { goRectangle, standardGo } from "../src/games/go/config.js";
-import { gtpCompatibility } from "../src/games/go/gtp/compatibility.js";
+import { gtpPositionIssue, inspectGtpGame } from "../src/games/go/gtp/compatibility.js";
 import { kataSnapshot } from "../src/games/go/gtp/analysis.js";
-import { readGtpCapabilities } from "../src/games/go/gtp/capabilities.js";
-import { kataGoMove } from "../src/games/go/gtp/katago.js";
+import { resolveGtpCapabilities } from "../src/games/go/gtp/capabilities.js";
+import { prepareGtpSearch } from "../src/games/go/gtp/commands.js";
 import { Gtp } from "../src/games/go/gtp/protocol.js";
 import { gtpMove } from "../src/games/go/gtp/turn.js";
 import { placeStone } from "../src/games/go/move.js";
 import { requestSearch } from "../src/match/engine.js";
 import { MatchSession } from "../src/match/session.js";
+import { extendedGtp, plainGtp } from "./gtp-fixture.js";
 
 const settings = { algorithm: "gtp", engineId: "cpu", modelId: "test", visits: 8 } as const;
 
@@ -35,23 +36,55 @@ test("Go offers GTP only on the server and checks the resolved grid independentl
     neighbors: shuffle.map(i => board.neighbors[i].map(j => shuffle.indexOf(j))),
     edges: board.edges.map(([i, j]) => [shuffle.indexOf(i), shuffle.indexOf(j)] as const),
   };
-  const { grid } = gtpCompatibility(rules, rotated);
+  const { grid } = inspectGtpGame(rules, rotated);
   assert.ok(grid);
   assert.equal(grid.points[0], "B2");
   assert.equal(new Set(grid.points).size, 9);
   const extra = { ...board, neighbors: board.neighbors.map((row, i) => i === 1 || i === 7 ? [...row, 8 - i] : row) };
-  assert.match(gtpCompatibility(rules, extra).error!, /rectangular/);
+  assert.match(inspectGtpGame(rules, extra).error!, /rectangular/);
   const setup = [1, 2, 0, 1, 2, 0, 0, 0, 0];
-  assert.ok(gtpCompatibility({ ...rules, setup }, board).grid);
+  assert.ok(inspectGtpGame({ ...rules, setup }, board).grid);
   setup[6] = 2;
-  assert.match(gtpCompatibility({ ...rules, setup }, board).error!, /liberty/);
-  for (const invalid of [{ forcedPassOnly: true }, { allowSuicide: true }, { maxPlies: 20 }, { komi: [0, 6.1] },
-    { scoreRule: "territory" as const }, { turns: [...rules.turns, rules.turns[0]] }, { globalLimits: [1, null] }]) {
-    assert.ok(gtpCompatibility({ ...rules, ...invalid }, board).error);
+  assert.match(inspectGtpGame({ ...rules, setup }, board).error!, /liberty/);
+  for (const invalid of [{ forcedPassOnly: true }, { maxPlies: 20 },
+    { turns: [...rules.turns, rules.turns[0]] }, { globalLimits: [1, null] }]) {
+    assert.ok(inspectGtpGame({ ...rules, ...invalid }, board).error);
   }
 });
 
-test("KataGo receives the selected branch, setup and rules and must return a legal move", async () => {
+test("eligibility and settings depend on the chosen installation, including fixed rules and optional resources", () => {
+  const session = new MatchSession({ game: "go", rules: standardGo(9) }, "Grid");
+  const plain = resolveGtpCapabilities(plainGtp).capabilities;
+  const extended = resolveGtpCapabilities(extendedGtp).capabilities;
+  const external = { gtp: [
+    { id: "plain", name: "Plain", capabilities: plain },
+    { id: "cpu", name: "CPU", capabilities: extended, models: [{ id: "test", name: "test" }] },
+  ] };
+  const available = engineOptions(session, [], external);
+  const basic = { algorithm: "gtp", engineId: "plain" } as const;
+  assert.deepEqual(readEngine(basic, "server", available), basic);
+  assert.equal(describeEngine([], basic, external), "GTP Engines · Plain");
+  assert.deepEqual(readEngine(settings, "server", available), settings);
+  for (const extra of [{ visits: 3 }, { modelId: "test" }]) {
+    assert.throws(() => readEngine({ ...basic, ...extra }, "server", available));
+  }
+  const changed = new MatchSession({ game: "go", rules: { ...standardGo(9), koRule: "simple" } }, "Ko");
+  const options = engineOptions(changed, [], external);
+  assert.throws(() => readEngine(basic, "server", options), /ko/);
+  assert.equal(effectiveEngine(basic, options).algorithm, "mcts");
+  assert.equal(effectiveEngine(settings, options), settings);
+  const position = inspectGtpGame(standardGo(9), session.game.info.board).position!;
+  for (const change of [{ width: 13 }, { width: 12, height: 12 }, { initial: ["B C3"] }]) {
+    assert.ok(gtpPositionIssue({ ...position, ...change }, plain));
+    assert.equal(gtpPositionIssue({ ...position, ...change }, extended), undefined);
+  }
+  assert.equal(gtpPositionIssue({ ...position, komi: 6.1 }, plain), undefined);
+  for (const change of [{ komi: 6.1 }, { komi: 401 }, { width: 20 }, { suicide: true }, { scoring: "territory" as const }]) {
+    assert.ok(gtpPositionIssue({ ...position, ...change }, extended));
+  }
+});
+
+test("GTP extensions replay the selected branch, setup and rules and must return a legal move", async () => {
   const rules = { ...standardGo(9, goRectangle(9, 5)), setup: [2, ...Array(44).fill(0)],
     koRule: "positional" as const, komi: [1, 6.5] };
   const session = new MatchSession({ game: "go", rules }, "Branches");
@@ -68,7 +101,8 @@ test("KataGo receives the selected branch, setup and rules and must return a leg
     assert.equal(receive("=" + id + " " + (id === 1 ? "2" : command.startsWith("genmove") ? "j5" : ""), assert.fail), false);
     assert.equal(receive("", assert.fail), true);
   } });
-  const report = await gtpMove(position, request, turn => kataGoMove(gtp, turn));
+  const plan = resolveGtpCapabilities(extendedGtp);
+  const report = await gtpMove(position, request, turn => prepareGtpSearch(plan, turn)(gtp));
   assert.ok("choice" in report && !report.evaluation);
   assert.deepEqual(report.choice.move, placeStone(44, 1));
   assert.equal(session.head, live);
@@ -90,13 +124,33 @@ test("KataGo receives the selected branch, setup and rules and must return a leg
 test("GTP evaluations use the acting seat, actual grid order and declared fields, never the cached move", async () => {
   const session = new MatchSession({ game: "go", rules: standardGo(3) }, "Review");
   const node = session.submit(0, placeStone(4, 1));
+  const settings = { algorithm: "gtp", engineId: "time-only" } as const;
   const request = requestSearch<"gtp">("test", session, node, settings);
-  const caps = readGtpCapabilities({ gtp_list_commands: ["kata-search_analyze"], evaluation: ["visits", "scoreLead", "pv", "ownership"] });
+  // The engine can report visits without allowing the caller to set them.
+  const plan = resolveGtpCapabilities({
+    rules: plainGtp.rules, gtp_list_commands: [...plainGtp.gtp_list_commands, "kata-set-param", "kata-search_analyze"],
+    kata_set_params: ["maxTime"], evaluation: ["visits", "scoreLead", "pv", "ownership"],
+  });
+  const caps = plan.capabilities;
+  assert.equal(caps.visits, false);
   const info = "info move A3 winrate 0.6 visits 6 scoreLead 1.25 prior 0.7 pv A3 C1 pass " +
     "info move C1 visits 6 isSymmetryOf A3 pv C1 rootInfo scoreLead -0.5 visits 8 winrate 0.4";
-  const { evaluation } = kataSnapshot(info + " ownership 1 0 0 0 0 0 0 0 -0.5", caps.evaluation, 9);
+  const commands: string[] = [];
+  const gtp = new Gtp({ async exchange(line, receive) {
+    const [id, command] = line.split(" ");
+    commands.push(line.slice(id.length + 1));
+    receive("=" + id + (command === "protocol_version" ? " 2" : ""), assert.fail);
+    if (command === "kata-search_analyze") {
+      receive(info + " ownership 1 0 0 0 0 0 0 0 -0.5", assert.fail);
+      receive("play pass", assert.fail);
+    }
+    receive("", assert.fail);
+  } });
   const { game } = session;
-  const report = await gtpMove({ game, node }, request, async () => ({ move: "pass", evaluation }));
+  const report = await gtpMove({ game, node }, { ...request, includeOwnership: true }, turn => prepareGtpSearch(plan, turn)(gtp));
+  assert.deepEqual(commands.filter(command => command.startsWith("kata-")), [
+    "kata-set-param maxTime 60", "kata-search_analyze W minmoves 1 maxmoves 10 rootInfo true ownership true",
+  ]);
   assert.deepEqual(engineMove(report, settings), pass);
   const review = report.evaluation!;
   assert.equal(review.visits, 8);

@@ -4,9 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import type { ChosenMove, Review } from "../src/ai/protocol.js";
 import { remoteSearch, type RemoteUpdate } from "../src/ai/remote.js";
-import { basicGtp, readGtpCapabilities, type GtpCapabilities } from "../src/games/go/gtp/capabilities.js";
 import { standardGo } from "../src/games/go/config.js";
-import { kataGoMove } from "../src/games/go/gtp/katago.js";
 import { Gtp } from "../src/games/go/gtp/protocol.js";
 import { requestSearch } from "../src/match/engine.js";
 import type { OnlineMatchView } from "../src/match/protocol.js";
@@ -14,6 +12,7 @@ import { MatchSession } from "../src/match/session.js";
 import { discoverEngines } from "../src/server/external-engines/discovery.js";
 import { EnginePool, type EngineTask } from "../src/server/external-engines/pool.js";
 import { EngineRegistry } from "../src/server/external-engines/registry.js";
+import { extendedGtp, launch, plainGtp, registryAt } from "./gtp-fixture.js";
 import { serverFixture } from "./server-fixture.js";
 import { workDirectory } from "./work-directory.js";
 
@@ -34,75 +33,65 @@ test("passive discovery shares model directories, rejects unsafe manifests and e
     await writeFile(join(directory, "private.exe"), "not an executable", { mode: 0o755 });
     await writeFile(join(directory, "private.cfg"), "settings");
     await writeFile(join(directory, "engine.json"), JSON.stringify({
-      id, name: id.toUpperCase(), type: "katago", executable: "private.exe",
-      config: "private.cfg", models: "shared", ...extra,
+      id, name: id.toUpperCase(), protocol: "gtp", executable: "private.exe",
+      config: "private.cfg", models: { directory: "shared", extensions: [".bin.gz", ".bin", ".txt"] },
+      args: ["--cfg={config}", "--network", "{model}"], capabilities: extendedGtp, ...extra,
     }));
   }
   await install("cpu");
   await install("gpu", { capabilities: {
-    gtp_list_commands: ["genmove", "kata-genmove_analyze", "private-command"], evaluation: ["visits"],
+    ...plainGtp, gtp_list_commands: [...plainGtp.gtp_list_commands, "kata-genmove_analyze", "private-command"], evaluation: ["visits"],
   } });
+  await install("plain", { args: undefined, config: undefined, models: undefined, capabilities: plainGtp });
   await install("boolean", { capabilities: { gtp_list_commands: true } });
   await install("inject", { capabilities: { gtp_list_commands: ["genmove\nquit"] } });
-  await install("inconsistent", { capabilities: { gtp_list_commands: ["genmove"], evaluation: ["scoreLead"] } });
+  await install("inconsistent", { capabilities: { ...plainGtp, evaluation: ["scoreLead"] } });
+  await install("missing", { capabilities: { ...plainGtp, gtp_list_commands: ["genmove"] } });
+  await install("fixed", { capabilities: { ...plainGtp, rules: extendedGtp.rules } });
+  await install("params", { capabilities: { ...plainGtp, kata_set_params: ["maxVisits"] } });
+  await install("no-model", { models: undefined });
+  await install("no-args", { args: [] });
   await install("escape", { executable: "../gpu/private.exe" });
-  await install("unknown", { type: "constructor" });
+  await install("unknown", { protocol: "constructor" });
   await install("duplicate", { id: "cpu" });
   const registry = discoverEngines(work.path);
   t.after(() => registry.close());
   const engines = registry.catalog.go.gtp!;
-  assert.deepEqual(engines.map(e => e.id), ["cpu", "gpu"]);
-  assert.deepEqual(engines[0].capabilities, basicGtp);
-  assert.deepEqual(engines[1].capabilities, { gtp_list_commands: ["genmove", "kata-genmove_analyze"], evaluation: ["visits"] });
+  assert.deepEqual(engines.map(e => e.id), ["cpu", "gpu", "plain"]);
+  assert.equal(engines[0].capabilities.analysis, false);
+  assert.equal(engines[1].capabilities.analysis, true);
+  assert.equal(engines[1].capabilities.visits, false);
+  assert.equal(engines[2].models, undefined);
   assert.deepEqual(engines[0].models, engines[1].models);
-  assert.deepEqual(engines[0].models.map(m => m.name), ["a.bin.gz", "b.txt"]);
-  assert.match(engines[0].models[0].id, /^[a-f0-9]{64}$/);
-  assert.doesNotMatch(JSON.stringify(registry.catalog), /private|shared|nested|executable|config/);
-  assert.equal(warnings.mock.callCount(), 6);
+  const files = engines[0].models!;
+  assert.deepEqual(files.map(m => m.name), ["a.bin.gz", "b.txt"]);
+  assert.match(files[0].id, /^[a-f0-9]{64}$/);
+  assert.doesNotMatch(JSON.stringify(registry.catalog), /private|shared|nested|executable|config|gtp_list_commands|kata-/);
+  assert.equal(warnings.mock.callCount(), 11);
   await writeFile(join(models, "a.bin.gz"), "different model");
-  const settings = { algorithm: "gtp", engineId: "cpu", modelId: engines[0].models[0].id, visits: 5 } as const;
+  const settings = { algorithm: "gtp", engineId: "cpu", modelId: files[0].id, visits: 5 } as const;
   await assert.rejects(registry.run({
-    game: "go", settings, operation: "play", width: 9, height: 9, ko: "simple", komi: 6.5, initial: [], moves: [], color: "B",
+    game: "go", settings, operation: "play", width: 9, height: 9, ko: "simple", scoring: "area", suicide: false,
+    komi: 6.5, initial: [], moves: [], color: "B",
   }, new AbortController().signal), /file changed/);
 });
 
-// A tiny stand-in for an installed process. Exercise actual pipes and process
-// termination on every platform without bundling a binary or neural weights.
-const script = String.raw`
-let occupied, visits;
-require("node:readline").createInterface({ input: process.stdin }).on("line", line => {
-  if (!line) return process.stdout.write("\r\n");
-  const [id, cmd, a, b] = line.split(" ");
-  if (cmd === "hold") return;
-  if (cmd === "clear_board") occupied = false;
-  if (cmd === "play" && b === "D4") occupied = true;
-  if (cmd === "kata-set-param" && a === "maxVisits") visits = Number(b);
-  if (cmd === "genmove" && visits === 1) process.exit(1);
-  if (cmd === "kata-analyze" || cmd.endsWith("_analyze")) {
-    const snapshot = n => "info move D4 visits 2 scoreStdev 3 prior 0.1 pv D4 pass rootInfo visits " + n +
-      " winrate 0.6 scoreLead -2.5\r\n";
-    process.stdout.write("=" + id + "\r\n" + snapshot(1));
-    if (cmd === "kata-analyze") {
-      setTimeout(() => process.stdout.write(snapshot(visits)), 20);
-    } else process.stdout.write(snapshot(visits) + "play " + (cmd === "kata-search_analyze" ? "pass" : "E5") + "\r\n\r\n");
-    return;
+test("a fixed-rules GTP executable plays without any extensions, model or visit setting", async t => {
+  const { request } = await serverFixture(t, undefined, () => registryAt(import.meta.dirname));
+  const config = { game: "go", rules: standardGo(9) } as const;
+  const session = new MatchSession(config, "Plain GTP");
+  const settings = { algorithm: "gtp", engineId: "plain" } as const;
+  const body = () => remoteSearch(requestSearch("plain", session, session.head, settings));
+  const first = (await request<{ report: ChosenMove }>("/ai", body())).data.report;
+  assert.equal(first.evaluation, undefined);
+  session.submit(0, first.choice.move);
+  const next = (await request<{ report: ChosenMove }>("/ai", { ...body(), operation: "play" })).data.report;
+  assert.deepEqual(next.choice.move.fields, {});
+  for (const bad of [{ settings: { ...settings, visits: 3 } }, { settings: { ...settings, modelId: "test" } },
+    { config: { ...config, rules: { ...config.rules, koRule: "positional" } } }, { operation: "continuous" }]) {
+    await request("/ai", { ...body(), ...bad }, {}, 400);
   }
-  const answer = cmd === "protocol_version" ? "2" : cmd === "genmove" ? (occupied ? "pass" : "D4") : "";
-  process.stdout.write("=" + id + " " + answer + "\r\n\r\n");
-});`;
-const launch = (cwd: string) => ({ cwd, executable: process.execPath, args: ["-e", script] });
-
-function registryAt(path: string, capabilities: GtpCapabilities = basicGtp) {
-  return new EngineRegistry([{
-    game: "go", algorithm: "gtp", info: {
-      id: "cpu", name: "CPU", type: "katago", models: [{ id: "test", name: "Test" }], capabilities,
-    },
-    task(turn, progress) {
-      if (turn.settings.modelId !== "test") throw new Error("Missing test model.");
-      return { key: "cpu", launch: () => launch(path), run: child => kataGoMove(new Gtp(child), turn, capabilities, progress) };
-    },
-  }]);
-}
+});
 
 test("an expired waiter cannot interrupt a running engine, cancellation retires it, and reuse is keyed", { timeout: 10_000 }, async t => {
   const pool = new EnginePool();
@@ -180,10 +169,10 @@ test("GTP reviews fail explicitly and online turns record a temporary fallback a
 });
 
 test("the same GTP installation can review, stream and play without mixing up evaluation and choice", async t => {
-  const capabilities = readGtpCapabilities({
-    gtp_list_commands: ["genmove", "kata-search_analyze", "kata-genmove_analyze", "kata-analyze"],
+  const capabilities = {
+    ...extendedGtp, gtp_list_commands: [...extendedGtp.gtp_list_commands, "kata-search_analyze", "kata-genmove_analyze", "kata-analyze"],
     evaluation: ["visits", "winrate", "scoreLead", "prior", "pv"],
-  });
+  };
   const { request, root } = await serverFixture(t, undefined, () => registryAt(import.meta.dirname, capabilities));
   const session = new MatchSession({ game: "go", rules: standardGo(9) }, "Analysis");
   const settings = { algorithm: "gtp", engineId: "cpu", modelId: "test", visits: 8 } as const;

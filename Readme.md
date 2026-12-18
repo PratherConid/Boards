@@ -2,7 +2,9 @@
 
 Boards is a platform for graph-based board games. Play locally or online, explore variations, and [play against an AI or analyze a position](#play-and-analyze-with-ai) in any game. The browser, server, terminal and search engine share the same Rust rules.
 
-**Pre-production.** Backward compatibility with earlier Boards versions is optional during development. Edits may change APIs, network protocols, database schemas, and saved-game formats. Keep the code readable and maintainable, with clear interfaces between modules. [Code quality guidelines](Architecture.md#repository-layout-and-interfaces) · [Open issues](Issues.md)
+**Pre-production.** Backward compatibility with earlier Boards versions is optional during development. Edits may change APIs, network protocols, database schemas, and saved-game formats. [Open issues](Issues.md)
+
+**Code quality.** Keep code readable and interfaces explicit. Give each decision one owner. When a module declares what it supports, use that contract consistently across callers. Avoid hidden requirements and special cases based on an implementation's name or ID. [Code quality guidelines](Architecture.md#repository-layout-and-interfaces)
 
 ## Run Boards
 
@@ -47,7 +49,7 @@ Playing the same move again reuses its branch. If the move involves chance, such
 
 In **New game → Players**, choose **AI** for any seat. The default MCTS budget is 96 visits per move. Increasing it gives the engine more simulations and takes longer. In a timed game, the AI can stop early to conserve its clock. Every game includes an evaluator that runs without Python or a model download.
 
-- **Algorithm** offers **MCTS** (Monte Carlo tree search) and **Random** in every game. Go also offers **Random no-eye-fill** and, on the server, [**GTP Engines**](#using-katago). MCTS is the default and has its own evaluator and temperature settings.
+- **Algorithm** offers **MCTS** (Monte Carlo tree search) and **Random** in every game. Go also offers **Random no-eye-fill** and, on the server, [**GTP Engines**](#using-gtp-engines). MCTS is the default and has its own evaluator and temperature settings.
 - **MCTS evaluator.** Choose separately for each AI seat and for manual play and analysis. See [Built-in evaluators](#built-in-evaluators) for the names and command IDs. Go and Othello also offer **Neural network**. Select a compatible model under **Checkpoint**.
 - **Random** uses the game’s own sampler to complete a legal move, respecting any selections you’ve already made. In Go it chooses a placement whenever possible. In Chess it draws uniformly from complete legal board moves, including each promotion choice. It only considers a draw claim if you select that command first.
 - **Random no-eye-fill** (Go only) draws uniformly from legal placements that leave the acting seat’s single-point eyes empty. An eye is an empty point whose neighbors all belong to one connected group of a color that scores for that seat. The connecting stones can be anywhere on the board. If only eyes remain, the AI passes unless the rules require a placement.
@@ -105,15 +107,48 @@ Go and Othello can play with a self-contained `.onnx` file exported by [Boards t
 
 To check which programs an export accepts, [inspect the ONNX file](training/Readme.md#run-the-native-tools-directly). The list can include programs added for evaluation. Evaluate playing strength separately on each board family.
 
-### Using KataGo
+### Using GTP engines
 
-For Go, select **Run AI on → Server**, then **Algorithm → GTP Engines**. Choose an **Engine**, a **Model** and **Visits per move** (1–512). The same settings work for local seats, online AI seats and the AI tab. Finish or cancel any partial selection before asking the engine.
+For Go, select **Run AI on → Server**, then **Algorithm → GTP Engines**. Choose an **Engine**. Boards shows **Model** and **Visits per move** (1–512) only when the selected installation uses them. The same settings work for local seats, online AI seats and the AI tab. Finish or cancel any partial selection before asking the engine.
 
-- **Analyze** reviews the displayed position without playing. The table shows estimates for the player to move. A positive lead means that player is ahead by the indicated number of points. Expand **Move estimates** for priors and score spread, or **Suggested lines** for continuations. **Show estimated ownership** marks empty intersections with the predicted owner's color. The available results depend on the installation. A very short search can return just a move.
-- **Live analysis updates** streams estimates during review when available. Use **Stop** to interrupt the search. Boards stops at the first update reaching the visit target, so the final count can exceed it.
-- **Suggest move** appears for installations with move selection only. **Play AI move** always asks the engine for a fresh choice. The tab keeps completed evaluations for review at the same node with the same engine, network and visit budget. They stay out of the database and game exports.
+- **Analyze** reviews the displayed position without playing. Estimates are for the player to move. A positive lead means that player is ahead by the indicated number of points. Expand **Move estimates** for priors and score spread, or **Suggested lines** for continuations. **Show estimated ownership** marks empty intersections with the predicted owner's color. A very short search can return just a move.
+- **Live analysis updates** streams estimates during review when available. Use **Stop** to interrupt the search. Boards stops at the first update reaching the visit target or time allowance, so the final count can exceed the target.
+- **Suggest move** appears for installations with move selection only. **Play AI move** always asks the engine for a fresh choice. The tab keeps completed evaluations for review at the same node with the same settings. They stay out of the database and game exports.
 
-The server administrator installs the executable. Only use trusted binaries and configurations. Download a [KataGo release](https://github.com/lightvector/KataGo/releases) for your system and a [KataGo network file](https://katagotraining.org/networks/). For example, a Windows CPU installation can use this layout under the Boards root.
+Use a rectangular grid of orthogonal edges, at least two rows and columns, with two alternating players, one color each, ordinary captures, voluntary passes and no placement or ply limits. The resolved Cleg graph determines eligibility. Select an engine to see any further restrictions for your position.
+
+If an engine fails, local play pauses and review reports the error. For an online AI seat the server uses the built-in Go search for that turn, records the fallback and keeps the selected engine for future turns. An unavailable or incompatible installation after a restart also shows a temporary substitute.
+
+#### Installing an engine
+
+Put each trusted executable and its auxiliary files in a subfolder of `external_engines/`. Create `engine.json` there and restart the Boards server. Discovery reads files without starting engines. The first request starts the executable. Check the server console for skipped installations or engine errors.
+
+Here is a complete example for a GTP v2 engine configured for situational superko, area scoring and no suicide. It plays on three square sizes and has no selectable network or search budget.
+
+```json
+{
+  "id": "plain",
+  "name": "Plain Go",
+  "protocol": "gtp",
+  "executable": "plain.exe",
+  "capabilities": {
+    "gtp_list_commands": ["protocol_version", "boardsize", "clear_board", "komi", "play", "genmove"],
+    "rules": { "ko": ["situational"], "scoring": "area", "suicide": false },
+    "board_sizes": [9, 13, 19]
+  }
+}
+```
+
+- Give each installation a stable, unique ID. `args` is an optional array of command-line arguments. Each entry is one argument, including paths that contain spaces. The executable and optional `config` paths start in the installation folder. Use `{config}` in an argument to pass the resolved path.
+- If users select a network, declare `models.directory` relative to `external_engines/` and list its file extensions. Boards scans subfolders, identifies files by content and substitutes the selected path for `{model}`. Multiple installations can share a directory. Keep Boards' ONNX checkpoints in `models/`.
+- List the five replay commands above and at least one supported move command. A full `list_commands` array also works. Boards ignores unrecognized commands. `rectangular_boardsize` adds non-square boards. `set_position` allows setup stones when every group has a liberty.
+- Declare the actual scoring rule, suicide setting and ko rules. A fixed configuration needs exactly one ko rule. The supported `kata-set-rules` extension allows switching ko with area scoring and suicide disabled. Optional `board_sizes` lists side lengths or gives an inclusive range. Optional `komi` limits the second seat's komi minus the first seat's, with an optional step.
+- Declare writable `kata-set-param` settings in `kata_set_params`. Only `maxVisits` enables a visit control. `maxTime` lets Boards send the remaining time. List only measurements the engine can return under `evaluation`. The [protocol design](Architecture.md#external-engines) describes how Boards selects commands.
+- Use ordinary files and directories without links or `..`. On Linux and macOS, grant the executable permission to run. Disable resignation and pondering and keep all output and cache paths inside Boards. Git ignores `external_engines/`.
+
+#### Using KataGo
+
+Download a [KataGo release](https://github.com/lightvector/KataGo/releases) for your system and a [network file](https://katagotraining.org/networks/). A Windows CPU installation can use this layout under the Boards root.
 
 ```text
 external_engines/
@@ -126,31 +161,33 @@ external_engines/
     example.bin.gz
 ```
 
-Create `external_engines/katago-cpu/engine.json` with the following fields. Adjust the filenames to match your release. On Linux or macOS, make sure the executable has execute permission.
+Use this `external_engines/katago-cpu/engine.json` for a build supporting sides up to 19. Adjust filenames, size limits and commands to match your build. Keep thread count and GPU selection in the GTP config. The launch arguments below keep output local and request estimates from the acting player's perspective.
 
 ```json
 {
   "id": "katago-cpu",
   "name": "KataGo CPU",
-  "type": "katago",
+  "protocol": "gtp",
   "executable": "katago.exe",
+  "args": [
+    "gtp", "-model", "{model}", "-config", "{config}",
+    "-override-config", "homeDataDir=.,logDir=,logDirDated=,logFile=,openclTunerFile=,autoAvoidRepeatDir=,logAllGTPCommunication=false,logSearchInfo=false,allowResignation=false,ponderingEnabled=false,ignoreGTPAndForceKomi=,reportAnalysisWinratesAs=SIDETOMOVE"
+  ],
   "config": "default_gtp.cfg",
-  "models": "katago_models",
+  "models": { "directory": "katago_models", "extensions": [".bin.gz", ".bin", ".txt.gz", ".txt"] },
   "capabilities": {
-    "gtp_list_commands": ["genmove", "kata-genmove_analyze", "kata-search_analyze", "kata-analyze"],
+    "gtp_list_commands": [
+      "protocol_version", "boardsize", "rectangular_boardsize", "clear_board", "komi", "set_position", "play",
+      "kata-set-rules", "kata-set-param", "genmove", "kata-genmove_analyze", "kata-search_analyze", "kata-analyze"
+    ],
+    "kata_set_params": ["maxVisits", "maxTime"],
+    "rules": { "ko": ["simple", "positional", "situational"], "scoring": "area", "suicide": false },
+    "board_sizes": { "min": 2, "max": 19 },
+    "komi": { "min": -400, "max": 400, "step": 0.5 },
     "evaluation": ["visits", "winrate", "scoreLead", "scoreStdev", "prior", "pv", "ownership"]
   }
 }
 ```
-
-- Give each installation a unique, stable ID. Use letters, digits, hyphens and underscores, starting with a letter or digit. The executable and GTP config paths start in the installation folder. The models path starts in `external_engines/`, so multiple installations can share networks. Use ordinary files and directories without links or `..`.
-- List supported search commands in `capabilities.gtp_list_commands` and the measurements to expose in `capabilities.evaluation`. The example lists all recognized fields. Remove unavailable commands and fields for your build. Omitting `capabilities` gives basic `genmove` support. Boards reads these lists at startup without launching the engine.
-- Keep machine settings such as thread count and GPU selection in the GTP config. Keep all data and output paths inside Boards. Git ignores `external_engines/`. Boards' own ONNX checkpoints belong in `models/`.
-- Restart the Boards server after changing files. Discovery scans each configured model folder recursively for `.bin.gz`, `.bin`, `.txt.gz` and `.txt` files. The short ID distinguishes models with the same name. The first move starts KataGo and loads the network, which can take longer than later moves. Check the server console for skipped installations or engine errors.
-
-Use a rectangular grid of orthogonal edges, at least two rows and columns, within the installed build's size limits. The resolved Cleg graph determines eligibility. Use two alternating players with one stone color each, ordinary captures, voluntary passes, area scoring, no suicide and no placement or ply limits. All three ko settings work. The difference in komi must be a multiple of half a point from −400 to 400. Setup stones must have liberties.
-
-If the engine fails, local play pauses and review reports the error. For an online AI seat the server uses the built-in Go search for that turn, records the fallback and keeps the selected engine and model for future turns. An unavailable installation or model after a restart also shows a temporary substitute.
 
 ### Training an AI
 

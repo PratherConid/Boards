@@ -1,34 +1,32 @@
-/** The manifest lists available search commands, never command templates.
- * Other commands in a copy of GTP list_commands have no effect. The driver
- * owns the handshake, setup, replay and search limits for its engine type. */
-const commands = ["genmove", "kata-genmove_analyze", "kata-search_analyze", "kata-analyze"] as const;
+import { readLimits, type GtpLimits } from "./limits.js";
+
 export const rootFields = ["visits", "winrate", "scoreLead", "scoreStdev"] as const;
 const fields = [...rootFields, "prior", "pv", "ownership"] as const;
-
-export type GtpCommand = typeof commands[number];
 export type GtpField = typeof fields[number];
 
-export interface GtpCapabilities {
-  readonly gtp_list_commands: readonly GtpCommand[];
+/** Only resolved features cross the server boundary. The protocol owns the
+ * choice of commands, including the difference between play and review. */
+export interface GtpCapabilities extends GtpLimits {
+  readonly rectangular: boolean;
+  readonly setup: boolean;
+  readonly visits: boolean;
+  readonly analysis: boolean;
+  readonly continuous: boolean;
   readonly evaluation: readonly GtpField[];
 }
 
-export const basicGtp: GtpCapabilities = { gtp_list_commands: ["genmove"], evaluation: [] };
+type MoveCommand = "genmove" | "kata-genmove_analyze" | "kata-search_analyze";
+export type AnalysisCommand = Exclude<MoveCommand, "genmove"> | "kata-analyze";
 
-/** Discovery, the driver and the review controls share one interpretation. */
-export function gtpOperations({ gtp_list_commands: supported, evaluation }: GtpCapabilities) {
-  const first = (...commands: GtpCommand[]) => commands.find(command => supported.includes(command));
-  // Both bounded analysis commands end with a play line. We replay the
-  // entire position for each request, so either can serve as a substitute.
-  const play = evaluation.length
-    ? first("kata-genmove_analyze", "genmove", "kata-search_analyze")
-    : first("genmove", "kata-genmove_analyze", "kata-search_analyze");
-  const review = evaluation.length ? first("kata-search_analyze", "kata-genmove_analyze", "genmove") : play;
-  return {
-    play, review,
-    analysis: review !== undefined && review !== "genmove" && evaluation.length > 0,
-    continuous: supported.includes("kata-analyze") && evaluation.length > 0,
-  } as const;
+export interface GtpPlan {
+  readonly capabilities: GtpCapabilities;
+  readonly setRules: boolean;
+  readonly setTime: boolean;
+  readonly search: {
+    readonly play: MoveCommand;
+    readonly review: MoveCommand;
+    readonly continuous?: "kata-analyze";
+  };
 }
 
 function names(value: unknown, key: string) {
@@ -38,22 +36,45 @@ function names(value: unknown, key: string) {
   return new Set<string>(value);
 }
 
-export function readGtpCapabilities(input: unknown): GtpCapabilities {
-  if (input === undefined) return basicGtp;
-  if (!input || typeof input !== "object" || Array.isArray(input)
-    || Object.keys(input).some(key => key !== "gtp_list_commands" && key !== "evaluation")) {
+/** A manifest may include a complete list_commands response. Unknown commands
+ * grant no behavior. Every command sent during replay must be declared too. */
+export function resolveGtpCapabilities(input: unknown): GtpPlan {
+  const keys = ["gtp_list_commands", "kata_set_params", "evaluation", "rules", "board_sizes", "komi"];
+  if (!input || typeof input !== "object" || Array.isArray(input) || Object.keys(input).some(key => !keys.includes(key))) {
     throw new Error("Invalid GTP capabilities.");
   }
-  const { gtp_list_commands, evaluation = [] } = input as Record<string, unknown>;
-  const declared = names(gtp_list_commands, "gtp_list_commands");
-  const requested = names(evaluation, "evaluation");
-  const result = {
-    gtp_list_commands: commands.filter(name => declared.has(name)),
-    evaluation: fields.filter(name => requested.has(name)),
-  };
-  if (requested.size !== result.evaluation.length) throw new Error("Unknown GTP evaluation field.");
-  const { play, analysis, continuous } = gtpOperations(result);
+  const data = input as Record<string, unknown>;
+  const commands = names(data.gtp_list_commands, "gtp_list_commands");
+  for (const command of ["protocol_version", "boardsize", "clear_board", "komi", "play"]) {
+    if (!commands.has(command)) throw new Error(`GTP replay requires ${command}.`);
+  }
+  const { kata_set_params = [], evaluation: results = [] } = data;
+  const params = names(kata_set_params, "kata_set_params");
+  if (params.size && !commands.has("kata-set-param")) throw new Error("GTP parameters require kata-set-param.");
+  if ([...params].some(name => name !== "maxVisits" && name !== "maxTime")) {
+    throw new Error("Unknown GTP search parameter.");
+  }
+  const requested = names(results, "evaluation");
+  const evaluation = fields.filter(name => requested.has(name));
+  if (requested.size !== evaluation.length) throw new Error("Unknown GTP evaluation field.");
+
+  // Either bounded analysis command returns a move. Every request replays
+  // its position, so a command that advances the engine can also serve review.
+  const first = (...choices: MoveCommand[]) => choices.find(name => commands.has(name));
+  const play = evaluation.length
+    ? first("kata-genmove_analyze", "genmove", "kata-search_analyze")
+    : first("genmove", "kata-genmove_analyze", "kata-search_analyze");
   if (!play) throw new Error("Declare a GTP command that can return a move.");
-  if (requested.size && !analysis && !continuous) throw new Error("GTP evaluation requires an analysis command.");
-  return result;
+  const review = evaluation.length ? first("kata-search_analyze", "kata-genmove_analyze") ?? play : play;
+  const analysis = evaluation.length > 0 && review !== "genmove";
+  const continuous = evaluation.length && commands.has("kata-analyze") ? "kata-analyze" : undefined;
+  if (evaluation.length && !analysis && !continuous) throw new Error("GTP evaluation requires an analysis command.");
+
+  const setRules = commands.has("kata-set-rules");
+  const capabilities: GtpCapabilities = {
+    ...readLimits(data, setRules),
+    rectangular: commands.has("rectangular_boardsize"), setup: commands.has("set_position"),
+    visits: params.has("maxVisits"), analysis, continuous: !!continuous, evaluation,
+  };
+  return { capabilities, setRules, setTime: params.has("maxTime"), search: { play, review, continuous } };
 }

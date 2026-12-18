@@ -1,7 +1,6 @@
 import { recordKey } from "../core/record-key.js";
 import type { EvaluatorInfo } from "../core/rules.js";
-import { gtpOperations } from "../games/go/gtp/capabilities.js";
-import { hasGtpModel, readGtp } from "../games/go/gtp/settings.js";
+import { gtpSelectionIssue, readGtp } from "../games/go/gtp/settings.js";
 import type {
   AlgorithmId, AvailableEvaluator, EngineHost, EngineOptions, EngineSettings, EngineStatus, ExternalEngines, SamplingId, Selection,
 } from "./types.js";
@@ -40,8 +39,7 @@ export const algorithms = {
     label: "GTP Engines",
     review(engines, engineId) {
       const capabilities = engines?.gtp?.find(e => e.id === engineId)?.capabilities;
-      const operations = capabilities && gtpOperations(capabilities);
-      return { preview: operations?.analysis ? "analysis" : "suggestion", draft: false, continuous: !!operations?.continuous };
+      return { preview: capabilities?.analysis ? "analysis" : "suggestion", draft: false, continuous: !!capabilities?.continuous };
     },
     available: (game, host) => game.id === "go" && host === "server",
     read(input, host, available) {
@@ -111,14 +109,14 @@ function supports(entries: readonly AvailableEvaluator[], selection: Selection):
     : selection.checkpointId === undefined;
 }
 
-export function builtInSearch(evaluators: readonly EvaluatorInfo[], visits: number, temperature = 0): EngineSettings<"mcts"> {
+export function builtInSearch(evaluators: readonly EvaluatorInfo[], visits = defaultVisits, temperature = 0): EngineSettings<"mcts"> {
   return { algorithm: "mcts", evaluator: defaultEvaluator(evaluators), visits, temperature };
 }
 
 /** Preserve the requested online seat even while its resources are unavailable. */
 export function effectiveEngine(engine: EngineSettings, available: EngineOptions): EngineSettings {
   if (engine.algorithm === "gtp") {
-    if (hasGtpModel(available.gtp, engine)) return engine;
+    if (!gtpSelectionIssue(available.gtp, engine)) return engine;
   } else if (engine.algorithm !== "mcts" || supports(available.evaluators, engine)) return engine;
   return builtInSearch(available.evaluators, engine.visits, engine.algorithm === "mcts" ? engine.temperature : 0);
 }
@@ -135,10 +133,11 @@ function engineLabel(registry: readonly EvaluatorInfo[], settings: EngineSetting
   const algorithm = algorithms[settings.algorithm]?.label ?? "Unknown AI algorithm";
   if (settings.algorithm === "gtp") {
     const engine = installed?.gtp?.find(e => e.id === settings.engineId);
-    const model = engine?.models.find(m => m.id === settings.modelId);
+    const model = engine?.models?.find(m => m.id === settings.modelId);
     const name = engine?.name ?? settings.engineId;
-    const file = (model ? model.name + " · " : "") + settings.modelId.slice(0, 8);
-    return `${algorithm} · ${name} / ${file} · ${settings.visits} visits`;
+    const file = settings.modelId ? " / " + (model ? model.name + " · " : "") + settings.modelId.slice(0, 8) : "";
+    const budget = settings.visits === undefined ? "" : ` · ${settings.visits} visits`;
+    return `${algorithm} · ${name}${file}${budget}`;
   }
   if (settings.algorithm !== "mcts") return algorithm;
   const entry = registry.find(e => e.id === settings.evaluator);
