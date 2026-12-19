@@ -1,6 +1,7 @@
 use super::{
     algo::{Captured, GoAlgoState, Group},
     config::Turn,
+    history::Repetition,
     Go, World,
 };
 use crate::Id;
@@ -10,7 +11,8 @@ use std::collections::BTreeSet;
 pub struct Placement {
     site: Id,
     stone: u64,
-    self_capture: bool,
+    pub(super) self_capture: bool,
+    pub(super) revisit: bool,
 }
 
 impl Placement {
@@ -37,7 +39,7 @@ impl Turn {
                 .any(|&i| self.friendly.contains(&cells[i.index()]))
     }
 
-    fn capturable(&self, group: &Group, cells: &[u64]) -> bool {
+    pub(super) fn capturable(&self, group: &Group, cells: &[u64]) -> bool {
         !self.protected.contains(&group.color) && !self.has_friendly_border(group, cells)
     }
 }
@@ -172,13 +174,17 @@ impl Go {
                     }
                 }
                 let captures = cleanup.resolve(&mut removed, self_capture);
-                if !ko.repeats(site, stone, captures) {
-                    legal.push(Placement {
-                        site: site.into(),
-                        stone,
-                        self_capture,
-                    });
-                }
+                let revisit = match ko.classify(site, stone, captures) {
+                    Repetition::Forbidden => continue,
+                    Repetition::Allowed => true,
+                    Repetition::New => false,
+                };
+                legal.push(Placement {
+                    site: site.into(),
+                    stone,
+                    self_capture,
+                    revisit,
+                });
             }
         }
         legal

@@ -29,9 +29,10 @@ impl IdSet {
         matches!(node, Some(Node::Bits(bits)) if bits & (1 << (id % 64)) != 0)
     }
 
-    pub fn insert(&mut self, id: u64) {
+    /// Returns true the first time this branch sees the ID.
+    pub fn insert(&mut self, id: u64) -> bool {
         if self.contains(id) {
-            return;
+            return false;
         }
         let word = id / 64;
         while word >> self.height != 0 {
@@ -51,5 +52,6 @@ impl IdSet {
             unreachable!()
         };
         *bits |= 1 << (id % 64);
+        true
     }
 }

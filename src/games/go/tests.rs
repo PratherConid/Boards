@@ -2,7 +2,7 @@ use super::{algo::Captured, id_set::IdSet, *};
 use crate::{graph::Graph, Id};
 use std::collections::BTreeSet;
 
-fn board(size: usize, edges: &[[usize; 2]]) -> Value {
+pub(super) fn board(size: usize, edges: &[[usize; 2]]) -> Value {
     let vertices: Vec<_> = (0..size).map(|i| json!({"label":i.to_string()})).collect();
     json!({"vertices":vertices, "edges":edges})
 }
@@ -72,7 +72,7 @@ fn rules(graph: Value) -> Value {
     })
 }
 
-fn play(go: &Go, p: &Position<State>, prefix: &[usize]) -> Position<State> {
+pub(super) fn play(go: &Go, p: &Position<State>, prefix: &[usize]) -> Position<State> {
     let choice = go.inspect(p, prefix).complete.unwrap();
     go.play(p, &choice).unwrap()
 }

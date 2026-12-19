@@ -74,7 +74,7 @@ The browser command bar and terminal share these commands. A reused search tree 
 
 ### Built-in evaluators
 
-MCTS defaults to the game's first built-in evaluator, regardless of how many models are installed. In the terminal, use `model list` to see the choices and `model score-atari` to select **Score and atari** in Go. The [native runner](training/Readme.md) accepts the same IDs.
+MCTS defaults to the game's first built-in evaluator, regardless of how many models are installed. In Go, **Score and atari** is the default. To try **Liberties and pressure**, choose it under **MCTS → Evaluator** or enter `model liberties` in the terminal. Use `model list` to see the choices. The [native runner](training/Readme.md) accepts the same IDs.
 
 | Game | Evaluator | ID | What it considers |
 | --- | --- | --- | --- |
@@ -84,6 +84,7 @@ MCTS defaults to the game's first built-in evaluator, regardless of how many mod
 | Chess | Material only | `material` | The difference in total piece value. |
 | Dots and Boxes | Shape completion | `shape-completion` | Claimed shapes, edges that complete a shape and edges that leave one side missing. |
 | Go | Score and atari | `score-atari` | The configured score, open neighbors and groups with one liberty. |
+| Go | Liberties and pressure | `liberties` | Group survival, captures, escapes, connections and access to open space on any graph. Discourages self-atari, filling likely eyes and repeating simple-ko cycles. |
 | Gomoku | Line threats | `line-threats` | Potential line lengths, immediate wins and blocks. |
 | Hex | Connection distance | `connection-distance` | How many empty cells each side needs to connect its borders. |
 | Othello | Position and mobility | `position-mobility` | Square weights, legal move counts and disc counts weighted by game phase. |

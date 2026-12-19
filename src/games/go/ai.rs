@@ -1,3 +1,4 @@
+mod liberties;
 use super::*;
 use crate::ai::{Evaluate, Evaluation, MoveSampler, Registration};
 
@@ -19,23 +20,38 @@ impl Go {
         let size = world.cells().len() as f64;
         let density = world.board.occupied() as f64 / size;
         let scale = size.sqrt().max(1.);
-        let mut values = Vec::with_capacity(scores.len());
-        for (s, &score) in scores.iter().enumerate() {
-            if world.resigned.contains(&s.into()) {
-                values.push(-1.);
-                continue;
-            }
-            let rival = scores
-                .iter()
-                .enumerate()
-                .filter(|(i, _)| *i != s && !world.resigned.contains(&(*i).into()))
-                .map(|(_, &v)| v)
-                .reduce(f64::max)
-                .unwrap_or(score);
-            values.push(libm::tanh((score - rival) / scale) as f32 * (0.12 + 0.8 * density as f32));
-        }
-        values
+        relative_values(world, &scores, |lead| {
+            libm::tanh(lead / scale) as f32 * (0.12 + 0.8 * density as f32)
+        })
     }
+}
+
+/// Compare each active seat with its strongest remaining rival. The leader
+/// faces the runner-up, including a tied leader when several seats share first.
+fn relative_values(world: &World, scores: &[f64], value: impl Fn(f64) -> f32) -> Vec<f32> {
+    let active = |i: usize| !world.resigned.contains(&Id::from(i));
+    let (mut best, mut second) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
+    for (i, &s) in scores.iter().enumerate() {
+        if active(i) {
+            second = second.max(best.min(s));
+            best = best.max(s);
+        }
+    }
+    scores
+        .iter()
+        .enumerate()
+        .map(|(i, &s)| {
+            if !active(i) {
+                return -1.;
+            }
+            let rival = if s == best && second.is_finite() {
+                second
+            } else {
+                best
+            };
+            value(s - rival)
+        })
+        .collect()
 }
 
 impl Evaluate for Go {
@@ -43,6 +59,9 @@ impl Evaluate for Go {
         vec![
             Registration::builtin("score-atari", "Score and atari", |_| {
                 Box::new(Self::score_and_atari)
+            }),
+            Registration::builtin("liberties", "Liberties and pressure", |_| {
+                Box::new(liberties::evaluate)
             }),
             Registration::neural("neural", "Neural network", self.codec()),
         ]

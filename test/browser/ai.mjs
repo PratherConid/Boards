@@ -127,10 +127,14 @@ export async function ai(page) {
   await setupFields({ "ai-seat-1-algorithm": "mcts" });
   assert.deepEqual(await algorithm("ai-seat-1"), goMcts);
   assert.deepEqual(await evaluate('Array.from(document.querySelector("#ai-seat-1-evaluator").options, o => o.value)'),
-    ["score-atari", "neural"]);
+    ["score-atari", "liberties", "neural"]);
   assert.equal(await evaluate('document.querySelector("#ai-seat-1-visits").value'), defaultVisits);
   await click("#ai-apply");
   await waitFor(`document.querySelector("#ai-players").textContent.includes("Score and atari · ${defaultVisits} visits")`);
+  await setupFields({ "ai-evaluator": "liberties", "ai-visits": 8 });
+  await click("#ai-analyze");
+  await waitFor(`${status}.includes("8 visits")`);
+  assert.equal(await evaluate(viewedNode), "0");
   // Import an Othello network while playing Go, alongside an invalid file.
   await setupFields({ "ai-evaluator": "neural" });
   await importModels([{ name: "invalid", bytes: [0] }, modelA]);

@@ -37,6 +37,7 @@ pub(super) struct History {
     current: PositionId,
     previous: Option<PositionId>,
     seen: IdSet,
+    pub(super) revisited: bool,
 }
 
 impl HistoryManager {
@@ -66,11 +67,12 @@ impl HistoryManager {
             id
         });
         let mut seen = parent.map(|h| h.seen.clone()).unwrap_or_default();
-        if self.rule != Ko::Simple {
-            seen.insert(current.0);
-        }
+        // Simple ko also records older positions so evaluators can recognize
+        // cycles. Only the immediately preceding position is forbidden.
+        let revisited = !seen.insert(current.0);
         History {
             current,
+            revisited,
             previous: parent.map(|h| h.current),
             seen,
         }
@@ -124,27 +126,37 @@ pub(super) struct KoCheck<'a> {
     scratch: Vec<u64>,
 }
 
+pub(super) enum Repetition {
+    New,
+    Allowed,
+    Forbidden,
+}
+
 impl KoCheck<'_> {
-    fn forbidden(&self, id: &PositionId) -> bool {
-        if self.simple {
-            Some(*id) == self.history.previous
+    fn repetition(&self, id: Option<&PositionId>) -> Repetition {
+        let Some(id) = id.filter(|id| self.history.seen.contains(id.0)) else {
+            return Repetition::New;
+        };
+        if self.simple && Some(*id) != self.history.previous {
+            Repetition::Allowed
         } else {
-            self.history.seen.contains(id.0)
+            Repetition::Forbidden
         }
     }
 
     pub fn repeats_board(&self, board: &GoAlgoState) -> bool {
-        self.index
+        let id = self
+            .index
             .buckets
             .get(&(self.slot, board.occupied()))
-            .and_then(|bucket| bucket.get(board.cells()))
-            .is_some_and(|id| self.forbidden(id))
+            .and_then(|bucket| bucket.get(board.cells()));
+        matches!(self.repetition(id), Repetition::Forbidden)
     }
 
-    pub fn repeats(&mut self, site: usize, stone: u64, removed: &[crate::Id]) -> bool {
+    pub fn classify(&mut self, site: usize, stone: u64, removed: &[crate::Id]) -> Repetition {
         let occupied = self.board.occupied() + 1 - removed.len();
         let Some(bucket) = self.index.buckets.get(&(self.slot, occupied)) else {
-            return false;
+            return Repetition::New;
         };
         // Reuse a single occupancy buffer for the entire move list. It never
         // becomes a key or a successor state.
@@ -161,6 +173,6 @@ impl KoCheck<'_> {
         for &i in removed {
             self.scratch[i.index()] = cells[i.index()];
         }
-        id.is_some_and(|id| self.forbidden(id))
+        self.repetition(id)
     }
 }

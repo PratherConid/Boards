@@ -72,17 +72,28 @@ impl Go {
                 territory[i.index()] = owner
             }
         }
+        let scores = self.seat_scores(world, points.into_iter().map(|n| n as f64));
+        (scores, territory)
+    }
+
+    /// Apply the same ownership, komi and prisoner rules to exact or estimated
+    /// points per stone color. A color can score for several seats or none.
+    pub(super) fn seat_scores(
+        &self,
+        world: &World,
+        points: impl IntoIterator<Item = f64>,
+    ) -> Vec<f64> {
         let mut scores = self.config.komi.clone();
-        if rule == Scoring::Territory {
+        if self.config.score_rule == Scoring::Territory {
             for (v, &captures) in scores.iter_mut().zip(&world.captures) {
                 *v += captures as f64
             }
         }
         for (owners, pts) in self.config.stone_owners.iter().zip(points) {
             for &owner in owners {
-                scores[Id::new(owner).index()] += pts as f64
+                scores[Id::new(owner).index()] += pts
             }
         }
-        (scores, territory)
+        scores
     }
 }
