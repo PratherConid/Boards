@@ -105,7 +105,7 @@ Go and Othello can play with a self-contained `.onnx` file exported by [Boards t
 - For **server and terminal** play, put `.onnx` files directly in `models/` or any of its subfolders and restart the process. Boards reads the game from each file's metadata. Git ignores `models/`. Set `BOARDS_MODEL_DIR` to change the scan root. In the terminal, use `model list`, `model neural=trial`, `model path.onnx` or `model default`. For duplicate names, `model list` gives the full content ID to use in place of the name.
 - **Online seats** select a server model by its full content ID. A restart with that file missing or changed shows the temporary built-in evaluator. The server retains the requested ID and records turns played by the substitute. Restoring the original file restores the selection on restart.
 
-To check which programs an export accepts, [inspect the ONNX file](training/Readme.md#run-the-native-tools-directly). The list can include programs added for evaluation. Evaluate playing strength separately on each board family.
+To see which programs an export accepts, [inspect the ONNX file](training/Readme.md#run-the-native-tools-directly). `spec.gameConfigs` lists compatible configurations. For training exports, `training.drawsThisRun` shows which sources supplied sampled decisions. Evaluate playing strength separately on each board family.
 
 ### Installing an engine
 
@@ -260,7 +260,7 @@ For a basic UCI engine that only suggests and plays moves, omit `capabilities`. 
 
 ### Training an AI
 
-Start with the [training guide](training/Readme.md#first-run) to train a Go graph network, a [2D or 3D Go CNN](training/Readme.md#convolutional-go) or an Othello network. Fresh runs start with MCTS using uniform legal priors and neutral values. Set [`--initial-games N`](training/Readme.md#choose-the-self-play-teacher) to choose how many games to collect before the first training update. By default this is one iteration, and each later iteration uses the latest trained network.
+Start with the [training guide](training/Readme.md#first-run) to train a Go graph network, a [2D or 3D Go CNN](training/Readme.md#convolutional-go) or an Othello network. Fresh runs start with MCTS using uniform legal priors and neutral values. Set [`--initial-games N`](training/Readme.md#choose-the-self-play-teacher) to choose how many games to collect in the first iteration. Later iterations use the latest trained network by default. A collection with too little trainable data advances the schedule and keeps the current teacher. See [sampling and validation](training/Readme.md#sampling-and-validation).
 
 The [native runner](training/Readme.md#run-the-native-tools-directly) supports self-play and replay for all nine games and can start from a saved variation. The interactive `s` command below plays moves in the current game and does not train a model.
 

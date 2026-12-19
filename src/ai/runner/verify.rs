@@ -112,15 +112,15 @@ impl<'a> Audit<'a> {
     ) -> Result<()> {
         let start = self.offset;
         let mut incoming = visits;
-        let (samples, reused) = match &self.record.events[node] {
+        let (samples, inherited) = match &self.record.events[node] {
             super::record::Event::Move {
                 decision:
                     Decision::Search {
                         sampled, inherited, ..
                     },
                 ..
-            } => (sampled.as_slice(), *inherited > 0),
-            _ => (&[][..], false),
+            } => (sampled.as_slice(), *inherited),
+            _ => (&[][..], 0),
         };
         for (step, &selected) in path.iter().enumerate() {
             let draft = &path[..step];
@@ -151,7 +151,7 @@ impl<'a> Audit<'a> {
                     {
                         return Err("Policy does not follow the recorded path.".into());
                     }
-                    incoming = Some(check_policy(row, &legal, total, reused)?);
+                    incoming = Some(check_policy(row, &legal, total, inherited)?);
                     if !samples.is_empty() {
                         let mut by_action = BTreeMap::new();
                         for (path, count) in samples {
@@ -180,7 +180,7 @@ impl<'a> Audit<'a> {
     }
 }
 
-fn check_policy(row: &Example, legal: &[usize], incoming: u64, reused: bool) -> Result<u64> {
+fn check_policy(row: &Example, legal: &[usize], incoming: u64, inherited: u32) -> Result<u64> {
     if !row
         .policy
         .iter()
@@ -192,11 +192,10 @@ fn check_policy(row: &Example, legal: &[usize], incoming: u64, reused: bool) -> 
     let mut selected = 0;
     let mut total = 0;
     let mut mass = 0;
-    let best = row.policy.iter().map(|e| e.1).max().unwrap_or(0);
+    if !row.valid_pruning() {
+        return Err("Adjusted visits disagree with the root overrides.".into());
+    }
     for &(action, raw, adjusted) in &row.policy {
-        if adjusted > raw || ((raw == best || !row.draft.is_empty()) && raw != adjusted) {
-            return Err("Invalid adjusted visits.".into());
-        }
         if action == row.selected {
             selected = u64::from(raw);
         }
@@ -204,8 +203,15 @@ fn check_policy(row: &Example, legal: &[usize], incoming: u64, reused: bool) -> 
         mass += u64::from(adjusted);
     }
     // A reused node can have one prior visit as an unexpanded leaf.
-    if selected == 0 || mass == 0 || total > incoming || incoming - total > u64::from(reused) {
+    if selected == 0 || mass == 0 || total > incoming || incoming - total > u64::from(inherited > 0)
+    {
         return Err("Invalid selected visits or policy mass.".into());
+    }
+    if row.inherited > inherited
+        || u64::from(row.inherited) > total
+        || (row.draft.is_empty() && incoming - total != u64::from(inherited - row.inherited))
+    {
+        return Err("Incorrect inherited policy visits.".into());
     }
     Ok(selected)
 }

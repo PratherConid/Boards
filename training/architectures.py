@@ -78,14 +78,19 @@ def architecture(network):
 
 
 def configure(cfg):
-    network = cfg["network"]
+    network = cfg["network"].copy()
     arch = architecture(network)
     grid = cfg.pop("grid")
     if arch.uses_grid:
         grid = cfg["grid"] = fields(grid, ("sideLens",), embedScale=1.0, connPx=0)
     elif grid is not None:
         raise ValueError("Unexpected grid for this architecture")
-    cfg["network"] = arch.settings(network, grid, cfg["training"]["ownership"] > 0)
+    # The head can remain in a warm-start checkpoint even when its loss is off.
+    learn_ownership = cfg["training"]["ownership"] > 0
+    auxiliary = network.pop("auxiliary", learn_ownership)
+    if type(auxiliary) is not bool or (learn_ownership and not auxiliary):
+        raise ValueError("network.auxiliary must be a boolean and enabled for positive ownership loss")
+    cfg["network"] = arch.settings(network, grid, auxiliary)
     positive(width=cfg["network"]["width"])
 
 

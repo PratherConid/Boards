@@ -30,6 +30,11 @@ def parse_args():
                         help="Concurrent games per worker (default 3)")
     parser.add_argument("--batch-size", type=int, default=16,
                         help="Maximum inference batch size (default 16)")
+    parser.add_argument("--wait-us", type=int, help="Maximum time to gather a neural batch in microseconds")
+    parser.add_argument("--cache-mib", type=int, help="Prediction cache per inference service in MiB (0 disables)")
+    parser.add_argument("--batch-mib", type=int, help="Maximum packed input size per inference batch in MiB")
+    parser.add_argument("--inference-timeout-ms", type=int,
+                        help="Abort a stalled model load or batch after this many milliseconds (default off)")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu",
                         help="Training and self-play inference device (default cpu)")
     return parser.parse_args()

@@ -130,7 +130,7 @@ impl GameOperation for Check<'_> {
 pub(super) fn check(o: &Options, teacher: bool) -> Result<()> {
     let service = Service::new(&o.model, o)?;
     for (source, input) in o.pool.items.iter().enumerate() {
-        let setup = super::recipes::Setup::resolve(input, source, [0; 2], o.branch)?;
+        let setup = input.resolve(source, [0; 2], o.branch)?;
         crate::with_game(
             setup.config,
             Check {
@@ -139,6 +139,15 @@ pub(super) fn check(o: &Options, teacher: bool) -> Result<()> {
             },
         )?;
     }
-    println!("{}", serde_json::json!(service.player.selection));
+    let mut binding = serde_json::json!(service.player.selection);
+    if let Some(grid) = service
+        .player
+        .model
+        .as_ref()
+        .and_then(|m| m.contract.grid.as_ref())
+    {
+        binding["grid"] = serde_json::json!(grid);
+    }
+    println!("{binding}");
     Ok(())
 }

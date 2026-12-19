@@ -4,6 +4,11 @@ export type Id64 = number | `${bigint}`;
 
 const maxId = (1n << 64n) - 1n;
 
+/** A portable opaque ID, including on insecure LAN origins without randomUUID. */
+export function randomToken(): string {
+  return Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("");
+}
+
 export function id64(value: bigint): Id64 {
   if (value < 0n || value > maxId) throw new RangeError("Invalid unsigned 64-bit ID.");
   return value <= Number.MAX_SAFE_INTEGER ? Number(value) : `${value}`;

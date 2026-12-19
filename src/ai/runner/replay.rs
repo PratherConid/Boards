@@ -118,8 +118,15 @@ impl GameOperation for Replay<'_> {
             let grid = self.learner.and_then(|spec| spec.grid.as_ref());
             summary["topology"] = json!(&*Topology::new(board, grid)?);
             summary["topologyGroup"] = json!(super::topology::group(board));
-            summary["contract"] = json!(codec.map(|c| &c.contract));
-            let head = &codec.unwrap().head;
+            let encoder = codec.unwrap();
+            summary["contract"] = json!(encoder.contract);
+            let keys = encoder.contract.keys();
+            let (start, trajectory) = super::branch::identities(r, &keys, board);
+            summary["start"] = json!(start);
+            summary["trajectory"] = json!(trajectory);
+            summary["keys"] = json!(keys);
+            summary["lineage"] = json!(r.lineage());
+            let head = &encoder.head;
             let targets: Vec<_> = r
                 .examples
                 .iter()
@@ -133,6 +140,7 @@ impl GameOperation for Replay<'_> {
 }
 
 fn check_header<G: Evaluate>(r: &Record, game: &G) -> Result<()> {
+    r.origin.validate()?;
     if r.format != record::FORMAT
         || r.targets != record::TARGETS
         || r.streams != streams::VERSION

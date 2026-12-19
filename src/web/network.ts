@@ -1,12 +1,9 @@
 import type { NodeIndex } from "../core/game-tree.js";
+import { randomToken } from "../core/id.js";
 import { mergeChat, patchOverview, type ActivityChange, type ActivityUpdate, type ChatMessage, type MatchMutation, type MatchOverview, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
 import { MatchSession, type Decision } from "../match/session.js";
 import type { OnlineMatchAccess } from "./match-access.js";
 import { OnlineRequestError, type OnlineClient } from "./online-client.js";
-
-function requestId(): string {
-  return Array.from(crypto.getRandomValues(new Uint8Array(16)), value => value.toString(16).padStart(2, "0")).join("");
-}
 
 export class RemoteMatch implements OnlineMatchAccess {
   readonly online = true;
@@ -197,7 +194,7 @@ export class RemoteMatch implements OnlineMatchAccess {
 
   private async mutate(revision: number, action: MatchMutation): Promise<NodeIndex | undefined> {
     type Reply = MatchUpdate<OnlineMatchView | OnlineMatchPatch>;
-    const body = { revision, requestId: requestId(), action };
+    const body = { revision, requestId: randomToken(), action };
     const path = this.path("action", true);
     let result: Reply;
     try { result = await this.client.request<Reply>(path, body); }

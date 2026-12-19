@@ -7,13 +7,13 @@ use super::{
 use crate::{graph::Graph, Result};
 use serde::{Deserialize, Serialize};
 use std::{
-    hash::{Hash, Hasher},
+    hash::{DefaultHasher, Hash, Hasher},
     sync::Arc,
 };
 
 #[derive(PartialEq, Eq, Hash, Serialize, Debug)]
 #[serde(untagged)]
-pub enum Topology {
+pub(super) enum StaticInputs {
     Graph {
         sources: Vec<i64>,
         targets: Vec<i64>,
@@ -22,10 +22,26 @@ pub enum Topology {
     Grid(GridInput),
 }
 
+/// Immutable within a board/model binding. Cache the hash once, while keeping
+/// full array equality for matches between independently prepared boards.
+#[derive(PartialEq, Eq, Serialize, Debug)]
+#[serde(transparent)]
+pub struct Topology {
+    #[serde(skip)]
+    fingerprint: u64,
+    inputs: StaticInputs,
+}
+
+impl Hash for Topology {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.fingerprint.hash(state);
+    }
+}
+
 impl Topology {
     pub fn new(board: &Graph, grid: Option<&GridSpec>) -> Result<Arc<Self>> {
         if let Some(grid) = grid {
-            return Ok(Arc::new(Self::Grid(grid.prepare(board)?)));
+            return Ok(Self::prepare(StaticInputs::Grid(grid.prepare(board)?)));
         }
         let mut sources = Vec::new();
         let mut targets = Vec::new();
@@ -37,26 +53,39 @@ impl Topology {
                 targets.push(i as i64);
             }
         }
-        Ok(Arc::new(Self::Graph {
+        Ok(Self::prepare(StaticInputs::Graph {
             sources,
             targets,
             degree,
         }))
     }
 
+    pub(super) fn prepare(inputs: StaticInputs) -> Arc<Self> {
+        let mut state = DefaultHasher::new();
+        inputs.hash(&mut state);
+        Arc::new(Self {
+            fingerprint: state.finish(),
+            inputs,
+        })
+    }
+
+    pub(super) fn inputs(&self) -> &StaticInputs {
+        &self.inputs
+    }
+
     pub fn vertices(&self) -> usize {
-        match self {
-            Self::Graph { degree, .. } => degree.len(),
-            Self::Grid(grid) => grid.slots.len(),
+        match &self.inputs {
+            StaticInputs::Graph { degree, .. } => degree.len(),
+            StaticInputs::Grid(grid) => grid.slots.len(),
         }
     }
 
     pub fn bytes(&self) -> usize {
-        match self {
-            Self::Graph {
+        match &self.inputs {
+            StaticInputs::Graph {
                 sources, degree, ..
             } => 16 * sources.len() + 8 * degree.len(),
-            Self::Grid(grid) => 8 * grid.slots.len() + 4 * grid.geometry.len(),
+            StaticInputs::Grid(grid) => 8 * grid.slots.len() + 4 * grid.geometry.len(),
         }
     }
 }
@@ -94,9 +123,11 @@ impl Input {
     pub fn packed_bytes(&self) -> usize {
         let dynamic = 4 * (self.features.nodes.len() + self.features.context.len());
         dynamic
-            + match &*self.topology {
-                Topology::Graph { sources, .. } => 12 * self.vertices() + 16 * sources.len() + 4,
-                Topology::Grid(_) => self.topology.bytes(),
+            + match self.topology.inputs() {
+                StaticInputs::Graph { sources, .. } => {
+                    12 * self.vertices() + 16 * sources.len() + 4
+                }
+                StaticInputs::Grid(_) => self.topology.bytes(),
             }
     }
 
@@ -158,15 +189,15 @@ impl Batch {
     pub fn pack<'a>(inputs: impl IntoIterator<Item = &'a Input>) -> Result<Self> {
         let mut inputs = inputs.into_iter().peekable();
         let first = inputs.peek().ok_or("Empty neural batch.")?;
-        let mut structure = match &*first.topology {
-            Topology::Graph { .. } => Structure::Graph {
+        let mut structure = match first.topology.inputs() {
+            StaticInputs::Graph { .. } => Structure::Graph {
                 sources: vec![],
                 targets: vec![],
                 degree: vec![],
                 graph: vec![],
                 sizes: vec![],
             },
-            Topology::Grid(grid) => Structure::Grid {
+            StaticInputs::Grid(grid) => Structure::Grid {
                 slots: vec![],
                 geometry: vec![],
                 cells: grid.cells,
@@ -177,7 +208,7 @@ impl Batch {
         for (i, input) in inputs.enumerate() {
             nodes.extend_from_slice(&input.features.nodes);
             context.extend_from_slice(&input.features.context);
-            match (&mut structure, &*input.topology) {
+            match (&mut structure, input.topology.inputs()) {
                 (
                     Structure::Graph {
                         sources,
@@ -186,7 +217,7 @@ impl Batch {
                         graph,
                         sizes,
                     },
-                    Topology::Graph {
+                    StaticInputs::Graph {
                         sources: from,
                         targets: to,
                         degree: counts,
@@ -205,7 +236,7 @@ impl Batch {
                         geometry,
                         cells,
                     },
-                    Topology::Grid(grid),
+                    StaticInputs::Grid(grid),
                 ) if grid.cells == *cells => {
                     let base = (i * *cells) as i64;
                     slots.extend(grid.slots.iter().map(|s| s + base));

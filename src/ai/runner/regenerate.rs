@@ -11,8 +11,7 @@ pub fn check(pool: &Pool, record: &Record) -> Result<()> {
         record.index,
         record.teachers.len() == 2,
     );
-    let head = record.origin["head"].as_u64().map(|i| i as usize);
-    let setup = pool.draw(&streams, head)?;
+    let setup = pool.draw(&streams, record.origin.head)?;
     if setup.origin != record.origin || setup.branch.len() != record.branch_length {
         return Err("Source, generator or starting branch changed.".into());
     }

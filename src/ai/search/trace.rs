@@ -1,12 +1,14 @@
 //! The training interface exports owned statistics, never node indices.
 use super::*;
 use crate::ai::report::Candidate;
+use std::collections::BTreeMap;
 
 pub struct DecisionOptions {
     pub budget: Budget,
     pub search: Sampler,
     pub noise: Option<Sampler>,
     pub force_visits: bool,
+    pub record_prefixes: bool,
     pub record_paths: bool,
 }
 
@@ -16,11 +18,13 @@ pub struct DecisionStats {
     pub added: u32,
     pub candidates: Vec<Candidate>,
     pub paths: Vec<(Vec<Id>, u32)>,
+    prior_counts: BTreeMap<Vec<usize>, u32>,
 }
 
 pub struct Trace {
     pub draft: Vec<Id>,
     pub selected: Id,
+    pub inherited: u32,
     /// Action, raw visits and visits forced by root exploration.
     pub actions: Vec<(Id, u32, u32)>,
 }
@@ -41,9 +45,24 @@ impl Search {
         let finish = game.info().finish();
         let inherited = self.visits();
         let mut inherited_complete = 0;
+        let mut prior_counts = BTreeMap::new();
         if inherited > 0 {
-            self.paths(0, finish, |_, i, _| {
-                inherited_complete += self.nodes[i].visits
+            self.walk(0, finish, |choice, i, path| {
+                let node = &self.nodes[i];
+                if choice.is_some() {
+                    inherited_complete += node.visits;
+                } else if options.record_prefixes {
+                    // A leaf evaluation has no outgoing policy mass.
+                    let outgoing = node
+                        .edges
+                        .iter()
+                        .filter_map(|e| e.child)
+                        .map(|child| self.nodes[child].visits)
+                        .sum();
+                    if outgoing > 0 {
+                        prior_counts.insert(path.to_vec(), outgoing);
+                    }
+                }
             });
         }
         self.exploratory.clear();
@@ -65,6 +84,7 @@ impl Search {
         Ok(DecisionStats {
             inherited,
             inherited_complete,
+            prior_counts,
             added: self.visits() - inherited,
             candidates: self.candidates(finish)?,
             paths: if options.record_paths {
@@ -123,6 +143,7 @@ impl Search {
         game: &G,
         position: &Position<G::State>,
         choice: &Choice,
+        stats: &DecisionStats,
         evaluator: &mut Scorer<G>,
     ) -> Result<Vec<Trace>> {
         let mut rows = Vec::new();
@@ -151,6 +172,7 @@ impl Search {
                 rows.push(Trace {
                     draft: draft.iter().copied().map(Id::from).collect(),
                     selected: selected.into(),
+                    inherited: stats.prior_counts.get(&draft).copied().unwrap_or(0),
                     actions,
                 });
             }

@@ -2,12 +2,15 @@
 
 import json
 import os
+from contextlib import contextmanager
 from dataclasses import asdict, dataclass
+from functools import cached_property
 from pathlib import Path
 
 from artifacts import checked, file_digest, load_torch, save_json
 from runtime import inside
 from settings import compare, load
+from splits import SplitLedger
 
 
 @dataclass(frozen=True)
@@ -62,8 +65,18 @@ class Iteration:
     def manifest(self):
         return self.folder / "manifest.json"
 
-    def files(self):
-        return (self.dataset, self.collection, self.metrics, self.state, self.weights, self.export, self.matches)
+    def files(self, trained):
+        required = (self.dataset, self.collection, self.metrics, self.state)
+        return required + (self.weights, self.export, self.matches) if trained else required
+
+    def verify(self, run_id, expected):
+        manifest = json.loads(checked(self.manifest, expected))
+        if manifest["iteration"] != self.number or manifest["run"] != run_id:
+            raise ValueError(f"Iteration {self.number} does not belong to this run")
+        for path in self.files(manifest["trained"]):
+            if file_digest(path) != manifest["files"][path.name]:
+                raise ValueError(f"Iteration {self.number} damaged at {path.name}")
+        return manifest
 
     def retire_attempts(self):
         for pattern in ("selfplay-*.partial", "selfplay-*.recovered", "selfplay-*.stats", "retrain.jsonl"):
@@ -95,6 +108,10 @@ class Store:
     def data(self):
         return self.root / "data"
 
+    @cached_property
+    def splits(self):
+        return SplitLedger(self.data)
+
     @property
     def initial(self):
         return self.root / "initial.pt"
@@ -102,6 +119,35 @@ class Store:
     @property
     def pointer(self):
         return self.root / "latest.json"
+
+    @contextmanager
+    def writer(self):
+        """An OS lock is released on process exit. Never unlink the shared inode."""
+        with inside(self.root / ".writer.lock").open("a+b") as stream:
+            try:
+                if os.name == "nt":
+                    import msvcrt
+                    stream.seek(0)
+                    msvcrt.locking(stream.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(stream, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError as error:
+                raise ValueError(f"Cannot acquire the training writer lock for {self.root}") from error
+            yield
+
+    def inputs(self, settings):
+        sources = settings["sources"]
+        files = {self.recipes: {"sources": sources},
+                 self.configs: {"sources": sources + [{"recipe": r} for r in settings["alternatives"]]}}
+        if gate := settings["evaluation"]:
+            files[self.evaluation] = {"sources": [dict(s, weight=n) for s, n in
+                                                   zip(sources, gate["pairsBySource"], strict=True)]}
+        return files
+
+    def verify_inputs(self, settings):
+        for path, expected in self.inputs(settings).items():
+            compare(load(path), expected, path.name)
 
     def iteration(self, number: int):
         return Iteration(inside(self.root / f"i-{number:06d}"), number)
@@ -116,11 +162,20 @@ class Store:
             raise ValueError(f"Candidate changed at {path}")
         return path
 
-    def publish(self, run_id: str, run_digest: str, work: Iteration, incumbent: Candidate | None, promoted: bool):
-        files = {p.name: file_digest(p) for p in work.files()}
-        candidate = Candidate(work.number, files[work.weights.name], files[work.export.name])
-        checkpoint = Progress(work.number, candidate, candidate if promoted else incumbent, files[work.state.name])
-        save_json(work.manifest, {**asdict(checkpoint), "run": run_id, "files": files, "promoted": promoted})
+    def publish(self, run_id: str, run_digest: str, work: Iteration, previous: Progress, *, promoted: bool | None):
+        # None means collection only. Keep both prior model pointers intact.
+        trained = promoted is not None
+        pointer = load(self.pointer)
+        compare(pointer["runDigest"], run_digest, "runDigest")
+        if pointer["iteration"] != previous.iteration or work.number != previous.iteration + 1:
+            raise ValueError("The run advanced during this iteration")
+        files = {p.name: file_digest(p) for p in work.files(trained)}
+        candidate = previous.candidate
+        if trained:
+            candidate = Candidate(work.number, files[work.weights.name], files[work.export.name])
+        checkpoint = Progress(work.number, candidate, candidate if promoted else previous.incumbent, files[work.state.name])
+        save_json(work.manifest, {**asdict(checkpoint), "run": run_id, "files": files, "promoted": promoted,
+                                  "trained": trained, "parent": pointer["manifest"]})
         save_json(self.pointer, {
             "iteration": work.number, "runDigest": run_digest, "manifest": file_digest(work.manifest),
         })
@@ -133,15 +188,10 @@ class Store:
         if not pointer["iteration"]:
             return Progress()
         work = self.iteration(pointer["iteration"])
-        manifest = json.loads(checked(work.manifest, pointer["manifest"]))
-        if manifest["iteration"] != work.number or manifest["run"] != run_id:
-            raise ValueError("Iteration does not belong to this run")
-        for path in work.files():
-            if file_digest(path) != manifest["files"][path.name]:
-                raise ValueError(f"Iteration {work.number} damaged at {path.name}")
-        incumbent = manifest["incumbent"]
-        return Progress(work.number, Candidate(**manifest["candidate"]), Candidate(**incumbent) if incumbent else None,
-                        manifest["state"])
+        manifest = work.verify(run_id, pointer["manifest"])
+        candidate, incumbent = manifest["candidate"], manifest["incumbent"]
+        return Progress(work.number, Candidate(**candidate) if candidate else None,
+                        Candidate(**incumbent) if incumbent else None, manifest["state"])
 
     def restore(self, progress: Progress):
         work = self.iteration(progress.iteration)

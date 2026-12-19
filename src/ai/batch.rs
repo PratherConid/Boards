@@ -1,11 +1,12 @@
 //! A bounded queue for independent, sequential searches sharing one model.
 //! Only inputs, reply channels and worker-local slot numbers cross threads.
+mod metrics;
 use super::{
     predictions::Cache,
     tensors::{Input, Prediction},
 };
 use crate::Result;
-use serde::Serialize;
+use metrics::{Metrics, Report};
 use std::{
     collections::HashMap,
     sync::{
@@ -18,7 +19,7 @@ use std::{
 
 type Output = Result<Arc<Prediction>>;
 pub type Reply = (usize, Output);
-pub type Worker = JoinHandle<Result<Metrics>>;
+pub type Worker = JoinHandle<Result<Report>>;
 
 pub struct Limits {
     pub capacity: usize,
@@ -26,19 +27,6 @@ pub struct Limits {
     pub wait: Duration,
     pub cache_bytes: usize,
     pub batch_bytes: usize,
-}
-
-#[derive(Default, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Metrics {
-    batches: u64,
-    evaluated: u64,
-    hits: u64,
-    merged: u64,
-    largest_batch: usize,
-    largest_batch_bytes: usize,
-    queue_us: u64,
-    forward_us: u64,
 }
 
 struct Destination {
@@ -179,9 +167,6 @@ pub fn serve(
             }
             let n = batch.inputs.len();
             let start = Instant::now();
-            for dest in batch.replies.iter().flatten() {
-                stats.queue_us += start.duration_since(dest.queued).as_micros() as u64;
-            }
             let outputs = match forward(&batch.inputs) {
                 Ok(values) if values.len() == n => values,
                 result => {
@@ -192,11 +177,7 @@ pub fn serve(
                     return Err(error);
                 }
             };
-            stats.forward_us += start.elapsed().as_micros() as u64;
-            stats.batches += 1;
-            stats.evaluated += n as u64;
-            stats.largest_batch = stats.largest_batch.max(n);
-            stats.largest_batch_bytes = stats.largest_batch_bytes.max(batch.bytes);
+            stats.completed(&batch, start);
             for ((input, replies), value) in
                 batch.inputs.into_iter().zip(batch.replies).zip(outputs)
             {
@@ -206,7 +187,7 @@ pub fn serve(
                 }
             }
         }
-        Ok(stats)
+        Ok(stats.report(&limits))
     });
     (client, worker)
 }
@@ -214,7 +195,7 @@ pub fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::ai::tensors::{Features, Topology};
+    use crate::ai::tensors::{Features, StaticInputs, Topology};
 
     fn input(n: usize) -> Arc<Input> {
         Arc::new(Input {
@@ -222,7 +203,7 @@ mod tests {
                 nodes: vec![0.; n],
                 context: vec![],
             },
-            topology: Arc::new(Topology::Graph {
+            topology: Topology::prepare(StaticInputs::Graph {
                 sources: vec![],
                 targets: vec![],
                 degree: vec![0; n],

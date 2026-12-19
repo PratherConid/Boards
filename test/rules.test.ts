@@ -34,6 +34,9 @@ test("actions, structured moves and replay each validate a Chess move once", t =
 });
 
 test("repeat play samples again and branches only at the first different chance outcome", t => {
+  const session = new MatchSession({
+    game: "quantum-go", board: gridBoard(3, 3), resolution: "random", touchAutocollapse: false,
+  }, "Quantum Go");
   // Black always keeps 0. White keeps 1, then 3 twice, then 1 again after rewind.
   const draws = [0, 0, 0, 1, 0, 1, 0, 0];
   t.mock.method(globalThis.crypto, "getRandomValues", (values: Uint32Array) => {
@@ -41,9 +44,6 @@ test("repeat play samples again and branches only at the first different chance 
     assert.ok(draw !== undefined, "unexpected random draw");
     return values.fill(draw);
   });
-  const session = new MatchSession({
-    game: "quantum-go", board: gridBoard(3, 3), resolution: "random", touchAutocollapse: false,
-  }, "Quantum Go");
   const finish = session.game.actions(0).finish;
   const first = session.submit(0, [0, 8, finish]);
   const measured = session.submit(session.revision, [1, 3, finish]);
@@ -61,6 +61,8 @@ test("repeat play samples again and branches only at the first different chance 
   assert.equal(session.game.view(measured).pieces[1]?.color, 1);
   assert.equal(session.game.view(other).pieces[3]?.color, 1);
   const both = session.snapshot();
+  assert.ok(snapshot.lineage);
+  assert.equal(MatchSession.fromRecord(both).header().lineage, snapshot.lineage);
   assert.equal(session.variation(first, [1, 3, finish]), other);
   assert.deepEqual(session.snapshot(), both);
   assert.equal(session.head, live);
@@ -78,6 +80,7 @@ test("full snapshots synchronize only against a matching resolved game definitio
   dimensions.height = 9;
   const snapshot = session.snapshot();
   assert.ok(session.synchronize(snapshot));
+  assert.notEqual(new MatchSession(snapshot.config, snapshot.title).header().lineage, snapshot.lineage);
   assert.equal(session.synchronize({ ...snapshot, config: { game: "othello" } }), false);
   assert.deepEqual(session.config, { game: "othello", dimensions: { width: 8, height: 8 } });
   assert.ok(Object.isFrozen(session.config));

@@ -6,6 +6,7 @@ pub const HELP: &str =
 boards-ai match --against ID|PATH [--model ID|PATH] [--opening N] [--ms N]
 boards-ai replay [--input games.jsonl] [--features | --extract INDEX saved.json] [--encoder ID | --learner run.json] [--audit FILE]
 boards-ai describe [--config FILE] [--encoder ID] [--grid JSON]
+boards-ai preflight train|match --config FILE --grid JSON --seed N --games N [--start-index N]
 boards-ai grid FILE.cleg [--embed-scale N] [--samples N]
 boards-ai bind teacher|opponent --config FILE [--model ID|PATH]
 boards-ai inspect MODEL.onnx
@@ -15,6 +16,7 @@ Use --config FILE for a Boards game configuration or record, or --sizes 6,8,6x8 
 Self-play and bind teacher default to uniform MCTS. Use --model default for the game's evaluator.
 Choose a registered evaluator ID, a PyTorch .pt or ONNX .onnx path, or ID=PATH. Matches also accept random and game-specific samplers as players. Matches alternate colors in pairs with identical random openings.
 Use --python PATH --device cpu|cuda --games-per-worker N --batch-size N --wait-us N --cache-mib N --batch-mib N.
+Use --inference-timeout-ms N for a deadline per model load or batch (default off).
 Use --ms for an equal wall-time budget per move instead of --visits.";
 
 #[derive(PartialEq)]
@@ -22,6 +24,7 @@ pub enum Mode {
     Selfplay,
     Match,
     Describe,
+    Preflight { paired: bool },
     Bind { teacher: bool },
 }
 
@@ -53,6 +56,7 @@ pub struct Options {
     pub wait_us: u64,
     pub cache_mib: usize,
     pub batch_mib: usize,
+    pub inference_timeout_ms: Option<std::num::NonZeroU64>,
 }
 
 fn number<T: std::str::FromStr>(s: &str) -> Result<T> {
@@ -69,7 +73,7 @@ impl Options {
 
     pub fn parse(mode: Mode, mut args: impl Iterator<Item = String>) -> Result<Self> {
         let training = mode == Mode::Selfplay;
-        let paired = mode == Mode::Match;
+        let paired = matches!(mode, Mode::Match | Mode::Preflight { paired: true });
         let uniform = matches!(mode, Mode::Selfplay | Mode::Bind { teacher: true });
         let mut o = Self {
             games: 16,
@@ -99,6 +103,7 @@ impl Options {
             wait_us: 0,
             cache_mib: 64,
             batch_mib: 32,
+            inference_timeout_ms: None,
         };
         let mut explicit_visits = false;
         let mut explicit_games = false;
@@ -106,6 +111,23 @@ impl Options {
             let value = args
                 .next()
                 .ok_or_else(|| format!("Missing value for {key}."))?;
+            if matches!(mode, Mode::Preflight { .. })
+                && !matches!(
+                    key.as_str(),
+                    "--config"
+                        | "--sizes"
+                        | "--branch"
+                        | "--grid"
+                        | "--seed"
+                        | "--split"
+                        | "--games"
+                        | "--start-index"
+                        | "--run"
+                        | "--max-events"
+                )
+            {
+                return Err(format!("Unknown preflight option '{key}'."));
+            }
             if mode == Mode::Describe
                 && !matches!(
                     key.as_str(),
@@ -136,7 +158,7 @@ impl Options {
                 "--config" => o.pool = Pool::read(&value)?,
                 "--sizes" => {
                     for size in value.split(',') {
-                        o.pool.push(crate::othello::recipe(size)?, 1)?;
+                        o.pool.push(crate::othello::recipe(size)?)?;
                     }
                 }
                 "--visits" => {
@@ -153,7 +175,7 @@ impl Options {
                 }
                 "--cheap-probability" if training => o.cheap_probability = number(&value)?,
                 "--encoder" => o.encoder = Some(value),
-                "--grid" if !paired => {
+                "--grid" if mode != Mode::Match => {
                     o.grid = Some(
                         serde_json::from_str(&value)
                             .map_err(|e| format!("Invalid CNN grid: {e}"))?,
@@ -166,6 +188,7 @@ impl Options {
                 "--wait-us" => o.wait_us = number(&value)?,
                 "--cache-mib" => o.cache_mib = number(&value)?,
                 "--batch-mib" => o.batch_mib = number(&value)?,
+                "--inference-timeout-ms" => o.inference_timeout_ms = Some(number(&value)?),
                 "--output" => o.output = Some(value),
                 "--against" if paired => o.against = Some(value),
                 "--opening" => o.opening = number(&value)?,
@@ -174,7 +197,7 @@ impl Options {
             }
         }
         if o.pool.items.is_empty() {
-            o.pool.push(crate::othello::recipe("8")?, 1)?;
+            o.pool.push(crate::othello::recipe("8")?)?;
         }
         if explicit_visits && o.ms.is_some() {
             return Err("Choose one of --visits or --ms.".into());
@@ -209,7 +232,7 @@ impl Options {
         if training && o.output.is_none() {
             return Err("Specify --output for self-play.".into());
         }
-        if paired && o.against.is_none() {
+        if mode == Mode::Match && o.against.is_none() {
             return Err("Specify --against for a match.".into());
         }
         // A synchronous search must never run down a waiting game's clock.

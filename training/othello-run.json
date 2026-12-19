@@ -2,6 +2,7 @@
   "seed": 404801,
   "sources": [
     {
+      "family": "6x6",
       "recipe": {
         "game": "othello",
         "dimensions": {
@@ -11,6 +12,7 @@
       }
     },
     {
+      "family": "8x8",
       "recipe": {
         "game": "othello",
         "dimensions": {
@@ -20,6 +22,7 @@
       }
     },
     {
+      "family": "8x10",
       "recipe": {
         "game": "othello",
         "dimensions": {

@@ -1,5 +1,6 @@
 //! One local pipe exchange per batch. The Python process owns the loaded
 //! weights, device and network. Rust knows only the flat tensor contract.
+mod process;
 use crate::{
     ai::{
         tensors::{Batch, Input, Prediction},
@@ -7,12 +8,14 @@ use crate::{
     },
     Result,
 };
+use process::Process;
 use serde::Deserialize;
 use serde_json::Value;
 use std::{
     io::{BufReader, Read, Write},
+    num::NonZeroU64,
     path::Path,
-    process::{Child, ChildStdout, Command, Stdio},
+    process::{ChildStdin, ChildStdout, Command, Stdio},
     sync::Arc,
 };
 
@@ -35,17 +38,10 @@ pub struct Model {
 }
 
 pub struct Python {
-    child: Child,
+    process: Process,
+    input: ChildStdin,
     output: BufReader<ChildStdout>,
     buffer: Vec<u8>,
-}
-
-impl Drop for Python {
-    fn drop(&mut self) {
-        // An error in either process must not leave an orphaned GPU worker.
-        let _ = self.child.kill();
-        let _ = self.child.wait();
-    }
 }
 
 fn floats(dest: &mut Vec<u8>, values: &[f32]) {
@@ -57,7 +53,12 @@ fn indices(dest: &mut Vec<u8>, values: &[i64]) {
 }
 
 impl Python {
-    pub fn start(python: &str, path: &str, device: &str) -> Result<(Self, Model)> {
+    pub fn start(
+        python: &str,
+        path: &str,
+        device: &str,
+        timeout: Option<NonZeroU64>,
+    ) -> Result<(Self, Model)> {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("training/serve.py");
         let mut child = Command::new(python)
             .arg("-B")
@@ -70,12 +71,13 @@ impl Python {
             .map_err(|e| format!("Cannot launch '{python}' for {path}: {e}"))?;
         let output = BufReader::new(child.stdout.take().unwrap());
         let mut server = Self {
-            child,
+            input: child.stdin.take().unwrap(),
+            process: Process::new(child, timeout),
             output,
             buffer: vec![],
         };
         let bytes = server
-            .response(16 << 20)
+            .exchange(16 << 20)
             .map_err(|e| format!("Loading {path} failed. {e}"))?;
         let hello: Hello =
             serde_json::from_slice(bytes).map_err(|e| format!("Bad model header: {e}"))?;
@@ -97,19 +99,25 @@ impl Python {
         Ok((server, model))
     }
 
-    fn response(&mut self, limit: usize) -> Result<&[u8]> {
-        let mut size = [0; 8];
-        self.output
-            .read_exact(&mut size)
-            .map_err(|e| format!("Inference worker stopped: {e}"))?;
-        let size = u64::from_le_bytes(size);
-        if size > limit as u64 {
-            return Err("Oversized inference reply.".into());
-        }
-        self.buffer.resize(size as usize, 0);
-        self.output
-            .read_exact(&mut self.buffer)
-            .map_err(|e| format!("Incomplete prediction: {e}"))?;
+    fn exchange(&mut self, limit: usize) -> Result<&[u8]> {
+        self.process.exchange(|| {
+            // The worker sends its hello before waiting for an input batch.
+            self.input
+                .write_all(&self.buffer)
+                .map_err(|e| format!("Cannot send inference batch: {e}"))?;
+            let mut size = [0; 8];
+            self.output
+                .read_exact(&mut size)
+                .map_err(|e| format!("Inference worker stopped: {e}"))?;
+            let size = u64::from_le_bytes(size);
+            if size > limit as u64 {
+                return Err("Oversized inference reply.".into());
+            }
+            self.buffer.resize(size as usize, 0);
+            self.output
+                .read_exact(&mut self.buffer)
+                .map_err(|e| format!("Incomplete prediction: {e}"))
+        })?;
         Ok(&self.buffer)
     }
 
@@ -146,18 +154,11 @@ impl Python {
                 _ => return Err(format!("Missing input {}", port.name)),
             }
         }
-        self.child
-            .stdin
-            .as_mut()
-            .unwrap()
-            .write_all(&self.buffer)
-            .map_err(|e| format!("Cannot send inference batch: {e}"))?;
-
         let layout = &model.contract.layout;
         let extras = layout.extras.len();
         let values = layout.values.len();
         let expected = (n + b * (extras + values)) * 4;
-        let payload = self.response(expected)?;
+        let payload = self.exchange(expected)?;
         if payload.len() != expected {
             return Err("Prediction size does not match the batch.".into());
         }

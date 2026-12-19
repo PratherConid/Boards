@@ -132,5 +132,12 @@ pub fn inspect(bytes: &[u8]) -> Result<Value> {
     if let Some(grid) = contract.grid {
         info["grid"] = json!(grid);
     }
+    // Training provenance is advisory. Keep it out of model matching and the
+    // application catalog, but expose it to the offline inspector.
+    #[cfg(feature = "training")]
+    if let Some(extra) = model.metadata.iter().find(|e| e.key == "boards.training") {
+        info["training"] =
+            serde_json::from_str(&extra.value).map_err(|_| "Invalid training metadata.")?;
+    }
     Ok(info)
 }

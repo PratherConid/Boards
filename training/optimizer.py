@@ -1,22 +1,18 @@
 """One optimizer, averaging state and reproducible sampler across iterations."""
 
-import hashlib
-import random
-from collections import Counter, defaultdict
 from copy import deepcopy
-from itertools import batched
 from time import perf_counter
 
-import numpy as np
 import torch
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
-from artifacts import encoded
 from batches import Batch
 from networks import Inference
 from architectures import create_model
 from orientation import augment
-from options import Training
+from metrics import FitMetrics, calibration, validation
+from options import ADAMW, CLIP_NORM, Training
+from sampling import Draws, Sampler
 
 
 class Trainer:
@@ -25,13 +21,13 @@ class Trainer:
         self.options = cfg = options
         self.device = device
         self.extras = len(self.spec["layout"]["extras"])
-        self.rng = random.Random(seed)
+        self.sampler = Sampler(seed)
         self.seed = seed
         torch.manual_seed(seed)
         self.model = create_model(self.spec).to(device)
         if initial:
             self.model.load_state_dict(initial)
-        self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=cfg.learningRate)
+        self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=cfg.learningRate, **ADAMW)
         self.schedule = torch.optim.lr_scheduler.ExponentialLR(self.optimizer, gamma=cfg.decay)
         decay = cfg.averageDecay
         self.average = AveragedModel(self.model, multi_avg_fn=get_ema_multi_avg_fn(decay)) if decay else None
@@ -44,7 +40,7 @@ class Trainer:
             "optimizer": self.optimizer.state_dict(),
             "schedule": self.schedule.state_dict(),
             "average": self.average.state_dict() if self.average else None,
-            "sampler": self.rng.getstate(), "torch": torch.get_rng_state(),
+            "sampler": self.sampler.state(), "torch": torch.get_rng_state(),
             "cuda": torch.cuda.get_rng_state() if self.device == "cuda" else None,
             "steps": self.steps, "samples": self.samples,
         }
@@ -55,7 +51,7 @@ class Trainer:
         self.schedule.load_state_dict(state["schedule"])
         if self.average:
             self.average.load_state_dict(state["average"])
-        self.rng.setstate(state["sampler"])
+        self.sampler.restore(state["sampler"])
         torch.set_rng_state(state["torch"])
         if state["cuda"] is not None:
             torch.cuda.set_rng_state(state["cuda"])
@@ -66,70 +62,50 @@ class Trainer:
 
     def fit(self, dataset, fresh: int):
         cfg = self.options
-        limit = int(fresh * cfg.samplesPerFresh)
-        if limit <= 0:
-            raise ValueError("No fresh training samples for this iteration")
-        teacher = Inference(deepcopy(self.candidate())).eval() if cfg.surprise else None
-        self.model.train()
+        draws = Draws(self.sampler, cfg, fresh)
+        stats = FitMetrics()
         learning_rate = self.schedule.get_last_lr()[0]
-        trace = hashlib.sha256()
-        decisions = Counter()
-        used = 0
-        losses = []
+        teacher = None
+        initial = {}
         start = perf_counter()
-        for _ in range(cfg.steps):
-            rows = []
-            for _ in range(cfg.batch):
-                key, decision = dataset.sample(self.rng)
-                if used + len(decision) > limit:
-                    break
-                trace.update(encoded(key))
-                decisions[decision[0].family] += 1
-                rows.extend(decision)
-                used += len(decision)
-            if not rows:
-                break
+        for rows in draws.generate(dataset):
+            if not stats.steps:
+                if cfg.surprise:
+                    teacher = Inference(deepcopy(self.candidate())).eval()
+                if not self.steps:
+                    initial["before"] = calibration(self.model, dataset, self.extras, self.device, cfg.batch)
+            self.model.train()
             batch = Batch(rows, self.extras, self.device)
             if cfg.augmentGrid:
-                batch.inputs = augment(batch.inputs, self.spec["grid"], self.seed, self.steps + len(losses))
+                batch.inputs = augment(batch.inputs, self.spec["grid"], self.seed, self.steps + stats.steps)
             self.optimizer.zero_grad(set_to_none=True)
-            output = self.model(*batch.inputs)
-            loss = batch.objective(output, cfg.ownership, teacher)
-            loss.backward()
-            torch.nn.utils.clip_grad_norm_(self.model.parameters(), 2.0, error_if_nonfinite=True)
+            # When a warm start retains an inactive ownership head, leave its
+            # gradient unset so AdamW also skips decoupled weight decay on it.
+            output = self.model(*batch.inputs, auxiliary=cfg.ownership > 0)
+            objective = batch.objective(output, cfg.ownership, teacher)
+            objective.loss.backward()
+            norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), CLIP_NORM, error_if_nonfinite=True)
+            if not self.steps and not stats.steps:
+                before = [p.detach().clone() for p in self.model.parameters()]
             self.optimizer.step()
             if self.average:
                 self.average.update_parameters(self.model)
-            losses.append(loss.detach())
-            if used == limit:
-                break
-        if not losses:
-            raise ValueError("Training sample cap cannot fit one decision")
-        self.samples += used
-        self.steps += len(losses)
-        self.schedule.step()
-        loss = torch.stack(losses).mean().item()
+            stats.add(rows, batch, objective, norm)
+            if not self.steps and stats.steps == 1:
+                changes = [((p.detach() - old)**2).sum() for p, old in zip(self.model.parameters(), before, strict=True)]
+                initial["updateNorm"] = torch.stack(changes).sum().sqrt().item()
+                del before
+                initial["after"] = calibration(self.model, dataset, self.extras, self.device, cfg.batch)
+        self.samples += draws.used
+        self.steps += stats.steps
+        if stats.steps:
+            self.schedule.step()
         return {
-            "loss": loss, "steps": len(losses), "samples": used, "sampleLimit": limit,
-            "decisions": dict(decisions), "seconds": perf_counter() - start,
-            "learningRate": learning_rate, "trace": trace.hexdigest(),
+            **draws.report(), **stats.report(), "seconds": perf_counter() - start,
+            "learningRate": learning_rate, "totalSteps": self.steps, "totalSamples": self.samples,
+            "averagedSteps": int(self.average.n_averaged) if self.average else None,
+            **({"initialCalibration": initial} if initial else {}),
         }
 
-    @torch.inference_mode()
     def validate(self, dataset):
-        model = self.candidate().eval()
-        # Include each held-out decision once. Sum its conditional losses
-        # with the same prefix weights used during optimization.
-        totals = defaultdict(lambda: np.zeros(5))
-        for rows in batched(dataset.validation(), self.options.batch):
-            batch = Batch(rows, self.extras, self.device)
-            losses = batch.losses(model(*batch.inputs)).cpu().numpy()
-            for row, loss in zip(rows, losses):
-                weight = float(row.row("weight"))
-                observation = np.array([1, weight, *(loss * weight)])
-                for key in ("overall", f"family.{row.family}", f"vertices.{row.size}", f"prefix.{row.row('phase')}"):
-                    totals[key] += observation
-        return {
-            key: dict(rows=int(n), weight=w, policy=p / w, value=v / w, ownership=o / w)
-            for key, (n, w, p, v, o) in sorted(totals.items())
-        }
+        return validation(self.candidate(), dataset, self.extras, self.device, self.options.batch)

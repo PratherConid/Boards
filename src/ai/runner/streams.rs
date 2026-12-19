@@ -49,4 +49,8 @@ impl Streams {
     pub fn shared(&self, label: &str) -> Sampler {
         Self::stream(&self.pair, label, 0)
     }
+
+    pub fn setup_seeds(&self) -> [u32; 2] {
+        ["board", "setup"].map(|label| self.shared(label).index_u64(1 << 32) as u32)
+    }
 }

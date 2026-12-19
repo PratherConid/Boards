@@ -197,6 +197,7 @@ impl Run<'_> {
                             search: streams.game("search", node),
                             noise: training.then(|| streams.game("exploration", node)),
                             force_visits: training && full,
+                            record_prefixes: training && full,
                             record_paths: sample,
                         };
                         let stats = tree.decision(&game, id, &line, eval, options).await?;
@@ -209,7 +210,7 @@ impl Run<'_> {
                             &mut streams.game("sampling", node),
                         );
                         if training && full {
-                            let trace = tree.trace(&game, position, &chosen, eval).await?;
+                            let trace = tree.trace(&game, position, &chosen, &stats, eval).await?;
                             record.examples.extend(super::targets::examples(
                                 id,
                                 position.ply,

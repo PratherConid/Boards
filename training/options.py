@@ -4,8 +4,13 @@ The field names here match the persisted JSON. The optimizer, collector and
 promotion evaluator each receive only the section they consume.
 """
 
+import math
 from dataclasses import dataclass
 from typing import Literal
+
+ADAMW = {"betas": [0.9, 0.999], "eps": 1e-8, "weight_decay": 0.01}
+CLIP_NORM = 2.0
+
 
 def fields(data: dict, required=(), **defaults):
     if not isinstance(data, dict):
@@ -59,10 +64,19 @@ class Training:
     surprise: bool
     validation: float
     splitBy: str
+    sampleBy: Literal["game", "decision"]
     familyWeights: dict[str, float]
     cacheMiB: int
     rawVisits: bool
     augmentGrid: bool
+
+    def distribution(self, active):
+        """Normalize among families with trainable rows in this window."""
+        weights = {name: self.familyWeights.get(name, 1) for name in sorted(active)}
+        total = sum(weights.values())
+        if not math.isfinite(total):
+            raise ValueError("The total sampling weight must be finite")
+        return {name: value / total for name, value in weights.items()}
 
 
 @dataclass(frozen=True)
@@ -76,3 +90,4 @@ class Evaluation:
     incumbent: float
     opening: int
     confidencePenalty: float
+    bindings: dict[str, dict]

@@ -14,7 +14,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v3";
+pub const FORMAT: &str = "boards-selfplay-v4";
 pub const TARGETS: &str = "pruned-visits-v1";
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
@@ -114,7 +114,7 @@ pub struct Record {
     pub seed: Id,
     pub config: Value,
     pub setup_digest: String,
-    pub origin: Value,
+    pub origin: recipes::Origin,
     pub branch_length: usize,
     pub rules_version: usize,
     pub action_version: usize,
@@ -135,6 +135,19 @@ pub struct Record {
 }
 
 impl Record {
+    /// The same scheduled trajectory keeps its split when replayed under
+    /// another run ID or exported to a saved game and continued from there.
+    pub fn lineage(&self) -> String {
+        self.origin.lineage.clone().unwrap_or_else(|| {
+            recipes::digest(&json!([
+                self.origin.recipe,
+                self.seed,
+                self.split,
+                self.index
+            ]))
+        })
+    }
+
     pub fn new<G: Evaluate>(
         o: &Options,
         index: usize,

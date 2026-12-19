@@ -60,7 +60,7 @@ def verify(path: Path, network: Inference, spec: dict, example=None):
             np.testing.assert_allclose(x, y.numpy(), rtol=1e-4, atol=2e-5, equal_nan=False)
 
 
-def export(path: Path, model: torch.nn.Module, spec: dict, example=None):
+def export(path: Path, model: torch.nn.Module, spec: dict, example=None, *, training=None):
     """Pass a CPU copy of the candidate. Validation must precede publication."""
     network = Inference(model).eval()
     dimensions = {axis: torch.export.Dim(axis, min=0 if axis == "edges" else 1)
@@ -72,7 +72,10 @@ def export(path: Path, model: torch.nn.Module, spec: dict, example=None):
         dynamic_shapes=(tuple({0: axis} for axis in axes),),
     )
     graph = program.model_proto
-    onnx.helper.set_model_props(graph, {"boards": json.dumps(spec, allow_nan=False)})
+    metadata = {"boards": json.dumps(spec, allow_nan=False)}
+    if training is not None:
+        metadata["boards.training"] = json.dumps(training, allow_nan=False)
+    onnx.helper.set_model_props(graph, metadata)
     onnx.checker.check_model(graph)
     onnx.save(graph, path)
     verify(path, network, spec, example)

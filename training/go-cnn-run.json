@@ -2,10 +2,12 @@
   "seed": 2301,
   "sources": [
     {
+      "family": "rectangles",
       "recipe": "go.json",
       "weight": 2
     },
     {
+      "family": "9x9",
       "recipe": "go-9x9.json"
     }
   ],

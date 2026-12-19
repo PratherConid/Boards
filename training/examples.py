@@ -62,7 +62,7 @@ class Game:
     def count(self):
         return len(self.rows["decisions"]) - 1
 
-    def decision(self, index: int, family: int):
+    def decision(self, index: int, family: str):
         r = self.rows
         start, end = r["decisions"][index:index + 2]
         for i in range(start, end):

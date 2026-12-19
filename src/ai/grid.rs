@@ -66,9 +66,12 @@ impl GridSpec {
             let mut slot = 0;
             for (axis, &side) in self.side_lens.iter().enumerate().rev() {
                 if p[axis] >= side {
+                    let required: Vec<_> = (0..self.side_lens.len())
+                        .map(|d| points.iter().map(|q| q[d] + 1).max().unwrap())
+                        .collect();
                     return Err(format!(
-                        "Vertex {i} exceeds CNN sideLens {:?} on axis {axis} at embedScale {}. Need at least {} cells on that axis.",
-                        self.side_lens, self.embed_scale, p[axis] + 1
+                        "Vertex {i} exceeds CNN sideLens {:?} on axis {axis} at embedScale {}. Minimum sideLens for this draw: {required:?}.",
+                        self.side_lens, self.embed_scale
                     ));
                 }
                 slot = slot * side + p[axis];

@@ -25,20 +25,25 @@ def check(cfg: dict):
              cache=train["cacheMiB"])
     if train["splitBy"] not in ("game", "topology") or not 0 <= train["validation"] < 1:
         raise ValueError("Invalid validation split")
+    if train["sampleBy"] not in ("game", "decision"):
+        raise ValueError("Choose sampleBy game or decision")
+    if not isinstance(train["familyWeights"], dict):
+        raise ValueError("familyWeights must be a map of family IDs to weights")
     if search["cheapVisits"] > search["visits"] or not 0 <= search["cheapProbability"] < 1:
         raise ValueError("Invalid cheap search budget")
     if not 0 <= train["averageDecay"] < 1 or not 0 < train["decay"] <= 1:
         raise ValueError("Invalid averaging or learning rate decay")
     for x in (train["samplesPerFresh"], train["learningRate"], *train["familyWeights"].values()):
-        if not math.isfinite(x) or x <= 0:
+        if type(x) not in (int, float) or not math.isfinite(x) or x <= 0:
             raise ValueError("Sampling weights, learning rate and sample cap must be positive")
-    if not 0 <= train["ownership"] < math.inf:
+    if type(train["ownership"]) not in (int, float) or not 0 <= train["ownership"] < math.inf:
         raise ValueError("Invalid auxiliary loss weight")
-    if type(cfg["seed"]) is not int or not 0 <= cfg["seed"] < 2**64:
-        raise ValueError("Expected an unsigned 64-bit run seed")
+    for name in ("seed", "modelSeed"):
+        if type(cfg[name]) is not int or not 0 <= cfg[name] < 2**64:
+            raise ValueError(f"Expected an unsigned 64-bit {name}")
     if type(train["surprise"]) is not bool or type(train["rawVisits"]) is not bool:
         raise ValueError("Expected booleans for surprise and rawVisits")
-    if type(train["augmentGrid"]) is not bool or (train["augmentGrid"] and "grid" not in cfg):
+    if type(train["augmentGrid"]) is not bool or (train["augmentGrid"] and cfg.get("grid") is None):
         raise ValueError("augmentGrid must be a boolean and can only be enabled for CNNs")
     if search["teacherPolicy"] not in ("fixed", "latest", "promoted"):
         raise ValueError("Choose a fixed, latest or promoted teacherPolicy")
@@ -67,14 +72,16 @@ def check(cfg: dict):
 
 def expand(path: Path, *, initial_games: int | None = None):
     cfg = fields(load(path), ("seed", "sources", "encoder", "network", "search", "training", "evaluation"),
-                 alternatives=[], grid=None)
+                 alternatives=[], grid=None, modelSeed=None)
+    if cfg["modelSeed"] is None:
+        cfg["modelSeed"] = cfg["seed"]
     if not cfg["sources"]:
         raise ValueError("A training run needs at least one source")
 
     def recipe(value):
         return load(path.parent / value) if isinstance(value, str) else value
 
-    sources = [fields(row, ("recipe",), weight=1) for row in cfg["sources"]]
+    sources = [fields(row, ("recipe",), weight=1, family=None, lineage=None) for row in cfg["sources"]]
     for source in sources:
         positive(weight=source["weight"])
         source["recipe"] = recipe(source["recipe"])
@@ -83,7 +90,8 @@ def expand(path: Path, *, initial_games: int | None = None):
     cfg["training"] = fields(
         cfg["training"], ("steps", "batch", "windowGames", "samplesPerFresh"),
         learningRate=0.002, decay=1.0, averageDecay=0.98, ownership=0.0, surprise=False,
-        validation=0.15, splitBy="game", familyWeights={}, cacheMiB=256, rawVisits=False, augmentGrid=False,
+        validation=0.15, splitBy="game", sampleBy="game", familyWeights={}, cacheMiB=256,
+        rawVisits=False, augmentGrid=False,
     )
     search = fields(cfg["search"], ("games", "visits"), initialGames=None, opening=0, maxEvents=10000,
                     cheapProbability=0.0, cheapVisits=1, teacherPolicy="latest")
@@ -98,8 +106,8 @@ def expand(path: Path, *, initial_games: int | None = None):
     for section in (cfg["search"], cfg["evaluation"]):
         if section and (type(section["opening"]) is not int or section["opening"] < 0):
             raise ValueError("Opening must be a nonnegative integer")
-    configure(cfg)
     check(cfg)
+    configure(cfg)
     return cfg
 
 
@@ -112,8 +120,8 @@ def versions(runner):
     git = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
     files = [ROOT / "src/ai/tensors.json", ROOT / "Cargo.lock", ROOT / "Cargo.toml", *(ROOT / "src").rglob("*.rs"),
              *(ROOT / "public/chess_moves").glob("*.dl"), *(ROOT / "public/fonts/cleg").glob("*.ttf"),
-             *(f for f in (ROOT / "training").glob("*.py") if not f.name.startswith("test_"))]
-    sources = {str(f.relative_to(ROOT)): file_digest(f) for f in files}
+             *(f for f in (ROOT / "training").glob("*.py") if not f.name.startswith("test_") and f.name != "archive.py")]
+    sources = {f.relative_to(ROOT).as_posix(): file_digest(f) for f in files}
     return {
         "commit": git.stdout.strip(), "sources": digest(encoded(sources)), "runner": file_digest(runner),
         "python": platform.python_version(), "numpy": np.__version__,

@@ -16,20 +16,20 @@ $runner = ".\target\release\boards-ai.exe"
 python -m venv .venv
 $python = ".\.venv\Scripts\python.exe"
 & $python -m pip install --cache-dir .\checkpoints\.cache\pip -r training/requirements.txt
-& $python -B training/test_training.py
+& $python -B -m unittest discover -s training -p "test_*.py"
 $run = ".\checkpoints\go\trial"
 & $python -B training/train.py --config training/go-run.json --run $run
 ```
 
-To train Othello, use `--config training/othello-run.json` and a different run directory. The [Othello starter](othello-run.json) evaluates candidates against Position and mobility on 6×6, 8×8 and 8×10. Start with CPU. Pass `--device cuda` with a CUDA-enabled PyTorch installation to use a GPU for training and PyTorch self-play. Export checks and automatic promotion matches use CPU ONNX Runtime. No download of a trained model is required.
+To train Othello, use `--config training/othello-run.json` and a different run directory. The [Othello starter](othello-run.json) evaluates candidates against Position and mobility on 6×6, 8×8 and 8×10. Start with CPU. Pass `--device cuda` with a CUDA-enabled PyTorch installation to use a GPU for training and PyTorch self-play. Export checks and automatic promotion matches use CPU ONNX Runtime. No download of a trained model is required. The tests check exported models against real replay data. With Node 24 and `npm ci` they also exercise the [WASM client](../src/ai/inference.ts).
 
 The [small Go run](go-run.json) starts with 32 games of uniform MCTS across [random rectangles](go.json) and the default 9×9 board. It replays every event in Rust, trains on verified decisions, evaluates held-out rows, exports a candidate and plays reversed pairs against two built-ins. Eight pairs are a smoke test. Use larger, independent samples to assess strength.
 
-One **iteration** covers self-play, training and export. If evaluation is enabled, matches determine whether the candidate becomes the incumbent. The trainer saves every completed iteration. See `i-000001/matches.json` for the scores and `i-000001/manifest.json` for the candidate and incumbent. The candidate can be opened in the browser under **AI → Local AI settings**. Use standard Go rules with the default 9×9 preset or the program `rectB(randInt(5, 7), randInt(5, 7));`.
+An **iteration** collects its scheduled games and commits the result. An optimizer update produces a new candidate. With evaluation enabled, `matches.json` records scores and `manifest.json` identifies the candidate and incumbent. When no whole decision fits the available training allowance, the trainer commits the collection and sampler state alone. It skips export, evaluation and learning rate decay, keeps both model pointers, and advances to the next task index. [Inspect the coverage and limits](#sampling-and-validation) before increasing the iteration count.
 
 ### Command-line options
 
-Run `python -B training/train.py --help` for the [trainer options](cli.py) or `& $runner --help` for the [standalone tools](#run-the-native-tools-directly). The trainer takes runtime options on the command line and reads the experiment settings from [the run JSON](#configure-a-run).
+Run `python -B training/train.py --help` for the [trainer options](cli.py) or `& $runner --help` for the [standalone tools](#run-the-native-tools-directly). The trainer takes runtime options on the command line and reads the experiment settings from [the run JSON](#configure-a-run). The trainer and standalone runner both accept `--wait-us`, `--cache-mib`, `--batch-mib` and `--inference-timeout-ms` for neural inference. See [batching and timing](#run-the-native-tools-directly).
 
 If you use [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L101-L169), pay particular attention to the two batch sizes and the unit used for the first collection.
 
@@ -81,6 +81,8 @@ The trainer needs a fixed box and an explicit network kind. To estimate the box 
 
 For a mixture, take the largest required length **on each axis** over all programs and draws. All inputs to one CNN need the same dimension. The validity channel distinguishes a missing vertex from a legal empty intersection.
 
+Before collection the trainer [checks the scheduled draws](../src/ai/runner/grid.rs) for each training and match grid, including file opponents. It uses the actual split, start index, seed and pair schedule. A collision or overflow stops the iteration with the failing task and seeds. Choose a new grid or encoding and start a new run. Retrying the same draws with the same grid repeats the failure. `metrics.json` records occupied fractions and geometry bytes per row, per optimizer batch of single-prefix decisions and per serving batch. Extra prefixes increase optimizer memory. These estimates exclude model activations and framework overhead.
+
 ### Training orientations
 
 Set `training.augmentGrid` to `true` to sample one orientation per optimizer batch. The CNN starter enables it. Omitting it leaves orientations unchanged. The sampled transformation can reflect any axis and exchange axes of equal length. A square allows eight orientations, a cube 48. The validity plane, vertex slots and edge subpixels move together. Original vertex IDs and training targets stay in game order. The run seed and global optimizer step determine the orientation, so resuming preserves the sequence. Validation and deployed models always use the original orientation.
@@ -105,22 +107,25 @@ To compare architectures on identical data, use `--retrain` with a dataset snaps
 
 ## Run files and recovery
 
-Run artifacts stay under the repository root in ignored directories. Each run has its own ID even when the recipe and seed are identical. The current formats are `boards-run-v4`, `boards-dataset-v2` and `boards-selfplay-v3`. The ONNX model format remains `boards-model-v1`. The directory names below follow the first example.
+Run artifacts stay under the repository root in ignored directories. Each run has its own ID even when the recipe and seed are identical. The current formats are `boards-run-v5`, `boards-dataset-v3` and `boards-selfplay-v4`. The ONNX model format remains `boards-model-v1`. The directory names below follow the first example.
 
 | Under `checkpoints/go/trial/` | Purpose |
 | --- | --- |
-| `run.json` | Expanded settings, model specification, random stream version, source and dependency versions, seed, run ID and any warm-start or offline inputs. |
+| `run.json` | Expanded settings, source and model catalog, seeds, run ID, pinned opponents, optimizer settings, dependency and stream versions, and any warm-start or offline inputs. |
 | `initial.pt` | Learner's starting weights and input specification. The `initialWeights` digest in `run.json` identifies the exact file. Only a warm start uses this file for self-play. |
 | `recipes.json`, `model-configs.json` | Scheduled training sources and the full set of supported sources including alternatives, respectively. |
 | `evaluation.json` | When evaluation is enabled, the source quotas for a complete paired comparison. |
 | `data/games/`, `data/features/` | Immutable raw records addressed by digest and derived feature files. Each game stores its topology once. |
-| `i-000001/collection.json`, `i-000001/dataset.json` | Pinned teacher, iteration and scheduled game range, then the replay window, per-game digests, split assignments and fresh-data summary. |
-| `i-000001/state.pt`, `i-000001/metrics.json` | Optimizer, schedule, sampler, random state, live and averaged weights, counters and measurements. |
-| `i-000001/candidate.pt`, `i-000001/candidate.onnx` | PyTorch self-play weights and the portable inference graph. Their file digests differ. |
-| `i-000001/matches.json`, `i-000001/manifest.json` | Comparison results, file hashes, candidate and incumbent identities and promotion decision. |
-| `latest.json` | Number and manifest digest of the last committed iteration. The incumbent can come from an older iteration. |
+| `data/splits/` | Immutable additions to the [split history](splits.py). Each file identifies its parent by digest. |
+| `i-000001/collection.json`, `i-000001/dataset.json` | Teacher identity, age and task range, active games, all fresh digests, split history reference and coverage by source and family. |
+| `i-000001/state.pt`, `i-000001/metrics.json` | Optimizer, schedule, sampler including any deferred decision, RNG states, live and averaged weights, counters and diagnostics. |
+| `i-000001/candidate.pt`, `i-000001/candidate.onnx` | After an update, PyTorch weights for self-play and the portable inference graph. Their file digests differ. |
+| `i-000001/manifest.json`, `i-000001/matches.json` | Commit and parent digests, artifact hashes and model pointers. Only trained iterations write the comparison summary. |
+| `latest.json` | Number and manifest digest of the last committed iteration. Either model pointer can refer to an older iteration. |
 
 The [initializer](run_state.py) checks the network and evaluation opponents in a staging directory before publishing a new run. The [run store](run_store.py) commits the iteration manifest before atomically replacing the pointer. Successful commits retire collection scratch files. Keep the raw games for retained snapshots. Missing feature files are regenerated on demand from verified records, and a digest mismatch stops training. A raw record can outlive its encoder, and offline retraining rebuilds the features for the new learner. Only [published ONNX files](#publish-a-promoted-export) belong under `models/`.
+
+The trainer holds an OS lock on `.writer.lock` while advancing a run. The lock releases on process exit. Leave the file in place. `--resume` verifies the latest commit and checks older artifacts as needed. To check every committed manifest, initial weights, raw game, derived cache, match log and split assignment, run `& $python -B training/archive.py $run`. [Archive verification](archive.py) reads files without replaying games or loading models. Recover missing raw games from a backup. Derived files can be rebuilt from the raw games.
 
 ## Continue, initialize or reuse data
 
@@ -135,10 +140,10 @@ The [initializer](run_state.py) checks the network and evaluation opponents in a
 & $python -B training/train.py --config training/go-run.json --run checkpoints/go/offline --retrain "$run\i-000001\dataset.json"
 ```
 
-- **Resume** checks the pinned run configuration, program and runner digests, library versions, device and iteration checksums. Pass the original `--config` to compare it field by field. Omitting it uses the frozen settings. Worker count, concurrent games, batch size and the target iteration can change. Resume restores the live and averaged weights, optimizer, scheduler, sampler, random states and counters.
-- **Recovery** starts from the last committed iteration. For the next iteration, it rechecks complete lines from interrupted attempts against the teacher, plan, indexed recipe and replay. A truncated final line is ignored. Only missing indices are scheduled. Invalid complete games stop the iteration and leave the offending shard and a diagnostic in `rejected.json`. Keep one writer per run directory.
-- **Warm start** imports a `candidate.pt` with matching game, rules revision, encoder, layout, network and grid settings. The new run binds those weights to its own recipes and uses them for both initial self-play and optimization. Use resume to continue an existing self-play lineage.
-- **Retrain** accepts one or more raw JSONL files or dataset snapshots. Keep snapshots with their run's `data/games/` directory. The runner rebuilds observations and checks them against the learner. Snapshots retain their training and validation assignments. Conflicting assignments for the same group are rejected. Use raw JSONL to request a new split. The offline learner uses all supplied games, even when the self-play window is smaller. An empty, incompatible, duplicate or damaged source fails. Retraining has a single iteration and never starts self-play. Set `evaluation` to `null` to skip promotion matches too.
+- **Resume** checks the pinned run configuration, program and runner digests, library versions, device, opponent identities and latest iteration checksums. Pass the original `--config` to compare it field by field. Omitting it uses the frozen settings. Worker count, concurrent games, inference limits and the target iteration can change. Resume restores the live and averaged weights, optimizer, scheduler, sampler, random states and counters.
+- **Recovery** starts from the last committed iteration. For the next iteration, it rechecks complete lines from interrupted attempts against the teacher, plan, indexed recipe and replay. A truncated final line is ignored. Only missing indices are scheduled. Invalid complete games stop the iteration and leave the offending shard and a diagnostic in `rejected.json`. The `collection` report in `metrics.json` associates runtime statistics with the exact task indices they cover. Recovered games with missing statistics still count toward `verifiedGames` and appear in `gamesMissingTelemetry`.
+- **Warm start** imports a `candidate.pt` with matching game, rule revision, encoder, layout, network and grid. It starts a fresh optimizer and window. Keep the file next to its original run data. With the same `splitBy`, the new run inherits all prior group assignments, including those evicted from the window. A detached checkpoint or different split strategy can leave prior exposure unknown. Check `splitHistory.knownAncestry` before interpreting validation results.
+- **Retrain** accepts raw JSONL, dataset snapshots or both. A snapshot supplies its active window and references `data/games/` in its run. The [importer](retrain.py) takes a union by `(run, split, index)`, counts identical records once and rejects different contents for one task. It re-encodes the games for the learner. See `collection.imports` in `metrics.json` for unique and duplicate counts per input file. When verified replay fails, `rejected.json` identifies the input that supplied the invalid game. Snapshot partitions and inherited assignments must agree. Only new groups receive a new split. Retraining fits once on the full union without self-play. Empty, incompatible or damaged data and an allowance too small for an update fail explicitly. Set `evaluation` to `null` to skip comparisons too.
 
 ## Configure a run
 
@@ -147,10 +152,11 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 | Field | Effect |
 | --- | --- |
 | `seed` | Unsigned 64-bit seed. Task index, split and stream name determine each random stream independently of scheduling. |
-| `sources` | Each entry has a `recipe` object or filename and an optional positive integer `weight`. Weights define a repeating schedule. Weights 2 and 1 give the first source two games and the second one game per cycle. |
+| `modelSeed` | Unsigned 64-bit seed for initializing weights. Defaults to `seed`. Vary it to compare initializations on the same scheduled tasks. |
+| `sources` | Each entry has a `recipe` object or filename and optional `weight` (positive integer), `family` and `lineage` fields. Weights define a repeating schedule. Weights 2 and 1 give the first source two games and the second one game per cycle. |
 | `alternatives` | Additional recipe objects or filenames explicitly accepted by the model. These supply no training games. |
 | `encoder` | Registered Rust encoder. Both Go networks use `go-graph-v1`, which encodes observations in vertex order. Othello uses `othello-v1`. All sources and alternatives must have compatible ordered channel layouts. |
-| `network` | `residual-graph-v1` takes `width` and `layers`. `residual-cnn-v1` defaults to `width` 64, `layers` equal to the longest side and `kernelSize` 3 (odd and at least 3). `pointwise-v1` takes `width` and requires a single value and a single extra action. |
+| `network` | `residual-graph-v1` takes `width` and `layers`. `residual-cnn-v1` defaults to `width` 64, `layers` equal to the longest side and `kernelSize` 3 (odd and at least 3). `pointwise-v1` takes `width` and requires a single value and a single extra action. Graph and CNN models can keep `auxiliary: true` when `training.ownership` is zero. This preserves the ownership head for transfer and leaves its weights unchanged during fitting. By default the head exists only for positive ownership loss. |
 | `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
 | `search` | Set `games` per iteration, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. Choose [`initialGames` and `teacherPolicy`](#choose-the-self-play-teacher) for self-play. |
 | `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. `windowGames` bounds the training games in the replay window. `samplesPerFresh` limits optimizer rows per new training row in that window. |
@@ -166,13 +172,13 @@ Set `search.initialGames` to a positive integer, or override it with `--initial-
 & $python -B training/train.py --config training/go-run.json --run checkpoints/go/first50 --initial-games 50 --iterations 2
 ```
 
-The first collection uses game indices 0–49 and the second uses 50–81. The source schedule and seed streams continue across this boundary. The count includes games held out for validation and games without targets. The [replay window](#sampling-and-validation) still limits the data used for training. If the first collection has no trainable decisions the run stops with an error.
+The first collection uses game indices 0–49 and the second uses 50–81. The source schedule and seed streams continue across this boundary. The count includes games held out for validation and games without targets. The [replay window](#sampling-and-validation) still limits the data used for training. If an iteration cannot update the learner, the current teacher stays in use.
 
-The effective count is saved in `run.json`. Resume with `--run <directory> --resume` to reuse it. If you repeat `--config` for verification, repeat any command-line override too. Offline `--retrain` runs skip self-play.
+The effective count is saved in `run.json`. `collection.json` identifies the generating weights by digest when applicable. `teacherIteration` is zero for the initial teacher. `teacherAge` counts completed iterations since the current teacher was produced in this run. Resume with `--run <directory> --resume` to reuse it. If you repeat `--config` for verification, repeat any command-line override too. Offline `--retrain` runs skip self-play.
 
 `search.teacherPolicy` controls which evaluator plays subsequent games.
 
-| Policy | Teacher after the first iteration |
+| Policy | Teacher after a collection |
 | --- | --- |
 | `latest` (default) | Use the latest committed candidate regardless of evaluation results. |
 | `fixed` | Keep the initial teacher throughout training, either uniform or the warm-start network. |
@@ -184,25 +190,35 @@ The optimizer always resumes from the most recently committed training state. Ch
 
 1. The [runner](../src/ai/runner/play.rs) schedules whole games and fixes the teacher for the iteration. Matches accept `--against random` in every game and `--against random-no-eye-fill` in Go. These algorithms supply no visit distribution and cannot act as training teachers.
 2. Training mixes 20% Dirichlet noise into root priors. Early self-play samples complete moves by visit count, then chooses the leading candidate once the ply reaches half the vertex count rounded down. Opening moves, forced moves, recovery, chance events and cheap searches stay in the [record](../Architecture.md#self-play-records-and-replay) without policy targets.
-3. At each genuine choice along the selected path, [Rust](../src/ai/runner/targets.rs) records legal actions and raw and adjusted visits. It subtracts forced exploration from lower-visit actions at the root. A legal action can have zero target mass. One search budget covers the full decision, so later choices may have much less evidence.
+3. At each genuine choice along the selected path, [Rust](../src/ai/runner/targets.rs) records legal actions and raw and adjusted visits. It subtracts forced exploration from lower-visit actions at the root. A legal action can have zero target mass. One search budget covers the full decision, so later choices may have much less evidence. Each row also records inherited outgoing visits and any forced root increments. Replay recomputes adjusted targets from these counts.
 4. The [objective](batches.py) combines masked policy cross-entropy, mean squared error across utility channels and optional ownership cross-entropy averaged over real vertices. Each decision divides its weight equally among trained prefixes. Go targets use stable seat order. A sole winner receives +1, tied leaders 0 and other seats −1. A draw gives everyone 0. Othello uses the acting seat's scalar.
 5. Go ownership labels distinguish neutral sites, stones by color and empty territory by color. For C colors the auxiliary head has `2C + 1` classes. The starters use weight 0.2. Missing labels are ignored. The [export](portable.py) emits site logits, extra action logits and utilities only.
 
 ### Sampling and validation
 
-Games are split before sampling. The default `splitBy` is `game` with `validation` 0.15. All decisions from a game and every prefix of a decision stay together. Recorded starts from the same saved tree stay in the same group, including when the chosen head changes. Choose `topology` to hold out boards. Transposed ordinary rectangles share a group. Other graphs use ordered adjacency, which does not identify arbitrary relabelings. Supply enough groups for both training and validation. For a single fixed board, use the game split to get a validation set. Set `validation` to 0 to train without creating new held-out groups. Previously held-out games in imported snapshots remain held out. A run with no validation decisions reports no validation metrics.
+`training.splitBy` defaults to `game`. The `validation` fraction defaults to 0.15. All decisions and prefixes from one lineage stay together. Boards JSON saves and `replay --extract` carry `lineage` across copies, head changes and revisions. For an external tree without this field, set the same source `lineage` on each revision. Otherwise the whole tree digest groups its heads, and an edited tree has a different digest. For generated games the lineage uses recipe, seed, split and task index.
 
-The trainer keeps up to `windowGames` training games and a separate validation window of up to `max(1, round(windowGames × validation))` games. Offline imports use all supplied games and assign family numbers in sorted order of recipe digest. The snapshot preserves the original source numbers for audits.
+Choose `topology` to hold out boards. Transposed ordinary rectangles share a group. Other graphs use ordered adjacency. With a single topology there may be no validation set. A small number of groups can hold out an entire source. `validation: 0` disables new holdouts while preserving existing assignments. The trainer reports missing and held-out sources before fitting and omits validation metrics when there are no validation rows.
 
-The sampler draws a family, a game and a decision. Family weights are equal by default. For a 3-to-1 training ratio set `"familyWeights": {"0": 3, "1": 1}` in `training`. These weights are independent of the iteration quotas. The trainer uses adjusted visits by default. `rawVisits` switches to unpruned visits. `surprise` adds weighting from divergence against a frozen copy of the network. `ownership` sets the auxiliary loss coefficient. `learningRate`, `decay`, `averageDecay` and `cacheMiB` control AdamW, per-iteration learning rate decay, weight averaging and the data cache. The optimizer stops at the step limit or the sample cap, which is based on fresh training rows still in the replay window. [Validation](optimizer.py) reports losses overall and by family, vertex count and prefix length.
+The [window](data_window.py) keeps up to `windowGames` training games and up to `max(1, round(windowGames × validation))` validation games separately. The [split ledger](splits.py) retains earlier assignments after eviction. `dataset.json` reports fresh and retained counts by family, the original run and source indices, split coverage, distinct seeds, starts, trajectories, topologies, raw and feature bytes, endings and search statistics by prefix. Inspect `sharedTreeStarts` for saved paths that appeared on both sides of a split with conflicting lineage IDs.
+
+A `family` is a stable sampling ID. Supply an explicit name such as `rectangles` to reference it in `training.familyWeights`. Defaults use `recipe:<digest>` or `tree:<lineage>`. Those prefixes are reserved. Give unrelated recipes distinct IDs, even across imported runs. Separate names can distinguish uses of the same recipe. For a 3-to-1 ratio in the Go starter use `"familyWeights": {"rectangles": 3, "9x9": 1}`. Weights default to one and normalize over the families with retained training rows. Each family’s actual selection probability is in `coverage.families`.
+
+The [sampler](dataset.py) first chooses a family, independently of generation quotas. With `sampleBy: "game"` (default), it chooses a game uniformly, then a decision uniformly within that game. With `"decision"` every retained decision in the family has the same chance. Sampling uses replacement. A complete decision contributes all its trained prefixes.
+
+`training.batch` counts decisions. `samplesPerFresh` grants row credit for each new training row retained in the window. The [optimizer](optimizer.py) stops at `steps` or when the next whole decision would exceed that credit. A partial batch can still produce an update. The [sampler state](sampling.py) preserves the exact deferred decision and blocked credit across resume and window eviction. Reaching the step limit carries only fractional credit.
+
+`rawVisits` switches from adjusted to raw targets. `surprise` weights rows by one plus the policy KL divergence from the frozen starting candidate. `ownership` sets the auxiliary loss coefficient. `learningRate`, `decay`, `averageDecay` and `cacheMiB` control AdamW, decay per successful fit, averaging per update and the data cache. [Metrics](metrics.py) include loss weighted over all sampled rows, the mean of step losses, head sums and effective weight, batch sizes, family draws and weights, gradients, clipping and the binding limit. The first update also records value calibration and legal policy entropy by board size on each game’s first trainable prefix. Validation uses the original weights and reports head losses plus the uniform legal policy baseline overall and by family, size and prefix length.
+
+### Paired evaluation
 
 By default, evaluation divides the pairs evenly across the sources, assigning any remainder in source order. Training weights do not affect this schedule. Set `evaluation.pairsBySource` to an explicit array such as `[4, 2, 2]` for eight pairs over three sources. Every source needs at least one pair. Set `evaluation.reuseOpenings` to false to advance the match seed each iteration. It defaults to true.
 
-For each comparison, the candidate plays both seats on the same setup and opening. Its score is wins plus half the draws divided by games. Each pair average is one observation. The optional `confidencePenalty` multiplies the paired standard error and subtracts that amount before checking the threshold. Every configured comparison must pass. A failed comparison keeps the incumbent. A completed iteration always preserves its candidate and training state.
+Each pair reverses seats on the same setup and opening. A game with no player decisions is automatic. An automatic game excludes the whole pair, as does a pair in which one player never chose a move. Direct samples and searches both count. `scheduledPairs`, `pairs`, `excludedPairs`, `automaticGames` and the two players’ `decisions` distinguish scheduled games from evidence. An incomplete comparison is inconclusive and cannot promote. A changed opponent file fails verification even if its interface still matches.
 
-[Promotion](promotion.py) uses the overall score for each opponent and budget. Inspect the [per-family and per-seat results](evaluate.py) too. A model can pass overall while failing on one program. Reserve independent openings and, when relevant, whole programs for a final comparison with the model fixed. Compare both equal visits and equal time. Timing, batch composition and floating-point differences can change search paths even with the same seed. Use recorded events for exact replay.
+[Promotion](promotion.py) scores eligible pairs using one point per win and half per draw. `confidencePenalty` multiplies the pooled standard error of pair means (`pairedSE`) and subtracts it from the score before checking each threshold. Every comparison must pass. [Results](evaluate.py) also show scores by source and seat. `fixedMixSE` estimates uncertainty conditional on the scheduled source mix when all pairs qualify and every source has at least two pairs. It is diagnostic. Reserve independent openings for final comparisons. Timing and numerical differences can affect search even at a fixed seed.
 
-An `alternatives` entry makes a configuration eligible without scheduling games from it. The exported `gameConfigs` combines both lists. To distinguish training sources from alternatives, check `run.json`. The [matcher](../Architecture.md#model-discovery-and-the-ui) checks rules and normalized Cleg tokens. The runner preflights fixed boards. For a per-game program it uses a sample to obtain the layout and checks [grid fit](#size-a-grid) on each actual draw.
+The exported `spec.gameConfigs` combines scheduled sources and `alternatives` for [model matching](../Architecture.md#model-discovery-and-the-ui). The separate `boards.training` metadata, exposed by `inspect` as `training`, identifies each declared source by family, recipe digest and keys, lists alternative keys, and reports cumulative sampled decisions in `drawsThisRun`. These counts describe this run alone. Warm-start weights can include earlier experience.
 
 ### Train on Cleg presets
 
@@ -234,6 +250,7 @@ New-Item -ItemType Directory -Force -Path $lab | Out-Null
 & $runner describe --config training/go.json --encoder go-graph-v1
 $info = & $runner inspect "$run\i-000001\candidate.onnx" | ConvertFrom-Json
 $info.spec.gameConfigs | ConvertTo-Json -Depth 20
+$info.training | ConvertTo-Json -Depth 20
 & $runner selfplay --config training/go.json --model uniform --games 8 --visits 48 --seed 431 --output "$lab\games.jsonl"
 & $runner replay --input "$lab\games.jsonl"
 & $runner replay --input "$lab\games.jsonl" --audit training/go.json
@@ -246,15 +263,24 @@ $info.spec.gameConfigs | ConvertTo-Json -Depth 20
 
 Standalone `selfplay` defaults to `--model uniform`. Use `--model default` to request the game's usual evaluator, or supply a registered ID or checkpoint path. Each invocation generates `--games` games with one evaluator. The Python trainer coordinates the switch between iterations.
 
-`bind teacher` and `bind opponent` check registrations against the supplied recipes. `describe` prints the required input and output layout for a configuration. `inspect` uses the application’s model reader and prints the content ID, matching keys, network and supported configurations without running inference. Cleg sources appear as normalized token sequences.
+`bind teacher` and `bind opponent` check registrations against the supplied recipes. `describe` prints `spec` and the identities and configuration keys of its `sources`. `inspect` reads the model ID, matching keys, specification and any training metadata without running inference. Cleg programs appear as normalized token sequences.
 
-Runner outputs are created exclusively. Choose new names when repeating a command. Use `--run` and `--start-index` or sorted `--indices` to give independently recorded self-play tasks unique IDs. The default split names are `train` and `match`. For equal-time matches replace `--visits` with `--ms`. The runner gives each worker one timed game and still batches across workers. Match game counts and starting indices must be even. Use `--opening 0` to let players act from the start.
+Use `preflight train` or `preflight match` with `--config`, `--grid`, `--seed`, `--start-index` and `--games` to check an indexed range without inference. For instance, after creating a CNN run, pass its frozen settings directly.
+
+```powershell
+$cfg = Get-Content -Raw "$run\run.json" | ConvertFrom-Json
+$grid = $cfg.spec.grid | ConvertTo-Json -Compress
+if ($PSVersionTable.PSVersion -lt [version]'7.3' -or $PSNativeCommandArgumentPassing -eq 'Legacy') { $grid = $grid.Replace('"', '\"') }
+& $runner preflight train --config "$run\recipes.json" --grid $grid --seed $cfg.settings.seed --start-index 0 --games $cfg.settings.search.initialGames
+```
+
+Runner outputs are created exclusively. Choose new names when repeating a command. Use `--run` and `--start-index` or sorted `--indices` to give independently recorded self-play tasks unique IDs. The default split names are `train` and `match`. For equal-time matches replace `--visits` with `--ms`. The runner gives each worker one timed game and still batches across workers. Match game counts and starting indices must be even. Use `--opening 0` to let players act from the start. `rawOutcomes` includes every terminal game. Run `evaluate.py` on the match records to see only eligible pairs in the score.
 
 - A fixed input is a full game configuration. A saved game uses the selected head, or a node specified by `--branch`. This restores the actual path, including chance, automatic moves and repetition history. Earlier moves receive no new targets. All current games can play with their [registered built-ins](../Readme.md#built-in-evaluators). Sampling algorithms are available in matches only. The `--sizes 6,8,6x8` shortcut is specific to Othello.
 - [Generated inputs](go.json) use a Cleg board with `"sampling": "per-game"` or `"sampling": "fixed"` plus a 32-bit `seed`. For Quantum Go supply its ordinary configuration fields under `rules`, excluding the board and game ID. For Dots and Boxes use `"rules": {"selector": "(all quad)"}`. For graph Chess and Amazons use their graph settings and optionally `"randomized": true`. A separate stream controls opening or face generation. A failed setup reports the task and seed.
 - **Replay** verifies masks, selected paths, visits, actors, chance outcomes, positions and terminal supervision. The saved board and events are sufficient. `--audit` also reruns the recipe. `--features` emits re-encoded observations, optionally with `--encoder ID` or `--learner run.json`. `--extract` writes a normal game JSON file for the Boards UI.
-- **Batching** uses `--workers` native threads with `--games-per-worker` independent games each. A game awaits one evaluation at a time. `--batch-size` limits positions, `--batch-mib` limits packed input payload and `--cache-mib` budgets prediction caching. The default `--wait-us 0` takes all ready inputs without an intentional delay. Start small. Keep total AI parallelism on this laptop [below 16](../Architecture.md#contract-checks), including library threads.
-- **Metrics** include actual forwards, evaluated positions, cache hits, merged requests, peak batch size, aggregate queue and forward microseconds, elapsed playing time, visit counts, and decision latency. Total elapsed time also includes loading the model. Stochastic search can amplify small numerical differences between devices and runtimes. Compare predictions with tolerances. Replay stored events when exact outcomes matter.
+- **Batching** uses `--workers` native threads with `--games-per-worker` independent games each. A game awaits one evaluation at a time. `--batch-size` caps positions. The trainer’s defaults allow six concurrent games, so six is the largest possible batch even with a limit of 16. `--batch-mib` caps packed inputs (default 32 MiB), `--cache-mib` budgets prediction caching (64 MiB, zero disables) and `--wait-us` controls intentional waiting (zero by default). `--inference-timeout-ms` optionally terminates a stalled worker during model load or a single batch exchange. Idle time is excluded. The deadline is disabled by default. Keep total AI parallelism on this laptop [below 16](../Architecture.md#contract-checks), including library threads.
+- **Metrics** report queue capacity, batch counts and size distribution, input bytes, vertices, directed graph edges or grid cells, cache hits, merges, forward time, visit counts and decision latency. `meanQueueUs` averages waiting time over evaluated and merged requests. Forward time covers the whole worker exchange. Waiting can overlap, so use `playingSeconds` for elapsed play and `seconds` for elapsed time including model load.
 
 ## Publish a promoted export
 

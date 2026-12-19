@@ -105,6 +105,11 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     corrupt(&|r| r["examples"][0]["selected"] = json!(999999));
     corrupt(&|r| r["values"][0] = json!(0.25));
     corrupt(&|r| {
+        let policy = r["examples"][0]["policy"].as_array_mut().unwrap();
+        let entry = policy.iter_mut().find(|e| e[2] != 0).unwrap();
+        entry[2] = json!(0);
+    });
+    corrupt(&|r| {
         let rows = r["examples"].as_array_mut().unwrap();
         let (policy, slot) = rows
             .iter_mut()
@@ -208,7 +213,11 @@ fn archived_teachers_are_optional_but_sampled_paths_are_evidence() {
         .position(|x| x.1 > 0 && x.1 != row.policy[first].1)
         .unwrap();
     let (a, b) = (row.policy[first], row.policy[second]);
-    row.policy[first] = (a.0, b.1, b.2);
-    row.policy[second] = (b.0, a.1, a.2);
+    row.overrides.clear();
+    for entry in &mut row.policy {
+        entry.2 = entry.1;
+    }
+    row.policy[first] = (a.0, b.1, b.1);
+    row.policy[second] = (b.0, a.1, a.1);
     assert!(replay::validate(&r).unwrap_err().contains("sampled paths"));
 }

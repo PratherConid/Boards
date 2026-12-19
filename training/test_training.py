@@ -15,8 +15,9 @@ import torch
 
 from artifacts import file_digest, inside, load_torch, save_json
 from batches import Batch
-from collection import collect, snapshot
-from dataset import Dataset, partition
+from collection import collect
+from dataset import Dataset
+from splits import partition
 from native import Runtime, default_runner, verified
 from architectures import create_model
 from networks import GraphNetwork
@@ -25,6 +26,7 @@ from orientation import reorient
 from portable import export, probe, sample
 from run_state import initialize, resume
 from settings import expand, load
+from test_transport import check_transport
 from train import load_trainer, train_iteration
 
 
@@ -96,9 +98,10 @@ class Training(unittest.TestCase):
             run = initialize(folder / "run", runtime, folder / "config.json", None, [])
             work = run.store.iteration(1)
             games, _ = collect(run.store, work, runtime, run.collection(run.latest()))
-            window, _ = snapshot(run.store, work, games, {}, run.training, run.seed)
-            data = Dataset(run.store, runtime.runner, window, run.training)
-            batch = Batch(list(islice(data.validation(), 2)), len(run.spec["layout"]["extras"]), "cpu")
+            window = run.freeze(work, games, run.latest())
+            data = Dataset(run.store, runtime.runner, window.games, run.training)
+            rows = list(islice(data.validation(), 2))
+            batch = Batch(rows, len(run.spec["layout"]["extras"]), "cpu")
             nodes, _, slots, geometry = batch.inputs
             self.assertEqual(nodes.shape[0], 24)
             self.assertEqual(tuple(geometry.shape), (2, 45, 9))
@@ -106,8 +109,9 @@ class Training(unittest.TestCase):
             self.assertTrue(geometry[:, :, 1:].any())
             torch.testing.assert_close(slots[:12] + 45, slots[12:])
             model = create_model(run.spec)
-            batch.objective(model(*batch.inputs), 0.2).backward()
+            batch.objective(model(*batch.inputs), 0.2).loss.backward()
             export(folder / "cnn.onnx", model, run.spec, batch.inputs)
+            check_transport(self, runtime, folder / "cnn.onnx", model, rows)
 
     def test_recovery_masks_optimizer_and_real_export(self):
         runtime = Runtime(default_runner(), 1, 2, 4, "cpu")
@@ -124,9 +128,10 @@ class Training(unittest.TestCase):
             run = initialize(folder, runtime, source, None, [], initial_games=6)
             work = run.store.iteration(1)
             games, reports = collect(run.store, work, runtime, run.collection(run.latest()))
-            window, count = snapshot(run.store, work, games, {}, run.training, run.seed)
+            window = run.freeze(work, games, run.latest())
+            count = window.fresh_rows
             self.assertEqual([g["key"][2] for g in games], list(range(6)))
-            self.assertEqual(reports[0]["inference"], [])
+            self.assertEqual(reports["attempts"][0]["runtime"]["inference"], [])
             self.assertGreater(count, 0)
             for game in games:
                 teacher, = game["teachers"]
@@ -142,11 +147,13 @@ class Training(unittest.TestCase):
             # Serialization order is significant for the exported checkpoint ID.
             self.assertEqual(json.dumps(run.spec), json.dumps(resumed.spec))
             repaired, stats = collect(resumed.store, work, restarted, resumed.collection(resumed.latest()))
-            self.assertEqual(stats[0]["games"], 4)
+            self.assertEqual((stats["verifiedGames"], stats["gamesMissingTelemetry"]), (6, 2))
+            self.assertEqual(stats["attempts"][1]["runtime"]["games"], 4)
+            self.assertEqual(sorted(i for a in stats["attempts"] for i in a["indices"]), list(range(6)))
             self.assertEqual(games, repaired)
-            self.assertEqual((window, count), snapshot(resumed.store, work, repaired, {}, resumed.training, resumed.seed))
+            self.assertEqual(window, resumed.freeze(work, repaired, resumed.latest()))
 
-            data = Dataset(run.store, runtime.runner, window, run.training)
+            data = Dataset(run.store, runtime.runner, window.games, run.training)
             cached = run.store.data / "features" / (data.valid[0]["features"] + ".npz")
             cached.unlink()
             trainer = load_trainer(resumed, resumed.latest(), "cpu")
@@ -173,6 +180,9 @@ class Training(unittest.TestCase):
             self.assertEqual(actual["trace"], expected["trace"])
             torch.testing.assert_close(trainer.candidate().state_dict(), restored.candidate().state_dict())
             export(base / "candidate.onnx", restored.candidate(), run.spec, batch.inputs)
+            rows = [next(data.get(g).decision(0, g["family"])) for g in window.games]
+            self.assertGreater(len({r.size for r in rows}), 1)
+            check_transport(self, runtime, base / "candidate.onnx", restored.candidate(), rows)
 
             with self.assertRaisesRegex(ValueError, "settings.search.initialGames"):
                 resume(folder, runtime, None, initial_games=5)
@@ -182,7 +192,8 @@ class Training(unittest.TestCase):
                 resume(folder, runtime, source, initial_games=6)
 
     def test_rust_selfplay_through_resident_pytorch(self):
-        runtime = Runtime(default_runner(), 1, 3, 3, "cpu")
+        runtime = Runtime(default_runner(), 1, 3, 3, "cpu", wait_us=100, cache_mib=0, batch_mib=1,
+                          inference_timeout_ms=60000)
         with tempfile.TemporaryDirectory(dir=inside(ROOT / "checkpoints")) as name:
             folder = Path(name)
             run = initialize(folder, runtime, ROOT / "training/go-run.json", None, [])
@@ -197,6 +208,11 @@ class Training(unittest.TestCase):
             self.assertEqual(service["model"], file_digest(weights))
             self.assertTrue(0 < service["batches"] <= service["evaluated"])
             self.assertLessEqual(service["largestBatch"], runtime.batch)
+            self.assertEqual((service["waitUs"], service["cacheByteLimit"], service["batchByteLimit"]), (100, 0, 1 << 20))
+            self.assertEqual(service["requests"], service["evaluated"] + service["hits"] + service["merged"])
+            self.assertAlmostEqual(service["meanBatch"], service["evaluated"] / service["batches"])
+            self.assertEqual(sum(service["batchSizes"].values()), service["batches"])
+            self.assertGreater(service["vertices"], service["evaluated"])
             seen = set()
             for _, record, decoded in verified(runtime.runner, games, folder / "run.json", recipes):
                 teacher, = record["teachers"]
@@ -234,11 +250,11 @@ class Training(unittest.TestCase):
             fresh, _ = collect(run.store, work, runtime, run.collection(run.latest()))
             self.assertEqual([g["key"][2] for g in fresh], [3, 4, 5, 6])
             self.assertTrue(all(g["teachers"][0]["model"] == first.candidate.weights for g in fresh))
-            window, _ = snapshot(run.store, work, fresh, run.store.window(first), run.training, run.seed)
-            self.assertEqual([g["partition"] for g in window], ["train", "valid"])
+            window = run.freeze(work, fresh, first)
+            self.assertEqual([g["partition"] for g in window.games], ["train", "valid"])
 
             warm = initialize(folder.parent / "warm", runtime, config, run.store.iteration(1).weights, [])
-            self.assertEqual(warm.teacher(warm.latest()).binding["model"], warm.initial_weights)
+            self.assertEqual(warm.collection(warm.latest()).teacher.binding["model"], warm.initial_weights)
 
     def test_match_coverage_is_independent_of_training_weights(self):
         cfg = load(ROOT / "training/othello-run.json")

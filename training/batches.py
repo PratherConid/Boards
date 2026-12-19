@@ -1,12 +1,20 @@
 """Mixed-size training batches, with sparse legal actions and per-decision loss."""
 
-from ports import ordered
+from dataclasses import dataclass
 
 import numpy as np
 import torch
 import torch.nn.functional as F
 
 from examples import Example
+from ports import ordered
+
+
+@dataclass(frozen=True)
+class Objective:
+    loss: torch.Tensor
+    head_sums: torch.Tensor
+    weights: torch.Tensor
 
 
 class Batch:
@@ -83,4 +91,5 @@ class Batch:
                 prior = self.log_probs(teacher(*self.inputs))
                 divergence = self.reduce(self.target * (self.target.clamp_min(1e-12).log() - prior), self.sample)
                 weights = weights * (1 + divergence.clamp_min(0))
-        return ((losses[:, 0] + losses[:, 1] + auxiliary * losses[:, 2]) * weights).sum() / weights.sum()
+        loss = ((losses[:, 0] + losses[:, 1] + auxiliary * losses[:, 2]) * weights).sum() / weights.sum()
+        return Objective(loss, (losses.detach() * weights[:, None]).sum(dim=0), weights)

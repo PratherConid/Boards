@@ -36,7 +36,8 @@ impl Service {
                 })
             }
         };
-        let (mut runtime, model) = Python::start(&o.python, path, &o.device)?;
+        let (mut runtime, model) =
+            Python::start(&o.python, path, &o.device, o.inference_timeout_ms)?;
         let model = Arc::new(model);
         let selection = Selection {
             id: id.map(str::to_owned),

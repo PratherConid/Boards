@@ -89,6 +89,29 @@ pub fn snapshot(record: &Record, nodes: Vec<Value>) -> Value {
     json!({
         "version":1, "actionVersion":record.action_version, "rulesVersion":record.rules_version,
         "title":format!("AI game {}", record.index), "config":record.config,
-        "head":nodes.len(), "tree":{"nodes":nodes}, "revision":0,
+        "head":nodes.len(), "tree":{"nodes":nodes}, "revision":0, "lineage":record.lineage(),
     })
+}
+
+/// Compare played paths independently of search metadata, generator seeds
+/// and the order in which a structured move's selections were entered.
+pub fn identities(
+    record: &Record,
+    keys: &[String],
+    board: &crate::graph::Graph,
+) -> (String, String) {
+    use sha2::{Digest, Sha256};
+    let mut hash = Sha256::new();
+    hash.update(serde_json::to_vec(&(keys, &board.neighbors)).unwrap());
+    let mut start = hash.clone();
+    for (i, event) in record.events.iter().enumerate() {
+        hash.update(node(i, event, false).to_string());
+        if i + 1 == record.branch_length {
+            start = hash.clone();
+        }
+    }
+    (
+        format!("{:x}", start.finalize()),
+        format!("{:x}", hash.finalize()),
+    )
 }

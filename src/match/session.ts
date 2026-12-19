@@ -1,4 +1,5 @@
 import type { NodeIndex, RecordedNode } from "../core/game-tree.js";
+import { randomToken } from "../core/id.js";
 import type { ActionId, Move } from "../core/move.js";
 import { gameConfigKey, gameRecordHeader, prepareGame, restoreGameState, validateVersions, type GameConfig, type OpenGame, type SavedGame } from "../games/catalog.js";
 import { clockDeadline, initialClock, readClock, switchClock, type ClockSnapshot, type TimeControl } from "./clock.js";
@@ -19,9 +20,16 @@ function revision(value: number): number {
   return value;
 }
 
+function lineage(value: string | undefined, fallback?: string): string {
+  if (value === undefined) return fallback ?? randomToken();
+  if (typeof value !== "string" || !value.trim() || value !== value.trim()) throw new Error("Invalid game lineage.");
+  return value;
+}
+
 export class MatchSession {
   private position: NodeIndex;
   private version: number;
+  private origin: string;
   private timing?: ClockSnapshot;
   private readonly definitionKey: string;
   readonly config: GameConfig;
@@ -32,6 +40,7 @@ export class MatchSession {
     this.config = definition.config;
     this.game = definition.game;
     this.definitionKey = gameConfigKey(this.config);
+    this.origin = lineage(saved?.lineage);
     if (saved) {
       restoreGameState(this.game, saved);
       this.position = saved.head;
@@ -160,6 +169,7 @@ export class MatchSession {
     if (saved.version !== 1) return false;
     const nextRevision = revision(saved.revision);
     if (nextRevision < this.revision) return true;
+    const origin = lineage(saved.lineage, this.origin);
     validateVersions(this.game, saved);
     if (!Array.isArray(nodes) || !Number.isSafeInteger(saved.head) || saved.head < 0 || saved.head > start + nodes.length) return false;
     let clock: ClockSnapshot | undefined;
@@ -167,6 +177,7 @@ export class MatchSession {
       clock = saved.clock === undefined ? undefined : this.validClock(saved.clock, saved.head);
     })) return false;
     this.timing = clock;
+    this.origin = origin;
     this.position = saved.head;
     this.version = nextRevision;
     return true;
@@ -174,7 +185,7 @@ export class MatchSession {
 
   header(): MatchHeader {
     return {
-      ...gameRecordHeader(this.game, this.config, this.title, this.head), revision: this.revision,
+      ...gameRecordHeader(this.game, this.config, this.title, this.head), revision: this.revision, lineage: this.origin,
       ...(this.timing && { clock: this.timing }),
     };
   }

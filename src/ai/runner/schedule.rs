@@ -1,18 +1,30 @@
-use super::{recipes::Setup, streams::Streams, Options};
+use super::{
+    recipes::{Declaration, Setup, Source},
+    streams::Streams,
+    Options,
+};
 use crate::Result;
 use serde_json::Value;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 
 /// Positive integer weights are quotas for one cycle. Interrupted tasks
 /// retain their original source assignment when resubmitted by index.
 #[derive(Default)]
 pub struct Pool {
-    pub items: Vec<Value>,
+    pub items: Vec<Source>,
     cumulative: Vec<usize>,
 }
 
 impl Pool {
-    pub fn push(&mut self, source: Value, weight: usize) -> Result<()> {
+    pub fn push(&mut self, source: Value) -> Result<()> {
+        self.add(Declaration::single(source))
+    }
+
+    fn add(&mut self, declaration: Declaration) -> Result<()> {
+        let weight = declaration.weight.unwrap_or(1);
+        let source = declaration
+            .prepare()
+            .map_err(|e| format!("Source {}: {e}", self.items.len()))?;
         let total = self.cumulative.last().copied().unwrap_or(0);
         self.cumulative.push(
             total
@@ -38,39 +50,42 @@ impl Pool {
                 .filter(|s| !s.is_empty())
                 .ok_or("Empty recipe pool.")?;
             for entry in sources {
-                let weight = match entry.get("weight") {
-                    Some(x) => serde_json::from_value(x.clone())
-                        .map_err(|_| "Expected a source weight.")?,
-                    None => 1,
-                };
-                self.push(
-                    entry.get("recipe").ok_or("Missing source recipe.")?.clone(),
-                    weight,
+                self.add(
+                    serde_json::from_value(entry.clone())
+                        .map_err(|e| format!("Invalid source: {e}"))?,
                 )?;
             }
             Ok(())
         } else {
-            self.push(value, 1)
+            self.push(value)
         }
     }
 
     pub fn resolve(&self, options: &Options, index: usize) -> Result<Setup> {
         self.draw(&Streams::new(options, index), options.branch)
-            .map_err(|e| format!("Task {index}: {e}"))
+            .map_err(|e| {
+                format!(
+                    "{} task {index}, run seed {}: {e}",
+                    options.split, options.seed
+                )
+            })
     }
 
     pub fn draw(&self, streams: &Streams, branch: Option<usize>) -> Result<Setup> {
         let slot = streams.sample % self.cumulative.last().unwrap();
         let source = self.cumulative.partition_point(|&n| n <= slot);
-        let seeds = ["board", "setup"].map(|label| streams.shared(label).index_u64(1 << 32) as u32);
-        Setup::resolve(&self.items[source], source, seeds, branch)
-            .map_err(|e| format!("Source {source}: {e}"))
+        let seeds = streams.setup_seeds();
+        self.items[source]
+            .resolve(source, seeds, branch)
+            .map_err(|e| format!("Source {source}, board/setup seeds {seeds:?}: {e}"))
     }
 }
 
+type Draw = Arc<OnceLock<Result<Arc<Setup>>>>;
+
 struct Cursor {
     offset: usize,
-    ready: Option<Arc<Setup>>,
+    next: Option<Draw>,
 }
 
 pub struct Schedule(Mutex<Cursor>);
@@ -79,12 +94,12 @@ impl Schedule {
     pub fn new(first: Setup) -> Self {
         Self(Mutex::new(Cursor {
             offset: 0,
-            ready: Some(Arc::new(first)),
+            next: Some(Arc::new(OnceLock::from(Ok(Arc::new(first))))),
         }))
     }
 
-    /// Only setup dispatch is serialized. The paired game sees the very
-    /// same resolved graph and opening, even on a different worker.
+    /// Reserve the index under the lock. Cleg and asset loading can run in
+    /// parallel for unrelated games. Only reversed seats share a draw.
     pub fn next(&self, o: &Options) -> Result<Option<(usize, Arc<Setup>)>> {
         let mut cursor = self.0.lock().map_err(|_| "Setup scheduling failed.")?;
         if cursor.offset >= o.games {
@@ -92,13 +107,18 @@ impl Schedule {
         }
         let index = o.index(cursor.offset);
         cursor.offset += 1;
-        let setup = match cursor.ready.take() {
-            Some(setup) => setup,
+        let mut draw = cursor.next.take();
+        if o.against.is_some() && index.is_multiple_of(2) {
+            cursor.next = Some(Arc::clone(draw.get_or_insert_default()));
+        }
+        drop(cursor);
+
+        let setup = match draw {
+            Some(shared) => shared
+                .get_or_init(|| o.pool.resolve(o, index & !1).map(Arc::new))
+                .clone()?,
             None => Arc::new(o.pool.resolve(o, index)?),
         };
-        if o.against.is_some() && index.is_multiple_of(2) {
-            cursor.ready = Some(Arc::clone(&setup));
-        }
         Ok(Some((index, setup)))
     }
 }

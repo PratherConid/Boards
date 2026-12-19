@@ -14,28 +14,33 @@ def compare_players(runtime: Runtime, schedule: Schedule, work: Iteration, gate:
     budgets = [("visits", gate.visits)]
     if gate.ms:
         budgets.append(("ms", gate.ms))
-    matchups = [(name, name, limit) for name, limit in gate.opponents.items()]
+    candidate = file_digest(work.export)
+    matchups = [(name, name, gate.bindings[name]["model"], limit) for name, limit in gate.opponents.items()]
     if incumbent:
-        matchups.append(("incumbent", incumbent, gate.incumbent))
+        matchups.append(("incumbent", incumbent, file_digest(incumbent), gate.incumbent))
     results = []
     for key, amount in budgets:
-        for i, (label, opponent, threshold) in enumerate(matchups):
+        for i, (label, opponent, model, threshold) in enumerate(matchups):
             path = work.folder / f"match-{key}-{i}.jsonl"
             with staging(path) as tmp:
                 tmp.unlink()  # The runner uses exclusive file creation.
                 timing = runtime.match(tmp, schedule, gate, work.export, opponent, key, amount)
-                result = report(tmp)
+                result = report(tmp, (candidate, model))
                 coverage = {str(j): count for j, count in enumerate(gate.pairsBySource)}
-                if {k: v["pairs"] for k, v in result["families"].items()} != coverage:
+                if {k: v["scheduledPairs"] for k, v in result["sources"].items()} != coverage:
                     raise ValueError("Match schedule did not cover the requested sources")
             overall = result["overall"]
-            lower = overall["score"] - gate.confidencePenalty * (overall["pairedSE"] or 0)
-            passed = lower >= threshold
+            lower = None
+            if not overall["excludedPairs"]:
+                lower = overall["score"] - gate.confidencePenalty * (overall["pairedSE"] or 0)
+            passed = lower is not None and lower >= threshold
             results.append({
                 "opponent": label, "budget": {key: amount}, "threshold": threshold,
                 "passed": passed, "adjustedScore": lower, "scores": result, "runtime": timing,
-                "records": file_digest(path), "seed": schedule.seed,
+                "path": path.name, "records": file_digest(path), "seed": schedule.seed,
             })
-            print(f"{label} at {amount} {key}   score {overall['score']:.3f}   passed {passed}", flush=True)
+            outcome = (f"score {overall['score']:.3f}   passed {passed}" if lower is not None else
+                       f"inconclusive, {overall['excludedPairs']} pairs lacked player decisions")
+            print(f"{label} at {amount} {key}   {outcome}", flush=True)
     save_json(work.matches, results)
     return all(r["passed"] for r in results)

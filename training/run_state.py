@@ -8,13 +8,14 @@ from pathlib import Path
 from architectures import create_model
 from artifacts import digest, encoded, file_digest, load_torch, save_json, save_torch
 from collection import CollectionPlan
+from data_window import check_families, snapshot
 from native import NetworkTeacher, Runtime, Schedule, Teacher, UniformTeacher
-from options import Search, Training, Evaluation
-from run_store import Store, Progress
+from options import ADAMW, CLIP_NORM, Search, Training, Evaluation
+from run_store import Candidate, Store, Progress
 from runtime import inside
 from settings import compare, expand, load, versions
 
-RUN_FORMAT = "boards-run-v4"
+RUN_FORMAT = "boards-run-v5"
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,8 @@ class Run:
     digest: str
     seed: int
     spec: dict
+    catalog: dict
+    initial_split: dict
     search: Search
     training: Training
     evaluation: Evaluation | None
@@ -35,16 +38,14 @@ class Run:
     def read(cls, store: Store, manifest: dict):
         cfg = manifest["settings"]
         search = Search(**cfg["search"])
-        gate = cfg["evaluation"]
+        gate = Evaluation(**cfg["evaluation"], bindings=manifest["opponentBindings"]) if cfg["evaluation"] else None
         return cls(store, manifest["id"], digest(encoded(manifest)), cfg["seed"], manifest["spec"],
-                   search, Training(**cfg["training"]), Evaluation(**gate) if gate else None,
+                   manifest["catalog"], manifest["initialSplit"], search, Training(**cfg["training"]), gate,
                    manifest["initialWeights"], manifest["warm"] is not None, manifest["retrain"])
 
-    def teacher(self, progress: Progress) -> Teacher | None:
+    def teacher(self, ref: Candidate | None) -> Teacher | None:
         if self.retrain:
             return None
-        ref = {"latest": progress.candidate, "promoted": progress.incumbent,
-               "fixed": None}[self.search.teacherPolicy]
         if ref is not None:
             return NetworkTeacher(self.store.candidate(ref), self.spec["encoder"], ref.weights)
         if not self.warm_start:
@@ -55,26 +56,30 @@ class Run:
 
     def collection(self, progress: Progress):
         schedule = Schedule(self.id, self.store.recipes, self.seed, self.search.maxEvents)
+        ref = {"latest": progress.candidate, "promoted": progress.incumbent,
+               "fixed": None}[self.search.teacherPolicy]
         return CollectionPlan(schedule, self.search, self.spec, self.training.splitBy,
-                              self.teacher(progress), self.retrain)
+                              self.teacher(ref), ref.iteration if ref else 0, self.retrain)
+
+    def freeze(self, work, fresh, progress: Progress):
+        return snapshot(self.store, work, fresh, self.store.window(progress), self.training, self.seed,
+                        catalog=self.catalog, initial_split=self.initial_split, offline=bool(self.retrain))
 
     def latest(self):
         return self.store.latest(self.id, self.digest)
 
 
-def evaluation_pool(cfg):
-    if gate := cfg["evaluation"]:
-        return {"sources": [dict(s, weight=count) for s, count in
-                            zip(cfg["sources"], gate["pairsBySource"], strict=True)]}
+def bind_opponents(store: Store, runtime: Runtime, cfg):
+    return {name: runtime.bind(store.evaluation, "opponent", name) for name in cfg["evaluation"]["opponents"]}
 
 
-def initialize_network(store: Store, spec: dict, seed: int, device: str, warm: Path | None):
+def initialize_network(store: Store, spec: dict, seed: int, device: str, warm: Path | None, strategy: str):
     """Pin the learner's starting weights before any self-play can start."""
     import torch
 
     torch.manual_seed(seed)
     model = create_model(spec)
-    parent = None
+    parent, initial = None, {}
     if warm:
         parent = file_digest(warm)
         initial = load_torch(warm, parent)
@@ -82,26 +87,29 @@ def initialize_network(store: Store, spec: dict, seed: int, device: str, warm: P
             compare(initial["spec"].get(field), spec.get(field), field)
         model.load_state_dict(initial["weights"])
     # A warm start can have different recipes. Bind the weights to this run's spec.
-    save_torch(store.initial, {"spec": spec, "weights": model.state_dict()})
+    history = store.splits.inherit(strategy, warm, initial)
+    save_torch(store.initial, {"spec": spec, "weights": model.state_dict(), "splitHistory": history, "data": "data"})
     model.to(device)
-    return parent
+    return parent, history
 
 
 def prepare(store: Store, runtime: Runtime, cfg, warm: Path | None, sources):
-    save_json(store.recipes, {"sources": cfg["sources"]})
-    save_json(store.configs, {"sources": cfg["sources"] + [{"recipe": r} for r in cfg["alternatives"]]})
-    spec = runtime.describe(store.configs, cfg)
+    for path, data in store.inputs(cfg).items():
+        save_json(path, data)
+    spec, catalog = runtime.describe(store.configs, cfg)
+    # Offline runs can also weight families present only in the incoming records.
+    check_families(catalog["sources"], {} if sources else cfg["training"]["familyWeights"])
     if cfg["network"].get("auxiliary") and not spec["layout"]["ownership"]:
         raise ValueError("This game does not provide ownership targets")
-    if pool := evaluation_pool(cfg):
-        save_json(store.evaluation, pool)
-        for name in cfg["evaluation"]["opponents"]:
-            runtime.bind(store.evaluation, "opponent", name)
+    opponents = bind_opponents(store, runtime, cfg) if cfg["evaluation"] else {}
 
-    parent = initialize_network(store, spec, cfg["seed"], runtime.device, warm)
+    parent, history = initialize_network(store, spec, cfg["modelSeed"], runtime.device, warm,
+                                         cfg["training"]["splitBy"])
     manifest = {
         "format": RUN_FORMAT, "id": uuid.uuid4().hex, "settings": cfg,
-        "spec": spec, "versions": versions(runtime.runner), "device": runtime.device,
+        "spec": spec, "catalog": catalog, "versions": versions(runtime.runner), "device": runtime.device,
+        "opponentBindings": opponents, "initialSplit": history,
+        "optimizer": {"kind": "AdamW", "group": "all parameters", "clipNorm": CLIP_NORM, **ADAMW},
         "initialWeights": file_digest(store.initial), "warm": parent, "retrain": sources,
         "streams": "sha256-splitmix64-v1", "targets": "pruned-visits-v1",
     }
@@ -144,9 +152,9 @@ def resume(folder: Path, runtime: Runtime, config: Path | None, *, initial_games
     elif initial_games is not None:
         compare(cfg["search"]["initialGames"], initial_games, "settings.search.initialGames")
     compare(manifest["device"], runtime.device, "device")
-    compare(load(store.recipes), {"sources": cfg["sources"]}, "recipes")
-    if pool := evaluation_pool(cfg):
-        compare(load(store.evaluation), pool, "evaluation")
+    store.verify_inputs(cfg)
+    if cfg["evaluation"]:
+        compare(manifest["opponentBindings"], bind_opponents(store, runtime, cfg), "opponentBindings")
     current = versions(runtime.runner)
     for key in sorted(current.keys() - {"commit"}):
         compare(manifest["versions"][key], current[key], f"versions.{key}")

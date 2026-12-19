@@ -9,7 +9,9 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from runtime import ROOT, inside
-from options import Search, Evaluation
+from options import Search, Evaluation, positive
+
+SERVICE_MINIMA = {"wait_us": 0, "cache_mib": 0, "batch_mib": 1, "inference_timeout_ms": 1}
 
 
 def grid_args(spec):
@@ -64,7 +66,12 @@ def default_runner() -> Path:
 
 
 def invoke(runner, command, *args):
-    reply = subprocess.run([runner, command, *map(str, args)], stdout=subprocess.PIPE, check=True)
+    reply = subprocess.run([runner, command, *map(str, args)], capture_output=True)
+    if reply.returncode:
+        reason = reply.stderr.decode(errors="replace").strip()
+        raise ValueError(f"boards-ai {command} failed (exit {reply.returncode}). {reason}")
+    if reply.stderr:
+        sys.stderr.write(reply.stderr.decode(errors="replace"))
     return json.loads(reply.stdout)
 
 
@@ -75,18 +82,46 @@ class Runtime:
     slots: int
     batch: int
     device: str
+    wait_us: int | None = None
+    cache_mib: int | None = None
+    batch_mib: int | None = None
+    inference_timeout_ms: int | None = None
+
+    def __post_init__(self):
+        positive(workers=self.workers, slots=self.slots, batch=self.batch)
+        for name, minimum in SERVICE_MINIMA.items():
+            value = getattr(self, name)
+            if value is not None and (type(value) is not int or value < minimum):
+                raise ValueError(f"{name} must be at least {minimum}")
+
+    def service_args(self):
+        args = ["--python", sys.executable]
+        for name in SERVICE_MINIMA:
+            value = getattr(self, name)
+            if value is not None:
+                args.extend(["--" + name.replace("_", "-"), value])
+        return args
 
     def bind(self, recipes: Path, role: str, player: str):
         return invoke(self.runner, "bind", role, "--config", recipes,
-                      "--model", player, "--python", sys.executable)
+                      "--model", player, *self.service_args())
 
     def describe(self, path, cfg):
-        spec = invoke(self.runner, "describe", "--config", path, "--encoder", cfg["encoder"], *grid_args(cfg))
+        result = invoke(self.runner, "describe", "--config", path, "--encoder", cfg["encoder"], *grid_args(cfg))
+        spec = result["spec"]
         spec["network"] = cfg["network"]
-        return spec
+        n = len(cfg["sources"])
+        catalog = {"sources": result["sources"][:n], "alternatives": result["sources"][n:]}
+        return spec, catalog
+
+    def preflight(self, schedule: Schedule, split: str, tasks: range, grid: dict):
+        report = invoke(self.runner, "preflight", split, *schedule.args(), "--grid", json.dumps(grid, allow_nan=False),
+                        "--start-index", tasks.start, "--games", len(tasks))
+        capacity = min(len(tasks), self.slots * self.workers, self.batch)
+        return dict(report, split=split, servingGeometryBytes=capacity * report["geometryBytesPerRow"])
 
     def inspect(self, path):
-        return invoke(self.runner, "inspect", path)["spec"]
+        return invoke(self.runner, "inspect", path)
 
     def selfplay(self, folder, offset, indices, schedule: Schedule, search: Search, spec, teacher: Teacher):
         for index, tasks in enumerate(task_ranges(indices), start=offset):
@@ -106,7 +141,7 @@ class Runtime:
 
     def play(self, destination: Path, command: str, *args):
         return invoke(
-            self.runner, command, "--output", inside(destination), "--python", sys.executable,
+            self.runner, command, "--output", inside(destination), *self.service_args(),
             "--workers", self.workers, "--games-per-worker", self.slots,
             "--batch-size", self.batch, "--device", self.device if command == "selfplay" else "cpu",
             *args,

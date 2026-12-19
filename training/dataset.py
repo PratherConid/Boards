@@ -1,39 +1,41 @@
 """A data snapshot consists of immutable, content-addressed game shards."""
 
+import math
+from bisect import bisect_right
 from collections import Counter, OrderedDict, defaultdict
+from itertools import accumulate
 from pathlib import Path
 
-from artifacts import checked, digest, encoded, immutable
+from artifacts import checked, digest, immutable
 from examples import Game, pack_game, vertex_count
 from native import verified
 from options import Training
 from run_store import Store
 
 
-def split_group(game, decoded, strategy):
-    if strategy == "topology":
-        return decoded["topologyGroup"]
-    if "head" in game["origin"]:
-        return game["origin"]["recipe"]
-    # A new run UUID must not reshuffle games from the same scheduled experiment.
-    return digest(encoded([game["origin"]["recipe"], game["seed"], game["split"], game["index"]]))
-
-
 def import_shard(runner, path, root, learner, strategy, audit=None, teacher=None):
     for raw, game, decoded in verified(runner, path, learner, audit, teacher):
-        cache = None
+        origin = game["origin"]
+        cache, size = None, 0
         if game["examples"]:
-            cache = immutable(root / "features", ".npz", pack_game(game, decoded))
+            features = pack_game(game, decoded)
+            size = len(features)
+            cache = immutable(root / "features", ".npz", features)
         yield {
             "key": [game["run"], game["split"], game["index"]],
             "raw": immutable(root / "games", ".jsonl", raw),
             "features": cache, "size": vertex_count(decoded["topology"]),
-            "rows": len(game["examples"]), "bytes": len(raw),
-            "family": game["origin"]["source"], "source": game["origin"]["source"],
-            "recipe": game["origin"]["recipe"], "setup": game["setupDigest"],
+            "rows": len(game["examples"]), "decisions": len({row["node"] for row in game["examples"]}),
+            "bytes": len(raw), "featureBytes": size,
+            "family": origin["family"], "source": origin["source"], "recipe": origin["recipe"],
+            "lineage": decoded["lineage"], "tree": "head" in origin, "keys": decoded["keys"],
+            "setup": game["setupDigest"], "start": decoded["start"], "trajectory": decoded["trajectory"],
             "topology": decoded["topologyGroup"], "seed": game["seed"], "plan": game["plan"],
-            "phases": phase_counts(game["examples"]),
-            "group": split_group(game, decoded, strategy),
+            "boardSeed": origin.get("generator", {}).get("program", {}).get("seed"),
+            "encoder": game["encoder"],
+            "phases": phase_counts(game["examples"]), "events": event_counts(game),
+            "ending": game["result"]["kind"],
+            "group": decoded["topologyGroup" if strategy == "topology" else "lineage"],
             "visits": sum(game["visits"]), "teachers": game["teachers"],
         }
 
@@ -43,50 +45,41 @@ def phase_counts(examples):
     for row in examples:
         phase = phases[str(len(row["draft"]))]
         phase["rows"] += 1
-        phase["visits"] += sum(edge[1] for edge in row["policy"])
+        counts = [raw for _, raw, _ in row["policy"] if raw]
+        visits = sum(counts)
+        phase["visits"] += visits
+        phase["inheritedVisits"] += row["inherited"]
+        phase["legal"] += len(row["policy"])
+        phase["visited"] += len(counts)
+        phase["rawEntropySum"] -= sum(n / visits * math.log(n / visits) for n in counts)
+        phase["prunedVisits"] += visits - sum(edge[2] for edge in row["policy"])
         phase["weight"] += row["weight"]
+        if any(action == row["selected"] and adjusted == 0 for action, _, adjusted in row["policy"]):
+            phase["prunedSelections"] += 1
     return dict(phases)
 
 
-def partition(items, previous, seed: int, fraction: float):
-    """Freeze each new group's assignment, including across replay windows."""
-    assignment = dict(previous)
-    for item in items:
-        if "partition" not in item or not item["rows"]:
+def event_counts(game):
+    counts = Counter()
+    labelled = {row["node"] for row in game["examples"]}
+    previous_cheap = False
+    for node, event in enumerate(game["events"]):
+        if event["kind"] != "move":
+            counts[event["kind"]] += 1
             continue
-        group, split = item["group"], item["partition"]
-        if split not in ("train", "valid") or assignment.setdefault(group, split) != split:
-            raise ValueError(
-                f"Conflicting dataset partitions for group {group}. "
-                "Use compatible snapshots or supply raw records for a fresh split."
-            )
-    groups = sorted({g["group"] for g in items if g["rows"]} - assignment.keys(),
-                    key=lambda key: digest(encoded([seed, key])))
-    if groups:
-        valid = min(len(groups) - 1, max(1, round(len(groups) * fraction))) if fraction else 0
-        if len(groups) == 1 and assignment:
-            valid = int(int(digest(encoded([seed, groups[0]])), 16) / 2**256 < fraction)
-        for i, key in enumerate(groups):
-            assignment[key] = "valid" if i < valid else "train"
-    return assignment
-
-
-def summarize(items):
-    groups = defaultdict(list)
-    for row in items:
-        groups[str(row["family"])].append(row)
-    return {
-        label: {
-            "games": len(group), "setups": len({x["setup"] for x in group}),
-            "topologies": len({x["topology"] for x in group}),
-            "splits": dict(Counter(x["partition"] for x in group)),
-            "phases": {
-                phase: dict(sum((Counter(x["phases"].get(phase, {})) for x in group), Counter()))
-                for phase in sorted({phase for game in group for phase in game["phases"]})
-            },
-            **{k: sum(x[k] for x in group) for k in ("rows", "bytes", "visits")},
-        } for label, group in groups.items()
-    }
+        decision = event["decision"]
+        mode = decision["mode"]
+        if mode == "search":
+            mode = "full" if decision["full"] else "cheap"
+            if decision["full"]:
+                if node not in labelled:
+                    counts["fullWithoutRows"] += 1
+                if previous_cheap:
+                    counts["fullAfterCheap"] += 1
+                    counts["inheritedAfterCheap"] += decision["inherited"]
+            previous_cheap = not decision["full"]
+        counts[mode] += 1
+    return dict(counts)
 
 
 def feature_bytes(store: Store, runner: Path, item) -> bytes:
@@ -122,14 +115,12 @@ class Dataset:
                 self.train[item["family"]].append(item)
             else:
                 self.valid.append(item)
-        if not self.train:
-            raise ValueError("No training decisions in the replay window")
-        self.families = sorted(self.train)
-        weights = options.familyWeights
-        unknown = weights.keys() - {str(f) for f in self.families}
-        if unknown:
-            raise ValueError(f"No training examples for weighted families {sorted(unknown)}")
-        self.weights = [weights.get(str(f), 1) for f in self.families]
+        distribution = options.distribution(self.train)
+        self.families, self.weights = list(distribution), list(distribution.values())
+        self.ends = {}
+        if options.sampleBy == "decision":
+            for family, games in self.train.items():
+                self.ends[family] = list(accumulate(g["decisions"] for g in games))
 
     def get(self, item):
         key = item["features"]
@@ -144,15 +135,32 @@ class Dataset:
             self.memory += game.nbytes
         return game
 
-    def sample(self, rng):
+    def draw(self, rng):
         family = rng.choices(self.families, weights=self.weights)[0]
-        item = rng.choice(self.train[family])
-        game = self.get(item)
-        index = rng.randrange(game.count)
-        return (item["raw"], index), list(game.decision(index, family))
+        games = self.train[family]
+        if family in self.ends:
+            ends = self.ends[family]
+            k = rng.randrange(ends[-1])
+            i = bisect_right(ends, k)
+            item, index = games[i], k - (ends[i - 1] if i else 0)
+        else:
+            item = rng.choice(games)
+            index = rng.randrange(item["decisions"])
+        # A deferred draw must remain readable even if the window later evicts it.
+        return {k: item[k] for k in ("raw", "features", "family", "recipe", "keys")} | {"index": index}
 
-    def validation(self):
-        for item in self.valid:
+    def decision(self, draw):
+        return list(self.get(draw).decision(draw["index"], draw["family"]))
+
+    def _rows(self, items):
+        for item in items:
             game = self.get(item)
             for i in range(game.count):
                 yield from game.decision(i, item["family"])
+
+    def validation(self):
+        return self._rows(self.valid)
+
+    def export_examples(self):
+        """Use real data to check transport even with validation disabled."""
+        return self._rows(self.valid or (item for games in self.train.values() for item in games))

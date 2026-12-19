@@ -61,15 +61,20 @@ impl GameOperation for Describe<'_> {
 
 fn describe(o: &Options) -> Result<()> {
     let mut contract: Option<Contract> = None;
+    let mut sources = Vec::new();
     for (source, input) in o.pool.items.iter().enumerate() {
-        let setup = recipes::Setup::resolve(input, source, [0; 2], o.branch)?;
+        let setup = input.resolve(source, [0; 2], o.branch)?;
         let next = with_game(
             setup.config,
             Describe {
                 options: o,
-                fixed_board: !recipes::resamples_board(input),
+                fixed_board: !input.resamples_board(),
             },
         )?;
+        sources.push(json!({
+            "recipe":setup.origin.recipe, "family":setup.origin.family,
+            "lineage":setup.origin.lineage, "keys":next.keys(),
+        }));
         if let Some(current) = &mut contract {
             if current.game != next.game
                 || current.rules_revision != next.rules_revision
@@ -87,7 +92,7 @@ fn describe(o: &Options) -> Result<()> {
             contract = Some(next);
         }
     }
-    println!("{}", json!(contract));
+    println!("{}", json!({"spec":contract, "sources":sources}));
     Ok(())
 }
 
@@ -204,7 +209,9 @@ fn generate(o: &Options) -> Result<()> {
         })
         .collect();
     let seconds = started.elapsed().as_secs_f64();
-    let results = o.against.as_ref().map(|_| json!({
+    // All terminal games, including automatic endings. The comparison layer
+    // decides which reversed pairs supply evidence for model selection.
+    let outcomes = o.against.as_ref().map(|_| json!({
         "wins":stats.wins[0], "losses":stats.wins[1], "draws":o.games - stats.wins.iter().sum::<usize>(),
     }));
     println!(
@@ -213,7 +220,7 @@ fn generate(o: &Options) -> Result<()> {
             "games":o.games,"plies":stats.plies,"samples":stats.samples,"seconds":seconds,
             "visits":stats.visits,"searches":stats.searches,"workers":o.workers,
             "visitsPerSecond":stats.visits.iter().sum::<u64>() as f64 / seconds,
-            "inference":metrics,"playingSeconds":playing, "gamesPerWorker":o.slots,"results":results,"latencyUs":latency,
+            "inference":metrics,"playingSeconds":playing, "gamesPerWorker":o.slots,"rawOutcomes":outcomes,"latencyUs":latency,
         })
     );
     Ok(())
@@ -235,6 +242,14 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             Ok(())
         }
         Some("grid") => grid::run(args),
+        Some("preflight") => {
+            let paired = match args.next().as_deref() {
+                Some("train") => false,
+                Some("match") => true,
+                _ => return Err("Expected preflight train or preflight match.".into()),
+            };
+            grid::preflight(&Options::parse(Mode::Preflight { paired }, args)?, paired)
+        }
         Some("replay") => replay_cli::run(args),
         Some("bind") => {
             let teacher = match args.next().as_deref() {
