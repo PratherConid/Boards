@@ -1,5 +1,5 @@
 import { goBoardDefaults, type GoOptions } from "../config.js";
-import { goRulesPreset } from "../presets.js";
+import { goRulePresets } from "../presets.js";
 import { resizeGoSeats } from "../setup-options.js";
 import { element } from "../../../web/dom.js";
 import { mountSetupFields, type InstallGameSetup } from "../../../web/setup/fields.js";
@@ -11,6 +11,7 @@ import { installGoTurns } from "./setup-turns.js";
 export const installGoSetup: InstallGameSetup = (host, changed) => {
   const fields = mountSetupFields(host, markup);
   const rulePreset = element<HTMLSelectElement>("go-preset");
+  rulePreset.append(...Object.entries(goRulePresets).map(([id, preset]) => new Option(preset.label, id)));
   const ruleField = element<HTMLTextAreaElement>("setup-rules");
   const scoring = element<HTMLSelectElement>("go-scoring");
   const ko = element<HTMLSelectElement>("go-ko");
@@ -85,10 +86,10 @@ export const installGoSetup: InstallGameSetup = (host, changed) => {
   set(plies, "maxPlies", () => plies.value === "" ? undefined : plies.valueAsNumber);
   ruleField.addEventListener("change", refreshRules);
   rulePreset.addEventListener("change", () => {
-    write(goRulesPreset(rulePreset.value));
+    write(goRulePresets[rulePreset.value].rules);
     refreshRules();
   });
-  const initial = goRulesPreset(rulePreset.value);
+  const initial = goRulePresets[rulePreset.value].rules;
   write(initial);
   fillControls(initial);
   return {

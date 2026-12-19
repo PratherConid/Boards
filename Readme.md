@@ -348,6 +348,17 @@ Under **Move Rules (Datalog)**, edit **Base Definitions** to change board relati
 
 Go includes multi-seat and multi-color presets and a **Board Constructor** with a board preview. Pick a Cleg preset or edit its program directly. Choose rules independently and configure seats, stone colors, scoring, limits, and turn order. Advanced rules are editable as JSON.
 
+Choose **Rules preset** to load a starting set of rules for the current board. You can then edit any setting.
+
+| Preset | How it plays |
+| --- | --- |
+| Three-player Protected Go | Each color is protected on its own turn. Two players can fill the two eyes of a third player's group on successive turns. |
+| Free-color Go and Three-player Free-color Go | Every seat can place any color. Each color still scores for its matching seat. |
+| Limited-color Go | Both seats can play either color. They share two placements of color 1 across the whole game. Color 2 is unlimited. |
+| Asymmetric Friendly Go | On seat 1's turn, stones of color 1 count as liberties for adjacent groups of the other color. |
+| Asymmetric Two-ply Go | Seats move in the repeating order 2, 1, 2. Seat 2 plays twice across the boundary between cycles. |
+| Three-player Forced-pass Go | Each seat can pass only when it has no legal placement. |
+
 In **Rule settings**, set **Number of seats** just after **Ply limit**. **Turn schedule** uses seat numbers starting at 1. Changing the count keeps the same number of turns, so add turns as needed for new seats. For solo play, set the count to 1 and play every turn.
 
 **Stone Colors** numbers colors independently of seats. Choose a color for each number, the seats that score for it, and their placement limits. In **Advanced rules JSON**, `stones` lists hex values in order, starting with color 1. `seatCount` is the number of seats and the indices in `turns[].player` and `stoneOwners` start at 0.

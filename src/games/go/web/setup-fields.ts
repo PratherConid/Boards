@@ -1,17 +1,7 @@
 export const fields = `
   <fieldset>
     <legend>Rule settings</legend>
-    <label>Rules preset
-      <select id="go-preset">
-        <option value="standard">Go</option>
-        <option value="forced">Forced-pass-only Go</option>
-        <option value="two-ply">Two-ply Go</option>
-        <option value="three">Three-player Go</option>
-        <option value="four">Four-color Go</option>
-        <option value="friend">3 Friend Go</option>
-        <option value="coin">3 Coin Go</option>
-      </select>
-    </label>
+    <label>Rules preset<select id="go-preset"></select></label>
     <div class="rule-fields">
       <label>Scoring
         <select id="go-scoring">

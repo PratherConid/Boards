@@ -1,32 +1,61 @@
 import { goStonePalette, standardGoOptions, type GoOptions } from "./config.js";
 
-export function goRulesPreset(name: string): GoOptions {
-  const base = standardGoOptions();
-  switch (name) {
-    case "forced": return { ...base, forcedPassOnly: true, komi: [0, 0] };
-    case "two-ply": return { ...base, turns: [base.turns[0], base.turns[1], base.turns[1], base.turns[0]], komi: [0, 0] };
-    case "three": return {
-      ...base,
-      seatCount: 3,
-      stones: goStonePalette.slice(0, 3),
-      turns: [...base.turns, { player: 2, stones: [3] }],
-      komi: [0, 3, 6],
-    };
-    case "four": return {
-      ...base,
-      stones: [...base.stones, goStonePalette[3], goStonePalette[4]],
-      turns: [...base.turns, { player: 0, stones: [3] }, { player: 1, stones: [4] }],
-      komi: [0, 0],
-    };
-    case "friend":
-    case "coin": return {
-      ...base,
-      stones: [...base.stones, "#b78233"],
-      turns: base.turns.map(turn => ({ ...turn, stones: [...turn.stones, 3], protected: [3], friendly: name === "friend" ? [3] : [] })),
-      playerLimits: [[null, null], [null, null], [3, 3]],
-      stoneOwners: [[0], [1], []],
-      komi: [0, 0],
-    };
-    default: return base;
-  }
+const standard = standardGoOptions();
+const twoSeats: GoOptions = { ...standard, komi: [0, 0] };
+const [first, second] = twoSeats.turns;
+const threeSeats: GoOptions = {
+  seatCount: 3,
+  stones: goStonePalette.slice(0, 3),
+  turns: [first, second, { player: 2, stones: [3] }],
+  komi: [0, 0, 0],
+};
+
+function offerAllColors(base: GoOptions): GoOptions {
+  const stones = base.stones.map((_, index) => index + 1);
+  return { ...base, turns: base.turns.map(turn => ({ ...turn, stones })) };
 }
+
+const freeColor = offerAllColors(twoSeats);
+const coin: GoOptions = {
+  ...twoSeats,
+  stones: [...twoSeats.stones, "#b78233"],
+  turns: twoSeats.turns.map(turn => ({ ...turn, stones: [...turn.stones, 3], protected: [3], friendly: [] })),
+  playerLimits: [[null, null], [null, null], [3, 3]],
+  stoneOwners: [[0], [1], []],
+};
+
+export const goRulePresets: Readonly<Record<string, { label: string; rules: GoOptions }>> = {
+  standard: { label: "Go", rules: standard },
+  forced: { label: "Forced-pass-only Go", rules: { ...twoSeats, forcedPassOnly: true } },
+  "two-ply": { label: "Two-ply Go", rules: { ...twoSeats, turns: [first, second, second, first] } },
+  "asymmetric-two-ply": {
+    label: "Asymmetric Two-ply Go",
+    rules: { ...twoSeats, turns: [second, first, second] },
+  },
+  "asymmetric-friendly": {
+    label: "Asymmetric Friendly Go",
+    rules: { ...twoSeats, turns: [{ ...first, friendly: [1] }, second] },
+  },
+  three: { label: "Three-player Go", rules: { ...threeSeats, komi: [0, 3, 6] } },
+  "three-forced": { label: "Three-player Forced-pass Go", rules: { ...threeSeats, forcedPassOnly: true } },
+  "three-protected": {
+    label: "Three-player Protected Go",
+    rules: { ...threeSeats, turns: threeSeats.turns.map(turn => ({ ...turn, protected: turn.stones })) },
+  },
+  four: {
+    label: "Four-color Go",
+    rules: {
+      ...twoSeats,
+      stones: [...twoSeats.stones, goStonePalette[3], goStonePalette[4]],
+      turns: [first, second, { player: 0, stones: [3] }, { player: 1, stones: [4] }],
+    },
+  },
+  "free-color": { label: "Free-color Go", rules: freeColor },
+  "three-free-color": { label: "Three-player Free-color Go", rules: offerAllColors(threeSeats) },
+  "limited-color": { label: "Limited-color Go", rules: { ...freeColor, globalLimits: [2, null] } },
+  friend: {
+    label: "3 Friend Go",
+    rules: { ...coin, turns: coin.turns.map(turn => ({ ...turn, friendly: [3] })) },
+  },
+  coin: { label: "3 Coin Go", rules: coin },
+};

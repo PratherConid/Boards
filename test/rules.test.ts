@@ -8,6 +8,7 @@ import { chessRules } from "../src/games/chess/rules.js";
 import { MatchSession } from "../src/match/session.js";
 import { standardGo, type GoConfig } from "../src/games/go/config.js";
 import { placeStone } from "../src/games/go/move.js";
+import { goRulePresets } from "../src/games/go/presets.js";
 import { goRules } from "../src/games/go/rules.js";
 import { addGoStone, removeGoStone, resizeGoSeats } from "../src/games/go/setup-options.js";
 
@@ -215,6 +216,25 @@ test("Go supports multiple offered colors, placement caps, forced pass, and scor
   assert.deepEqual(alternate.actions(0, [0]).options.map(option => option.label), ["1", "2"]);
 });
 
+test("Three-player Protected Go lets two seats fill the eyes of a third seat's group", () => {
+  const setup = Array<number>(15).fill(3);
+  setup[6] = setup[8] = 0;
+  const tree = new GameTree(goRules({ ...goRulePresets["three-protected"].rules, board: gridBoard(5, 3), setup }));
+  const first = tree.branch(0, placeStone(6, 1));
+  assert.equal(tree.view(first).pieces[6]?.color, 0, "the protected stone survives without liberties");
+  const second = tree.branch(first, placeStone(8, 2));
+  assert.equal(tree.view(second).pieces.some(piece => piece?.color === 2), false);
+});
+
+test("Limited-color Go shares the first color's budget across both seats", () => {
+  const tree = new GameTree(goRules({ ...goRulePresets["limited-color"].rules, board: gridBoard(3, 3) }));
+  const first = tree.branch(0, placeStone(0, 1));
+  const second = tree.branch(first, placeStone(8, 1));
+  assert.deepEqual(tree.actions(first, [4]).options.map(option => option.label), ["1", "2"]);
+  assert.equal(tree.actions(second, [4]).canFinish, true);
+  assert.equal(tree.view(tree.branch(second, placeStone(4, 2))).pieces[4]?.color, 1);
+});
+
 test("editing Go setup remaps scheduled seats, colors, placement caps, and initial stones", () => {
   const board = gridBoard(3, 3);
   const extended = addGoStone(resizeGoSeats(standardGo(3, board), 3), "#438670");
@@ -255,10 +275,7 @@ test("Goes superko checks the turn slot and rewinding retains resignations", () 
   for (const vertex of [7, 17, 11]) setup[vertex] = 2;
   const { vertices: grid, edges } = gridBoard(5, 5);
   const board = { vertices: grid.map(({ label }) => ({ label })), edges };
-  const config: GoConfig = {
-    ...standardGo(5, board), setup,
-    turns: [{ player: 1, stones: [2] }, { player: 0, stones: [1] }, { player: 1, stones: [2] }],
-  };
+  const config = { ...goRulePresets["asymmetric-two-ply"].rules, board, setup };
   for (const koRule of ["simple", "positional", "situational"] as const) {
     const tree = new GameTree(goRules({ ...config, koRule }));
     const captured = tree.branch(0, placeStone(13, 2));
