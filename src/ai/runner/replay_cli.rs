@@ -53,7 +53,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
                 let path = args.next().ok_or("Missing audit recipe.")?;
                 recipes = Some(super::schedule::Pool::read(&path)?);
             }
-            "--encoder" | "--encoder-options" | "--past-occu" => {
+            "--encoder" | "--encoder-options" | "--past-occu" | "--n-bound" => {
                 let value = args
                     .next()
                     .ok_or_else(|| format!("Missing value for {key}."))?;

@@ -18,7 +18,7 @@ use serde_json::{json, Value};
 
 pub struct Go {
     pub info: Info,
-    config: Config,
+    config: std::rc::Rc<Config>,
     history: std::rc::Rc<HistoryManager>,
 }
 
@@ -73,7 +73,7 @@ impl Go {
         let (config, info) = Config::parse(raw)?;
         let history = HistoryManager::new(config.ko_rule);
         Ok(Self {
-            config,
+            config: std::rc::Rc::new(config),
             info,
             history,
         })
@@ -172,7 +172,7 @@ impl Game for Go {
     type State = State;
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     fn resolved_setup(&self, _: &Value) -> Value {
-        let mut rules = json!(self.config);
+        let mut rules = json!(&*self.config);
         rules["board"] = self.info.record_board();
         json!({"game":"go","rules":rules})
     }

@@ -221,3 +221,17 @@ fn archived_teachers_are_optional_but_sampled_paths_are_evidence() {
     row.policy[second] = (b.0, a.1);
     assert!(replay::validate(&r).unwrap_err().contains("sampled paths"));
 }
+
+#[test]
+fn model_description_does_not_execute_a_resampled_program() {
+    let mut recipe: Value =
+        serde_json::from_str(include_str!("../../../training/go.json")).unwrap();
+    // Syntactically valid, but no execution can produce a board.
+    recipe["board"]["source"] = json!("rectB(0, randInt(1, 3));");
+    let source = recipes::Declaration::single(recipe).prepare().unwrap();
+    let mut args = encoding::EncoderArgs::default();
+    args.set("--n-bound", "25".into()).unwrap();
+    let (spec, _) = source.describe(args.request(None, None)).unwrap();
+    assert_eq!(spec.encoder_options["nBound"], 25);
+    assert!(source.resolve(0, [0, 0], None).is_err());
+}

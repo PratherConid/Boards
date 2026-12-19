@@ -35,6 +35,8 @@ def parse_args():
 
     option("past-occu", "encoderOptions.pastOccu", int,
            "Add N previous Go occupancies, newest first. Omit for current board only")
+    option("n-bound", "encoderOptions.nBound", int,
+           "Go vertex bound for liberty channels and group sizes across all board draws")
     option("initial-games", "search.initialGames", int, "Games before the first update, default search.games")
     option("games-per-iteration", "search.games", int, "Games per subsequent collection")
     option("full-visits", "search.visits", int, "Simulations per full self-play decision")

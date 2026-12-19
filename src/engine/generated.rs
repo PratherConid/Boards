@@ -44,33 +44,68 @@ impl Generated {
     }
 }
 
-pub fn resolve(input: &Value, board_seed: u32, setup_seed: u32) -> Result<(Value, Value)> {
-    let Recipe::Generated {
-        game,
-        board,
-        mut rules,
-    } = serde_json::from_value(input.clone())
+struct ProgramRecipe {
+    game: String,
+    program: cleg::Origin,
+    rules: Map<String, Value>,
+}
+
+fn recipe(input: &Value) -> Result<ProgramRecipe> {
+    let Recipe::Generated { game, board, rules } = serde_json::from_value(input.clone())
         .map_err(|e| format!("Invalid generation recipe: {e}"))?;
     let Board::Cleg {
         source,
         sampling,
         seed,
     } = board;
-    let seed = match (sampling.as_str(), seed) {
-        ("per-game", None) => board_seed,
-        ("fixed", Some(seed)) => seed,
-        _ => return Err("Choose per-game sampling or a fixed Cleg seed.".into()),
-    };
-    let (graph, assets) =
-        generate(&source, seed).map_err(|e| format!("Cleg seed {seed}, source {source}: {e}"))?;
-    let program = json!({"source":source,"seed":seed});
-    let origin = json!({"version":"cleg-v1","program":program,"assets":assets});
+    if !matches!(
+        (sampling.as_str(), seed),
+        ("per-game", None) | ("fixed", Some(_))
+    ) {
+        return Err("Choose per-game sampling or a fixed Cleg seed.".into());
+    }
     if ["board", "game", "cleg"]
         .iter()
         .any(|k| rules.contains_key(*k))
     {
         return Err("Generated rules cannot supply a second board or game.".into());
     }
+    Ok(ProgramRecipe {
+        game,
+        program: cleg::Origin { source, seed },
+        rules,
+    })
+}
+
+pub fn describe(
+    input: &Value,
+    request: crate::ai::ModelRequest<'_>,
+) -> Result<crate::ai::Contract> {
+    let ProgramRecipe {
+        game,
+        program,
+        rules,
+    } = recipe(input)?;
+    match game.as_str() {
+        "go" => crate::go::Go::describe_program(Value::Object(rules), program, request),
+        _ => Err(format!("No neural encoder for {game}.")),
+    }
+}
+
+pub fn resolve(input: &Value, board_seed: u32, setup_seed: u32) -> Result<(Value, Value)> {
+    let ProgramRecipe {
+        game,
+        program,
+        mut rules,
+    } = recipe(input)?;
+    let seed = program.seed.unwrap_or(board_seed);
+    let program = cleg::Origin {
+        seed: Some(seed),
+        ..program
+    };
+    let (graph, assets) = generate(&program)
+        .map_err(|e| format!("Cleg seed {seed}, source {}: {e}", program.source))?;
+    let origin = json!({"version":"cleg-v1","program":program,"assets":assets});
     rules.insert(
         "board".into(),
         json!({"vertices":graph.vertices, "edges":graph.edges}),
@@ -90,11 +125,11 @@ pub fn resolve(input: &Value, board_seed: u32, setup_seed: u32) -> Result<(Value
     }
 }
 
-pub fn generate(source: &str, seed: u32) -> Result<(Graph, Value)> {
+pub fn generate(program: &cleg::Origin) -> Result<(Graph, Value)> {
     let mut fonts = Fonts::default();
     let mut assets = json!({});
     loop {
-        match cleg::compile(source, Some(seed), &mut fonts)? {
+        match cleg::compile(&program.source, program.seed, &mut fonts)? {
             Output::Graph(g) => return Ok((g, assets)),
             Output::Font(name) => {
                 if !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')

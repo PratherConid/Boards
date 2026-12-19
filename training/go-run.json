@@ -11,7 +11,10 @@
       "recipe": "go-9x9.json"
     }
   ],
-  "encoder": "go-graph-v2",
+  "encoder": "go-graph-v3",
+  "encoderOptions": {
+    "nBound": 81
+  },
   "network": {
     "kind": "residual-graph-v1",
     "width": 32,

@@ -2,19 +2,12 @@ import type { EvaluatorInfo } from "../core/rules.js";
 import type { ExternalOptions, ExternalSettings } from "./external.js";
 export type { ExternalEngines } from "./external.js";
 
-export interface GridSpec {
-  readonly sideLens: readonly number[];
-  readonly embedScale: number;
-  readonly connPx: number;
-}
-
 export interface CheckpointInfo {
   readonly id: string;
   readonly name: string;
   readonly encoder: string;
   readonly game: string;
   readonly keys: readonly string[];
-  readonly grid?: GridSpec;
 }
 
 export interface Checkpoint extends CheckpointInfo {

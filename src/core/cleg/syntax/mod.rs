@@ -1,6 +1,7 @@
 mod check;
 mod lexer;
 mod parser;
+mod print;
 mod signatures;
 
 use super::*;
@@ -73,6 +74,7 @@ impl std::fmt::Display for Type {
             Form => "formsel",
             Replacement => "lrs",
             Product => "psel",
+            Array(t) if matches!(t.as_ref(), Function(..)) => return write!(f, "({t})[]"),
             Array(t) => return write!(f, "{t}[]"),
             Set(t) => return write!(f, "{t}{{}}"),
             Function(args, result) => return write!(f, "({}) -> {result}", types(args)),
@@ -98,13 +100,19 @@ pub enum Expr {
     Binary(String, Box<Expr>, Box<Expr>),
     Call(String, Vec<Expr>),
 }
+pub enum LoopKind {
+    For,
+    While,
+}
+
 pub enum Stmt {
     Declare(Type, String, Expr),
     Assign(String, Vec<Expr>, Expr),
     Eval(Expr),
     Block(Vec<Stmt>),
-    If(Expr, Vec<Stmt>, Vec<Stmt>),
+    If(Expr, Vec<Stmt>, Option<Box<Stmt>>),
     Loop(
+        LoopKind,
         Option<Box<Stmt>>,
         Option<Expr>,
         Option<Box<Stmt>>,
@@ -115,6 +123,7 @@ pub enum Stmt {
     Return(Expr),
 }
 pub struct Function {
+    pub declaration: usize,
     pub params: Vec<(Type, String)>,
     pub result: Type,
     pub body: Vec<Stmt>,
@@ -123,16 +132,10 @@ pub struct Program {
     pub functions: BTreeMap<String, Function>,
     pub body: Vec<Stmt>,
 }
-/// Keep token boundaries and decoded literals, ignoring whitespace and comments.
-/// Matching an already resolved board never runs the generator.
-pub(super) fn identity(source: &str) -> Result<Vec<String>> {
+/// Use the parsed program, as in Goes. No generator, seed or board is needed.
+pub(super) fn identity(source: &str) -> Result<String> {
     limits::source_limit(source)?;
-    let mut tokens = lexer::tokens(source)?;
-    tokens.pop(); // End of input.
-    if tokens.is_empty() {
-        return Err("Empty Cleg program.".into());
-    }
-    Ok(tokens.into_iter().map(|token| token.text).collect())
+    Ok(compile(source)?.to_string())
 }
 
 pub fn compile(source: &str) -> Result<Program> {

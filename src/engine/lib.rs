@@ -91,14 +91,8 @@ impl Engine {
     }
 }
 
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen(js_name=inspectModel))]
-#[cfg_attr(not(target_arch = "wasm32"), napi(js_name = "inspectModel"))]
-pub fn inspect_model(bytes: &[u8]) -> String {
-    serde_json::to_string(&ai::onnx::inspect(bytes)).expect("serializable model metadata")
-}
-
-#[cfg_attr(target_arch = "wasm32", wasm_bindgen(js_name=checkEmbedding))]
-#[cfg_attr(not(target_arch = "wasm32"), napi(js_name = "checkEmbedding"))]
-pub fn check_embedding(grid: String, positions: String) -> Option<String> {
-    ai::grid::check_embedding(&grid, &positions).err()
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen(js_name=readModel))]
+#[cfg_attr(not(target_arch = "wasm32"), napi(js_name = "readModel"))]
+pub fn read_model(bytes: &[u8]) -> String {
+    serde_json::to_string(&ai::onnx::read(bytes)).expect("serializable model metadata")
 }

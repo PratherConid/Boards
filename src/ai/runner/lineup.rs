@@ -1,10 +1,10 @@
 //! A request is portable across board draws. Only a particular registry can
 //! turn it into a concrete player identity.
-use super::{record::Teacher, Options, Player, Service};
+use super::record::Teacher;
 use crate::{
     ai::{policy::Policy, Evaluate, Evaluation, MoveSampler, Registration, Registry},
     game::Position,
-    GameOperation, Result,
+    Result,
 };
 use serde::{Deserialize, Serialize};
 
@@ -90,64 +90,4 @@ pub fn assignment(index: usize, seats: usize, players: usize) -> Result<Vec<usiz
         (2, 2) => Ok(vec![index % 2, 1 - index % 2]),
         _ => Err("Paired matches require two seats. Self-play accepts any seat count.".into()),
     }
-}
-
-struct Check<'a> {
-    player: &'a Player,
-    teacher: bool,
-}
-
-impl GameOperation for Check<'_> {
-    type Output = ();
-    fn apply<G: Evaluate>(self, game: G) -> Result<()> {
-        if !self.teacher && game.info().seats.len() != 2 {
-            return Err(
-                "Paired matches need two seats. Set evaluation to null for training only.".into(),
-            );
-        }
-        if self
-            .player
-            .selection
-            .sampler(&game, self.teacher)?
-            .is_some()
-        {
-            return Ok(());
-        }
-        let registry = registry(&game)?;
-        let (entry, _) = self.player.selection.resolve_mcts(&registry)?;
-        if let Some(model) = &self.player.model {
-            entry
-                .encoder()
-                .ok_or("Expected a neural evaluator.")?
-                .bind(&game, &model.contract)?;
-        }
-        Ok(())
-    }
-}
-
-/// Preflight a training participant. Preserve aliases in the request so
-/// collection can check the actual binding again on each scheduled draw.
-pub(super) fn check(o: &Options, teacher: bool) -> Result<()> {
-    let service = Service::new(&o.model, o)?;
-    for (source, input) in o.pool.items.iter().enumerate() {
-        let setup = input.resolve(source, [0; 2], o.branch)?;
-        crate::with_game(
-            setup.config,
-            Check {
-                player: &service.player,
-                teacher,
-            },
-        )?;
-    }
-    let mut binding = serde_json::json!(service.player.selection);
-    if let Some(grid) = service
-        .player
-        .model
-        .as_ref()
-        .and_then(|m| m.contract.grid.as_ref())
-    {
-        binding["grid"] = serde_json::json!(grid);
-    }
-    println!("{binding}");
-    Ok(())
 }

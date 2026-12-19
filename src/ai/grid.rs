@@ -86,15 +86,13 @@ impl GridSpec {
         self.slots(&positions(board)).map(drop)
     }
 
-    /// Componentwise maxima over the boards seen so far. This is a sizing
-    /// aid. A subsequent draw must still pass the same fit checks.
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    pub fn covering(previous: Option<Self>, board: &Graph, scale: f64) -> Result<Self> {
-        let mut grid = previous.unwrap_or_else(|| Self {
+    pub fn measure(board: &Graph, scale: f64) -> Result<Self> {
+        let mut grid = Self {
             side_lens: vec![1; board.vertices[0].position.len()],
             embed_scale: scale,
             conn_px: 0,
-        });
+        };
         grid.shape()?;
         for p in quantize(&positions(board), grid.side_lens.len(), grid.embed_scale)? {
             for (side, coord) in grid.side_lens.iter_mut().zip(p) {
@@ -189,13 +187,4 @@ impl Hash for GridInput {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.slots.hash(state);
     }
-}
-
-pub fn check_embedding(grid: &str, positions: &str) -> Result<()> {
-    let spec: GridSpec =
-        serde_json::from_str(grid).map_err(|e| format!("Invalid CNN grid: {e}"))?;
-    let points: Vec<Vec<f64>> =
-        serde_json::from_str(positions).map_err(|e| format!("Invalid board positions: {e}"))?;
-    spec.slots(&points.iter().map(Vec::as_slice).collect::<Vec<_>>())
-        .map(drop)
 }

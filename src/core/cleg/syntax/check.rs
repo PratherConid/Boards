@@ -107,9 +107,11 @@ impl Checker {
             Stmt::If(c, a, b) => {
                 expect(self.expr(c)?, &Bool)?;
                 self.block(a, in_loop)?;
-                self.block(b, in_loop)?
+                if let Some(otherwise) = b {
+                    self.stmt(otherwise, in_loop)?;
+                }
             }
-            Stmt::Loop(init, c, step, b) => {
+            Stmt::Loop(_, init, c, step, b) => {
                 self.env.push(HashMap::new());
                 if let Some(s) = init {
                     self.stmt(s, in_loop)?

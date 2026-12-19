@@ -42,7 +42,7 @@ fn interactive_predictions_are_single_use_and_reusable_by_input() {
     let registry = Registry::new(&game).unwrap();
     let encoder = registry.get("neural").unwrap().encoder().unwrap();
     let options = Default::default();
-    let codec = encoder.configure(&game, &options).unwrap();
+    let codec = encoder.configure(&game, &options, None).unwrap();
     let mut spec = json!(codec.contract);
     spec["network"] = json!({"kind":"pointwise-v1","width":4});
     let mut session = crate::Session::default();

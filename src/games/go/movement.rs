@@ -31,12 +31,29 @@ pub(super) struct Legal {
 }
 
 impl Turn {
+    // The border is a set of other-color vertices. A friendly vertex touching
+    // several members of this group contributes exactly one liberty.
+    fn friendly_border<'a>(
+        &'a self,
+        group: &'a Group,
+        cells: &'a [u64],
+    ) -> impl Iterator<Item = &'a Id> {
+        group
+            .border
+            .iter()
+            .filter(|i| self.friendly.contains(&cells[i.index()]))
+    }
+
     fn has_friendly_border(&self, group: &Group, cells: &[u64]) -> bool {
-        !self.friendly.is_empty()
-            && group
-                .border
-                .iter()
-                .any(|&i| self.friendly.contains(&cells[i.index()]))
+        !self.friendly.is_empty() && self.friendly_border(group, cells).next().is_some()
+    }
+
+    pub(super) fn liberty_count(&self, group: &Group, cells: &[u64]) -> usize {
+        let empty = group.liberties.len();
+        if self.friendly.is_empty() {
+            return empty;
+        }
+        empty + self.friendly_border(group, cells).count()
     }
 
     pub(super) fn capturable(&self, group: &Group, cells: &[u64]) -> bool {

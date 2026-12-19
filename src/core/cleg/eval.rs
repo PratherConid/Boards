@@ -83,10 +83,17 @@ impl<'a> Evaluator<'a> {
             }
             Stmt::Block(b) => return self.block(b, env),
             Stmt::If(c, a, b) => {
-                let yes = self.expr(c, env)?.boolean();
-                return self.block(if yes { a } else { b }, env);
+                if self.expr(c, env)?.boolean() {
+                    return self.block(a, env);
+                }
+                if let Some(otherwise) = b.as_deref() {
+                    return match otherwise {
+                        Stmt::Block(body) => self.block(body, env),
+                        stmt => self.stmt(stmt, env),
+                    };
+                }
             }
-            Stmt::Loop(init, cond, update, body) => {
+            Stmt::Loop(_, init, cond, update, body) => {
                 env.push(HashMap::new());
                 if let Some(init) = init {
                     self.stmt(init, env)?;

@@ -28,9 +28,11 @@ mod tree;
 
 pub(crate) use analysis::{Analysis, Settings};
 pub(crate) use budget::Budget;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) use encoder::ModelRequest;
 pub(crate) use encoder::{Encoder, Encoding};
 pub(crate) use evaluation::{Evaluate, Evaluation, Evaluator, MoveSampler};
-pub(crate) use model::{Contract, Layout};
+pub(crate) use model::{Contract, Layout, ModelConfig};
 pub(crate) use registry::{Registration, Registry};
 pub(crate) use scorer::{Codec, ValueHead};
 pub(crate) use search::Search;

@@ -1,4 +1,4 @@
-"""Preflight and publish a run. The immutable settings define resume identity."""
+"""Initialize and publish a run. The immutable settings define resume identity."""
 
 import tempfile
 import uuid
@@ -70,8 +70,15 @@ class Run:
         return self.store.latest(self.id, self.digest)
 
 
-def bind_opponents(store: Store, runtime: Runtime, cfg):
-    return {name: runtime.bind(store.evaluation, "opponent", name) for name in cfg["evaluation"]["opponents"]}
+def opponent_models(cfg):
+    """Pin file identity on disk. Each player binds to its actual game in Rust."""
+    models = {}
+    for name in cfg["evaluation"]["opponents"]:
+        alias, sep, path = name.partition("=")
+        if not sep:
+            path = alias
+        models[name] = file_digest(Path(path)) if sep or path.endswith((".pt", ".onnx")) else None
+    return models
 
 
 def initialize_network(store: Store, spec: dict, seed: int, device: str, warm: Path | None, strategy: str):
@@ -102,7 +109,7 @@ def prepare(store: Store, runtime: Runtime, cfg, warm: Path | None, sources):
     check_families(catalog["sources"], {} if sources else cfg["training"]["familyWeights"])
     if cfg["network"].get("auxiliary") and not spec["layout"]["ownership"]:
         raise ValueError("This game does not provide ownership targets")
-    opponents = bind_opponents(store, runtime, cfg) if cfg["evaluation"] else {}
+    opponents = opponent_models(cfg) if cfg["evaluation"] else {}
 
     parent, history = initialize_network(store, spec, cfg["modelSeed"], runtime.device, warm,
                                          cfg["training"]["splitBy"])
@@ -137,7 +144,7 @@ def initialize(folder: Path, runtime: Runtime, config: Path, warm: Path | None, 
         prepare(stage, runtime, cfg, warm, sources)
         # Windows requires the destination of a directory rename to be absent.
         if folder.exists():
-            folder.rmdir()  # Fails if anything appeared during preflight.
+            folder.rmdir()  # Fails if anything appeared during initialization.
         stage.root.rename(folder)
     store = Store(folder)
     return Run.read(store, load(store.manifest))
@@ -157,7 +164,7 @@ def resume(folder: Path, runtime: Runtime, config: Path | None, *, overrides=Non
     compare(manifest["device"], runtime.device, "device")
     store.verify_inputs(cfg)
     if cfg["evaluation"]:
-        compare(manifest["opponentBindings"], bind_opponents(store, runtime, cfg), "opponentBindings")
+        compare(manifest["opponentBindings"], opponent_models(cfg), "opponentBindings")
     current = versions(runtime.runner)
     for key in sorted(current.keys() - {"commit"}):
         compare(manifest["versions"][key], current[key], f"versions.{key}")

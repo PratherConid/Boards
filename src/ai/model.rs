@@ -10,6 +10,17 @@ pub(super) const FORMAT: &str = "boards-model-v1";
 
 pub type EncoderOptions = serde_json::Map<String, Value>;
 
+/// A game supplies exactly the fields it compares when matching a model.
+/// Extra board descriptions must use the same rules as the primary one.
+#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct ModelConfig {
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub board: Value,
+    #[serde(default, skip_serializing_if = "Value::is_null")]
+    pub rules: Value,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Layout {
@@ -30,7 +41,7 @@ pub struct Contract {
     #[serde(default, skip_serializing_if = "EncoderOptions::is_empty")]
     pub encoder_options: EncoderOptions,
     pub layout: Layout,
-    pub game_configs: Vec<Value>,
+    pub game_configs: Vec<ModelConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grid: Option<GridSpec>,
 }
@@ -49,7 +60,6 @@ impl Contract {
             || contract.game.is_empty()
             || contract.encoder.is_empty()
             || contract.game_configs.is_empty()
-            || contract.game_configs.iter().any(|c| !c.is_object())
             || contract.layout.vertex.is_empty()
             || contract.layout.extras.last().map(String::as_str) != Some("finish")
             || contract.layout.values.is_empty()
@@ -59,7 +69,19 @@ impl Contract {
         if let Some(grid) = &contract.grid {
             grid.shape()?;
         }
+        contract.check_rules()?;
         Ok(contract)
+    }
+
+    pub fn check_rules(&self) -> Result<()> {
+        if self
+            .game_configs
+            .iter()
+            .any(|c| c.rules != self.game_configs[0].rules)
+        {
+            return Err("The model's board programs must share the same rules.".into());
+        }
+        Ok(())
     }
 
     /// Discovery answers whether a setup is supported. The encoder separately
@@ -72,7 +94,12 @@ impl Contract {
     }
 }
 
-pub(super) fn setup_key(game: &str, revision: usize, encoder: &str, config: &Value) -> String {
+pub(super) fn setup_key(
+    game: &str,
+    revision: usize,
+    encoder: &str,
+    config: &ModelConfig,
+) -> String {
     let mut key = json!([FORMAT, game, revision, encoder, config]);
     normalize_numbers(&mut key);
     format!("{:x}", Sha256::digest(key.to_string().as_bytes()))

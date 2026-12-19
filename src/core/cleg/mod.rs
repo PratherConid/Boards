@@ -29,7 +29,7 @@ pub struct Origin {
 }
 
 impl Origin {
-    pub fn identity(&self) -> Result<Vec<String>> {
+    pub fn identity(&self) -> Result<String> {
         syntax::identity(&self.source)
     }
 }

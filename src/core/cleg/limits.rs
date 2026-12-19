@@ -46,7 +46,7 @@ impl Context {
         let state = self
             .seed
             .as_mut()
-            .ok_or("This Goes game needs its original boardSeed to reproduce its Cleg board.")?;
+            .ok_or("This Cleg program needs a board seed.")?;
         *state = state.wrapping_add(0x6d2b79f5);
         let mut t = (*state ^ (*state >> 15)).wrapping_mul(*state | 1);
         t = t.wrapping_add((t ^ (t >> 7)).wrapping_mul(t | 61)) ^ t;

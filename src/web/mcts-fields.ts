@@ -33,7 +33,7 @@ export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEdito
     const files = entry?.checkpoints ?? [];
     checkpoint.parentElement!.hidden = !entry?.encoder;
     checkpoint.required = Boolean(entry?.encoder);
-    if (entry?.encoder) modelChoices(checkpoint, files, files.length === 1 ? undefined : id, "No compatible checkpoints");
+    if (entry?.encoder) modelChoices(checkpoint, files, id, "No compatible checkpoints");
     else checkpoint.replaceChildren();
     updateControls();
   }

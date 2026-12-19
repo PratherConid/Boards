@@ -8,28 +8,39 @@ use crate::{
 pub(super) struct EncoderArgs {
     id: Option<String>,
     options: Option<EncoderOptions>,
+    overrides: EncoderOptions,
 }
 
 impl EncoderArgs {
     pub fn specified(&self) -> bool {
-        self.id.is_some() || self.options.is_some()
+        self.id.is_some() || self.options.is_some() || !self.overrides.is_empty()
     }
 
     pub fn set(&mut self, flag: &str, value: String) -> Result<()> {
         match flag {
             "--encoder" if self.id.is_none() => self.id = Some(value),
             "--encoder" => return Err("Specify --encoder once.".into()),
-            _ if self.options.is_some() => {
-                return Err("Specify --encoder-options or --past-occu once.".into())
+            _ if self.options.is_some()
+                || (flag == "--encoder-options" && !self.overrides.is_empty()) =>
+            {
+                return Err("Choose either --encoder-options or individual encoder flags.".into())
             }
-            "--past-occu" => {
-                let steps = value
-                    .parse::<std::num::NonZeroUsize>()
-                    .map_err(|_| "Go --past-occu requires a positive integer.")?;
-                self.options = Some(EncoderOptions::from_iter([(
-                    "pastOccu".into(),
-                    steps.get().into(),
-                )]));
+            "--past-occu" | "--n-bound" => {
+                let key = if flag == "--past-occu" {
+                    "pastOccu"
+                } else {
+                    "nBound"
+                };
+                let number = value
+                    .parse::<std::num::NonZeroU64>()
+                    .map_err(|_| format!("Go {flag} requires a positive integer."))?;
+                if self
+                    .overrides
+                    .insert(key.into(), number.get().into())
+                    .is_some()
+                {
+                    return Err(format!("Specify {flag} once."));
+                }
             }
             "--encoder-options" => {
                 self.options = Some(
@@ -42,8 +53,8 @@ impl EncoderArgs {
         Ok(())
     }
 
-    // Options alone keep the inherited encoder. Naming an encoder explicitly
-    // starts from its defaults, even when it has the same ID as the fallback.
+    // A single flag changes just that field (e.g. history depth keeps the
+    // recorded bound). An explicit encoder or JSON object starts fresh.
     fn select<'a, G: Evaluate>(
         &self,
         registry: &'a Registry<G>,
@@ -56,10 +67,27 @@ impl EncoderArgs {
             .as_ref()
             .or_else(|| inherited.map(|(_, opts)| opts));
         let encoder = registry.training_encoder(id)?;
-        if encoder.is_none() && options.is_some() {
+        if encoder.is_none() && (options.is_some() || !self.overrides.is_empty()) {
             return Err("Encoder options require a neural encoder.".into());
         }
-        Ok((encoder, options.cloned().unwrap_or_default()))
+        let mut resolved = options.cloned().unwrap_or_default();
+        resolved.extend(self.overrides.clone());
+        Ok((encoder, resolved))
+    }
+
+    pub fn request<'a>(
+        &'a self,
+        primary: Option<&'a Contract>,
+        grid: Option<&'a GridSpec>,
+    ) -> crate::ai::ModelRequest<'a> {
+        crate::ai::ModelRequest {
+            encoder: self.id.as_deref(),
+            options: match primary {
+                Some(model) => &model.encoder_options,
+                None => self.options.as_ref().unwrap_or(&self.overrides),
+            },
+            grid,
+        }
     }
 
     pub fn configure<G: Evaluate>(
@@ -71,7 +99,7 @@ impl EncoderArgs {
         let (encoder, options) = self.select(registry, fallback)?;
         encoder
             .ok_or("No encoder for this game.")?
-            .configure(game, &options)
+            .configure(game, &options, None)
     }
 
     pub fn for_selfplay<G: Evaluate>(
@@ -82,12 +110,15 @@ impl EncoderArgs {
         grid: Option<&GridSpec>,
     ) -> Result<(Option<String>, EncoderOptions)> {
         let fallback = teacher.map(|m| (m.encoder.as_str(), &m.encoder_options));
-        let (encoder, options) = self.select(registry, fallback)?;
+        let (encoder, mut options) = self.select(registry, fallback)?;
         // A neural teacher already validated its own codec and grid on binding.
         // Check only learner requirements that differ from the teacher's.
         if let Some(encoder) = encoder {
-            if !options.is_empty() && fallback != Some((encoder.id, &options)) {
-                encoder.configure(game, &options)?;
+            if fallback != Some((encoder.id, &options)) {
+                options = encoder
+                    .configure(game, &options, grid)?
+                    .contract
+                    .encoder_options;
             }
         }
         if let Some(grid) = grid.filter(|g| Some(*g) != teacher.and_then(|m| m.grid.as_ref())) {

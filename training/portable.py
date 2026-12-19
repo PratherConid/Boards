@@ -44,10 +44,12 @@ def probe(spec, counts=(3, 5)):
                    slots=slots, geometry=geometry.reshape(len(counts), cells, channels))
 
 
-def verify(path: Path, network: Inference, spec: dict, example=None):
+def verify(path: Path, network: Inference, spec: dict, metadata: dict, example=None):
     opts = ort.SessionOptions()
     opts.intra_op_num_threads = opts.inter_op_num_threads = 1
     session = ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
+    if session.get_modelmeta().custom_metadata_map != metadata:
+        raise ValueError("Exported ONNX metadata differs from the saved model definition")
     probes = [probe(spec, shape) for shape in [(1,), (4,), (2, 9, 1), (1, 1)]]
     if example is not None:
         probes.append(example)
@@ -78,4 +80,4 @@ def export(path: Path, model: torch.nn.Module, spec: dict, example=None, *, trai
     onnx.helper.set_model_props(graph, metadata)
     onnx.checker.check_model(graph)
     onnx.save(graph, path)
-    verify(path, network, spec, example)
+    verify(path, network, spec, metadata, example)

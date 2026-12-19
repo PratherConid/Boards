@@ -19,6 +19,7 @@ pub fn parse(tokens: Vec<Token>) -> Result<Program> {
                 functions.insert(
                     name,
                     Function {
+                        declaration: functions.len(),
                         params,
                         result: ty,
                         body: block,
@@ -193,11 +194,11 @@ impl Parser {
             self.expect(")")?;
             let yes = self.block(d)?;
             let no = if !self.eat("else") {
-                vec![]
+                None
             } else if self.peek() == "if" {
-                vec![self.stmt(d + 1)?]
+                Some(Box::new(self.stmt(d + 1)?))
             } else {
-                self.block(d)?
+                Some(Box::new(Stmt::Block(self.block(d)?)))
             };
             return Ok(Stmt::If(cond, yes, no));
         }
@@ -221,13 +222,25 @@ impl Parser {
                 Some(Box::new(self.simple(false)?))
             };
             self.expect(")")?;
-            return Ok(Stmt::Loop(init, cond, update, self.block(d)?));
+            return Ok(Stmt::Loop(
+                LoopKind::For,
+                init,
+                cond,
+                update,
+                self.block(d)?,
+            ));
         }
         if self.eat("while") {
             self.expect("(")?;
             let cond = self.expr(0, 0)?;
             self.expect(")")?;
-            return Ok(Stmt::Loop(None, Some(cond), None, self.block(d)?));
+            return Ok(Stmt::Loop(
+                LoopKind::While,
+                None,
+                Some(cond),
+                None,
+                self.block(d)?,
+            ));
         }
         let stmt = if self.eat("return") {
             Stmt::Return(self.expr(0, 0)?)
@@ -264,7 +277,12 @@ impl Parser {
             }
             _ if t.starts_with('"') => Expr::Text(t[1..].into()),
             _ if t.as_bytes()[0].is_ascii_digit() => {
-                Expr::Num(t.parse().map_err(|_| format!("Invalid Cleg number {t}."))?)
+                let number = t
+                    .parse::<f64>()
+                    .ok()
+                    .filter(|n| n.is_finite())
+                    .ok_or_else(|| format!("Invalid Cleg number {t}."))?;
+                Expr::Num(number)
             }
             _ if t.starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') => {
                 if self.eat("(") {

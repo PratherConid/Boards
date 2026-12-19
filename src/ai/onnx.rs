@@ -105,7 +105,7 @@ fn check(ports: &[Port], expected: &[super::ports::Tensor]) -> Result<()> {
     Ok(())
 }
 
-pub fn inspect(bytes: &[u8]) -> Result<Value> {
+pub fn read(bytes: &[u8]) -> Result<Value> {
     let model = Model::decode(bytes).map_err(|_| "Invalid ONNX model.")?;
     let graph = model.graph.ok_or("Missing ONNX graph.")?;
     if graph.initializers.iter().any(|v| v.location != 0) {
@@ -124,20 +124,10 @@ pub fn inspect(bytes: &[u8]) -> Result<Value> {
     let ports = super::ports::Ports::new(&contract)?;
     check(&graph.inputs, &ports.inputs)?;
     check(&graph.outputs, &ports.outputs)?;
-    let mut info = json!({
+    let info = json!({
         "inputs": ports.inputs.iter().filter(|port|graph.inputs.iter().any(|p|p.name==port.name)).collect::<Vec<_>>(),
         "id":format!("{:x}",Sha256::digest(bytes)), "game":contract.game,
         "keys":contract.keys(), "encoder":contract.encoder, "spec":spec,
     });
-    if let Some(grid) = contract.grid {
-        info["grid"] = json!(grid);
-    }
-    // Training provenance is advisory. Keep it out of model matching and the
-    // application catalog, but expose it to the offline inspector.
-    #[cfg(feature = "training")]
-    if let Some(extra) = model.metadata.iter().find(|e| e.key == "boards.training") {
-        info["training"] =
-            serde_json::from_str(&extra.value).map_err(|_| "Invalid training metadata.")?;
-    }
     Ok(info)
 }

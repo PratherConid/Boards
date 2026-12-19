@@ -13,7 +13,7 @@ if __name__ == "__main__":
 
 from artifacts import load_torch, save_json, save_torch, staging
 from batches import Batch
-from collection import CollectionPlan, collect
+from collection import collect
 from data_window import Window
 from dataset import Dataset
 from native import Runtime, Schedule
@@ -23,31 +23,9 @@ from portable import export
 from promotion import compare_players
 from run_state import initialize, resume, Run
 from run_store import Iteration, Progress
-from settings import compare
 
 
-def preflight_grids(runtime: Runtime, run: Run, plan: CollectionPlan, matches: Schedule, iteration: int):
-    gate = run.evaluation
-    grid = run.spec.get("grid")
-    preflight = []
-    if grid and plan.teacher:
-        sizing = runtime.preflight(plan.schedule, "train", plan.search.indices(iteration), grid)
-        sizing["trainingGeometryBytesPerPrefix"] = run.training.batch * sizing["geometryBytesPerRow"]
-        preflight.append(sizing)
-    if gate:
-        grids = [grid] if grid else []
-        for binding in gate.bindings.values():
-            if "grid" in binding and binding["grid"] not in grids:
-                grids.append(binding["grid"])
-        for shape in grids:
-            preflight.append(runtime.preflight(matches, "match", range(2 * gate.pairs), shape))
-    for check in preflight:
-        print(f"CNN {check['split']}   draws {check['draws']}   occupied {check['occupiedFraction']:.1%}   "
-              f"geometry {check['geometryBytesPerRow']:,} bytes per row", flush=True)
-    return preflight
-
-
-def write_candidate(runtime: Runtime, run: Run, work: Iteration, trainer: Trainer, dataset: Dataset, window: Window):
+def write_candidate(run: Run, work: Iteration, trainer: Trainer, dataset: Dataset, window: Window):
     model = deepcopy(trainer.candidate()).cpu().eval()
     provenance = {
         "sources": [{k: s[k] for k in ("family", "recipe", "keys")} for s in run.catalog["sources"]],
@@ -61,9 +39,6 @@ def write_candidate(runtime: Runtime, run: Run, work: Iteration, trainer: Traine
         rows = list(islice(dataset.export_examples(), 4))
         example = Batch(rows, trainer.extras, "cpu").inputs
         export(path, model, run.spec, example, training=provenance)
-        info = runtime.inspect(path)
-        compare(run.spec, info["spec"], "export")
-        compare(provenance, info["training"], "export.training")
 
 
 def train_iteration(runtime: Runtime, run: Run, trainer: Trainer, previous: Progress):
@@ -73,7 +48,6 @@ def train_iteration(runtime: Runtime, run: Run, trainer: Trainer, previous: Prog
     gate = run.evaluation
     seed = run.seed if not gate or gate.reuseOpenings else (run.seed + work.number - 1) % 2**64
     matches = Schedule(run.id, store.evaluation, seed, run.search.maxEvents)
-    preflight = preflight_grids(runtime, run, plan, matches, work.number)
     if plan.teacher:
         count = len(plan.search.indices(work.number))
         print(f"Iteration {work.number}   games {count}   teacher {plan.teacher.argument}", flush=True)
@@ -96,7 +70,7 @@ def train_iteration(runtime: Runtime, run: Run, trainer: Trainer, previous: Prog
         print(f"Training   steps {training['steps']}   rows {training['samples']}   "
               f"loss {training['loss']:.5f}   validation {detail}", flush=True)
     save_json(work.metrics, {
-        "preflight": preflight, "collection": reports, "training": training, "validation": validation,
+        "collection": reports, "training": training, "validation": validation,
         "workers": runtime.workers, "slots": runtime.slots, "batch": runtime.batch,
     })
     save_torch(work.state, trainer.state())
@@ -104,7 +78,7 @@ def train_iteration(runtime: Runtime, run: Run, trainer: Trainer, previous: Prog
         result = store.publish(run.id, run.digest, work, previous, promoted=None)
         print(f"Committed collection {work.number} without an update ({training['constraint']})", flush=True)
         return result
-    write_candidate(runtime, run, work, trainer, dataset, window)
+    write_candidate(run, work, trainer, dataset, window)
     incumbent = store.candidate(previous.incumbent, export=True) if previous.incumbent else None
     promoted = compare_players(runtime, matches, work, gate, incumbent)
     result = store.publish(run.id, run.digest, work, previous, promoted=promoted)

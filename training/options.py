@@ -117,4 +117,4 @@ class Evaluation:
     incumbent: float
     opening: int
     confidencePenalty: float
-    bindings: dict[str, dict]
+    bindings: dict[str, str | None]

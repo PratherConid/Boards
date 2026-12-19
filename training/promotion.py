@@ -15,7 +15,7 @@ def compare_players(runtime: Runtime, schedule: Schedule, work: Iteration, gate:
     if gate.ms:
         budgets.append(("ms", gate.ms))
     candidate = file_digest(work.export)
-    matchups = [(name, name, gate.bindings[name]["model"], limit) for name, limit in gate.opponents.items()]
+    matchups = [(name, name, gate.bindings[name], limit) for name, limit in gate.opponents.items()]
     if incumbent:
         matchups.append(("incumbent", incumbent, file_digest(incumbent), gate.incumbent))
     results = []

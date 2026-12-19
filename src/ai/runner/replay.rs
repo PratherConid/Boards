@@ -128,7 +128,7 @@ impl GameOperation for Replay<'_> {
             summary["topologyGroup"] = json!(super::topology::group(board));
             summary["contract"] = json!(codec.contract);
             let keys = codec.contract.keys();
-            let (start, trajectory) = super::branch::identities(r, &keys, board);
+            let (start, trajectory) = super::branch::identities(r, &game);
             summary["start"] = json!(start);
             summary["trajectory"] = json!(trajectory);
             summary["keys"] = json!(keys);

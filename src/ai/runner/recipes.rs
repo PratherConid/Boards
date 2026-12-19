@@ -143,8 +143,23 @@ impl Declaration {
 }
 
 impl Source {
-    pub fn resamples_board(&self) -> bool {
-        self.input["kind"] == "generated" && self.input["board"]["sampling"] == "per-game"
+    /// The catalog describes declared setups. It needs neither a branch
+    /// selection nor the random streams used to instantiate a game.
+    pub fn describe(
+        &self,
+        request: crate::ai::ModelRequest<'_>,
+    ) -> Result<(crate::ai::Contract, Value)> {
+        let input = &self.input;
+        let contract = if self.saved.is_none() && input["kind"] == "generated" {
+            generated::describe(input, request)?
+        } else {
+            crate::with_game(input.get("config").unwrap_or(input).clone(), request)?
+        };
+        let entry = json!({
+            "recipe":self.recipe, "family":self.family,
+            "lineage":self.saved.as_ref().map(|s| &s.lineage), "keys":contract.keys(),
+        });
+        Ok((contract, entry))
     }
 
     pub fn resolve(&self, source: usize, seeds: [u32; 2], branch: Option<usize>) -> Result<Setup> {

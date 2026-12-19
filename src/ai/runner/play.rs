@@ -60,7 +60,20 @@ pub fn play<'a>(
 impl<'a> GameOperation for Run<'a> {
     type Output = Task<'a, Record>;
     fn apply<G: Evaluate>(self, game: G) -> Result<Self::Output> {
-        Ok(Task::new(|port| self.start(game, port)))
+        let source = self.setup.origin.source;
+        let seed = self.o.seed;
+        let board_seed = self
+            .setup
+            .origin
+            .generator
+            .as_ref()
+            .and_then(|g| g["program"]["seed"].as_u64());
+        Ok(Task::new(|port| async move {
+            self.start(game, port).await.map_err(|e| match board_seed {
+                Some(board) => format!("Source {source}, run seed {seed}, Cleg seed {board}: {e}"),
+                None => format!("Source {source}, run seed {seed}: {e}"),
+            })
+        }))
     }
 }
 

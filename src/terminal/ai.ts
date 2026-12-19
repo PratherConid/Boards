@@ -1,5 +1,5 @@
 import { basename } from "node:path";
-import { availableEvaluators, checkpointFor, incompatibility } from "../ai/evaluators.js";
+import { availableEvaluators, checkpointFor } from "../ai/evaluators.js";
 import type { AlgorithmId, Checkpoint, EngineSettings, Selection } from "../ai/types.js";
 import { readFile } from "node:fs/promises";
 import { nativeAgent } from "../ai/native.js";
@@ -35,7 +35,7 @@ export class TerminalAI {
   }
 
   private options(session: MatchSession) {
-    return availableEvaluators(session.game.info, this.models.get(session.config.game));
+    return availableEvaluators(session.game.info.evaluators, this.models.get(session.config.game));
   }
 
   list(session: MatchSession) {
@@ -58,8 +58,8 @@ export class TerminalAI {
     if (name === "default") this.choice = undefined;
     else if (name.toLowerCase().endsWith(".onnx")) {
       const file = readCheckpoint(await readFile(name), basename(name));
-      const entry = availableEvaluators(session.game.info, [file]).find(e => e.checkpoints.length);
-      if (!entry) throw new Error(incompatibility(session.game.info, file) ?? "This model does not match the current game and rules.");
+      const entry = availableEvaluators(session.game.info.evaluators, [file]).find(e => e.checkpoints.length);
+      if (!entry) throw new Error("This model does not match the current game and rules.");
       this.choice = { selection: { evaluator: entry.id, checkpointId: file.id }, model: file };
     } else {
       const split = name.indexOf("=");

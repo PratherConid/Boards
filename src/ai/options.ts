@@ -13,6 +13,6 @@ export interface EngineGame {
 export function engineOptions({ config, game }: EngineGame, files?: readonly CheckpointInfo[],
   external?: ExternalEngines): EngineOptions {
   const info = game.info;
-  const evaluators = availableEvaluators(info, files);
+  const evaluators = availableEvaluators(info.evaluators, files);
   return external ? { evaluators, ...externalOptions(config, info.board, external) } : { evaluators };
 }

@@ -4,7 +4,7 @@ Boards is a platform for graph-based board games. Play locally or online, explor
 
 **Pre-production.** Backward compatibility with earlier Boards versions is optional during development. Edits may change APIs, network protocols, database schemas, and saved-game formats. [Open issues](Issues.md)
 
-**Code quality.** Keep code readable and interfaces explicit. Give each decision one owner. When a module declares what it supports, use that contract consistently across callers. Avoid hidden requirements and special cases based on an implementation's name or ID. [Code quality guidelines](Architecture.md#repository-layout-and-interfaces)
+**Code quality.** Keep code readable and interfaces explicit. Give each decision one owner and a deterministic rule. Use explicit inputs for identity, compatibility and availability. Never guess from samples or trial runs. When a module declares what it supports, use that contract consistently across callers. Avoid hidden requirements and special cases based on an implementation's name or ID. [Code quality guidelines](Architecture.md#repository-layout-and-interfaces)
 
 ## Run Boards
 
@@ -100,13 +100,13 @@ Go and Othello can play with a self-contained `.onnx` file exported by [Boards t
 
 - Browser inference uses WebAssembly by default. To try WebGPU, open Boards with `?inference=webgpu` at the end of its URL. It falls back to WebAssembly on unsupported devices.
 - In the **Games** panel, choose **Import AI resources → Import browser networks**. Select one or more Boards `.onnx` files, including files for different games. Each import adds new networks and skips duplicates. They are available to local AI seats and position analysis, including review of online matches. They stay in memory until you reload or close the tab. Boards excludes them from game exports and requests to the server.
-- For **Go**, match the Cleg program and rules, including komi and placement limits. A model can accept several programs. For example, a [random rectangle recipe](training/go.json) can produce a 5×5 board, but the fixed `rectB(5,5);` program needs its own entry. Changes in whitespace, stone paint or seed preserve the match. **Othello** models accept different board dimensions.
-- A **graph network** uses the exact edges and supports varying vertex and edge counts. A **CNN** for Go or Othello needs each vertex to fit a distinct cell in its saved 2D or 3D grid. A new draw can fail that check. See [grid sizing](training/Readme.md#size-a-grid).
-- Go and Othello always offer **Neural network** under **MCTS → Evaluator**. Once you select it, **Checkpoint** shows the models compatible with the current setup and host. A single match is selected for you. If several match, choose one. If none match, load a compatible file or choose a different evaluator. The short code beside a model name identifies its contents.
+- For **Go**, match a declared Cleg program and its [rules](Architecture.md#model-discovery-and-the-ui), including komi and which placement limits are set. Numerical limits, starting stones, paint and seed can differ. A model can list several programs. A [random rectangle](training/go.json) might yield a 5×5 board, but the fixed `rectB(5,5);` program needs its own entry. **Othello** models match across board dimensions.
+- Both games always offer **Neural network** under **MCTS → Evaluator**. **Checkpoint** lists matches on the selected host. A single match is selected for a new choice. If several match or a previous file is missing, choose one. If none match, load a compatible file or choose a different evaluator. The short code beside each name identifies the file contents.
+- The list stays the same across seeds. When used, the model must fit the actual board. A **graph network** uses exact adjacency. Every Go model has a [vertex bound](training/Readme.md#go-vertex-bound). A **CNN** also requires a distinct [grid cell](training/Readme.md#size-a-grid) for each vertex. Boards reports an error if the selected model cannot represent that board.
 - For **server and terminal** play, put `.onnx` files directly in `models/` or any of its subfolders and restart the process. Boards reads the game from each file's metadata. Git ignores `models/`. Set `BOARDS_MODEL_DIR` to change the scan root. In the terminal, use `model list`, `model neural=trial`, `model path.onnx` or `model default`. For duplicate names, `model list` gives the full content ID to use in place of the name.
 - **Online seats** select a server model by its full content ID. A restart with that file missing or changed shows the temporary built-in evaluator. The server retains the requested ID and records turns played by the substitute. Restoring the original file restores the selection on restart.
 
-To see which programs an export accepts, [inspect the ONNX file](training/Readme.md#run-the-native-tools-directly). `spec.gameConfigs` lists compatible configurations. For training exports, `training.drawsThisRun` shows which sources supplied sampled decisions. Evaluate playing strength separately on each board family.
+The ONNX metadata field `boards` contains the model specification. Its `gameConfigs` list gives the accepted programs and rules. Training exports also include `boards.training` with the source and sampling history. [Read the metadata](training/Readme.md#model-metadata)
 
 ### Installing an engine
 
@@ -263,7 +263,7 @@ For a basic UCI engine that only suggests and plays moves, omit `capabilities`. 
 
 Start with the [training guide](training/Readme.md#first-run) to train a Go graph network, a [2D or 3D Go CNN](training/Readme.md#convolutional-go) or an Othello network. Fresh runs start with MCTS using uniform legal priors and neutral values. Set [`--initial-games N`](training/Readme.md#choose-the-self-play-teacher) to choose how many games to collect in the first iteration. Later iterations use the latest trained network by default. A collection with too little trainable data advances the schedule and keeps the current teacher. See [sampling and validation](training/Readme.md#sampling-and-validation).
 
-Go graph networks and CNNs read the current board by default. Add [`--past-occu 8`](training/Readme.md#go-occupancy-history) when training to include eight previous boards. Each model carries its own depth, so players can select different depths in the same game. The new `go-graph-v2` inputs require new weights.
+Go graph networks and CNNs read the current board by default. Add [`--past-occu 8`](training/Readme.md#go-occupancy-history) when training to include eight previous boards. Each model carries its own depth, so players can select different depths in the same game. The [`go-graph-v3` encoder](Architecture.md#go-observations-and-history) changes liberty, group-size and consecutive-pass inputs and requires fresh weights.
 
 The Go starters train [value predictions at three time horizons](training/Readme.md#how-training-examples-are-formed) alongside the final result. See [self-play exploration](training/Readme.md#self-play-exploration) for root noise, forced visits and temperature settings.
 

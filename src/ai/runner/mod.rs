@@ -24,7 +24,7 @@ mod verify;
 mod worker;
 
 use super::{Contract, Evaluate, Registry};
-use crate::{with_game, GameOperation, Result};
+use crate::{GameOperation, Result};
 use options::{Mode, Options, HELP};
 use serde_json::json;
 use service::{Player, Service};
@@ -36,48 +36,30 @@ use std::{
     time::Instant,
 };
 
-struct Describe<'a> {
-    options: &'a Options,
-    fixed_board: bool,
-}
-impl GameOperation for Describe<'_> {
+impl GameOperation for crate::ai::ModelRequest<'_> {
     type Output = Contract;
+
     fn apply<G: Evaluate>(self, game: G) -> Result<Contract> {
         let registry = Registry::new(&game)?;
-        let mut spec = self
-            .options
-            .encoder
-            .configure(&game, &registry, None)?
-            .contract;
-        if let Some(grid) = &self.options.grid {
-            grid.shape()?;
-            // A sample identifies a program and its rule channels. It does
-            // not bound the coordinates of future draws of that program.
-            if self.fixed_board {
-                grid.check(&game.info().board)?;
-            }
-            spec.grid = Some(grid.clone());
-        }
-        Ok(spec)
+        let encoder = registry
+            .training_encoder(self.encoder)?
+            .ok_or("No encoder for this game.")?;
+        encoder.describe(self, Some(game.info().board.len()))
     }
 }
 
 fn describe(o: &Options) -> Result<()> {
+    if let Some(grid) = &o.grid {
+        grid.shape()?;
+    }
     let mut contract: Option<Contract> = None;
     let mut sources = Vec::new();
     for (source, input) in o.pool.items.iter().enumerate() {
-        let setup = input.resolve(source, [0; 2], o.branch)?;
-        let next = with_game(
-            setup.config,
-            Describe {
-                options: o,
-                fixed_board: !input.resamples_board(),
-            },
-        )?;
-        sources.push(json!({
-            "recipe":setup.origin.recipe, "family":setup.origin.family,
-            "lineage":setup.origin.lineage, "keys":next.keys(),
-        }));
+        let request = o.encoder.request(contract.as_ref(), o.grid.as_ref());
+        let (next, entry) = input
+            .describe(request)
+            .map_err(|e| format!("Source {source}: {e}"))?;
+        sources.push(entry);
         if let Some(current) = &mut contract {
             if current.game != next.game
                 || current.rules_revision != next.rules_revision
@@ -96,6 +78,8 @@ fn describe(o: &Options) -> Result<()> {
             contract = Some(next);
         }
     }
+    let contract = contract.ok_or("No model sources.")?;
+    contract.check_rules()?;
     println!("{}", json!({"spec":contract, "sources":sources}));
     Ok(())
 }
@@ -236,33 +220,8 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             println!("{HELP}");
             Ok(())
         }
-        Some("inspect") => {
-            let path = args
-                .next()
-                .filter(|_| args.next().is_none())
-                .ok_or("Use inspect MODEL.onnx.")?;
-            let bytes = std::fs::read(&path).map_err(|e| format!("Cannot read {path}: {e}"))?;
-            println!("{}", super::onnx::inspect(&bytes)?);
-            Ok(())
-        }
         Some("grid") => grid::run(args),
-        Some("preflight") => {
-            let paired = match args.next().as_deref() {
-                Some("train") => false,
-                Some("match") => true,
-                _ => return Err("Expected preflight train or preflight match.".into()),
-            };
-            grid::preflight(&Options::parse(Mode::Preflight { paired }, args)?, paired)
-        }
         Some("replay") => replay_cli::run(args),
-        Some("bind") => {
-            let teacher = match args.next().as_deref() {
-                Some("teacher") => true,
-                Some("opponent") => false,
-                _ => return Err("Expected bind teacher or bind opponent.".into()),
-            };
-            lineup::check(&Options::parse(Mode::Bind { teacher }, args)?, teacher)
-        }
         Some("describe") => describe(&Options::parse(Mode::Describe, args)?),
         Some("selfplay") => generate(&Options::parse(Mode::Selfplay, args)?),
         Some("match") => generate(&Options::parse(Mode::Match, args)?),

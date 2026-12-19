@@ -36,7 +36,7 @@ pub struct Config {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cleg: Option<crate::cleg::Origin>,
     #[serde(skip)]
-    pub program: Option<Vec<String>>,
+    pub program: Option<String>,
     pub seat_count: usize,
     pub stones: Vec<String>,
     pub turns: Vec<Turn>,
@@ -64,9 +64,30 @@ fn check_ids(ids: &mut Vec<u64>, low: u64, high: u64, label: &str) -> Result<()>
     ids.retain(|id| seen.insert(*id));
     Ok(())
 }
+pub(super) const REVISION: usize = 3;
+pub(super) const MAX_LIMIT: u64 = (1 << 53) - 1;
+
 impl Config {
     pub fn parse(mut raw: Value) -> Result<(Self, Info)> {
         let board = Graph::parse(raw.get_mut("board").ok_or("Go needs a board.")?.take())?;
+        let c = Self::rules(raw, Some(board.len()))?;
+        let mut info = Info::new("go", "Go", board);
+        info.version = REVISION;
+        info.seats = (1..=c.seat_count)
+            .map(|seat| format!("Seat {seat}"))
+            .collect();
+        info.colors = c.stones.clone();
+        info.palette = (1..=c.stones.len())
+            .map(|id| (format!("stone-{id}"), id.to_string()))
+            .collect();
+        info.features.retained = true;
+        info.features.forced = true;
+        info.extra = json!({"settings":c.settings(&info.seats),"resolved":c});
+        Ok((c, info))
+    }
+
+    // A training recipe declares its rules before any board is generated.
+    pub(super) fn rules(mut raw: Value, vertices: Option<usize>) -> Result<Self> {
         let n = raw["seatCount"]
             .as_u64()
             .and_then(|value| usize::try_from(value).ok())
@@ -92,7 +113,7 @@ impl Config {
             raw["komi"] = json!(vec![0; n])
         }
         if raw["setup"].is_null() {
-            raw["setup"] = json!(vec![0; board.len()])
+            raw["setup"] = json!(vec![0; vertices.unwrap_or(0)])
         }
         let mut c: Self =
             serde_json::from_value(raw).map_err(|e| format!("Invalid Go settings. {e}"))?;
@@ -137,27 +158,17 @@ impl Config {
             .chain(&c.global_limits)
             .chain([&c.max_plies])
             .flatten()
-            .any(|&x| x > 9007199254740991)
+            .any(|&x| x > MAX_LIMIT)
         {
             return Err("Placement and ply limits must be nonnegative integers or null.".into());
         }
         if c.komi.len() != n || c.komi.iter().any(|&k| k < 0.) {
             return Err("Each seat needs a nonnegative komi.".into());
         }
-        if c.setup.len() != board.len() || c.setup.iter().any(|&s| s > m as u64) {
+        if vertices.is_some_and(|n| c.setup.len() != n) || c.setup.iter().any(|&s| s > m as u64) {
             return Err("Initial stones must match the board and configured colors.".into());
         }
-        let mut info = Info::new("go", "Go", board);
-        info.version = 3;
-        info.seats = (1..=n).map(|seat| format!("Seat {seat}")).collect();
-        info.colors = c.stones.clone();
-        info.palette = (1..=m)
-            .map(|id| (format!("stone-{id}"), id.to_string()))
-            .collect();
-        info.features.retained = true;
-        info.features.forced = true;
-        info.extra = json!({"settings":c.settings(&info.seats),"resolved":c});
-        Ok((c, info))
+        Ok(c)
     }
     pub(super) fn settings(&self, seats: &[String]) -> Vec<Value> {
         let mut settings = vec![];

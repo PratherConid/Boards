@@ -106,10 +106,6 @@ class Runtime:
                 args.extend(["--" + name.replace("_", "-"), value])
         return args
 
-    def bind(self, recipes: Path, role: str, player: str):
-        return invoke(self.runner, "bind", role, "--config", recipes,
-                      "--model", player, *self.service_args())
-
     def describe(self, path, cfg):
         result = invoke(self.runner, "describe", "--config", path, *encoder_args(cfg), *grid_args(cfg))
         spec = result["spec"]
@@ -117,15 +113,6 @@ class Runtime:
         n = len(cfg["sources"])
         catalog = {"sources": result["sources"][:n], "alternatives": result["sources"][n:]}
         return spec, catalog
-
-    def preflight(self, schedule: Schedule, split: str, tasks: range, grid: dict):
-        report = invoke(self.runner, "preflight", split, *schedule.args(), "--grid", json.dumps(grid, allow_nan=False),
-                        "--start-index", tasks.start, "--games", len(tasks))
-        capacity = min(len(tasks), self.slots * self.workers, self.batch)
-        return dict(report, split=split, servingGeometryBytes=capacity * report["geometryBytesPerRow"])
-
-    def inspect(self, path):
-        return invoke(self.runner, "inspect", path)
 
     def selfplay(self, folder, offset, indices, schedule: Schedule, search: Search, spec, teacher: Teacher):
         exploration = []

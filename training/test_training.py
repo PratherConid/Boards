@@ -103,7 +103,8 @@ class Training(unittest.TestCase):
             rows = list(islice(data.validation(), 2))
             batch = Batch(rows, len(run.spec["layout"]["extras"]), "cpu")
             nodes, _, slots, geometry = batch.inputs
-            self.assertEqual(nodes.shape, (24, 8 + 8 * 3))
+            # The 45-cell grid fixes six liberty channels even on this 12-node draw.
+            self.assertEqual(nodes.shape, (24, 6 + 6 + 8 * 3))
             self.assertEqual(tuple(geometry.shape), (2, 45, 9))
             self.assertEqual(geometry[:, :, 0].sum(), 24)
             self.assertTrue(geometry[:, :, 1:].any())
@@ -119,8 +120,9 @@ class Training(unittest.TestCase):
             self.assertIsNone(serving.temporal)
             torch.testing.assert_close(serving.values, prediction.values)
             export(folder / "cnn.onnx", model, run.spec, batch.inputs)
-            self.assertEqual(runtime.inspect(folder / "cnn.onnx")["spec"]["encoderOptions"], {"pastOccu": 8})
-            check_transport(self, runtime, folder / "cnn.onnx", model, rows)
+            self.assertEqual(run.spec["encoderOptions"],
+                             {"nBound": 45, "pastOccu": 8})
+            check_transport(self, folder / "cnn.onnx", model, run.spec, rows)
 
     def test_recovery_masks_optimizer_and_real_export(self):
         runtime = Runtime(default_runner(), 1, 2, 4, "cpu")
@@ -191,7 +193,7 @@ class Training(unittest.TestCase):
             export(base / "candidate.onnx", restored.candidate(), run.spec, batch.inputs)
             rows = [next(data.get(g).decision(0, g["family"])) for g in window.games]
             self.assertGreater(len({r.size for r in rows}), 1)
-            check_transport(self, runtime, base / "candidate.onnx", restored.candidate(), rows)
+            check_transport(self, base / "candidate.onnx", restored.candidate(), run.spec, rows)
 
             with self.assertRaisesRegex(ValueError, "settings.search.initialGames"):
                 resume(folder, runtime, None, overrides={"search.initialGames": 5})
@@ -228,7 +230,7 @@ class Training(unittest.TestCase):
             seen = set()
             for _, record, decoded in verified(runtime.runner, games, folder / "run.json", recipes):
                 teacher, = record["teachers"]
-                self.assertEqual(record["encoderOptions"], {"pastOccu": 3})
+                self.assertEqual(record["encoderOptions"], {"nBound": 81, "pastOccu": 3})
                 self.assertEqual(decoded["contract"]["layout"], run.spec["layout"])
                 self.assertTrue(teacher["policy"]["adaptive"])
                 self.assertEqual((teacher["model"], teacher["encoder"], teacher["kind"]),

@@ -16,7 +16,7 @@ from archive import audit
 from collection import collect
 from dataset import Dataset
 from evaluate import report
-from native import Runtime, Schedule, default_runner
+from native import Runtime, default_runner
 from retrain import restore_import
 from run_state import initialize, resume
 from settings import load
@@ -110,8 +110,10 @@ class Runs(unittest.TestCase):
         games = [load(run.store.iteration(i).dataset)["games"][0]["raw"] for i in (1, 2)]
         self.assertEqual(metrics["trace"], digest(encoded([games[0], 0]) + encoded([games[1], 1])))
         self.assertEqual(metrics["initialCalibration"]["before"]["16"]["games"], 1)
-        info = self.runtime.inspect(run.store.iteration(2).export)
-        self.assertEqual(info["training"]["drawsThisRun"][0]["decisions"], 2)
+        import onnx
+        metadata = onnx.load(run.store.iteration(2).export).metadata_props
+        provenance = json.loads(next(p.value for p in metadata if p.key == "boards.training"))
+        self.assertEqual(provenance["drawsThisRun"][0]["decisions"], 2)
 
     def test_held_out_family_and_zero_weight_ownership_transfer(self):
         import torch
@@ -180,7 +182,7 @@ class Runs(unittest.TestCase):
         self.assertEqual(window.coverage["families"]["absent"]["probability"], 0)
         self.assertEqual([s["family"] for s in window.coverage["sources"] if s["status"] == "missing"], ["absent"])
         self.assertEqual([g["family"] for g in window.games], ["rare", "common"] * 3)
-        cfg["encoderOptions"] = {"pastOccu": 4}
+        cfg["encoderOptions"]["pastOccu"] = 4
         with self.assertRaisesRegex(ValueError, "encoderOptions"):
             self.start("incompatible-history", cfg, work.weights)
         cfg["network"] = dict(kind="residual-cnn-v1", width=8, layers=1)
@@ -216,7 +218,7 @@ class Runs(unittest.TestCase):
         raw = run.store.data / "games" / (game["raw"] + ".jsonl")
         replay = [self.runtime.runner, "replay", "--input", raw]
         deeper = json.loads(subprocess.check_output([*replay, "--features", "--past-occu", "4"]))
-        self.assertEqual(deeper["contract"]["encoderOptions"], {"pastOccu": 4})
+        self.assertEqual(deeper["contract"]["encoderOptions"], {"nBound": 81, "pastOccu": 4})
         self.assertEqual(deeper["trajectory"], game["trajectory"])
         subprocess.run([*replay, "--extract", str(game["key"][2]), saved], check=True)
         tree = dict(load(saved), head=0)
@@ -227,19 +229,6 @@ class Runs(unittest.TestCase):
         self.assertEqual(len({g["recipe"] for g in branches.games}), 2)
         self.assertEqual({g["group"] for g in branches.games}, {game["group"]})
         self.assertEqual({g["partition"] for g in branches.games}, {"train"})
-
-    def test_grid_preflight_uses_real_indices_and_seat_pairs(self):
-        cfg = small_go()
-        recipe = cfg["sources"][0]["recipe"]
-        recipe["board"]["source"] = "rectB(randInt(3,4), 4);"
-        path = self.base / "random.json"
-        save_json(path, recipe)
-        schedule = Schedule("run", path, 20261218, 100)
-        grid = dict(sideLens=[3, 4], embedScale=1, connPx=0)
-        self.runtime.preflight(schedule, "train", range(4, 5), grid)
-        for split, first, n in [("train", 7, 1), ("match", 2, 2)]:
-            with self.assertRaisesRegex(ValueError, f"{split} task {first}.*board seed.*setup seed.*4, 4"):
-                self.runtime.preflight(schedule, split, range(first, first + n), grid)
 
     def test_opening_only_pairs_cannot_pass_and_sampler_decisions_count(self):
         cfg = small_go()
@@ -282,12 +271,9 @@ class Runs(unittest.TestCase):
     def test_reference_identity_is_pinned(self):
         cfg = small_go()
         ref = self.start("reference", cfg).store.initial
-        short_timeout = Runtime(self.runtime.runner, 1, 1, 1, "cpu", inference_timeout_ms=1)
-        with self.assertRaisesRegex(ValueError, "timed out"):
-            short_timeout.bind(ref.parent / "recipes.json", "opponent", str(ref))
         cfg["evaluation"] = dict(pairs=1, visits=2, opponents={str(ref): 0.5}, incumbent=0.5)
         run = self.start("against", cfg)
-        self.assertEqual(run.evaluation.bindings[str(ref)]["model"], file_digest(ref))
+        self.assertEqual(run.evaluation.bindings[str(ref)], file_digest(ref))
         altered = load_torch(ref, file_digest(ref))
         next(iter(altered["weights"].values())).add_(1)
         save_torch(ref, altered)

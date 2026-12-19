@@ -10,19 +10,18 @@ from pathlib import Path
 from runtime import ROOT
 
 
-def check_transport(case, runtime, path, model, rows):
+def check_transport(case, path, model, spec, rows):
     import torch
     from batches import Batch
     from portable import probe
-    from ports import OUTPUTS, input_names
+    from ports import OUTPUTS, input_names, resolve
     from serve import Portable, PyTorch
 
-    info = runtime.inspect(path)
-    spec = info["spec"]
     weights = io.BytesIO()
     torch.save({"spec": spec, "weights": model.state_dict()}, weights)
     train = PyTorch(weights.getvalue(), "cpu")
     match = Portable(path.read_bytes(), "cpu")
+    case.assertEqual(match.spec, spec)
     extras = len(spec["layout"]["extras"])
     positions = []
 
@@ -52,7 +51,8 @@ def check_transport(case, runtime, path, model, rows):
     with case.subTest(backend="onnxruntime-web"):
         if not shutil.which("node") or not (ROOT / "node_modules/onnxruntime-web").exists():
             raise unittest.SkipTest("The browser transport check requires Node and npm ci")
-        payload = {"inputs": info["inputs"], "positions": [p for p, _, _ in positions]}
+        inputs = [p for p in resolve(spec)["inputs"] if p["name"] in match.keys]
+        payload = {"inputs": inputs, "positions": [p for p, _, _ in positions]}
         reply = subprocess.run(["node", "--experimental-transform-types", Path(__file__).with_suffix(".mjs"), path],
                                input=json.dumps(payload), stdout=subprocess.PIPE, text=True, check=True)
         for (_, expected, batch), raw in zip(positions, json.loads(reply.stdout), strict=True):

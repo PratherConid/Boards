@@ -95,14 +95,14 @@ pub fn snapshot(record: &Record, nodes: Vec<Value>) -> Value {
 
 /// Compare played paths independently of search metadata, generator seeds
 /// and the order in which a structured move's selections were entered.
-pub fn identities(
-    record: &Record,
-    keys: &[String],
-    board: &crate::graph::Graph,
-) -> (String, String) {
+pub fn identities(record: &Record, game: &impl crate::ai::Evaluate) -> (String, String) {
     use sha2::{Digest, Sha256};
     let mut hash = Sha256::new();
-    hash.update(serde_json::to_vec(&(keys, &board.neighbors)).unwrap());
+    let info = game.info();
+    let rules = game.opening_rules(&record.config);
+    hash.update(
+        serde_json::to_vec(&(info.id, info.version, rules, &info.board.neighbors)).unwrap(),
+    );
     let mut start = hash.clone();
     for (i, event) in record.events.iter().enumerate() {
         hash.update(node(i, event, false).to_string());

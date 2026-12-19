@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { testCheckpoint } from "./ai-fixture.js";
-import { availableEvaluators, incompatibility, publicInfo } from "../src/ai/evaluators.js";
+import { engineOptions } from "../src/ai/options.js";
 import { NativeMcts } from "../src/ai/mcts.js";
 import { NativeLine, nativeAgent } from "../src/ai/native.js";
 import { engineMove } from "../src/ai/decision.js";
@@ -13,26 +13,26 @@ import { compileClegBoard } from "../src/core/cleg/index.js";
 import { standardGo } from "../src/games/go/config.js";
 import { MatchSession } from "../src/match/session.js";
 
-
 function request(session: MatchSession, visits: number, draft: number[] = [], node = session.head) {
   const settings = { algorithm: "mcts", evaluator: session.game.info.evaluators[0].id, temperature: 0, visits } as const;
   return { ...requestSearch("test", session, node, settings, draft), seed: 12345 };
 }
 
-test("model discovery checks the resolved embedding separately from the Go program", () => {
-  const source = "trihexB(5);";
-  const rules = { ...standardGo(9, compileClegBoard(source)), cleg: { source, seed: 0 } };
-  const { info } = new MatchSession({ game: "go", rules }, "Triangle lattice").game;
-  const { key, encoder } = info.evaluators.find(e => e.id === "neural")!;
+test("checkpoint choices depend on the declared Cleg program across different board sizes", () => {
+  const source = "rectB(randInt(3,4),4);";
+  const start = (seed: number) => {
+    const rules = { ...standardGo(9, compileClegBoard(source, seed)), cleg: { source, seed } };
+    return new MatchSession({ game: "go", rules }, "Rectangle");
+  };
+  const small = start(0), large = start(1);
+  const { key, encoder } = small.game.info.evaluators.find(e => e.id === "neural")!;
   const graph = { name: "Graph", id: "graph", game: "go", encoder: encoder!, keys: [key!] };
-  const grid = { sideLens: [21, 18], embedScale: 2, connPx: 0 };
-  const cnn = publicInfo({ ...graph, id: "cnn", grid });
-  const collision = publicInfo({ ...graph, id: "overlap", grid: { ...grid, embedScale: 1 } });
-  const small = publicInfo({ ...graph, id: "small", grid: { ...grid, sideLens: [20, 18] } });
-  const options = availableEvaluators(info, [graph, cnn, collision, small]);
-  assert.deepEqual(options.find(e => e.id === "neural")!.checkpoints.map(c => c.id), ["graph", "cnn"]);
-  assert.match(incompatibility(info, collision)!, /share CNN cell/);
-  assert.match(incompatibility(info, small)!, /axis 0/);
+  const cnn = { ...graph, name: "CNN", id: "cnn" };
+  const files = [graph, cnn, { ...graph, id: "other", keys: ["other-rules"] }];
+  assert.deepEqual([small, large].map(s => s.game.info.board.vertices.length), [12, 16]);
+  const a = engineOptions(small, files), b = engineOptions(large, files);
+  assert.deepEqual(a.evaluators, b.evaluators);
+  assert.deepEqual(a.evaluators.find(e => e.id === "neural")!.checkpoints.map(c => c.id), ["graph", "cnn"]);
 });
 
 test("search stays outside the recorded tree and returns complete legal moves in all games", async () => {

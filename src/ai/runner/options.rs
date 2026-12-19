@@ -6,22 +6,20 @@ use crate::{
 
 pub const HELP: &str =
     "boards-ai selfplay --output PATH [--model ID|PATH] [--cheap-probability P] [--cheap-visits N]
-    [--encoder ID] [--encoder-options JSON | --past-occu N]
+    [--encoder ID] [--encoder-options JSON | [--past-occu N] [--n-bound N]]
     [--root-noise-weight W] [--root-noise-concentration A] [--forced-playouts C]
     [--root-temperature-early T] [--root-temperature T] [--move-temperature-early T] [--move-temperature T]
 boards-ai match --against ID|PATH [--model ID|PATH] [--opening N] [--ms N]
 boards-ai replay [--input games.jsonl] [--features | --extract INDEX saved.json] [--audit FILE]
-    [--learner run.json | [--encoder ID] [--encoder-options JSON | --past-occu N]]
-boards-ai describe [--config FILE] [--encoder ID] [--encoder-options JSON | --past-occu N] [--grid JSON]
-boards-ai preflight train|match --config FILE --grid JSON --seed N --games N [--start-index N]
-boards-ai grid FILE.cleg [--embed-scale N] [--samples N]
-boards-ai bind teacher|opponent --config FILE [--model ID|PATH]
-boards-ai inspect MODEL.onnx
+    [--learner run.json | [--encoder ID] [--encoder-options JSON | [--past-occu N] [--n-bound N]]]
+boards-ai describe [--config FILE] [--encoder ID] [--encoder-options JSON | [--past-occu N] [--n-bound N]] [--grid JSON]
+boards-ai grid FILE.cleg [--seed N] [--embed-scale N]
 Common options: --games 16 --workers 2 --visits 64 --seed 1 --max-events 10000
 Use --start-index N or --indices 0,2,4 for task scheduling. Use --branch N with saved records.
 Use --config FILE for a Boards game configuration or record, or --sizes 6,8,6x8 for Othello.
 For Go, --past-occu N adds N previous boards to the learner's input. Omit for current occupancy alone on a fresh run.
-Self-play and bind teacher default to uniform MCTS. Use --model default for the game's evaluator.
+Use --n-bound N to set the Go model's vertex bound for liberty channels and group sizes.
+Self-play defaults to uniform MCTS. Use --model default for the game's evaluator.
 Choose a registered evaluator ID, a PyTorch .pt or ONNX .onnx path, or ID=PATH. Matches also accept random and game-specific samplers as players. Matches alternate colors in pairs with identical random openings.
 Use --python PATH --device cpu|cuda --games-per-worker N --batch-size N --wait-us N --cache-mib N --batch-mib N.
 Use --inference-timeout-ms N for a deadline per model load or batch (default off).
@@ -32,8 +30,6 @@ pub enum Mode {
     Selfplay,
     Match,
     Describe,
-    Preflight { paired: bool },
-    Bind { teacher: bool },
 }
 
 pub struct Options {
@@ -82,8 +78,7 @@ impl Options {
 
     pub fn parse(mode: Mode, mut args: impl Iterator<Item = String>) -> Result<Self> {
         let training = mode == Mode::Selfplay;
-        let paired = matches!(mode, Mode::Match | Mode::Preflight { paired: true });
-        let uniform = matches!(mode, Mode::Selfplay | Mode::Bind { teacher: true });
+        let paired = mode == Mode::Match;
         let mut o = Self {
             games: 16,
             workers: 2,
@@ -99,7 +94,7 @@ impl Options {
             cheap_probability: 0.,
             exploration: Exploration::default(),
             seed: 1,
-            model: if uniform { UNIFORM } else { "default" }.into(),
+            model: if training { UNIFORM } else { "default" }.into(),
             against: None,
             output: None,
             opening: if paired { 4 } else { 0 },
@@ -121,38 +116,19 @@ impl Options {
             let value = args
                 .next()
                 .ok_or_else(|| format!("Missing value for {key}."))?;
-            if matches!(mode, Mode::Preflight { .. })
-                && !matches!(
-                    key.as_str(),
-                    "--config"
-                        | "--sizes"
-                        | "--branch"
-                        | "--grid"
-                        | "--seed"
-                        | "--split"
-                        | "--games"
-                        | "--start-index"
-                        | "--run"
-                        | "--max-events"
-                )
-            {
-                return Err(format!("Unknown preflight option '{key}'."));
-            }
             if mode == Mode::Describe
                 && !matches!(
                     key.as_str(),
                     "--config"
                         | "--sizes"
-                        | "--branch"
                         | "--encoder"
                         | "--encoder-options"
                         | "--past-occu"
+                        | "--n-bound"
                         | "--grid"
                 )
             {
-                return Err(format!(
-                    "Unknown describe option '{key}'. Use inspect for a saved model."
-                ));
+                return Err(format!("Unknown describe option '{key}'."));
             }
             match key.as_str() {
                 "--games" => {
@@ -209,7 +185,7 @@ impl Options {
                 "--move-temperature" if training => {
                     o.exploration.move_temperature = number(&value)?
                 }
-                "--encoder" | "--encoder-options" | "--past-occu"
+                "--encoder" | "--encoder-options" | "--past-occu" | "--n-bound"
                     if training || mode == Mode::Describe =>
                 {
                     o.encoder.set(&key, value)?;

@@ -29,10 +29,16 @@ channels! {
 
 impl Othello {
     pub(super) fn encoder(&self) -> Encoder<Self> {
-        Encoder::new(self, "othello-v1", serde_json::json!({}), Self::codec)
+        Encoder::new(
+            self.info.id,
+            self.info.version,
+            "othello-v1",
+            Default::default(),
+            Self::codec,
+        )
     }
 
-    fn codec(&self, encoding: Encoding<'_>) -> Result<Codec<Self>> {
+    fn codec(encoding: Encoding<'_>) -> Result<Codec<Self>> {
         if !encoding.options.is_empty() {
             return Err("The Othello encoder takes no options.".into());
         }

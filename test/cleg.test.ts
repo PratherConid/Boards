@@ -34,7 +34,7 @@ test("a finished Goes record uses its board seed and preserves move vertex IDs",
   const restored = restoreGame(saved);
   assert.deepEqual(restored.info.board.vertices, compileClegBoard(boardDescr, 314).vertices);
   assert.equal(restored.view(saved.head).pieces[1]?.color, 0);
-  assert.throws(() => convertGoes({ config: preset, moves }, "Missing seed"), /original boardSeed/);
+  assert.throws(() => convertGoes({ config: preset, moves }, "Missing seed"), /needs a board seed/);
   assert.doesNotThrow(() => convertGoes({ config: { ...preset, boardDescr: "rectB(3, 3);" }, moves }, "Fixed board"));
 });
 
