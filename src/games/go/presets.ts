@@ -9,6 +9,11 @@ const threeSeats: GoOptions = {
   turns: [first, second, { player: 2, stones: [3] }],
   komi: [0, 0, 0],
 };
+const fourColors: GoOptions = {
+  ...twoSeats,
+  stones: [...twoSeats.stones, goStonePalette[3], goStonePalette[4]],
+  turns: [first, second, { player: 0, stones: [3] }, { player: 1, stones: [4] }],
+};
 
 function offerAllColors(base: GoOptions): GoOptions {
   const stones = base.stones.map((_, index) => index + 1);
@@ -42,12 +47,14 @@ export const goRulePresets: Readonly<Record<string, { label: string; rules: GoOp
     label: "Three-player Protected Go",
     rules: { ...threeSeats, turns: threeSeats.turns.map(turn => ({ ...turn, protected: turn.stones })) },
   },
-  four: {
-    label: "Four-color Go",
+  four: { label: "Four-color Go", rules: fourColors },
+  "four-protected": {
+    label: "Four-color Protected Go",
     rules: {
-      ...twoSeats,
-      stones: [...twoSeats.stones, goStonePalette[3], goStonePalette[4]],
-      turns: [first, second, { player: 0, stones: [3] }, { player: 1, stones: [4] }],
+      ...fourColors,
+      turns: fourColors.turns.map((turn, index, turns) => ({
+        ...turn, protected: [...turns.at(index - 1)!.stones, ...turn.stones],
+      })),
     },
   },
   "free-color": { label: "Free-color Go", rules: freeColor },

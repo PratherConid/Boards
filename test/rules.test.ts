@@ -226,6 +226,20 @@ test("Three-player Protected Go lets two seats fill the eyes of a third seat's g
   assert.equal(tree.view(second).pieces.some(piece => piece?.color === 2), false);
 });
 
+test("Four-color Protected Go protects each color for two plies across the turn cycle", () => {
+  // On a single intersection, only protection can keep a stone alive.
+  const tree = new GameTree(goRules({ ...goRulePresets["four-protected"].rules, board: gridBoard(1, 1) }));
+  let start = 0;
+  for (let color = 1; color <= 4; color++) {
+    if (color > 1) start = tree.branch(start, pass);
+    assert.equal(tree.actor(start), (color - 1) % 2);
+    const placed = tree.branch(start, placeStone(0, color));
+    const next = tree.branch(placed, pass);
+    assert.equal(tree.view(next).pieces[0]?.color, color - 1);
+    assert.equal(tree.view(tree.branch(next, pass)).pieces[0], null);
+  }
+});
+
 test("Limited-color Go shares the first color's budget across both seats", () => {
   const tree = new GameTree(goRules({ ...goRulePresets["limited-color"].rules, board: gridBoard(3, 3) }));
   const first = tree.branch(0, placeStone(0, 1));
