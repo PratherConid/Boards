@@ -19,16 +19,13 @@ use serde_json::{json, Value};
 pub struct Go {
     pub info: Info,
     config: Config,
-    history: HistoryManager,
+    history: std::rc::Rc<HistoryManager>,
 }
 
 #[derive(Clone)]
 pub struct World {
     board: GoAlgoState,
     history: History,
-    // A short observation window for evaluation. Repetition rules use the
-    // full persistent history above, independently of these shared slices.
-    recent: [Option<std::rc::Rc<[u64]>>; 2],
     placements: Vec<Vec<u64>>,
     totals: Vec<u64>,
     pub(crate) captures: Vec<usize>,
@@ -36,6 +33,9 @@ pub struct World {
     pub(crate) resigned: Vec<Id>,
 }
 impl World {
+    pub(crate) fn fork_history(&mut self) {
+        self.history.fork();
+    }
     pub fn cells(&self) -> &[u64] {
         self.board.cells()
     }
@@ -83,8 +83,7 @@ impl Go {
         let m = self.config.stones.len();
         let board = GoAlgoState::new(&self.info.board, &self.config.setup);
         World {
-            history: self.history.record(&board, 0, None),
-            recent: [None, None],
+            history: self.history.start(&board),
             board,
             placements: vec![vec![0; n]; m],
             totals: vec![0; m],
@@ -182,6 +181,11 @@ impl Game for Go {
     }
     fn initial(&self) -> Result<Position<State>> {
         Ok(self.position(self.start(), 0))
+    }
+    fn simulation_root(&self, p: &Position<State>) -> Position<State> {
+        let mut root = p.clone();
+        root.state.world.fork_history();
+        root
     }
     fn after_rollback(&self, retained: &[Position<State>]) {
         self.retain_worlds(retained.iter().map(|p| &p.state.world))

@@ -7,7 +7,7 @@ from artifacts import save_json
 from options import Training
 from run_store import Iteration, Store
 
-FORMAT = "boards-dataset-v3"
+FORMAT = "boards-dataset-v4"
 
 
 def check_families(sources, weights):
@@ -25,19 +25,23 @@ def check_families(sources, weights):
 
 
 def summarize(games):
-    phases = defaultdict(Counter)
+    prefixes = defaultdict(Counter)
     events = Counter()
     for game in games:
         events.update(game["events"])
-        for phase, counts in game["phases"].items():
-            phases[phase].update(counts)
+        for prefix, counts in game["prefixes"].items():
+            prefixes[prefix].update(counts)
+    for stats in prefixes.values():
+        stats["visitCoverage"] = stats["visited"] / stats["legal"]
+        stats["targetCoverage"] = stats["retained"] / stats["legal"]
+        stats["prunedFraction"] = stats["prunedVisits"] / stats["visits"]
     return {
         "games": len(games), "setupDigests": len({x["setup"] for x in games}),
         "boardSeeds": len({x["boardSeed"] for x in games if x["boardSeed"] is not None}),
         "groups": len({x["group"] for x in games}),
         "encoders": dict(Counter(x["encoder"] for x in games if x["encoder"] is not None)),
         "starts": len({x["start"] for x in games}), "trajectories": len({x["trajectory"] for x in games}),
-        "topologies": len({x["topology"] for x in games}), "phases": dict(phases),
+        "topologies": len({x["topology"] for x in games}), "prefixes": dict(prefixes),
         "events": dict(events), "endings": dict(Counter(x["ending"] for x in games)),
         "splits": dict(Counter(x["partition"] for x in games)),
         **{k: sum(x[k] for x in games) for k in ("decisions", "rows", "bytes", "featureBytes", "visits")},

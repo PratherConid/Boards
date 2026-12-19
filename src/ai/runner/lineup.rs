@@ -117,9 +117,9 @@ impl GameOperation for Check<'_> {
         let (entry, _) = self.player.selection.resolve_mcts(&registry)?;
         if let Some(model) = &self.player.model {
             entry
-                .codec()
+                .encoder()
                 .ok_or("Expected a neural evaluator.")?
-                .check(&model.contract)?;
+                .bind(&game, &model.contract)?;
         }
         Ok(())
     }

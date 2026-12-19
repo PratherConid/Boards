@@ -83,7 +83,7 @@ impl Evaluate for Othello {
             }),
             Registration::builtin("mobility", "Mobility", |_| Box::new(Self::mobility)),
             Registration::builtin("corners", "Corner control", |_| Box::new(Self::corners)),
-            Registration::neural("neural", "Neural network", self.codec()),
+            Registration::neural("neural", "Neural network", self.encoder()),
         ]
     }
 }

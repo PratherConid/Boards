@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::{Codec, Contract, Features, Layout, ValueHead};
+use crate::ai::{Codec, Encoder, Encoding, Features, Layout, ValueHead};
 
 // A single declaration fixes both the encoded order and the public names.
 macro_rules! channels {
@@ -28,7 +28,14 @@ channels! {
 }
 
 impl Othello {
-    pub(super) fn codec(&self) -> Codec<Self> {
+    pub(super) fn encoder(&self) -> Encoder<Self> {
+        Encoder::new(self, "othello-v1", serde_json::json!({}), Self::codec)
+    }
+
+    fn codec(&self, encoding: Encoding<'_>) -> Result<Codec<Self>> {
+        if !encoding.options.is_empty() {
+            return Err("The Othello encoder takes no options.".into());
+        }
         let layout = Layout {
             vertex: CHANNELS.iter().map(|&name| name.into()).collect(),
             global: vec![],
@@ -36,8 +43,11 @@ impl Othello {
             values: vec!["actor".into()],
             ownership: vec![],
         };
-        let contract = Contract::new(self.info(), "othello-v1", layout, serde_json::json!({}));
-        Codec::new(contract, Self::encode, ValueHead::ActorZeroSum)
+        Ok(Codec::new(
+            encoding.contract(layout),
+            Self::encode,
+            ValueHead::ActorZeroSum,
+        ))
     }
 
     pub(crate) fn encode(&self, p: &Position<Discs>, prefix: &[usize]) -> Result<Features> {

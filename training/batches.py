@@ -7,13 +7,15 @@ import torch
 import torch.nn.functional as F
 
 from examples import Example
+from options import HORIZONS, Training
+from outputs import Predictions
 from ports import ordered
 
 
 @dataclass(frozen=True)
 class Objective:
     loss: torch.Tensor
-    head_sums: torch.Tensor
+    head_sums: dict[str, torch.Tensor]
     weights: torch.Tensor
 
 
@@ -57,6 +59,7 @@ class Batch:
         self.target = tensor(np.concatenate([x.probabilities for x in rows]))
         self.weight = stack("weight")
         self.utility = stack("values")
+        self.temporal = stack("temporal")
         self.owner = concat("owner")
 
     def reduce(self, values, ids):
@@ -71,8 +74,8 @@ class Batch:
         normalizer = self.reduce(centered.exp(), self.sample).log()
         return centered - normalizer[self.sample]
 
-    def losses(self, output):
-        _, _, values, labels = output
+    def losses(self, output: Predictions, *, compare_final=False):
+        values, labels = output.values, output.ownership
         if values.shape != self.utility.shape:
             raise ValueError(f"Value head {values.shape} and targets {self.utility.shape} disagree")
         policy = self.reduce(-self.target * self.log_probs(output), self.sample)
@@ -81,15 +84,37 @@ class Batch:
         if labels is not None:
             loss = F.cross_entropy(labels, self.owner, reduction="none", ignore_index=-1)
             ownership = self.reduce(loss, self.graph) / self.sizes
-        return torch.stack((policy, utility, ownership), dim=1)
+        losses = dict(policy=policy, value=utility, ownership=ownership)
+        if output.temporal is not None:
+            if output.temporal.shape != self.temporal.shape:
+                raise ValueError("Temporal predictions and targets disagree")
+            errors = (output.temporal - self.temporal).square().mean(dim=2)
+            losses.update(zip(HORIZONS, errors.unbind(1), strict=True))
+            if compare_final:
+                final = (output.temporal - self.utility[:, None, :]).square().mean(dim=2)
+                losses.update((name + "Final", err) for name, err in zip(HORIZONS, final.unbind(1), strict=True))
+        return losses
 
-    def objective(self, output, auxiliary: float, teacher=None):
+    def objective(self, output: Predictions, options: Training, teacher=None):
         losses = self.losses(output)
+        if (options.valueTargets == "separate") != (output.temporal is not None):
+            raise ValueError("Value training mode and network heads disagree")
+        if options.valueTargets == "separate":
+            # Keep the total scale of value supervision constant across modes.
+            value_loss = (losses["value"] + sum(losses[key] for key in HORIZONS)) / (len(HORIZONS) + 1)
+        elif options.valueTargets == "blend":
+            target = (self.utility + self.temporal.sum(dim=1)) / (len(HORIZONS) + 1)
+            value_loss = (output.values - target).square().mean(dim=1)
+        else:
+            value_loss = losses["value"]
+        losses["valueLoss"] = value_loss
         weights = self.weight
         if teacher is not None:
             with torch.no_grad():
                 prior = self.log_probs(teacher(*self.inputs))
                 divergence = self.reduce(self.target * (self.target.clamp_min(1e-12).log() - prior), self.sample)
                 weights = weights * (1 + divergence.clamp_min(0))
-        loss = ((losses[:, 0] + losses[:, 1] + auxiliary * losses[:, 2]) * weights).sum() / weights.sum()
-        return Objective(loss, (losses.detach() * weights[:, None]).sum(dim=0), weights)
+        combined = losses["policy"] + value_loss + options.ownership * losses["ownership"]
+        loss = (combined * weights).sum() / weights.sum()
+        sums = {key: (v.detach() * weights).sum() for key, v in losses.items()}
+        return Objective(loss, sums, weights)

@@ -1,11 +1,18 @@
-use super::{lineup::UNIFORM, schedule::Pool};
-use crate::{ai::grid::GridSpec, Result};
+use super::{encoding::EncoderArgs, lineup::UNIFORM, schedule::Pool};
+use crate::{
+    ai::{grid::GridSpec, selfplay::Exploration},
+    Result,
+};
 
 pub const HELP: &str =
     "boards-ai selfplay --output PATH [--model ID|PATH] [--cheap-probability P] [--cheap-visits N]
+    [--encoder ID] [--encoder-options JSON | --past-occu N]
+    [--root-noise-weight W] [--root-noise-concentration A] [--forced-playouts C]
+    [--root-temperature-early T] [--root-temperature T] [--move-temperature-early T] [--move-temperature T]
 boards-ai match --against ID|PATH [--model ID|PATH] [--opening N] [--ms N]
-boards-ai replay [--input games.jsonl] [--features | --extract INDEX saved.json] [--encoder ID | --learner run.json] [--audit FILE]
-boards-ai describe [--config FILE] [--encoder ID] [--grid JSON]
+boards-ai replay [--input games.jsonl] [--features | --extract INDEX saved.json] [--audit FILE]
+    [--learner run.json | [--encoder ID] [--encoder-options JSON | --past-occu N]]
+boards-ai describe [--config FILE] [--encoder ID] [--encoder-options JSON | --past-occu N] [--grid JSON]
 boards-ai preflight train|match --config FILE --grid JSON --seed N --games N [--start-index N]
 boards-ai grid FILE.cleg [--embed-scale N] [--samples N]
 boards-ai bind teacher|opponent --config FILE [--model ID|PATH]
@@ -13,6 +20,7 @@ boards-ai inspect MODEL.onnx
 Common options: --games 16 --workers 2 --visits 64 --seed 1 --max-events 10000
 Use --start-index N or --indices 0,2,4 for task scheduling. Use --branch N with saved records.
 Use --config FILE for a Boards game configuration or record, or --sizes 6,8,6x8 for Othello.
+For Go, --past-occu N adds N previous boards to the learner's input. Omit for current occupancy alone on a fresh run.
 Self-play and bind teacher default to uniform MCTS. Use --model default for the game's evaluator.
 Choose a registered evaluator ID, a PyTorch .pt or ONNX .onnx path, or ID=PATH. Matches also accept random and game-specific samplers as players. Matches alternate colors in pairs with identical random openings.
 Use --python PATH --device cpu|cuda --games-per-worker N --batch-size N --wait-us N --cache-mib N --batch-mib N.
@@ -41,13 +49,14 @@ pub struct Options {
     pub visits: u32,
     pub cheap_visits: u32,
     pub cheap_probability: f64,
+    pub exploration: Exploration,
     pub seed: u64,
     pub model: String,
     pub against: Option<String>,
     pub output: Option<String>,
     pub opening: usize,
     pub ms: Option<u64>,
-    pub encoder: Option<String>,
+    pub encoder: EncoderArgs,
     pub grid: Option<GridSpec>,
     pub python: String,
     pub device: String,
@@ -88,13 +97,14 @@ impl Options {
             visits: 64,
             cheap_visits: 0,
             cheap_probability: 0.,
+            exploration: Exploration::default(),
             seed: 1,
             model: if uniform { UNIFORM } else { "default" }.into(),
             against: None,
             output: None,
             opening: if paired { 4 } else { 0 },
             ms: None,
-            encoder: None,
+            encoder: EncoderArgs::default(),
             grid: None,
             python: "python".into(),
             device: "cpu".into(),
@@ -131,7 +141,13 @@ impl Options {
             if mode == Mode::Describe
                 && !matches!(
                     key.as_str(),
-                    "--config" | "--sizes" | "--branch" | "--encoder" | "--grid"
+                    "--config"
+                        | "--sizes"
+                        | "--branch"
+                        | "--encoder"
+                        | "--encoder-options"
+                        | "--past-occu"
+                        | "--grid"
                 )
             {
                 return Err(format!(
@@ -174,7 +190,30 @@ impl Options {
                     }
                 }
                 "--cheap-probability" if training => o.cheap_probability = number(&value)?,
-                "--encoder" => o.encoder = Some(value),
+                "--root-noise-weight" if training => {
+                    o.exploration.root_noise_weight = number(&value)?
+                }
+                "--root-noise-concentration" if training => {
+                    o.exploration.root_noise_concentration = number(&value)?
+                }
+                "--forced-playouts" if training => o.exploration.forced_playouts = number(&value)?,
+                "--root-temperature-early" if training => {
+                    o.exploration.root_temperature_early = number(&value)?
+                }
+                "--root-temperature" if training => {
+                    o.exploration.root_temperature = number(&value)?
+                }
+                "--move-temperature-early" if training => {
+                    o.exploration.move_temperature_early = number(&value)?
+                }
+                "--move-temperature" if training => {
+                    o.exploration.move_temperature = number(&value)?
+                }
+                "--encoder" | "--encoder-options" | "--past-occu"
+                    if training || mode == Mode::Describe =>
+                {
+                    o.encoder.set(&key, value)?;
+                }
                 "--grid" if mode != Mode::Match => {
                     o.grid = Some(
                         serde_json::from_str(&value)
@@ -229,6 +268,7 @@ impl Options {
         if o.cheap_visits > o.visits || !(0.0..=1.0).contains(&o.cheap_probability) {
             return Err("Invalid cheap search visits or probability.".into());
         }
+        o.exploration.validate()?;
         if training && o.output.is_none() {
             return Err("Specify --output for self-play.".into());
         }

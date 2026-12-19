@@ -2,7 +2,8 @@
 //! traversal. Only a successfully completed search becomes reusable.
 use super::{
     predictions::Cache,
-    registry::Binding,
+    scorer::Binding,
+    search::Rollouts,
     task::{Request, Step, Task},
     tensors::Batch,
     Budget, Contract, Evaluate, Prediction, Registry, Search,
@@ -40,8 +41,7 @@ struct Pending {
 pub struct Analysis<G: Evaluate> {
     pub tree: Search,
     pub registry: Registry<G>,
-    evaluator: &'static str,
-    bind: Binding<G>,
+    binding: Binding<G>,
     cache: Cache,
     pending: Option<Pending>,
 }
@@ -50,8 +50,7 @@ impl<G: Evaluate> Analysis<G> {
     pub fn new(game: &G) -> Result<Self> {
         let registry = Registry::new(game)?;
         Ok(Self {
-            evaluator: registry.default_id(),
-            bind: registry.get(registry.default_id())?.prepare(game, None)?,
+            binding: registry.get(registry.default_id())?.prepare(game, None)?,
             registry,
             tree: Search::default(),
             cache: Cache::new(0),
@@ -62,8 +61,7 @@ impl<G: Evaluate> Analysis<G> {
     pub fn select(&mut self, game: &G, id: &str, spec: Option<Value>) -> Result<()> {
         let entry = self.registry.get(id)?;
         let contract = spec.map(Contract::read).transpose()?;
-        self.bind = entry.prepare(game, contract.as_ref())?;
-        self.evaluator = entry.info.id;
+        self.binding = entry.prepare(game, contract.as_ref())?;
         self.cache = Cache::new(16 << 20);
         self.tree.clear();
         Ok(())
@@ -80,7 +78,7 @@ impl<G: Evaluate> Analysis<G> {
     pub fn start(
         &mut self,
         game: Rc<G>,
-        line: Rc<Vec<Position<G::State>>>,
+        position: Position<G::State>,
         id: Id,
         settings: Settings,
         ticket: Id,
@@ -94,16 +92,21 @@ impl<G: Evaluate> Analysis<G> {
         // Binding owns the prepared evaluator. No references to the registry
         // or the host session can escape into the suspended future.
         let job = Job::new(|port| {
-            let mut evaluator = (self.bind)(&game, port, 0);
+            let mut evaluator = self.binding.scorer(&game, port, 0);
             async move {
-                let p = &line[id.index()];
+                let p = &position;
                 let mut rng = Sampler(settings.seed.into());
                 let budget = Budget::new(settings.visits, settings.time_ms);
                 tree.start(&*game, id, p, &prefix, &mut evaluator).await?;
                 tree.observe_ownership(settings.ownership);
                 let reused = tree.visits();
-                tree.run(&*game, p, budget, &mut rng, &mut evaluator, &line)
-                    .await?;
+                tree.run(
+                    &*game,
+                    p,
+                    &mut Rollouts::new(budget, &mut rng),
+                    &mut evaluator,
+                )
+                .await?;
                 let report = json!(tree.report(&*game, p, reused)?);
                 Ok((tree, report))
             }
@@ -116,12 +119,8 @@ impl<G: Evaluate> Analysis<G> {
             return Err("Stale prediction ticket.".into());
         }
         let Pending { task, request, .. } = self.pending.take().unwrap();
-        let codec = self
-            .registry
-            .get(self.evaluator)?
-            .codec()
-            .ok_or("No neural evaluator.")?;
-        let prediction = prediction.checked(&codec.contract.layout, request.input.vertices())?;
+        let layout = self.binding.layout().ok_or("No neural evaluator.")?;
+        let prediction = prediction.checked(layout, request.input.vertices())?;
         let value = Arc::new(prediction);
         self.cache
             .insert(Arc::clone(&request.input), Arc::clone(&value));

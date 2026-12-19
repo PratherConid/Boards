@@ -9,9 +9,13 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from runtime import ROOT, inside
-from options import Search, Evaluation, positive
+from options import Search, Evaluation, exploration_flag, positive
 
 SERVICE_MINIMA = {"wait_us": 0, "cache_mib": 0, "batch_mib": 1, "inference_timeout_ms": 1}
+
+
+def encoder_args(spec):
+    return ["--encoder", spec["encoder"], "--encoder-options", json.dumps(spec.get("encoderOptions", {}), allow_nan=False)]
 
 
 def grid_args(spec):
@@ -107,7 +111,7 @@ class Runtime:
                       "--model", player, *self.service_args())
 
     def describe(self, path, cfg):
-        result = invoke(self.runner, "describe", "--config", path, "--encoder", cfg["encoder"], *grid_args(cfg))
+        result = invoke(self.runner, "describe", "--config", path, *encoder_args(cfg), *grid_args(cfg))
         spec = result["spec"]
         spec["network"] = cfg["network"]
         n = len(cfg["sources"])
@@ -124,12 +128,15 @@ class Runtime:
         return invoke(self.runner, "inspect", path)
 
     def selfplay(self, folder, offset, indices, schedule: Schedule, search: Search, spec, teacher: Teacher):
+        exploration = []
+        for key, value in search.exploration.items():
+            exploration.extend(["--" + exploration_flag(key), value])
         for index, tasks in enumerate(task_ranges(indices), start=offset):
             path = folder / f"selfplay-{index:05}.partial"
             stats = self.play(
-                path, "selfplay", *schedule.args(), "--encoder", spec["encoder"], "--model", teacher.argument,
+                path, "selfplay", *schedule.args(), *encoder_args(spec), "--model", teacher.argument,
                 "--visits", search.visits, "--opening", search.opening, "--cheap-visits", search.cheapVisits,
-                "--cheap-probability", search.cheapProbability, *grid_args(spec), *tasks,
+                "--cheap-probability", search.cheapProbability, *exploration, *grid_args(spec), *tasks,
             )
             yield path, stats
 

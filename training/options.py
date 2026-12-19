@@ -4,12 +4,37 @@ The field names here match the persisted JSON. The optimizer, collector and
 promotion evaluator each receive only the section they consume.
 """
 
+import json
 import math
+import re
 from dataclasses import dataclass
 from typing import Literal
 
+from runtime import ROOT
+
 ADAMW = {"betas": [0.9, 0.999], "eps": 1e-8, "weight_decay": 0.01}
 CLIP_NORM = 2.0
+EXPLORATION_PATH = ROOT / "src/ai/selfplay/defaults.json"
+EXPLORATION = json.loads(EXPLORATION_PATH.read_text(encoding="utf-8"))
+POLICY_TARGETS = ("raw", "pruned", "lcb")
+VALUE_TARGETS = ("terminal", "blend", "separate")
+HORIZONS = ("valueLong", "valueMedium", "valueShort")
+
+
+def exploration_flag(key):
+    return re.sub(r"([A-Z])", r"-\1", key).lower()
+
+
+def exploration_settings(overrides):
+    settings = fields(overrides, **EXPLORATION)
+    for name, value in settings.items():
+        if type(value) not in (int, float) or not math.isfinite(value) or value < 0:
+            raise ValueError(f"Expected a nonnegative finite {name}")
+        if name in ("rootNoiseConcentration", "rootTemperatureEarly", "rootTemperature") and not value:
+            raise ValueError(f"{name} must be positive")
+    if settings["rootNoiseWeight"] > 1:
+        raise ValueError("rootNoiseWeight must be at most 1")
+    return settings
 
 
 def fields(data: dict, required=(), **defaults):
@@ -38,6 +63,7 @@ class Search:
     cheapVisits: int
     opening: int
     maxEvents: int
+    exploration: dict[str, float]
 
     def indices(self, iteration: int) -> range:
         """Task indices stay continuous across the switch and across retries."""
@@ -48,7 +74,7 @@ class Search:
 
     def plan(self):
         return dict(visits=self.visits, opening=self.opening, cheapVisits=self.cheapVisits,
-                    cheapProbability=self.cheapProbability, timeMs=None)
+                    cheapProbability=self.cheapProbability, exploration=self.exploration, timeMs=None)
 
 
 @dataclass(frozen=True)
@@ -67,7 +93,8 @@ class Training:
     sampleBy: Literal["game", "decision"]
     familyWeights: dict[str, float]
     cacheMiB: int
-    rawVisits: bool
+    policyTarget: Literal["raw", "pruned", "lcb"]
+    valueTargets: Literal["terminal", "blend", "separate"]
     augmentGrid: bool
 
     def distribution(self, active):

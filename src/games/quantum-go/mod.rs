@@ -186,6 +186,11 @@ impl Game for Quantum {
         ))
     }
 
+    fn simulation_root(&self, p: &Position<State>) -> Position<State> {
+        let mut root = p.clone();
+        root.state.world.fork_history();
+        root
+    }
     fn after_rollback(&self, retained: &[Position<State>]) {
         self.go
             .retain_worlds(retained.iter().map(|p| &p.state.world))

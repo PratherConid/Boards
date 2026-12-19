@@ -120,9 +120,9 @@ impl Go {
             .iter()
             .flat_map(|g| g.members.iter().copied())
             .collect();
-        let mut ko = self
+        let mut ko = world
             .history
-            .check(&world.board, &world.history, (ply + 1) % cfg.turns.len());
+            .check(&world.board, (ply + 1) % cfg.turns.len());
         let mut legal = vec![];
         let mut removed = vec![];
         let mut adjacent: Vec<&Group> = vec![];
@@ -264,9 +264,9 @@ impl Go {
             return Err("Suicide");
         }
         let slot = (ply + 1) % turns.len();
-        if self
+        if world
             .history
-            .check(&world.board, &world.history, slot)
+            .check(&world.board, slot)
             .repeats_board(&board)
         {
             return Err("Superko");
@@ -299,10 +299,7 @@ impl Go {
     fn advance(&self, world: &World, ply: usize, board: GoAlgoState, captures: usize) -> World {
         let turns = &self.config.turns;
         let mut next = world.clone();
-        next.history = self
-            .history
-            .record(&board, (ply + 1) % turns.len(), Some(&world.history));
-        next.recent = [Some(world.board.shared_cells()), world.recent[0].clone()];
+        next.history = world.history.advance(&board, (ply + 1) % turns.len());
         next.board = board;
         next.captures[turns[ply % turns.len()].player.index()] += captures;
         next

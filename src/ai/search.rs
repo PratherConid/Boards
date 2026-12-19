@@ -1,31 +1,22 @@
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-mod trace;
+mod root;
 use super::{
     scorer::Scorer,
     tree::{Branch, Node},
-    Budget, Evaluate,
+    Evaluate,
 };
-use crate::{
-    game::{Position, Sampler},
-    moves::Choice,
-    Id, Result,
-};
+use crate::{game::Position, moves::Choice, Id, Result};
+pub(super) use root::{Rollouts, RootPolicy};
 use std::rc::Rc;
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub(super) use trace::{DecisionOptions, Trace};
 
 /// A tree contains predictions, choices and statistics, never game snapshots.
-/// The position cache lives only for one run. Dropping it lets the engine
-/// reclaim speculative superko IDs without invalidating the retained tree.
+/// Each batch owns its simulated positions, including any resources the
+/// game attaches to them. Only search statistics survive across batches.
 #[derive(Default)]
 pub struct Search {
     pub(super) nodes: Vec<Node>,
     pub(super) ownership: Option<super::report::Ownership>,
     pub(super) prefix: Vec<usize>,
     position: Id,
-    /// Only training requests add exploration at the root. Track the actual
-    /// overrides separately from ordinary PUCT visits for policy targets.
-    exploratory: Vec<u32>,
 }
 
 impl Search {
@@ -36,7 +27,6 @@ impl Search {
     pub fn clear(&mut self) {
         self.nodes.clear();
         self.prefix.clear();
-        self.exploratory.clear();
         self.ownership = None;
     }
 
@@ -72,34 +62,25 @@ impl Search {
             .await
     }
 
-    /// Bound the number of cached boards between history cleanups. Large
+    /// Bound the number of simulated boards held at once. Large
     /// budgets still get all requested visits. Only the scratch data changes.
     pub async fn run<G: Evaluate>(
         &mut self,
         game: &G,
         root: &Position<G::State>,
-        budget: Budget,
-        rng: &mut Sampler,
+        rollouts: &mut Rollouts<'_, impl RootPolicy>,
         evaluator: &mut Scorer<G>,
-        retained: &[Position<G::State>],
     ) -> Result<()> {
         let window = (262_144 / game.info().board.len().max(1)).max(1) as u32;
         let initial = self.visits();
-        if self.nodes.is_empty() || budget.visits == 0 || initial == u32::MAX {
+        if self.nodes.is_empty() || rollouts.budget.visits == 0 || initial == u32::MAX {
             return Err("Invalid visit budget.".into());
         }
         loop {
             let previous = self.visits() - initial;
-            let mut done = false;
-            let result = self
-                .run_batch(game, root, rng, evaluator, |completed| {
-                    done = budget.finished(previous + completed);
-                    done || completed >= window
-                })
-                .await;
-            // Only the recorded line owns long-lived superko identities.
-            game.after_rollback(retained);
-            result?;
+            let done = self
+                .run_batch(game, root, rollouts, evaluator, previous, window)
+                .await?;
             if self.nodes.len() > window as usize {
                 for node in self.nodes.iter_mut().skip(1) {
                     node.compact();
@@ -117,33 +98,31 @@ impl Search {
         &mut self,
         game: &G,
         root: &Position<G::State>,
-        rng: &mut Sampler,
+        rollouts: &mut Rollouts<'_, impl RootPolicy>,
         evaluator: &mut Scorer<G>,
-        mut finished: impl FnMut(u32) -> bool,
-    ) -> Result<()> {
+        previous: u32,
+        window: u32,
+    ) -> Result<bool> {
         let mut positions = vec![None; self.nodes.len()];
-        positions[0] = Some(Rc::new(root.clone()));
+        positions[0] = Some(Rc::new(game.simulation_root(root)));
         let mut path = vec![];
         let mut prefix = vec![];
         for completed in 1..=(u32::MAX - self.visits()) {
             path.clear();
             prefix.clone_from(&self.prefix);
             let mut i = 0;
+            let first = rollouts
+                .root
+                .select(&self.nodes, rollouts.rng, &evaluator.policy);
             let mut advances = 0;
             loop {
                 path.push(i);
                 let node = &self.nodes[i];
-                let mut slot = node.select(&self.nodes, rng, &evaluator.policy);
-                if i == 0 && !self.exploratory.is_empty() {
-                    if let Some(other) =
-                        node.underexplored(&self.nodes, evaluator.policy.forced_visits)
-                    {
-                        if slot != other {
-                            slot = other;
-                            self.exploratory[slot] += 1;
-                        }
-                    }
-                }
+                let slot = if i == 0 {
+                    first
+                } else {
+                    node.select(&self.nodes, rollouts.rng, &evaluator.policy)
+                };
                 let edge = &node.edges[slot];
                 let play = match &node.branch {
                     Branch::Decision { complete, .. } if edge.action == game.info().finish() => {
@@ -207,15 +186,19 @@ impl Search {
                 }
             }
             let values = self.nodes[i].values.clone();
+            rollouts.root.observe(first, &values);
             self.nodes[i].record(&values);
             for &ancestor in path.iter().rev() {
                 self.nodes[ancestor].record(&values);
             }
-            if finished(completed) {
-                break;
+            if rollouts.budget.finished(previous + completed) {
+                return Ok(true);
+            }
+            if completed >= window {
+                return Ok(false);
             }
         }
-        Ok(())
+        Ok(true)
     }
 
     pub fn played(&mut self, from: Id, to: Id, choice: &Choice, finish: usize) {
@@ -267,7 +250,6 @@ impl Search {
         self.nodes.push(old[root].take().unwrap());
         self.position = to;
         self.prefix.clear();
-        self.exploratory.clear();
         self.ownership = None;
         let mut i = 0;
         while i < self.nodes.len() {

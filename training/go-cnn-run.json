@@ -11,7 +11,7 @@
       "recipe": "go-9x9.json"
     }
   ],
-  "encoder": "go-graph-v1",
+  "encoder": "go-graph-v2",
   "grid": {
     "sideLens": [
       9,
@@ -38,6 +38,7 @@
     "windowGames": 128,
     "samplesPerFresh": 3,
     "ownership": 0.2,
+    "valueTargets": "separate",
     "splitBy": "game",
     "learningRate": 0.001,
     "augmentGrid": true

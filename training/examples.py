@@ -5,6 +5,17 @@ from itertools import groupby
 
 import numpy as np
 
+from options import HORIZONS
+
+
+GAME_PHASES = ("early", "middle", "late")
+
+
+def game_phases(events):
+    """Thirds of the searched continuation. Center each decision in its interval."""
+    nodes = [i for i, e in enumerate(events) if e.get("decision", {}).get("mode") == "search"]
+    return {node: (2 * index + 1) * len(GAME_PHASES) // (2 * len(nodes)) for index, node in enumerate(nodes)}
+
 
 def vertex_count(topology):
     return len(topology["slots"] if "slots" in topology else topology["degree"])
@@ -33,6 +44,14 @@ def pack_game(record: dict, decoded: dict) -> bytes:
     values = np.asarray(decoded["valueTargets"], dtype=np.float32)
     if values.shape != (len(rows), len(layout["values"])):
         raise ValueError("Value targets do not match the declared head")
+    horizons = decoded["temporalTargets"]
+    temporal = np.stack([horizons[key] for key in HORIZONS], axis=1, dtype=np.float32)
+    if temporal.shape != (len(rows), len(HORIZONS), len(layout["values"])):
+        raise ValueError("Temporal targets do not match the declared head")
+    # IDs stay integral even though confidence-adjusted policy weights can be fractional.
+    policy = np.array([entry for r in rows for entry in r["policy"]], np.int64)
+    adjusted = np.array([e for weights in decoded["policyTargets"] for e in weights], np.float32)
+    phases = game_phases(record["events"])
     decisions = [len(list(group)) for _, group in groupby(rows, key=lambda r: r["node"])]
     data = io.BytesIO()
     np.savez(
@@ -40,23 +59,25 @@ def pack_game(record: dict, decoded: dict) -> bytes:
         nodes=np.array([f["nodes"] for f in features], np.float32).reshape(len(rows), vertices, -1),
         context=np.array([f["context"] for f in features], np.float32),
         **topology,
-        values=values,
+        values=values, temporal=temporal,
         owner=np.array(record["ownership"] or [-1] * vertices, np.int64),
         weight=np.array([r["weight"] for r in rows], np.float32),
-        phase=np.array([len(r["draft"]) for r in rows], np.int64),
+        prefix=np.array([len(r["draft"]) for r in rows], np.int64),
+        phase=np.array([phases[r["node"]] for r in rows], np.int8),
         decisions=np.cumsum([0, *decisions], dtype=np.int64),
         offsets=np.cumsum([0] + [len(r["policy"]) for r in rows], dtype=np.int64),
-        policy=np.array([entry for r in rows for entry in r["policy"]], np.int64),
+        actions=policy[:, 0],
+        raw=policy[:, 1].astype(np.float32), pruned=adjusted[:, 0], lcb=adjusted[:, 1],
     )
     return data.getvalue()
 
 
 class Game:
-    def __init__(self, data: bytes, raw: bool):
+    def __init__(self, data: bytes, policy_target: str):
         with np.load(io.BytesIO(data), allow_pickle=False) as arrays:
             self.rows = dict(arrays)
         self.nbytes = sum(array.nbytes for array in self.rows.values())
-        self.raw = raw
+        self.target = policy_target
 
     @property
     def count(self):
@@ -67,9 +88,8 @@ class Game:
         start, end = r["decisions"][index:index + 2]
         for i in range(start, end):
             lo, hi = r["offsets"][i:i + 2]
-            policy = r["policy"][lo:hi]
-            visits = policy[:, 1 if self.raw else 2].astype(np.float32)
-            yield Example(self, i, family, policy[:, 0], visits / visits.sum())
+            weights = r[self.target][lo:hi]
+            yield Example(self, i, family, r["actions"][lo:hi], weights / weights.sum())
 
 
 class Example:

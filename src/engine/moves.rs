@@ -105,6 +105,15 @@ impl Draft {
             ..Self::default()
         }
     }
+    /// Flatten the next selections and optional Finish into the action
+    /// order shared by search, recorded policy masks and replay.
+    pub fn into_actions(mut self, info: &Info) -> (Vec<usize>, Option<Choice>) {
+        if self.complete.is_some() {
+            self.next.push(info.finish());
+        }
+        (self.next, self.complete)
+    }
+
     pub fn view(&self, info: &Info) -> Value {
         let count = info.board.len();
         let options: Vec<_> = info

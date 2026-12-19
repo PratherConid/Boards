@@ -6,7 +6,7 @@ use super::{
     Options,
 };
 use crate::{
-    ai::{evaluation::utilities, Evaluate},
+    ai::{evaluation::utilities, model::EncoderOptions, Evaluate},
     game::Position,
     moves::{Choice, Move},
     Id, Result,
@@ -14,8 +14,8 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v4";
-pub const TARGETS: &str = "pruned-visits-v1";
+pub const FORMAT: &str = "boards-selfplay-v5";
+pub const TARGETS: &str = "search-targets-v2";
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 #[serde(tag = "mode", rename_all = "camelCase", deny_unknown_fields)]
@@ -28,11 +28,10 @@ pub enum Decision {
     Search {
         full: bool,
         inherited: u32,
-        #[serde(rename = "inheritedComplete")]
-        inherited_complete: u32,
         added: u32,
-        /// Exact paths before equivalent moves are merged. A final Finish
-        /// means a complete move, otherwise a visit stopped at a prefix.
+        /// Root search mean in seat order, including cheap decisions.
+        values: Vec<f32>,
+        /// Complete visits by ordered path, before equivalent moves merge.
         sampled: Vec<(Vec<Id>, u32)>,
     },
 }
@@ -100,6 +99,7 @@ pub struct SearchPlan {
     pub cheap_probability: f64,
     pub time_ms: Option<u64>,
     pub opening: usize,
+    pub exploration: Option<crate::ai::selfplay::Exploration>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -119,6 +119,8 @@ pub struct Record {
     pub rules_version: usize,
     pub action_version: usize,
     pub encoder: Option<String>,
+    #[serde(default, skip_serializing_if = "EncoderOptions::is_empty")]
+    pub encoder_options: EncoderOptions,
     pub teachers: Vec<Teacher>,
     pub seat_players: Vec<usize>,
     pub plan: SearchPlan,
@@ -155,6 +157,7 @@ impl Record {
         game: &G,
         teachers: Vec<Teacher>,
         encoder: Option<String>,
+        encoder_options: EncoderOptions,
     ) -> Result<Self> {
         if setup
             .rules
@@ -181,6 +184,7 @@ impl Record {
             rules_version: game.info().version,
             action_version: 1,
             encoder,
+            encoder_options,
             teachers,
             plan: SearchPlan {
                 visits: o.visits,
@@ -188,6 +192,7 @@ impl Record {
                 cheap_probability: o.cheap_probability,
                 time_ms: o.ms,
                 opening: o.opening,
+                exploration: o.against.is_none().then_some(o.exploration),
             },
             events: vec![],
             examples: vec![],

@@ -1,10 +1,14 @@
 //! The model contract is shared by the offline runner and interactive hosts.
 //! A game supplies its normalized configuration and ordered feature names.
 use super::grid::GridSpec;
-use crate::{game::Info, Result};
+use crate::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
+
+pub(super) const FORMAT: &str = "boards-model-v1";
+
+pub type EncoderOptions = serde_json::Map<String, Value>;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -19,10 +23,12 @@ pub struct Layout {
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Contract {
-    format: String,
+    pub(super) format: String,
     pub game: String,
     pub rules_revision: usize,
     pub encoder: String,
+    #[serde(default, skip_serializing_if = "EncoderOptions::is_empty")]
+    pub encoder_options: EncoderOptions,
     pub layout: Layout,
     pub game_configs: Vec<Value>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -30,18 +36,6 @@ pub struct Contract {
 }
 
 impl Contract {
-    pub fn new(info: &Info, encoder: &str, layout: Layout, config: Value) -> Self {
-        Self {
-            format: "boards-model-v1".into(),
-            game: info.id.into(),
-            rules_revision: info.version,
-            encoder: encoder.into(),
-            layout,
-            game_configs: vec![config],
-            grid: None,
-        }
-    }
-
     pub fn read(mut spec: Value) -> Result<Self> {
         let network = spec.as_object_mut().and_then(|s| s.remove("network"));
         network
@@ -51,7 +45,7 @@ impl Contract {
             .ok_or("Missing network description.")?;
         let contract: Self = serde_json::from_value(spec)
             .map_err(|e| format!("Invalid model specification: {e}"))?;
-        if contract.format != "boards-model-v1"
+        if contract.format != FORMAT
             || contract.game.is_empty()
             || contract.encoder.is_empty()
             || contract.game_configs.is_empty()
@@ -68,25 +62,20 @@ impl Contract {
         Ok(contract)
     }
 
-    /// Use the same equality check even when a server advertises only
-    /// opaque keys. A model can explicitly include multiple configurations.
+    /// Discovery answers whether a setup is supported. The encoder separately
+    /// validates the model's options and exact channel layout when binding.
     pub fn keys(&self) -> Vec<String> {
         self.game_configs
             .iter()
-            .map(|config| {
-                let mut key = json!([
-                    &self.format,
-                    &self.game,
-                    self.rules_revision,
-                    &self.encoder,
-                    &self.layout,
-                    config,
-                ]);
-                normalize_numbers(&mut key);
-                format!("{:x}", Sha256::digest(key.to_string().as_bytes()))
-            })
+            .map(|config| setup_key(&self.game, self.rules_revision, &self.encoder, config))
             .collect()
     }
+}
+
+pub(super) fn setup_key(game: &str, revision: usize, encoder: &str, config: &Value) -> String {
+    let mut key = json!([FORMAT, game, revision, encoder, config]);
+    normalize_numbers(&mut key);
+    format!("{:x}", Sha256::digest(key.to_string().as_bytes()))
 }
 
 // JavaScript serializes 7.0 as 7. Hash those representations identically.

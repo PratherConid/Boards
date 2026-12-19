@@ -130,13 +130,13 @@ def execute(args):
     if args.resume:
         if args.retrain or args.warm_start:
             raise ValueError("Resume restores the committed data and optimizer")
-        run = resume(folder, runtime, args.config, initial_games=args.initial_games)
+        run = resume(folder, runtime, args.config, overrides=args.overrides)
     else:
         if not args.config:
             raise ValueError("Specify --config for a new run")
         if args.retrain and args.iterations != 1:
             raise ValueError("Retraining uses one frozen dataset and one sample budget")
-        run = initialize(folder, runtime, args.config, args.warm_start, args.retrain, initial_games=args.initial_games)
+        run = initialize(folder, runtime, args.config, args.warm_start, args.retrain, overrides=args.overrides)
     if run.retrain and args.iterations != 1:
         raise ValueError("Retraining uses one frozen dataset and one sample budget")
     with run.store.writer():

@@ -92,7 +92,7 @@ pub trait Runtime {
 struct Store<G: Evaluate> {
     game: Rc<G>,
     validated: Option<(Id, Choice)>,
-    positions: Rc<Vec<Position<G::State>>>,
+    positions: Vec<Position<G::State>>,
     analysis: Analysis<G>,
 }
 struct Open;
@@ -100,7 +100,7 @@ impl crate::GameOperation for Open {
     type Output = Box<dyn Runtime>;
     fn apply<G: Evaluate + 'static>(self, game: G) -> Result<Self::Output> {
         Ok(Box::new(Store {
-            positions: Rc::new(vec![game.initial()?]),
+            positions: vec![game.initial()?],
             validated: None,
             analysis: Analysis::new(&game)?,
             game: Rc::new(game),
@@ -123,17 +123,10 @@ impl<G: Evaluate> Runtime for Store<G> {
         let game = &*self.game;
         match request {
             Request::Resume { ticket, prediction } => {
-                let result = self.analysis.resume(ticket, prediction, sequence);
-                if result.is_err() && !self.analysis.waiting() {
-                    game.after_rollback(&self.positions);
-                }
-                return result;
+                return self.analysis.resume(ticket, prediction, sequence);
             }
             Request::Cancel => {
-                if self.analysis.waiting() {
-                    self.analysis.cancel();
-                    game.after_rollback(&self.positions);
-                }
+                self.analysis.cancel();
                 return Ok(Value::Null);
             }
             _ if self.analysis.waiting() => {
@@ -159,7 +152,7 @@ impl<G: Evaluate> Runtime for Store<G> {
                 let length = length.max(1);
                 if length < self.positions.len() {
                     self.analysis.tree.clear();
-                    Rc::make_mut(&mut self.positions).truncate(length);
+                    self.positions.truncate(length);
                     game.after_rollback(&self.positions);
                 }
                 return Ok(Value::Null);
@@ -189,17 +182,13 @@ impl<G: Evaluate> Runtime for Store<G> {
                 return Ok(Value::Null);
             }
             Request::Analyze { settings } => {
-                let result = self.analysis.start(
+                return self.analysis.start(
                     Rc::clone(&self.game),
-                    Rc::clone(&self.positions),
+                    p.clone(),
                     id,
                     settings,
                     sequence,
                 );
-                if result.is_err() {
-                    game.after_rollback(&self.positions);
-                }
-                return result;
             }
             Request::Sample {
                 algorithm,
@@ -271,7 +260,7 @@ impl<G: Evaluate> Runtime for Store<G> {
             }
             Request::Resign { actor } => game.resign(p, seat(actor)?)?,
         };
-        Rc::make_mut(&mut self.positions).push(next);
+        self.positions.push(next);
         Ok(json!(next_id))
     }
 }

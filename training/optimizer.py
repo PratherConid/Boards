@@ -81,8 +81,8 @@ class Trainer:
             self.optimizer.zero_grad(set_to_none=True)
             # When a warm start retains an inactive ownership head, leave its
             # gradient unset so AdamW also skips decoupled weight decay on it.
-            output = self.model(*batch.inputs, auxiliary=cfg.ownership > 0)
-            objective = batch.objective(output, cfg.ownership, teacher)
+            output = self.model(*batch.inputs, ownership=cfg.ownership > 0)
+            objective = batch.objective(output, cfg, teacher)
             objective.loss.backward()
             norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), CLIP_NORM, error_if_nonfinite=True)
             if not self.steps and not stats.steps:

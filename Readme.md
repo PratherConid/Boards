@@ -263,6 +263,10 @@ For a basic UCI engine that only suggests and plays moves, omit `capabilities`. 
 
 Start with the [training guide](training/Readme.md#first-run) to train a Go graph network, a [2D or 3D Go CNN](training/Readme.md#convolutional-go) or an Othello network. Fresh runs start with MCTS using uniform legal priors and neutral values. Set [`--initial-games N`](training/Readme.md#choose-the-self-play-teacher) to choose how many games to collect in the first iteration. Later iterations use the latest trained network by default. A collection with too little trainable data advances the schedule and keeps the current teacher. See [sampling and validation](training/Readme.md#sampling-and-validation).
 
+Go graph networks and CNNs read the current board by default. Add [`--past-occu 8`](training/Readme.md#go-occupancy-history) when training to include eight previous boards. Each model carries its own depth, so players can select different depths in the same game. The new `go-graph-v2` inputs require new weights.
+
+The Go starters train [value predictions at three time horizons](training/Readme.md#how-training-examples-are-formed) alongside the final result. See [self-play exploration](training/Readme.md#self-play-exploration) for root noise, forced visits and temperature settings.
+
 The [native runner](training/Readme.md#run-the-native-tools-directly) supports self-play and replay for all nine games and can start from a saved variation. The interactive `s` command below plays moves in the current game and does not train a model.
 
 ### Random self-play

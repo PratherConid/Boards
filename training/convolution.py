@@ -4,6 +4,7 @@ import torch
 from torch import nn
 
 from ports import grid_shape
+from outputs import Predictions, temporal_head
 
 
 class Residual(nn.Module):
@@ -36,11 +37,12 @@ class GridNetwork(nn.Module):
         self.policy = nn.Linear(width, 1)
         self.attention = nn.Linear(width, 1)
         self.extras = nn.Linear(width, len(layout["extras"]))
-        self.values = nn.Sequential(nn.Linear(2 * width, width), nn.ReLU(),
-                                    nn.Linear(width, len(layout["values"])), nn.Tanh())
+        self.value_features = nn.Sequential(nn.Linear(2 * width, width), nn.ReLU())
+        self.values = nn.Linear(width, len(layout["values"]))
         self.ownership = nn.Linear(width, len(layout["ownership"])) if cfg["auxiliary"] else None
+        self.temporal = temporal_head(width, len(layout["values"])) if cfg["temporal"] else None
 
-    def forward(self, nodes, context, slots, geometry, auxiliary=True):
+    def forward(self, nodes, context, slots, geometry, *, ownership=True, temporal=True):
         batch = context.shape[0]
         valid = geometry[:, :, :1]
         # Slots already include the per-board offset. The same map gathers
@@ -58,6 +60,7 @@ class GridNetwork(nn.Module):
         extras = self.extras((weights * h).sum(dim=1))
         mean = (h * valid).sum(dim=1) / valid.sum(dim=1)
         maximum = h.masked_fill(holes, -torch.inf).amax(dim=1)
-        values = self.values(torch.cat((mean, maximum), dim=1))
-        labels = self.ownership(vertices) if auxiliary and self.ownership is not None else None
-        return self.policy(vertices).flatten(), extras, values, labels
+        board = self.value_features(torch.cat((mean, maximum), dim=1))
+        labels = self.ownership(vertices) if ownership and self.ownership is not None else None
+        horizons = self.temporal(board) if temporal and self.temporal is not None else None
+        return Predictions(self.policy(vertices).flatten(), extras, self.values(board).tanh(), labels, horizons)

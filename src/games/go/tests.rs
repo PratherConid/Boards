@@ -109,6 +109,36 @@ fn equal_positions_share_ids_but_only_the_played_line_forbids_recapture() {
 }
 
 #[test]
+fn hypothetical_histories_share_ancestors_and_only_intern_within_their_batch() {
+    let go = Go::new(rules(board(2, &[[0, 1]]))).unwrap();
+    let start = go.initial().unwrap();
+    let root = go.simulation_root(&start);
+    let black = play(&go, &root, &[0]);
+    let capture = play(&go, &black, &[1]);
+    let direct = play(&go, &play(&go, &root, &[]), &[1]);
+    let boards = |p: &Position<State>| {
+        p.state
+            .world
+            .history
+            .boards()
+            .map(<[u64]>::to_vec)
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(boards(&capture), [[0, 2], [1, 0], [0, 0]]);
+    assert_eq!(boards(&direct), [[0, 2], [0, 0], [0, 0]]);
+    assert!(go.inspect(&capture, &[]).next.is_empty());
+    assert_eq!(go.inspect(&direct, &[]).next, [0]);
+    assert_eq!(go.history.len(), 1);
+
+    // Record a distinct position while the fork is still alive. Its IDs are
+    // private to that fork, even if the real game now assigns the same number.
+    let real = play(&go, &start, &[1]);
+    assert_eq!(go.history.len(), 2);
+    assert_eq!(boards(&real), [[0, 1], [0, 0]]);
+    assert!(go.inspect(&play(&go, &black, &[1]), &[]).next.is_empty());
+}
+
+#[test]
 fn passing_advances_simple_ko_but_preserves_superko_history() {
     for (rule, allowed) in [
         ("simple", true),

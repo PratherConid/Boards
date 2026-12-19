@@ -6,7 +6,7 @@ mod tests;
 
 use super::{Go, State};
 use crate::{
-    ai::{Codec, Contract, Features, Layout, ValueHead},
+    ai::{Codec, Encoder, Encoding, Features, Layout, ValueHead},
     game::Position,
     Result,
 };
@@ -20,14 +20,32 @@ struct Channels {
     group: usize,
     liberties: usize,
     selected: usize,
-    occupied: usize,
-    recent: [usize; 2],
     legal: usize,
+    past: usize,
     stride: usize,
 }
 
+fn occupancy_fields(names: &mut Vec<String>, name: &str, colors: usize) {
+    color_fields(names, name, colors);
+    names.push(format!("{name}.empty"));
+}
+
 impl Channels {
-    fn new(names: &mut Vec<String>, colors: usize) -> Self {
+    fn new(names: &mut Vec<String>, colors: usize, encoding: &Encoding<'_>) -> Result<Self> {
+        let steps = if encoding.options.is_empty() {
+            0
+        } else {
+            encoding
+                .options
+                .get("pastOccu")
+                .filter(|_| encoding.options.len() == 1)
+                .and_then(Value::as_u64)
+                .filter(|&n| n > 0)
+                .ok_or("Go encoder options must be empty or specify a positive integer pastOccu.")?
+        };
+        occupancy_fields(names, "stoneOccupancy", colors);
+        let legal = names.len();
+        color_fields(names, "legal", colors);
         let mut scalar = |name: &str| {
             names.push(name.into());
             names.len() - 1
@@ -35,19 +53,51 @@ impl Channels {
         let group = scalar("logGroup");
         let liberties = scalar("logLiberties");
         let selected = scalar("selected");
-        let mut block = |name: &str| {
-            let start = names.len();
-            color_fields(names, name, colors);
-            start
-        };
-        Self {
+        let past = names.len();
+        // Check the declared width before allocating names or narrowing to a
+        // host index. Even an oversized model gets the same check on wasm32.
+        let width = steps
+            .checked_mul((colors + 1) as u64)
+            .and_then(|n| n.checked_add(past as u64))
+            .ok_or("Go occupancy layout is too large.")?;
+        if encoding
+            .expected_layout()
+            .is_some_and(|layout| layout.vertex.len() as u64 != width)
+        {
+            return Err("Go pastOccu disagrees with the model's vertex channels.".into());
+        }
+        let stride = usize::try_from(width).map_err(|_| "Go occupancy layout is too large.")?;
+        names
+            .try_reserve_exact(stride - past)
+            .map_err(|_| "Go occupancy layout is too large.")?;
+        for k in 1..=steps {
+            occupancy_fields(names, &format!("pastOccupancy.{k}"), colors);
+        }
+        Ok(Self {
             group,
             liberties,
             selected,
-            occupied: block("occupied"),
-            recent: [block("previous"), block("twoAgo")],
-            legal: block("legal"),
-            stride: names.len(),
+            legal,
+            past,
+            stride,
+        })
+    }
+
+    // Every block uses the same color order, including empty as the final
+    // channel. A request before the opening repeats the actual initial board.
+    fn occupancy(&self, nodes: &mut [f32], world: &super::World, colors: usize) {
+        let mut boards = world.history.boards();
+        let mut cells = world.cells();
+        for offset in std::iter::once(0).chain((self.past..self.stride).step_by(colors + 1)) {
+            cells = boards.next().unwrap_or(cells);
+            for (row, &color) in nodes.chunks_exact_mut(self.stride).zip(cells) {
+                let channel = if color == 0 {
+                    colors
+                } else {
+                    color as usize - 1
+                };
+                row[offset + channel] = 1.;
+            }
         }
     }
 }
@@ -79,21 +129,18 @@ impl Go {
         json!({"board":board,"rules":rules})
     }
 
-    pub(super) fn codec(&self) -> Codec<Self> {
+    pub(super) fn encoder(&self) -> Encoder<Self> {
+        Encoder::new(self, "go-graph-v2", self.model_config(), Self::codec)
+    }
+
+    fn codec(&self, encoding: Encoding<'_>) -> Result<Codec<Self>> {
         let c = &self.config;
         let colors = c.stones.len();
         let mut vertex = vec![];
-        let channels = Channels::new(&mut vertex, colors);
-        let mut global = [
-            "logSize",
-            "passFraction",
-            "canPass",
-            "choosingColor",
-            "hasPrevious",
-            "hasTwoAgo",
-        ]
-        .map(String::from)
-        .to_vec();
+        let channels = Channels::new(&mut vertex, colors, &encoding)?;
+        let mut global = ["logSize", "passFraction", "canPass", "choosingColor"]
+            .map(String::from)
+            .to_vec();
         global.extend((0..c.turns.len()).map(|i| format!("turn.{i}")));
         for s in 0..c.seat_count {
             global.extend([
@@ -117,16 +164,15 @@ impl Go {
             ownership,
             values: (0..c.seat_count).map(|s| format!("seat.{s}")).collect(),
         };
-        let contract = Contract::new(&self.info, "go-graph-v1", layout, self.model_config());
-        Codec::new(
-            contract,
+        Ok(Codec::new(
+            encoding.contract(layout),
             move |game: &Go, position, draft| {
                 let mut features = game.encode(position, draft, &channels)?;
                 features.context.extend_from_slice(&constants);
                 Ok(features)
             },
             ValueHead::Seats,
-        )
+        ))
     }
 
     fn encode(
@@ -138,21 +184,18 @@ impl Go {
         let c = &self.config;
         let w = &p.state.world;
         let stride = channels.stride;
-        let mut nodes = vec![0.; stride * w.cells().len()];
+        let len = stride
+            .checked_mul(w.cells().len())
+            .ok_or("Go input is too large.")?;
+        let mut nodes = vec![0.; len];
+        channels.occupancy(&mut nodes, w, c.stones.len());
         let bit = |flag: bool| u8::from(flag) as f32;
         for (i, x) in nodes.chunks_exact_mut(stride).enumerate() {
             if let Some(group) = w.board.group_at(i) {
                 x[channels.group] = log(group.members.len());
                 x[channels.liberties] = log(group.liberties.len());
-                x[channels.occupied + group.color as usize - 1] = 1.;
             }
             x[channels.selected] = bit(draft.first() == Some(&i));
-            for (k, cells) in w.recent.iter().enumerate() {
-                let color = cells.as_ref().map_or(0, |cells| cells[i]);
-                if color != 0 {
-                    x[channels.recent[k] + color as usize - 1] = 1.;
-                }
-            }
         }
         for m in &p.state.legal.placements {
             nodes[m.site() * stride + channels.legal + m.color_index()] = 1.;
@@ -162,8 +205,6 @@ impl Go {
             w.passes as f32 / c.turns.len() as f32,
             bit(p.state.legal.pass_allowed),
             bit(!draft.is_empty()),
-            bit(w.recent[0].is_some()),
-            bit(w.recent[1].is_some()),
         ];
         context.extend((0..c.turns.len()).map(|i| bit(i == p.ply % c.turns.len())));
         for s in 0..c.seat_count {

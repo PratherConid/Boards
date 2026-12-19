@@ -1,4 +1,5 @@
 use super::{
+    search::Rollouts,
     task::{Port, Task},
     tree::{Branch, Edge, Node},
     Budget, Registry,
@@ -26,9 +27,9 @@ fn prepared_evaluator_initializes_once_per_registration() {
             |_, _, _, _, actions| Ok(Evaluation::uniform(vec![0., 0.], actions)),
         );
         assert_eq!(count.get(), expected - 1);
-        let bind = entry.prepare(&game, None).unwrap();
+        let binding = entry.prepare(&game, None).unwrap();
         for _ in 0..2 {
-            bind(&game, Port::default(), 0);
+            binding.scorer(&game, Port::default(), 0);
             assert_eq!(count.get(), expected);
         }
     }
@@ -39,7 +40,9 @@ fn interactive_predictions_are_single_use_and_reusable_by_input() {
     let config = json!({"game":"othello","dimensions":{"width":4,"height":4}});
     let game = Othello::new(&config).unwrap();
     let registry = Registry::new(&game).unwrap();
-    let codec = registry.get("neural").unwrap().codec().unwrap();
+    let encoder = registry.get("neural").unwrap().encoder().unwrap();
+    let options = Default::default();
+    let codec = encoder.configure(&game, &options).unwrap();
     let mut spec = json!(codec.contract);
     spec["network"] = json!({"kind":"pointwise-v1","width":4});
     let mut session = crate::Session::default();
@@ -131,7 +134,8 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
             let mut evaluator = registry
                 .get(registry.default_id())
                 .unwrap()
-                .prepare(&game, None)?(&game, port, 0);
+                .prepare(&game, None)?
+                .scorer(&game, port, 0);
             let mut rng = Sampler(1350);
             tree.start(&game, 0usize.into(), &position, &[], &mut evaluator)
                 .await?;
@@ -139,10 +143,8 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
                 tree.run(
                     &game,
                     &position,
-                    Budget::new(120, None),
-                    &mut rng,
+                    &mut Rollouts::new(Budget::new(120, None), &mut rng),
                     &mut evaluator,
-                    std::slice::from_ref(&position),
                 )
                 .await?;
                 for node in &mut tree.nodes {
@@ -155,10 +157,8 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
             tree.run(
                 &game,
                 &position,
-                Budget::new(if compact { 120 } else { 240 }, None),
-                &mut rng,
+                &mut Rollouts::new(Budget::new(if compact { 120 } else { 240 }, None), &mut rng),
                 &mut evaluator,
-                std::slice::from_ref(&position),
             )
             .await?;
             Ok(json!(tree.report(&game, &position, 0)?))

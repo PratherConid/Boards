@@ -1,5 +1,6 @@
 //! Streaming JSON Lines interface for verification, feature extraction and review.
 use super::{
+    encoding::EncoderArgs,
     record::Record,
     replay::{Output, Replay},
     Contract,
@@ -13,7 +14,7 @@ use std::{
 
 pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     let mut features = false;
-    let mut encoder = None;
+    let mut encoder = EncoderArgs::default();
     let mut recipes = None;
     let mut learner = None;
     let mut teacher = None;
@@ -52,15 +53,20 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
                 let path = args.next().ok_or("Missing audit recipe.")?;
                 recipes = Some(super::schedule::Pool::read(&path)?);
             }
-            "--encoder" => encoder = Some(args.next().ok_or("Missing encoder.")?),
+            "--encoder" | "--encoder-options" | "--past-occu" => {
+                let value = args
+                    .next()
+                    .ok_or_else(|| format!("Missing value for {key}."))?;
+                encoder.set(&key, value)?;
+            }
             _ => return Err(format!("Unknown replay argument {key}.")),
         }
     }
     if features && extract.is_some() {
         return Err("Choose --features or --extract.".into());
     }
-    if learner.is_some() && encoder.is_some() {
-        return Err("Choose --learner or --encoder.".into());
+    if learner.is_some() && encoder.specified() {
+        return Err("Choose --learner or explicit encoder settings.".into());
     }
     let output = if features {
         Output::Features
@@ -95,7 +101,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             output,
             learner: learner.as_ref(),
             teacher: teacher.as_ref(),
-            encoder: encoder.as_deref(),
+            encoder: &encoder,
         }
         .validate()?;
         if extract.is_some() {

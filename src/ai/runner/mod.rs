@@ -1,6 +1,8 @@
 //! Self-play and paired evaluation. Each worker owns its rules,
 //! sampler and trees. The queue carries encoded vertices only.
 mod branch;
+mod decision;
+mod encoding;
 mod grid;
 mod lineup;
 mod options;
@@ -42,10 +44,11 @@ impl GameOperation for Describe<'_> {
     type Output = Contract;
     fn apply<G: Evaluate>(self, game: G) -> Result<Contract> {
         let registry = Registry::new(&game)?;
-        let codec = registry
-            .training_encoder(self.options.encoder.as_deref())?
-            .ok_or("No encoder for this game.")?;
-        let mut spec = codec.contract.clone();
+        let mut spec = self
+            .options
+            .encoder
+            .configure(&game, &registry, None)?
+            .contract;
         if let Some(grid) = &self.options.grid {
             grid.shape()?;
             // A sample identifies a program and its rule channels. It does
@@ -79,6 +82,7 @@ fn describe(o: &Options) -> Result<()> {
             if current.game != next.game
                 || current.rules_revision != next.rules_revision
                 || current.encoder != next.encoder
+                || current.encoder_options != next.encoder_options
                 || current.layout != next.layout
             {
                 return Err("Sources need a common neural contract.".into());

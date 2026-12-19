@@ -163,7 +163,12 @@ pub trait Game {
     fn resolved_setup(&self, input: &Value) -> Value {
         self.info().resolved.as_ref().unwrap_or(input).clone()
     }
-    /// Release game-local indexes for positions discarded by a failed replay.
+    /// Start an isolated batch of hypothetical moves. Descendants can share
+    /// batch-local data. Dropping them must leave recorded positions intact.
+    fn simulation_root(&self, p: &Position<Self::State>) -> Position<Self::State> {
+        p.clone()
+    }
+    /// Discard the suffix of game-local indexes when a replay rolls back.
     fn after_rollback(&self, _retained: &[Position<Self::State>]) {}
     fn view(&self, p: &Position<Self::State>) -> Value;
     fn actor(&self, p: &Position<Self::State>) -> Option<Id> {

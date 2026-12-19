@@ -2,6 +2,7 @@
 
 import tempfile
 import uuid
+from copy import deepcopy
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -13,9 +14,9 @@ from native import NetworkTeacher, Runtime, Schedule, Teacher, UniformTeacher
 from options import ADAMW, CLIP_NORM, Search, Training, Evaluation
 from run_store import Candidate, Store, Progress
 from runtime import inside
-from settings import compare, expand, load, versions
+from settings import apply_overrides, compare, expand, load, versions
 
-RUN_FORMAT = "boards-run-v5"
+RUN_FORMAT = "boards-run-v6"
 
 
 @dataclass(frozen=True)
@@ -83,7 +84,7 @@ def initialize_network(store: Store, spec: dict, seed: int, device: str, warm: P
     if warm:
         parent = file_digest(warm)
         initial = load_torch(warm, parent)
-        for field in ("game", "rulesRevision", "encoder", "layout", "network", "grid"):
+        for field in ("game", "rulesRevision", "encoder", "encoderOptions", "layout", "network", "grid"):
             compare(initial["spec"].get(field), spec.get(field), field)
         model.load_state_dict(initial["weights"])
     # A warm start can have different recipes. Bind the weights to this run's spec.
@@ -111,18 +112,18 @@ def prepare(store: Store, runtime: Runtime, cfg, warm: Path | None, sources):
         "opponentBindings": opponents, "initialSplit": history,
         "optimizer": {"kind": "AdamW", "group": "all parameters", "clipNorm": CLIP_NORM, **ADAMW},
         "initialWeights": file_digest(store.initial), "warm": parent, "retrain": sources,
-        "streams": "sha256-splitmix64-v1", "targets": "pruned-visits-v1",
+        "streams": "sha256-splitmix64-v1", "targets": "search-targets-v2",
     }
     save_json(store.manifest, manifest)
     save_json(store.pointer, {"iteration": 0, "runDigest": digest(encoded(manifest)), "manifest": None})
 
 
 def initialize(folder: Path, runtime: Runtime, config: Path, warm: Path | None, retrain: list[Path],
-               *, initial_games: int | None = None):
+               *, overrides=None):
     folder = inside(folder)
-    cfg = expand(config, initial_games=initial_games)
-    if retrain and initial_games is not None:
-        raise ValueError("--retrain imports a dataset and cannot use --initial-games")
+    cfg = expand(config, overrides=overrides)
+    if retrain and any(key.startswith("search.") for key in overrides or {}):
+        raise ValueError("--retrain imports a dataset and cannot change its self-play settings")
     if not retrain and cfg["search"]["teacherPolicy"] == "promoted" and cfg["evaluation"] is None:
         raise ValueError("The promoted teacher policy requires evaluation")
     sources = [{"path": str(p.resolve()), "digest": file_digest(p)} for p in retrain]
@@ -142,15 +143,17 @@ def initialize(folder: Path, runtime: Runtime, config: Path, warm: Path | None, 
     return Run.read(store, load(store.manifest))
 
 
-def resume(folder: Path, runtime: Runtime, config: Path | None, *, initial_games: int | None = None):
+def resume(folder: Path, runtime: Runtime, config: Path | None, *, overrides=None):
     store = Store(inside(folder))
     manifest = load(store.manifest)
     compare(manifest["format"], RUN_FORMAT, "format")
     cfg = manifest["settings"]
     if config:
-        compare(cfg, expand(config, initial_games=initial_games))
-    elif initial_games is not None:
-        compare(cfg["search"]["initialGames"], initial_games, "settings.search.initialGames")
+        compare(cfg, expand(config, overrides=overrides))
+    elif overrides:
+        requested = deepcopy(cfg)
+        apply_overrides(requested, overrides)
+        compare(cfg, requested)
     compare(manifest["device"], runtime.device, "device")
     store.verify_inputs(cfg)
     if cfg["evaluation"]:

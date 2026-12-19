@@ -7,7 +7,7 @@ import subprocess
 from pathlib import Path
 
 from architectures import configure
-from options import fields, positive
+from options import EXPLORATION_PATH, POLICY_TARGETS, VALUE_TARGETS, exploration_settings, fields, positive
 from artifacts import digest, encoded, file_digest
 from runtime import ROOT
 
@@ -41,8 +41,10 @@ def check(cfg: dict):
     for name in ("seed", "modelSeed"):
         if type(cfg[name]) is not int or not 0 <= cfg[name] < 2**64:
             raise ValueError(f"Expected an unsigned 64-bit {name}")
-    if type(train["surprise"]) is not bool or type(train["rawVisits"]) is not bool:
-        raise ValueError("Expected booleans for surprise and rawVisits")
+    if type(train["surprise"]) is not bool:
+        raise ValueError("Expected a boolean for surprise")
+    if train["policyTarget"] not in POLICY_TARGETS or train["valueTargets"] not in VALUE_TARGETS:
+        raise ValueError(f"Choose policyTarget from {POLICY_TARGETS} and valueTargets from {VALUE_TARGETS}")
     if type(train["augmentGrid"]) is not bool or (train["augmentGrid"] and cfg.get("grid") is None):
         raise ValueError("augmentGrid must be a boolean and can only be enabled for CNNs")
     if search["teacherPolicy"] not in ("fixed", "latest", "promoted"):
@@ -70,9 +72,23 @@ def check(cfg: dict):
         raise ValueError("The confidence penalty requires at least two pairs")
 
 
-def expand(path: Path, *, initial_games: int | None = None):
+def apply_overrides(cfg, overrides):
+    for key, value in (overrides or {}).items():
+        section = cfg
+        *parts, field = key.split(".")
+        for part in parts:
+            section = section.setdefault(part, {})
+            if not isinstance(section, dict):
+                raise ValueError(f"Expected an object in {key}")
+        section[field] = value
+
+
+def expand(path: Path, *, overrides=None):
     cfg = fields(load(path), ("seed", "sources", "encoder", "network", "search", "training", "evaluation"),
-                 alternatives=[], grid=None, modelSeed=None)
+                 alternatives=[], grid=None, modelSeed=None, encoderOptions={})
+    apply_overrides(cfg, overrides)
+    if not isinstance(cfg["encoderOptions"], dict):
+        raise ValueError("encoderOptions must be an object")
     if cfg["modelSeed"] is None:
         cfg["modelSeed"] = cfg["seed"]
     if not cfg["sources"]:
@@ -91,13 +107,12 @@ def expand(path: Path, *, initial_games: int | None = None):
         cfg["training"], ("steps", "batch", "windowGames", "samplesPerFresh"),
         learningRate=0.002, decay=1.0, averageDecay=0.98, ownership=0.0, surprise=False,
         validation=0.15, splitBy="game", sampleBy="game", familyWeights={}, cacheMiB=256,
-        rawVisits=False, augmentGrid=False,
+        policyTarget="lcb", valueTargets="terminal", augmentGrid=False,
     )
     search = fields(cfg["search"], ("games", "visits"), initialGames=None, opening=0, maxEvents=10000,
-                    cheapProbability=0.0, cheapVisits=1, teacherPolicy="latest")
-    if initial_games is not None:
-        search["initialGames"] = initial_games
-    elif "initialGames" not in cfg["search"]:
+                    cheapProbability=0.0, cheapVisits=1, teacherPolicy="latest", exploration={})
+    search["exploration"] = exploration_settings(search["exploration"])
+    if "initialGames" not in cfg["search"]:
         search["initialGames"] = search["games"]
     cfg["search"] = search
     if cfg["evaluation"] is not None:
@@ -118,7 +133,7 @@ def versions(runner):
     import onnxscript
     import torch
     git = subprocess.run(["git", "rev-parse", "HEAD"], cwd=ROOT, capture_output=True, text=True)
-    files = [ROOT / "src/ai/tensors.json", ROOT / "Cargo.lock", ROOT / "Cargo.toml", *(ROOT / "src").rglob("*.rs"),
+    files = [EXPLORATION_PATH, ROOT / "src/ai/tensors.json", ROOT / "Cargo.lock", ROOT / "Cargo.toml", *(ROOT / "src").rglob("*.rs"),
              *(ROOT / "public/chess_moves").glob("*.dl"), *(ROOT / "public/fonts/cleg").glob("*.ttf"),
              *(f for f in (ROOT / "training").glob("*.py") if not f.name.startswith("test_") and f.name != "archive.py")]
     sources = {f.relative_to(ROOT).as_posix(): file_digest(f) for f in files}

@@ -102,7 +102,9 @@ class Runs(unittest.TestCase):
         metrics = load(run.store.iteration(2).metrics)["training"]
         self.assertEqual((metrics["steps"], metrics["samples"], metrics["effectiveWeight"]), (1, 3, 2))
         heads = metrics["headSums"]
-        weighted = heads["policy"] + heads["value"] + run.training.ownership * heads["ownership"]
+        value = sum(heads[h] for h in ("value", "valueLong", "valueMedium", "valueShort")) / 4
+        self.assertAlmostEqual(heads["valueLoss"], value, places=5)
+        weighted = heads["policy"] + value + run.training.ownership * heads["ownership"]
         self.assertAlmostEqual(weighted / metrics["effectiveWeight"], metrics["loss"], places=5)
         self.assertEqual(metrics["batches"], [dict(decisions=2, rows=3, count=1)])
         games = [load(run.store.iteration(i).dataset)["games"][0]["raw"] for i in (1, 2)]
@@ -132,7 +134,11 @@ class Runs(unittest.TestCase):
         self.assertEqual(window.coverage["families"][label]["probability"], 1)
         self.assertEqual(data.weights, [1])
         trainer = load_trainer(run, run.latest(), "cpu")
-        self.assertGreater(trainer.validate(data)["overall"]["uniformPolicy"], 0)
+        valid = trainer.validate(data)
+        self.assertGreater(valid["overall"]["uniformPolicy"], 0)
+        phases = [v for k, v in valid.items() if k.startswith("phase.")]
+        self.assertEqual(sum(s["rows"] for s in phases), valid["overall"]["rows"])
+        self.assertTrue(all("valueShort" in s and "valueShortFinal" in s for s in phases))
         self.assertEqual(trainer.fit(data, window.fresh_rows)["decisions"], {label: 2})
 
         cfg["training"]["ownership"] = 0
@@ -174,9 +180,19 @@ class Runs(unittest.TestCase):
         self.assertEqual(window.coverage["families"]["absent"]["probability"], 0)
         self.assertEqual([s["family"] for s in window.coverage["sources"] if s["status"] == "missing"], ["absent"])
         self.assertEqual([g["family"] for g in window.games], ["rare", "common"] * 3)
+        cfg["encoderOptions"] = {"pastOccu": 4}
+        with self.assertRaisesRegex(ValueError, "encoderOptions"):
+            self.start("incompatible-history", cfg, work.weights)
         cfg["network"] = dict(kind="residual-cnn-v1", width=8, layers=1)
         cfg["grid"] = dict(sideLens=[4, 4])
-        converted = self.window(self.start("cnn", cfg, retrain=[work.dataset, work.dataset]))
+        cnn = self.start("cnn", cfg, retrain=[work.dataset, work.dataset])
+        converted = self.window(cnn)
+        replay = json.loads(subprocess.check_output([
+            self.runtime.runner, "replay", "--input", raw[0], "--features", "--learner", cnn.store.manifest]))
+        for field in ("grid", "encoderOptions", "layout"):
+            self.assertEqual(replay["contract"][field], cnn.spec[field])
+        self.assertEqual({g["trajectory"] for g in converted.games}, {g["trajectory"] for g in saved["games"]})
+        self.assertTrue({g["features"] for g in converted.games}.isdisjoint(g["features"] for g in saved["games"]))
         self.assertEqual([g["family"] for g in converted.games],
                          [g["family"] for g in sorted(saved["games"], key=lambda g: g["key"])])
         bad = self.base / "conflict.jsonl"
@@ -198,8 +214,11 @@ class Runs(unittest.TestCase):
         game = window.games[0]
         saved = self.base / "saved.json"
         raw = run.store.data / "games" / (game["raw"] + ".jsonl")
-        subprocess.run([self.runtime.runner, "replay", "--input", raw, "--extract", str(game["key"][2]), saved],
-                       check=True)
+        replay = [self.runtime.runner, "replay", "--input", raw]
+        deeper = json.loads(subprocess.check_output([*replay, "--features", "--past-occu", "4"]))
+        self.assertEqual(deeper["contract"]["encoderOptions"], {"pastOccu": 4})
+        self.assertEqual(deeper["trajectory"], game["trajectory"])
+        subprocess.run([*replay, "--extract", str(game["key"][2]), saved], check=True)
         tree = dict(load(saved), head=0)
         shorter = copy.deepcopy(tree)
         shorter["tree"]["nodes"].pop()

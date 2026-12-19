@@ -33,30 +33,30 @@ def import_shard(runner, path, root, learner, strategy, audit=None, teacher=None
             "topology": decoded["topologyGroup"], "seed": game["seed"], "plan": game["plan"],
             "boardSeed": origin.get("generator", {}).get("program", {}).get("seed"),
             "encoder": game["encoder"],
-            "phases": phase_counts(game["examples"]), "events": event_counts(game),
+            "prefixes": prefix_counts(game["examples"], decoded["policyTargets"]), "events": event_counts(game),
             "ending": game["result"]["kind"],
             "group": decoded["topologyGroup" if strategy == "topology" else "lineage"],
             "visits": sum(game["visits"]), "teachers": game["teachers"],
         }
 
 
-def phase_counts(examples):
-    phases = defaultdict(Counter)
-    for row in examples:
-        phase = phases[str(len(row["draft"]))]
-        phase["rows"] += 1
-        counts = [raw for _, raw, _ in row["policy"] if raw]
+def prefix_counts(examples, targets):
+    prefixes = defaultdict(Counter)
+    for row, weights in zip(examples, targets, strict=True):
+        stats = prefixes[str(len(row["draft"]))]
+        counts = [raw for _, raw in row["policy"] if raw]
         visits = sum(counts)
-        phase["visits"] += visits
-        phase["inheritedVisits"] += row["inherited"]
-        phase["legal"] += len(row["policy"])
-        phase["visited"] += len(counts)
-        phase["rawEntropySum"] -= sum(n / visits * math.log(n / visits) for n in counts)
-        phase["prunedVisits"] += visits - sum(edge[2] for edge in row["policy"])
-        phase["weight"] += row["weight"]
-        if any(action == row["selected"] and adjusted == 0 for action, _, adjusted in row["policy"]):
-            phase["prunedSelections"] += 1
-    return dict(phases)
+        kept = sum(n for n, _ in weights)
+        stats["rows"] += 1
+        stats["visits"] += visits
+        stats["legal"] += len(row["policy"])
+        stats["visited"] += len(counts)
+        stats["retained"] += sum(n > 0 for n, _ in weights)
+        stats["rawEntropySum"] -= sum(n / visits * math.log(n / visits) for n in counts)
+        stats["prunedVisits"] += visits - kept
+        stats["lcbAddedWeight"] += sum(weight for _, weight in weights) - kept
+        stats["weight"] += row["weight"]
+    return dict(prefixes)
 
 
 def event_counts(game):
@@ -76,7 +76,6 @@ def event_counts(game):
                     counts["fullWithoutRows"] += 1
                 if previous_cheap:
                     counts["fullAfterCheap"] += 1
-                    counts["inheritedAfterCheap"] += decision["inherited"]
             previous_cheap = not decision["full"]
         counts[mode] += 1
     return dict(counts)
@@ -105,7 +104,7 @@ class Dataset:
         self.cache = OrderedDict()
         self.capacity = options.cacheMiB << 20
         self.memory = 0
-        self.raw = options.rawVisits
+        self.policy_target = options.policyTarget
         self.train = defaultdict(list)
         self.valid = []
         for item in items:
@@ -127,7 +126,7 @@ class Dataset:
         if key in self.cache:
             self.cache.move_to_end(key)
             return self.cache[key]
-        game = Game(feature_bytes(self.store, self.runner, item), self.raw)
+        game = Game(feature_bytes(self.store, self.runner, item), self.policy_target)
         if game.nbytes <= self.capacity:
             while self.memory + game.nbytes > self.capacity:
                 self.memory -= self.cache.popitem(last=False)[1].nbytes

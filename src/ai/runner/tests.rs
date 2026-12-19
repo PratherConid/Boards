@@ -20,9 +20,9 @@ fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
     let registry = lineup::registry(&game).unwrap();
     let teacher = registry.get("uniform").unwrap();
     assert_eq!(teacher.policy, registry.get("neural").unwrap().policy);
-    let bind = teacher.prepare(&game, None).unwrap();
+    let binding = teacher.prepare(&game, None).unwrap();
     Task::new(|port| async move {
-        let mut scorer = bind(&game, port, 0);
+        let mut scorer = binding.scorer(&game, port, 0);
         let position = game.initial()?;
         // Nine sites plus pass, then two color choices at the selected site.
         for (prefix, count) in [(&[][..], 10), (&[0][..], 2)] {
@@ -105,9 +105,13 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     corrupt(&|r| r["examples"][0]["selected"] = json!(999999));
     corrupt(&|r| r["values"][0] = json!(0.25));
     corrupt(&|r| {
-        let policy = r["examples"][0]["policy"].as_array_mut().unwrap();
-        let entry = policy.iter_mut().find(|e| e[2] != 0).unwrap();
-        entry[2] = json!(0);
+        r["examples"][0]["root"]["estimates"]
+            .as_array_mut()
+            .unwrap()
+            .pop();
+    });
+    corrupt(&|r| {
+        r["events"][0]["decision"]["values"][0] = json!(1.5);
     });
     corrupt(&|r| {
         let rows = r["examples"].as_array_mut().unwrap();
@@ -213,11 +217,7 @@ fn archived_teachers_are_optional_but_sampled_paths_are_evidence() {
         .position(|x| x.1 > 0 && x.1 != row.policy[first].1)
         .unwrap();
     let (a, b) = (row.policy[first], row.policy[second]);
-    row.overrides.clear();
-    for entry in &mut row.policy {
-        entry.2 = entry.1;
-    }
-    row.policy[first] = (a.0, b.1, b.1);
-    row.policy[second] = (b.0, a.1, a.1);
+    row.policy[first] = (a.0, b.1);
+    row.policy[second] = (b.0, a.1);
     assert!(replay::validate(&r).unwrap_err().contains("sampled paths"));
 }

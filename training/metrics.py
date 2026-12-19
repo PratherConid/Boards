@@ -7,6 +7,7 @@ import numpy as np
 import torch
 
 from batches import Batch, Objective
+from examples import GAME_PHASES
 from options import CLIP_NORM
 
 
@@ -16,6 +17,7 @@ class FitMetrics:
     def __init__(self):
         self.steps = 0
         self.totals = None
+        self.heads = ()
         self.peak = None
         self.weights = defaultdict(float)
         self.peak_bytes = 0
@@ -25,7 +27,8 @@ class FitMetrics:
         loss = objective.loss.detach()
         weight = objective.weights.sum()
         scalars = torch.stack((weight, loss, loss * weight, norm, (norm > CLIP_NORM).to(norm.dtype)))
-        values = torch.cat((scalars, objective.head_sums)).double()
+        self.heads = tuple(objective.head_sums)
+        values = torch.cat((scalars, torch.stack(tuple(objective.head_sums.values())))).double()
         self.totals = values if self.totals is None else self.totals + values
         self.peak = norm if self.peak is None else torch.maximum(self.peak, norm)
         self.peak_bytes = max(self.peak_bytes, sum(t.nbytes for t in batch.inputs))
@@ -41,7 +44,7 @@ class FitMetrics:
         weight, step_sum, loss_sum, norm, clipped, *heads = self.totals.tolist()
         return {
             "steps": self.steps, "stepMeanLoss": step_sum / self.steps, "loss": loss_sum / weight,
-            "effectiveWeight": weight, "headSums": dict(zip(("policy", "value", "ownership"), heads, strict=True)),
+            "effectiveWeight": weight, "headSums": dict(zip(self.heads, heads, strict=True)),
             "familyWeight": {key: value.item() for key, value in self.weights.items()},
             "gradientNorm": {"mean": norm / self.steps, "max": self.peak.item(),
                              "clipped": int(clipped), "clipFraction": clipped / self.steps},
@@ -61,7 +64,7 @@ def calibration(model, dataset, extras, device, batch_size):
         logp = batch.log_probs(output)
         entropy = batch.reduce(-logp.exp() * logp, batch.sample)
         counts = batch.reduce(torch.ones_like(logp), batch.sample)
-        stats = torch.cat((output[2], batch.utility, (entropy / counts.log())[:, None]), dim=1).cpu().numpy()
+        stats = torch.cat((output.values, batch.utility, (entropy / counts.log())[:, None]), dim=1).cpu().numpy()
         for row, stat in zip(rows, stats, strict=True):
             totals[row.size].append(stat)
     result = {}
@@ -81,17 +84,24 @@ def calibration(model, dataset, extras, device, batch_size):
 def validation(model, dataset, extras, device, batch_size):
     """One observation per held-out row, with each complete decision worth one."""
     model.eval()
-    totals = defaultdict(lambda: np.zeros(6))
+    totals = defaultdict(lambda: defaultdict(float))
     for rows in batched(dataset.validation(), batch_size):
         batch = Batch(rows, extras, device)
-        losses = batch.losses(model(*batch.inputs)).cpu().numpy()
-        for row, loss in zip(rows, losses, strict=True):
+        losses = batch.losses(model(*batch.inputs), compare_final=True)
+        values = torch.stack(tuple(losses.values()), dim=1).cpu().numpy()
+        for row, loss in zip(rows, values, strict=True):
             weight = float(row.row("weight"))
-            observation = np.array([1, weight, *(loss * weight), weight * np.log(len(row.actions))])
-            for key in ("overall", f"family.{row.family}", f"vertices.{row.size}", f"prefix.{row.row('phase')}"):
-                totals[key] += observation
+            observation = dict(zip(losses, loss.tolist(), strict=True))
+            observation["uniformPolicy"] = np.log(len(row.actions))
+            phase = GAME_PHASES[row.row("phase")]
+            for key in ("overall", f"family.{row.family}", f"vertices.{row.size}",
+                        f"prefix.{row.row('prefix')}", f"phase.{phase}"):
+                totals[key]["rows"] += 1
+                totals[key]["weight"] += weight
+                for head, value in observation.items():
+                    totals[key][head] += value * weight
     report = {}
     for key, row in sorted(totals.items()):
-        n, w, p, v, o, u = row.tolist()
-        report[key] = dict(rows=int(n), weight=w, policy=p / w, value=v / w, ownership=o / w, uniformPolicy=u / w)
+        n, w = row.pop("rows"), row.pop("weight")
+        report[key] = dict(rows=int(n), weight=w, **{name: value / w for name, value in row.items()})
     return report

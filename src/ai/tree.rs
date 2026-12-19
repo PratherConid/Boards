@@ -79,11 +79,7 @@ impl Node {
         }
 
         let actor = game.actor(position).ok_or("No acting seat.")?.index();
-        let choices = game.inspect(position, draft);
-        let mut actions = choices.next;
-        if choices.complete.is_some() {
-            actions.push(game.info().finish());
-        }
+        let (actions, complete) = game.inspect(position, draft).into_actions(game.info());
         if actions.is_empty() {
             return Err("No legal continuation of this draft.".into());
         }
@@ -91,7 +87,7 @@ impl Node {
             sparse: false,
             deviations: (actions.len() > 1 && evaluator.policy.adaptive).then_some(0.),
             actor,
-            complete: choices.complete,
+            complete,
         };
         if actions.len() == 1 {
             node.edges.push(Edge {
@@ -172,17 +168,11 @@ impl Node {
         }
     }
 
-    pub fn underexplored(&self, nodes: &[Self], factor: f32) -> Option<usize> {
-        self.edges
-            .iter()
-            .enumerate()
-            .filter_map(|(i, edge)| {
-                let target = (factor * self.visits as f32 * edge.prior).sqrt().floor();
-                let deficit = target - edge.child.map_or(0, |j| nodes[j].visits) as f32;
-                (deficit > 0.).then_some((i, deficit))
-            })
-            .max_by(|a, b| a.1.total_cmp(&b.1))
-            .map(|(i, _)| i)
+    pub fn exploration_scale(&self, policy: &super::policy::Policy) -> f32 {
+        let Branch::Decision { deviations, .. } = self.branch else {
+            unreachable!()
+        };
+        policy.scale(self.visits, deviations)
     }
 
     pub fn select(
@@ -194,10 +184,8 @@ impl Node {
         if self.edges.len() == 1 {
             return 0;
         }
-        let (actor, deviations) = match &self.branch {
-            Branch::Decision {
-                actor, deviations, ..
-            } => (*actor, *deviations),
+        let actor = match &self.branch {
+            Branch::Decision { actor, .. } => *actor,
             Branch::Chance(table) => return table.draw(rng),
             Branch::Terminal | Branch::Automatic(_) => unreachable!(),
         };
@@ -210,7 +198,7 @@ impl Node {
             .map(|e| e.prior)
             .sum();
         let fpu = self.values[actor] - policy.urgency * mass.sqrt();
-        let scale = policy.scale(self.visits, deviations);
+        let scale = self.exploration_scale(policy);
         let mut best = f32::NEG_INFINITY;
         let mut chosen = 0;
         let mut ties = 0;

@@ -2,14 +2,14 @@
 //! event. Rule ply can differ from displayed ply during a pending move.
 use super::{
     record::{Decision, Record, Teacher},
-    targets::Example,
+    targets,
 };
 use crate::{ai::Evaluate, game::Position, moves::Choice, Id, Result};
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
 pub struct Audit<'a> {
     pub record: &'a Record,
-    pub offset: usize,
+    pub policies: Vec<crate::ai::selfplay::Weights>,
     searches: Vec<u64>,
     visits: Vec<u64>,
 }
@@ -18,14 +18,14 @@ impl<'a> Audit<'a> {
     pub fn new(record: &'a Record) -> Self {
         Self {
             record,
-            offset: 0,
+            policies: Vec::with_capacity(record.examples.len()),
             searches: vec![0; record.teachers.len()],
             visits: vec![0; record.teachers.len()],
         }
     }
 
     pub fn finish(&self) -> Result<()> {
-        if self.offset != self.record.examples.len()
+        if self.policies.len() != self.record.examples.len()
             || self.searches != self.record.searches
             || self.visits != self.record.visits
         {
@@ -41,7 +41,8 @@ impl<'a> Audit<'a> {
         node: usize,
         decision: &Decision,
         choice: &Choice,
-    ) -> Result<Option<u64>> {
+        path: &[usize],
+    ) -> Result<bool> {
         let r = self.record;
         let training = r.teachers.len() == 1;
         let k = r.seat_players[p.actor.index()];
@@ -60,11 +61,11 @@ impl<'a> Audit<'a> {
                 return Err("Wrong recovery move.".into());
             }
             Decision::Recovery
-        } else if let Teacher::Mcts { policy, .. } = &r.teachers[k] {
+        } else if let Teacher::Mcts { .. } = &r.teachers[k] {
             let Decision::Search {
                 full,
                 inherited,
-                inherited_complete,
+                values,
                 added,
                 sampled,
             } = decision
@@ -77,29 +78,34 @@ impl<'a> Audit<'a> {
                 r.plan.cheap_visits
             };
             if *added == 0
-                || inherited_complete > inherited
+                || training && *inherited != 0
                 || (r.plan.time_ms.is_none() && *added != budget)
                 || !*full && (!training || r.plan.cheap_probability == 0.)
+                || *full && r.plan.cheap_probability == 1.
             {
                 return Err("Incorrect search budget.".into());
             }
+            if values.len() != game.info().seats.len()
+                || values.iter().any(|v| !(-1.0..=1.).contains(v))
+            {
+                return Err("Invalid root search values.".into());
+            }
             self.searches[k] += 1;
             self.visits[k] += u64::from(*added);
-            let total = u64::from(*inherited) + u64::from(*added);
-            if training && policy.sample(p.ply, game.info().board.len()) {
-                let completed = u64::from(*inherited_complete) + u64::from(*added);
-                check_sampling(game, p, sampled, choice, completed, total)?;
+            let total = u64::from(*added);
+            if training {
+                check_sampling(game, p, sampled, path, total)?;
             } else if !sampled.is_empty() {
                 return Err("Unexpected move sampling.".into());
             }
-            return Ok((training && *full).then_some(total));
+            return Ok(training && *full);
         } else {
             Decision::Sample
         };
         if *decision != expected {
             return Err("Incorrect decision mode.".into());
         }
-        Ok(None)
+        Ok(false)
     }
 
     pub fn path<G: Evaluate>(
@@ -108,71 +114,56 @@ impl<'a> Audit<'a> {
         p: &Position<G::State>,
         node: usize,
         path: &[usize],
-        visits: Option<u64>,
+        labelled: bool,
     ) -> Result<()> {
-        let start = self.offset;
-        let mut incoming = visits;
-        let (samples, inherited) = match &self.record.events[node] {
+        let start = self.policies.len();
+        let samples = match &self.record.events[node] {
             super::record::Event::Move {
-                decision:
-                    Decision::Search {
-                        sampled, inherited, ..
-                    },
+                decision: Decision::Search { sampled, .. },
                 ..
-            } => (sampled.as_slice(), *inherited),
-            _ => (&[][..], 0),
+            } => sampled.as_slice(),
+            _ => &[],
         };
         for (step, &selected) in path.iter().enumerate() {
             let draft = &path[..step];
-            let choices = game.inspect(p, draft);
-            let mut legal = choices.next;
-            if choices.complete.is_some() {
-                legal.push(game.info().finish());
-            }
+            let (legal, _) = game.inspect(p, draft).into_actions(game.info());
             if !legal.contains(&selected) {
                 return Err("Illegal step in recorded path.".into());
             }
-            if let Some(total) = incoming {
-                if legal.len() > 1 {
-                    let row = self
-                        .record
-                        .examples
-                        .get(self.offset)
-                        .ok_or("Missing policy row.")?;
-                    if row.node != node.into()
-                        || row.ply != p.ply
-                        || row.actor != p.actor
-                        || !row
-                            .draft
-                            .iter()
-                            .copied()
-                            .eq(draft.iter().copied().map(Id::from))
-                        || row.selected != selected.into()
-                    {
-                        return Err("Policy does not follow the recorded path.".into());
-                    }
-                    incoming = Some(check_policy(row, &legal, total, inherited)?);
-                    if !samples.is_empty() {
-                        let mut by_action = BTreeMap::new();
-                        for (path, count) in samples {
-                            if let Some((action, _)) = path
-                                .strip_prefix(row.draft.as_slice())
-                                .and_then(|s| s.split_first())
-                            {
-                                *by_action.entry(*action).or_insert(0u64) += u64::from(*count);
-                            }
-                        }
-                        if row.policy.iter().any(|(action, raw, _)| {
-                            by_action.get(action).copied().unwrap_or(0) != u64::from(*raw)
-                        }) {
-                            return Err("Policy counts disagree with sampled paths.".into());
-                        }
-                    }
-                    self.offset += 1;
+            if labelled && legal.len() > 1 {
+                let row = self
+                    .record
+                    .examples
+                    .get(self.policies.len())
+                    .ok_or("Missing policy row.")?;
+                if row.node != node.into()
+                    || row.ply != p.ply
+                    || row.actor != p.actor
+                    || !row
+                        .draft
+                        .iter()
+                        .copied()
+                        .eq(draft.iter().copied().map(Id::from))
+                    || row.selected != selected.into()
+                {
+                    return Err("Policy does not follow the recorded path.".into());
                 }
+                if row.policy != targets::policy(samples, &row.draft, &legal) {
+                    return Err("Policy mask or counts disagree with sampled paths.".into());
+                }
+                let weights = row.targets()?;
+                if !row
+                    .policy
+                    .iter()
+                    .zip(&weights)
+                    .any(|(&(id, _), &(kept, _))| id == row.selected && kept > 0)
+                {
+                    return Err("Selected action has no play weight.".into());
+                }
+                self.policies.push(weights);
             }
         }
-        let rows = &self.record.examples[start..self.offset];
+        let rows = &self.record.examples[start..self.policies.len()];
         if rows.iter().any(|r| r.weight != 1. / rows.len() as f32) {
             return Err("Incorrect decision weight.".into());
         }
@@ -180,75 +171,31 @@ impl<'a> Audit<'a> {
     }
 }
 
-fn check_policy(row: &Example, legal: &[usize], incoming: u64, inherited: u32) -> Result<u64> {
-    if !row
-        .policy
-        .iter()
-        .map(|x| x.0)
-        .eq(legal.iter().copied().map(Id::from))
-    {
-        return Err("Policy mask differs from legal actions.".into());
-    }
-    let mut selected = 0;
-    let mut total = 0;
-    let mut mass = 0;
-    if !row.valid_pruning() {
-        return Err("Adjusted visits disagree with the root overrides.".into());
-    }
-    for &(action, raw, adjusted) in &row.policy {
-        if action == row.selected {
-            selected = u64::from(raw);
-        }
-        total += u64::from(raw);
-        mass += u64::from(adjusted);
-    }
-    // A reused node can have one prior visit as an unexpanded leaf.
-    if selected == 0 || mass == 0 || total > incoming || incoming - total > u64::from(inherited > 0)
-    {
-        return Err("Invalid selected visits or policy mass.".into());
-    }
-    if row.inherited > inherited
-        || u64::from(row.inherited) > total
-        || (row.draft.is_empty() && incoming - total != u64::from(inherited - row.inherited))
-    {
-        return Err("Incorrect inherited policy visits.".into());
-    }
-    Ok(selected)
-}
-
 fn check_sampling<G: Evaluate>(
     game: &G,
     p: &Position<G::State>,
     samples: &[(Vec<Id>, u32)],
-    choice: &Choice,
-    complete: u64,
+    played: &[usize],
     total: u64,
 ) -> Result<()> {
     let mut seen = BTreeSet::new();
     let mut selected = false;
-    let mut counts = [0u64; 2];
+    let mut count = 0u64;
     let finish = game.info().finish();
     for (steps, visits) in samples {
         let path = Id::checked_offsets(steps, finish + 1).ok_or("Invalid sampled path.")?;
         if *visits == 0 || !seen.insert(steps) {
             return Err("Repeated or unvisited sampled path.".into());
         }
-        if path.last() == Some(&finish) {
-            selected |= game.decode(p, &path)?.r#move == choice.r#move;
-            counts[0] += u64::from(*visits);
-        } else {
-            if *visits != 1
-                || path
-                    .iter()
-                    .enumerate()
-                    .any(|(i, step)| !game.inspect(p, &path[..i]).next.contains(step))
-            {
-                return Err("Invalid unfinished path.".into());
-            }
-            counts[1] += 1;
+        if path.last() != Some(&finish) {
+            return Err("Unfinished sampled move.".into());
         }
+        game.decode(p, &path)?;
+        // Decoding may canonicalize an unordered group of sites.
+        selected |= path == played;
+        count += u64::from(*visits);
     }
-    if !selected || counts != [complete, total - complete] {
+    if !selected || count != total {
         return Err("Invalid sampled move distribution.".into());
     }
     Ok(())

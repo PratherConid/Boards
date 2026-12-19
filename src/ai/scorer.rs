@@ -1,5 +1,6 @@
 use super::{
-    model::Contract,
+    model::{Contract, Layout},
+    policy::Policy,
     task::Port,
     tensors::{Features, Input, Prediction, Topology},
     Evaluation, Evaluator,
@@ -21,7 +22,7 @@ pub enum ValueHead {
 
 impl ValueHead {
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    pub fn target<'a>(&self, values: &'a [f32], actor: usize) -> &'a [f32] {
+    pub fn target<'a, T>(&self, values: &'a [T], actor: usize) -> &'a [T] {
         match self {
             Self::Seats => values,
             Self::ActorZeroSum => &values[actor..=actor],
@@ -52,7 +53,6 @@ impl ValueHead {
 /// The game owns the meaning of feature channels and of each output head.
 pub struct Codec<G: Game> {
     pub contract: Contract,
-    pub key: String,
     encode: Box<Encode<G>>,
     pub head: ValueHead,
 }
@@ -63,13 +63,15 @@ impl<G: Game> Codec<G> {
         encode: impl Fn(&G, &State<G>, &[usize]) -> Result<Features> + 'static,
         head: ValueHead,
     ) -> Self {
-        let key = contract.keys().remove(0);
         Self {
             contract,
-            key,
             encode: Box::new(encode),
             head,
         }
+    }
+
+    pub fn topology(&self, game: &G) -> Result<Arc<Topology>> {
+        Topology::new(&game.info().board, self.contract.grid.as_ref())
     }
 
     pub fn features(&self, game: &G, position: &State<G>, prefix: &[usize]) -> Result<Features> {
@@ -77,24 +79,61 @@ impl<G: Game> Codec<G> {
         features.validate(game.info().board.len(), &self.contract.layout)?;
         Ok(features)
     }
+}
 
-    pub fn check(&self, model: &Contract) -> Result<()> {
-        if !model.keys().contains(&self.key) {
-            return Err(format!(
-                "The model does not match this {} setup and encoder.",
-                self.contract.game
-            ));
+pub(super) type Build<G> = dyn Fn(&G) -> Box<dyn Evaluator<G>>;
+
+/// A player's prepared resources live across searches. A new search adds
+/// only its prediction port and player index, or a fresh built-in evaluator.
+pub(super) enum Binding<G: Game> {
+    Builtin {
+        policy: Policy,
+        build: Rc<Build<G>>,
+    },
+    Neural {
+        policy: Policy,
+        codec: Rc<Codec<G>>,
+        topology: Arc<Topology>,
+    },
+}
+
+impl<G: Game> Binding<G> {
+    pub fn layout(&self) -> Option<&Layout> {
+        match self {
+            Self::Neural { codec, .. } => Some(&codec.contract.layout),
+            Self::Builtin { .. } => None,
         }
-        Ok(())
+    }
+
+    pub fn scorer(&self, game: &G, port: Port, player: usize) -> Scorer<G> {
+        match self {
+            Self::Builtin { policy, build } => Scorer {
+                policy: *policy,
+                backend: Backend::Builtin(build(game)),
+            },
+            Self::Neural {
+                policy,
+                codec,
+                topology,
+            } => Scorer {
+                policy: *policy,
+                backend: Backend::Neural {
+                    codec: Rc::clone(codec),
+                    topology: Arc::clone(topology),
+                    port,
+                    player,
+                },
+            },
+        }
     }
 }
 
 pub struct Scorer<G: Game> {
-    pub policy: super::policy::Policy,
-    pub backend: Backend<G>,
+    pub policy: Policy,
+    backend: Backend<G>,
 }
 
-pub enum Backend<G: Game> {
+enum Backend<G: Game> {
     Builtin(Box<dyn Evaluator<G>>),
     Neural {
         codec: Rc<Codec<G>>,

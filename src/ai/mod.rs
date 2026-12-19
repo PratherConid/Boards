@@ -4,6 +4,7 @@ mod analysis;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 mod batch;
 mod budget;
+mod encoder;
 mod evaluation;
 pub(crate) mod grid;
 mod model;
@@ -17,6 +18,8 @@ mod report;
 pub mod runner;
 mod scorer;
 mod search;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+mod selfplay;
 mod task;
 mod tensors;
 #[cfg(test)]
@@ -25,6 +28,7 @@ mod tree;
 
 pub(crate) use analysis::{Analysis, Settings};
 pub(crate) use budget::Budget;
+pub(crate) use encoder::{Encoder, Encoding};
 pub(crate) use evaluation::{Evaluate, Evaluation, Evaluator, MoveSampler};
 pub(crate) use model::{Contract, Layout};
 pub(crate) use registry::{Registration, Registry};

@@ -1,10 +1,9 @@
 //! The game supplies the evaluator list. Resolve names once, outside MCTS.
 use super::{
+    encoder::Encoder,
     model::Contract,
     policy::Policy,
-    scorer::{Backend, Codec, Scorer},
-    task::Port,
-    tensors::Topology,
+    scorer::{Binding, Build},
     Evaluate, Evaluation, Evaluator,
 };
 use crate::{
@@ -16,10 +15,6 @@ use std::{cell::OnceCell, rc::Rc};
 
 type State<G> = Position<<G as Game>::State>;
 
-/// One model bound to one game. Each search gets its own port and player.
-pub type Binding<G> = Box<dyn Fn(&G, Port, usize) -> Scorer<G>>;
-
-type Build<G> = dyn Fn(&G) -> Box<dyn Evaluator<G>>;
 type Score<G, T> = fn(&G, &T, &State<G>, &[usize], &[usize]) -> Result<Evaluation>;
 
 #[derive(Serialize, Clone)]
@@ -40,7 +35,7 @@ pub struct Registration<G: Game> {
 
 enum Factory<G: Game> {
     Builtin(Rc<Build<G>>),
-    Network(Rc<Codec<G>>),
+    Network(Encoder<G>),
 }
 
 struct Prepared<G: Game, T> {
@@ -93,52 +88,45 @@ impl<G: Evaluate> Registration<G> {
         })
     }
 
-    pub fn neural(id: &'static str, label: &'static str, codec: Codec<G>) -> Self {
+    pub fn neural(id: &'static str, label: &'static str, encoder: Encoder<G>) -> Self {
         Self {
             info: Descriptor {
                 id,
                 label,
-                encoder: Some(codec.contract.encoder.clone()),
-                key: Some(codec.key.clone()),
+                encoder: Some(encoder.id.into()),
+                key: Some(encoder.key.clone()),
             },
             policy: Policy::adaptive(),
-            factory: Factory::Network(Rc::new(codec)),
+            factory: Factory::Network(encoder),
         }
     }
 
-    pub fn codec(&self) -> Option<&Codec<G>> {
+    #[cfg(any(test, all(feature = "training", not(target_arch = "wasm32"))))]
+    pub fn encoder(&self) -> Option<&Encoder<G>> {
         match &self.factory {
-            Factory::Network(codec) => Some(codec),
+            Factory::Network(encoder) => Some(encoder),
             _ => None,
         }
     }
 
-    pub fn prepare(&self, game: &G, model: Option<&Contract>) -> Result<Binding<G>> {
+    pub(super) fn prepare(&self, game: &G, model: Option<&Contract>) -> Result<Binding<G>> {
         let policy = self.policy;
         match (&self.factory, model) {
-            (Factory::Network(codec), Some(model)) => {
-                codec.check(model)?;
-                let topology = Topology::new(&game.info().board, model.grid.as_ref())?;
-                let codec = Rc::clone(codec);
-                Ok(Box::new(move |_, port, player| Scorer {
+            (Factory::Network(encoder), Some(model)) => {
+                let codec = Rc::new(encoder.bind(game, model)?);
+                let topology = codec.topology(game)?;
+                Ok(Binding::Neural {
                     policy,
-                    backend: Backend::Neural {
-                        codec: Rc::clone(&codec),
-                        topology: topology.clone(),
-                        port,
-                        player,
-                    },
-                }))
+                    codec,
+                    topology,
+                })
             }
             (Factory::Network(_), None) => Err("Load a neural model before searching.".into()),
             (_, Some(_)) => Err("This evaluator does not accept a checkpoint.".into()),
-            (Factory::Builtin(build), None) => {
-                let build = Rc::clone(build);
-                Ok(Box::new(move |game, _, _| Scorer {
-                    policy,
-                    backend: Backend::Builtin(build(game)),
-                }))
-            }
+            (Factory::Builtin(build), None) => Ok(Binding::Builtin {
+                policy,
+                build: Rc::clone(build),
+            }),
         }
     }
 }
@@ -223,16 +211,16 @@ impl<G: Evaluate> Registry<G> {
     }
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    pub fn training_encoder(&self, selected: Option<&str>) -> Result<Option<&Codec<G>>> {
+    pub fn training_encoder(&self, selected: Option<&str>) -> Result<Option<&Encoder<G>>> {
         match selected {
             Some(id) => self
                 .0
                 .iter()
-                .filter_map(Registration::codec)
-                .find(|codec| codec.contract.encoder == id)
+                .filter_map(Registration::encoder)
+                .find(|encoder| encoder.id == id)
                 .map(Some)
                 .ok_or_else(|| format!("Unknown training encoder '{id}'.")),
-            None => Ok(self.0.iter().find_map(Registration::codec)),
+            None => Ok(self.0.iter().find_map(Registration::encoder)),
         }
     }
 }

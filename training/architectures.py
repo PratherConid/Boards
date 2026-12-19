@@ -25,7 +25,8 @@ def _point(spec):
     layout = spec["layout"]
     if len(layout["extras"]) != 1 or len(layout["values"]) != 1:
         raise ValueError("Pointwise needs one Finish slot and one value")
-    return Pointwise(len(layout["vertex"]), spec["network"]["width"])
+    net = spec["network"]
+    return Pointwise(len(layout["vertex"]), net["width"], net["temporal"])
 
 
 def _graph_settings(network, grid, auxiliary):
@@ -37,7 +38,7 @@ def _graph_settings(network, grid, auxiliary):
 def _graph(spec):
     from networks import GraphNetwork
     net = spec["network"]
-    return GraphNetwork(spec["layout"], net["width"], net["layers"], net["auxiliary"])
+    return GraphNetwork(spec["layout"], net["width"], net["layers"], net["auxiliary"], net["temporal"])
 
 
 def _cnn_settings(network, grid, auxiliary):
@@ -91,6 +92,7 @@ def configure(cfg):
     if type(auxiliary) is not bool or (learn_ownership and not auxiliary):
         raise ValueError("network.auxiliary must be a boolean and enabled for positive ownership loss")
     cfg["network"] = arch.settings(network, grid, auxiliary)
+    cfg["network"]["temporal"] = cfg["training"]["valueTargets"] == "separate"
     positive(width=cfg["network"]["width"])
 
 

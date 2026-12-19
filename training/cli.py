@@ -4,13 +4,14 @@ import argparse
 from pathlib import Path
 
 from native import default_runner
+from options import EXPLORATION, POLICY_TARGETS, VALUE_TARGETS, exploration_flag
 
 
 def parse_args():
     parser = argparse.ArgumentParser(
         description=__doc__,
-        epilog="In the run JSON, search.games sets later collection sizes, search.visits sets the "
-               "search budget and training.batch sets the optimizer batch size.",
+        epilog="The optimizer batch size is training.batch in the run JSON. "
+               "Use --batch-size for inference. Resume restores the saved experiment settings.",
     )
     parser.add_argument("--run", type=Path, required=True, help="Run directory inside Boards")
     parser.add_argument("--config", type=Path, help="Run JSON, required for a new run")
@@ -22,9 +23,38 @@ def parse_args():
                         help="Train once on saved JSONL games or dataset snapshots without self-play")
     parser.add_argument("--iterations", type=int, default=1,
                         help="Total iterations to complete, including any already committed (default 1)")
-    parser.add_argument("--initial-games", type=int, metavar="N",
-                        help="Games before the first update, using uniform MCTS unless warm-started "
-                             "(overrides search.initialGames, default search.games)")
+    tuning = parser.add_argument_group("saved experiment settings", "Overrides the corresponding run JSON fields.")
+    settings = []
+
+    def option(flag, key, kind, help_text, **kwargs):
+        settings.append(key)
+        if kind in (int, float):
+            kwargs["metavar"] = "N" if kind is int else "X"
+        tuning.add_argument("--" + flag, dest=key, type=kind, default=argparse.SUPPRESS,
+                            help=f"{help_text} ({key})", **kwargs)
+
+    option("past-occu", "encoderOptions.pastOccu", int,
+           "Add N previous Go occupancies, newest first. Omit for current board only")
+    option("initial-games", "search.initialGames", int, "Games before the first update, default search.games")
+    option("games-per-iteration", "search.games", int, "Games per subsequent collection")
+    option("full-visits", "search.visits", int, "Simulations per full self-play decision")
+    option("cheap-visits", "search.cheapVisits", int, "Simulations per cheap self-play decision")
+    option("cheap-probability", "search.cheapProbability", float, "Probability of a cheap search")
+    descriptions = {
+        "rootNoiseWeight": "Dirichlet mixture weight on full searches, 0 disables noise",
+        "rootNoiseConcentration": "Total Dirichlet concentration over the legal root actions",
+        "forcedPlayouts": "Forced visit coefficient on full searches, 0 disables forcing",
+        "rootTemperatureEarly": "Opening policy temperature before noise",
+        "rootTemperature": "Late-game policy temperature before noise",
+        "moveTemperatureEarly": "Opening move sampling temperature, 0 for greedy",
+        "moveTemperature": "Late-game move sampling temperature, 0 for greedy",
+    }
+    for key, default in EXPLORATION.items():
+        option(exploration_flag(key), "search.exploration." + key, float,
+               f"{descriptions[key]}, default {default}")
+    option("policy-target", "training.policyTarget", str, "Training weights for root actions", choices=POLICY_TARGETS)
+    option("value-targets", "training.valueTargets", str, "Final outcome, blended or separate horizons",
+           choices=VALUE_TARGETS)
     parser.add_argument("--workers", type=int, default=2, help="Search workers (default 2)")
     parser.add_argument("--games-per-worker", type=int, default=3,
                         help="Concurrent games per worker (default 3)")
@@ -37,4 +67,9 @@ def parse_args():
                         help="Abort a stalled model load or batch after this many milliseconds (default off)")
     parser.add_argument("--device", choices=("cpu", "cuda"), default="cpu",
                         help="Training and self-play inference device (default cpu)")
-    return parser.parse_args()
+    args = parser.parse_args()
+    args.overrides = {}
+    for key in settings:
+        if key in vars(args):
+            args.overrides[key] = vars(args).pop(key)
+    return args

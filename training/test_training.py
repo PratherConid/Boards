@@ -38,7 +38,7 @@ class Training(unittest.TestCase):
         network = GraphNetwork(layout, 16, 2, False).eval()
         inputs = sample(layout, (1, 4, 2))
         x, context, sources, targets, degree, graph, sizes = inputs
-        sites, extras, values, _ = network(*inputs)
+        sites, extras, values = network(*inputs)[:3]
         # Node 0 has no edges. Check both singleton and connected components.
         for i in range(3):
             mask = graph == i
@@ -61,14 +61,14 @@ class Training(unittest.TestCase):
         for sides in ([5, 3], [4, 2, 3]):
             with self.subTest(sides=sides):
                 spec = {"grid": dict(recipe["grid"], sideLens=sides, connPx=2),
-                        "network": dict(recipe["network"], auxiliary=True, width=8), "layout": layout}
+                        "network": dict(recipe["network"], auxiliary=True, temporal=True, width=8), "layout": layout}
                 model = create_model(spec)
                 x, context, slots, geometry = probe(spec, (1, 4))
-                sites, extras, values, owners = model(x, context, slots, geometry)
+                sites, extras, values, owners = model(x, context, slots, geometry)[:4]
                 # Reverse the vertex IDs of just the second board.
                 part = model(x[1:].flip(0), context[1:], slots[1:].flip(0) - model.cells, geometry[1:])
                 expected = sites[1:].flip(0), extras[1:], values[1:], owners[1:].flip(0)
-                for actual, alone in zip(part, expected, strict=True):
+                for actual, alone in zip(part[:4], expected, strict=True):
                     torch.testing.assert_close(actual, alone)
                 self.assertEqual(tuple(owners.shape), (5, 3))
 
@@ -89,8 +89,8 @@ class Training(unittest.TestCase):
         config = load(ROOT / "training/go-cnn-run.json")
         recipe = load(ROOT / "training/go.json")
         recipe["board"]["source"] = "cublatB(3, 2, 2);"
-        config.update(sources=[{"recipe": recipe}], grid={"sideLens": [5, 3, 3], "embedScale": 2,
-                                                         "connPx": 2}, evaluation=None)
+        config.update(sources=[{"recipe": recipe}], encoderOptions={"pastOccu": 8},
+                      grid={"sideLens": [5, 3, 3], "embedScale": 2, "connPx": 2}, evaluation=None)
         config["search"].update(games=6, visits=4, cheapVisits=1)
         with tempfile.TemporaryDirectory(dir=inside(ROOT / "checkpoints")) as name:
             folder = Path(name)
@@ -103,14 +103,23 @@ class Training(unittest.TestCase):
             rows = list(islice(data.validation(), 2))
             batch = Batch(rows, len(run.spec["layout"]["extras"]), "cpu")
             nodes, _, slots, geometry = batch.inputs
-            self.assertEqual(nodes.shape[0], 24)
+            self.assertEqual(nodes.shape, (24, 8 + 8 * 3))
             self.assertEqual(tuple(geometry.shape), (2, 45, 9))
             self.assertEqual(geometry[:, :, 0].sum(), 24)
             self.assertTrue(geometry[:, :, 1:].any())
             torch.testing.assert_close(slots[:12] + 45, slots[12:])
             model = create_model(run.spec)
-            batch.objective(model(*batch.inputs), 0.2).loss.backward()
+            prediction = model(*batch.inputs)
+            self.assertEqual(prediction.temporal.shape, (2, 3, 2))
+            prediction.temporal.retain_grad()
+            batch.objective(prediction, run.training).loss.backward()
+            self.assertTrue((prediction.temporal.grad.abs().sum(dim=(0, 2)) > 0).all())
+            serving = model(*batch.inputs, ownership=False, temporal=False)
+            self.assertIsNone(serving.ownership)
+            self.assertIsNone(serving.temporal)
+            torch.testing.assert_close(serving.values, prediction.values)
             export(folder / "cnn.onnx", model, run.spec, batch.inputs)
+            self.assertEqual(runtime.inspect(folder / "cnn.onnx")["spec"]["encoderOptions"], {"pastOccu": 8})
             check_transport(self, runtime, folder / "cnn.onnx", model, rows)
 
     def test_recovery_masks_optimizer_and_real_export(self):
@@ -125,7 +134,7 @@ class Training(unittest.TestCase):
             base = Path(name)
             source, folder = base / "config.json", base / "run"
             save_json(source, config)
-            run = initialize(folder, runtime, source, None, [], initial_games=6)
+            run = initialize(folder, runtime, source, None, [], overrides={"search.initialGames": 6})
             work = run.store.iteration(1)
             games, reports = collect(run.store, work, runtime, run.collection(run.latest()))
             window = run.freeze(work, games, run.latest())
@@ -163,7 +172,7 @@ class Training(unittest.TestCase):
             self.assertTrue(cached.exists())
             output = trainer.model(*batch.inputs)
             with self.assertRaisesRegex(ValueError, "Value head"):
-                batch.losses((*output[:2], output[2][:, :1], output[3]))
+                batch.losses(output._replace(values=output.values[:, :1]))
             mask = torch.ones(output[0].numel() + output[1].numel(), dtype=torch.bool)
             mask[batch.legal] = False
             self.assertTrue(mask.any())
@@ -185,18 +194,21 @@ class Training(unittest.TestCase):
             check_transport(self, runtime, base / "candidate.onnx", restored.candidate(), rows)
 
             with self.assertRaisesRegex(ValueError, "settings.search.initialGames"):
-                resume(folder, runtime, None, initial_games=5)
+                resume(folder, runtime, None, overrides={"search.initialGames": 5})
             config["search"]["visits"] += 1
             save_json(source, config)
             with self.assertRaisesRegex(ValueError, "settings.search.visits"):
-                resume(folder, runtime, source, initial_games=6)
+                resume(folder, runtime, source, overrides={"search.initialGames": 6})
 
     def test_rust_selfplay_through_resident_pytorch(self):
         runtime = Runtime(default_runner(), 1, 3, 3, "cpu", wait_us=100, cache_mib=0, batch_mib=1,
                           inference_timeout_ms=60000)
         with tempfile.TemporaryDirectory(dir=inside(ROOT / "checkpoints")) as name:
             folder = Path(name)
-            run = initialize(folder, runtime, ROOT / "training/go-run.json", None, [])
+            run = initialize(folder, runtime, ROOT / "training/go-run.json", None, [],
+                             overrides={"encoderOptions.pastOccu": 3})
+            with self.assertRaisesRegex(ValueError, "encoderOptions.pastOccu"):
+                resume(folder, runtime, None, overrides={"encoderOptions.pastOccu": 2})
             weights, games = run.store.initial, folder / "games.jsonl"
             recipes = folder / "recipes.json"
             stats = runtime.play(
@@ -216,6 +228,8 @@ class Training(unittest.TestCase):
             seen = set()
             for _, record, decoded in verified(runtime.runner, games, folder / "run.json", recipes):
                 teacher, = record["teachers"]
+                self.assertEqual(record["encoderOptions"], {"pastOccu": 3})
+                self.assertEqual(decoded["contract"]["layout"], run.spec["layout"])
                 self.assertTrue(teacher["policy"]["adaptive"])
                 self.assertEqual((teacher["model"], teacher["encoder"], teacher["kind"]),
                                  (service["model"], run.spec["encoder"], "mcts"))
@@ -268,7 +282,7 @@ class Training(unittest.TestCase):
             self.assertEqual(settings["search"]["teacherPolicy"], "latest")
             self.assertEqual(settings["search"]["initialGames"], settings["search"]["games"])
             with self.assertRaisesRegex(ValueError, "initialGames"):
-                expand(path, initial_games=0)
+                expand(path, overrides={"search.initialGames": 0})
             cfg["evaluation"]["pairs"] = 2
             save_json(path, cfg)
             with self.assertRaisesRegex(ValueError, "one pair per source"):

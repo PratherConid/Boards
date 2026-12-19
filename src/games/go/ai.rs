@@ -63,7 +63,7 @@ impl Evaluate for Go {
             Registration::builtin("liberties", "Liberties and pressure", |_| {
                 Box::new(liberties::evaluate)
             }),
-            Registration::neural("neural", "Neural network", self.codec()),
+            Registration::neural("neural", "Neural network", self.encoder()),
         ]
     }
 

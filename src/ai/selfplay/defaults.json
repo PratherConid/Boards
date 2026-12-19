@@ -1,0 +1,9 @@
+{
+  "rootNoiseWeight": 0.25,
+  "rootNoiseConcentration": 10.83,
+  "forcedPlayouts": 2.0,
+  "rootTemperatureEarly": 1.25,
+  "rootTemperature": 1.1,
+  "moveTemperatureEarly": 0.75,
+  "moveTemperature": 0.15
+}
