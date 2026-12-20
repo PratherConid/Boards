@@ -87,7 +87,7 @@ impl Run<'_> {
             setup,
             players,
         } = self;
-        let training = o.against.is_none();
+        let training = !o.plan.paired();
         let registry = super::lineup::registry(&game)?;
         let mut strategies = Vec::with_capacity(players.len());
         let mut teachers = Vec::with_capacity(players.len());
@@ -149,7 +149,7 @@ impl Run<'_> {
                     continue;
                 }
                 Status::Forced { choice, .. } => (choice, Decision::Forced),
-                Status::Decision { .. } if position.ply < o.opening => (
+                Status::Decision { .. } if position.ply < o.plan.opening() => (
                     game.random_move(&position, &[], &mut open_rng)?,
                     Decision::Opening,
                 ),

@@ -1,21 +1,8 @@
-"""Training-only changes to the orientation of the CNN grid."""
+"""Apply a Rust-selected orientation to a full batch of training tensors."""
 
-from itertools import permutations
 from math import prod
-from random import Random
 
 import torch
-
-
-def augment(inputs, grid, seed, step):
-    # Independent of game sampling, model initialization and resume boundaries.
-    rng = Random(f"go-grid:{seed}:{step}")
-    sides = tuple(reversed(grid["sideLens"]))
-    axes = range(len(sides))
-    orders = [p for p in permutations(axes) if tuple(sides[i] for i in p) == sides]
-    order = rng.choice(orders)
-    flips = tuple(i for i in axes if rng.getrandbits(1))
-    return reorient(inputs, sides, grid["connPx"], order, flips)
 
 
 def reorient(inputs, sides, pixels, order, flips):

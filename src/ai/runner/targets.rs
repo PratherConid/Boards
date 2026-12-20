@@ -98,11 +98,28 @@ pub(super) fn examples<G: Evaluate>(
     result
 }
 
+/// Each checked prefix retains its original mask, raw visit counts and
+/// optional root evidence together with the derived policy weights.
+pub(super) struct Verified<'a> {
+    pub example: &'a Example,
+    pub weights: Weights,
+}
+
+pub(super) struct Prefix<'a> {
+    pub policy: Verified<'a>,
+    pub features: crate::ai::Features,
+}
+
+pub(super) struct DecisionRows<'a> {
+    pub prefixes: Vec<Prefix<'a>>,
+    pub utility: &'a [f32],
+    pub temporal: Vec<Vec<f32>>,
+    pub phase: usize,
+}
+
 struct Horizon {
-    name: &'static str,
     now: f64,
     future: Vec<f64>,
-    labels: Vec<Vec<f32>>,
 }
 
 impl Horizon {
@@ -115,45 +132,55 @@ impl Horizon {
 
 /// One reverse pass over searched decisions, including cheap searches.
 /// A rule event or a second action in a move never advances a horizon.
-pub(super) fn temporal(
-    record: &Record,
+pub(super) fn label<'a>(
+    record: &'a Record,
     head: &ValueHead,
     sites: usize,
-) -> BTreeMap<&'static str, Vec<Vec<f32>>> {
-    let horizon = |name, coefficient| Horizon {
-        name,
-        now: 1. / (1. + sites as f64 * coefficient),
-        future: record.values.iter().copied().map(f64::from).collect(),
-        labels: Vec::with_capacity(record.examples.len()),
-    };
-    let mut horizons = [
-        horizon("valueLong", 0.176),
-        horizon("valueMedium", 0.056),
-        horizon("valueShort", 0.016),
-    ];
-    let mut rows = record.examples.iter().rev().peekable();
+    groups: Vec<Vec<Prefix<'a>>>,
+) -> Vec<DecisionRows<'a>> {
+    let mut horizons: Vec<_> = crate::ai::ports::horizons()
+        .iter()
+        .map(|(_, k)| Horizon {
+            now: 1. / (1. + sites as f64 * k),
+            future: record.values.iter().copied().map(f64::from).collect(),
+        })
+        .collect();
+    let mut decisions = Vec::with_capacity(groups.len());
+    let mut groups = groups.into_iter().rev().peekable();
+    let total = record.searches.iter().sum::<u64>() as usize;
+    let mut turn = total;
     for (node, event) in record.events.iter().enumerate().rev() {
         let Some(Decision::Search { values, .. }) = event.trace.as_ref().map(|t| &t.decision)
         else {
             continue;
         };
+        turn -= 1;
         for h in &mut horizons {
             h.observe(values);
         }
-        while let Some(row) = rows.next_if(|r| r.node == Id::from(node)) {
-            // Actor-relative heads pick a seat only after smoothing. A
-            // second turn by the same actor needs no special treatment.
-            for h in &mut horizons {
-                let target = head.target(&h.future, row.actor.index());
-                h.labels.push(target.iter().map(|&x| x as f32).collect());
-            }
+        if let Some(prefixes) = groups.next_if(|rows| rows[0].policy.example.node.index() == node) {
+            // Actor-relative heads pick a seat only after smoothing. All
+            // the prefixes in a decision share the actor and value labels.
+            let actor = prefixes[0].policy.example.actor.index();
+            let temporal = horizons
+                .iter()
+                .map(|h| {
+                    head.target(&h.future, actor)
+                        .iter()
+                        .map(|&v| v as f32)
+                        .collect()
+                })
+                .collect();
+            decisions.push(DecisionRows {
+                prefixes,
+                utility: head.target(&record.values, actor),
+                temporal,
+                // Center each decision in its third of the searched continuation.
+                phase: (2 * turn + 1) * 3 / (2 * total),
+            });
         }
     }
-    horizons
-        .into_iter()
-        .map(|mut h| {
-            h.labels.reverse();
-            (h.name, h.labels)
-        })
-        .collect()
+    debug_assert!(groups.next().is_none());
+    decisions.reverse();
+    decisions
 }

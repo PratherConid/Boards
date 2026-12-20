@@ -2,14 +2,11 @@
 
 from dataclasses import dataclass
 
-import numpy as np
 import torch
 import torch.nn.functional as F
 
-from examples import Example
-from options import HORIZONS, Training
 from outputs import Predictions
-from ports import ordered
+from ports import HORIZONS
 
 
 @dataclass(frozen=True)
@@ -20,47 +17,19 @@ class Objective:
 
 
 class Batch:
-    def __init__(self, rows: list[Example], extras: int, device: str):
-        def tensor(array):
-            return torch.from_numpy(array).to(device)
-
-        def stack(key):
-            return tensor(np.stack([x.row(key) for x in rows]))
-
-        def concat(key):
-            return tensor(np.concatenate([x.shared(key) for x in rows]))
-
-        def index(key, offsets):
-            return tensor(np.concatenate([x.shared(key) + base for x, base in zip(rows, offsets)]))
-
-        sizes = np.array([x.size for x in rows], dtype=np.int64)
-        bases = np.cumsum(sizes) - sizes
-        self.count = len(rows)
-        self.sizes = tensor(sizes.astype(np.float32))
-        self.graph = tensor(np.repeat(np.arange(self.count, dtype=np.int64), sizes))
-        nodes = tensor(np.concatenate([x.row("nodes") for x in rows]))
-        context = stack("context")
-        if rows[0].is_grid:
-            geometry = tensor(np.stack([x.shared("geometry") for x in rows]))
-            slots = index("slots", np.arange(self.count, dtype=np.int64) * geometry.shape[1])
-            self.inputs = ordered(True, nodes=nodes, context=context, slots=slots, geometry=geometry)
-        else:
-            self.inputs = ordered(
-                False, nodes=nodes, context=context, sources=index("sources", bases), targets=index("targets", bases),
-                degree=concat("degree")[:, None], graph=self.graph, sizes=self.sizes[:, None],
-            )
-        # Flat policy output is [all vertices | all per-board extra slots].
-        self.legal = tensor(np.concatenate([
-            np.where(row.actions < row.size, bases[i] + row.actions,
-                     sizes.sum() + i * extras + row.actions - row.size)
-            for i, row in enumerate(rows)
-        ]))
-        self.sample = tensor(np.repeat(np.arange(self.count, dtype=np.int64), [len(r.actions) for r in rows]))
-        self.target = tensor(np.concatenate([x.probabilities for x in rows]))
-        self.weight = stack("weight")
-        self.utility = stack("values")
-        self.temporal = stack("temporal")
-        self.owner = concat("owner")
+    def __init__(self, inputs, labels):
+        self.inputs = tuple(inputs.values())
+        tensors = inputs | labels
+        self.sizes = tensors["sizes"].flatten()
+        self.count = self.sizes.numel()
+        self.graph = tensors["graph"]
+        self.legal = labels["legal"]
+        self.sample = labels["sample"]
+        self.target = labels["target"]
+        self.weight = labels["weight"]
+        self.utility = labels["utility"]
+        self.temporal = labels["temporal"]
+        self.owner = labels["owner"]
 
     def reduce(self, values, ids):
         return values.new_zeros(self.count).scatter_add(0, ids, values)
@@ -95,26 +64,26 @@ class Batch:
                 losses.update((name + "Final", err) for name, err in zip(HORIZONS, final.unbind(1), strict=True))
         return losses
 
-    def objective(self, output: Predictions, options: Training, teacher=None):
+    def objective(self, output: Predictions, value_targets, ownership, reference=None):
         losses = self.losses(output)
-        if (options.valueTargets == "separate") != (output.temporal is not None):
+        if (value_targets == "separate") != (output.temporal is not None):
             raise ValueError("Value training mode and network heads disagree")
-        if options.valueTargets == "separate":
+        if value_targets == "separate":
             # Keep the total scale of value supervision constant across modes.
             value_loss = (losses["value"] + sum(losses[key] for key in HORIZONS)) / (len(HORIZONS) + 1)
-        elif options.valueTargets == "blend":
+        elif value_targets == "blend":
             target = (self.utility + self.temporal.sum(dim=1)) / (len(HORIZONS) + 1)
             value_loss = (output.values - target).square().mean(dim=1)
         else:
             value_loss = losses["value"]
         losses["valueLoss"] = value_loss
         weights = self.weight
-        if teacher is not None:
+        if reference is not None:
             with torch.no_grad():
-                prior = self.log_probs(teacher(*self.inputs))
+                prior = self.log_probs(reference(*self.inputs))
                 divergence = self.reduce(self.target * (self.target.clamp_min(1e-12).log() - prior), self.sample)
                 weights = weights * (1 + divergence.clamp_min(0))
-        combined = losses["policy"] + value_loss + options.ownership * losses["ownership"]
+        combined = losses["policy"] + value_loss + ownership * losses["ownership"]
         loss = (combined * weights).sum() / weights.sum()
         sums = {key: (v.detach() * weights).sum() for key, v in losses.items()}
         return Objective(loss, sums, weights)

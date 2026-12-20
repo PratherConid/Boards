@@ -6,7 +6,9 @@
   "graph": [
     {"name":"sources", "dtype":"int64", "axis":"edges", "dims":[], "optional":true},
     {"name":"targets", "dtype":"int64", "axis":"edges", "dims":[], "optional":true},
-    {"name":"degree", "dtype":"float32", "axis":"vertices", "dims":[1], "optional":true},
+    {"name":"degree", "dtype":"float32", "axis":"vertices", "dims":[1], "optional":true}
+  ],
+  "membership": [
     {"name":"graph", "dtype":"int64", "axis":"vertices", "dims":[]},
     {"name":"sizes", "dtype":"float32", "axis":"boards", "dims":[1]}
   ],
@@ -14,6 +16,16 @@
     {"name":"slots", "dtype":"int64", "axis":"vertices", "dims":[]},
     {"name":"geometry", "dtype":"float32", "axis":"boards", "dims":["cells","channels"]}
   ],
+  "supervision": [
+    {"name":"legal", "dtype":"int64", "axis":"actions", "dims":[]},
+    {"name":"sample", "dtype":"int64", "axis":"actions", "dims":[]},
+    {"name":"target", "dtype":"float32", "axis":"actions", "dims":[]},
+    {"name":"weight", "dtype":"float32", "axis":"boards", "dims":[]},
+    {"name":"utility", "dtype":"float32", "axis":"boards", "dims":["values"]},
+    {"name":"temporal", "dtype":"float32", "axis":"boards", "dims":["horizons","values"]},
+    {"name":"owner", "dtype":"int64", "axis":"vertices", "dims":[]}
+  ],
+  "horizons": [["valueLong", 0.176], ["valueMedium", 0.056], ["valueShort", 0.016]],
   "outputs": [
     {"name":"sites", "dtype":"float32", "axis":"vertices", "dims":[]},
     {"name":"extras", "dtype":"float32", "axis":"boards", "dims":["extras"]},

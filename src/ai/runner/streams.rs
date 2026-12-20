@@ -14,17 +14,17 @@ pub struct Streams {
 
 impl Streams {
     pub fn new(o: &Options, index: usize) -> Self {
-        Self::seeded(o.seed, &o.split, index, o.against.is_some())
+        Self::seeded(o.seed, &o.split, index, o.plan)
     }
 
-    pub fn seeded(seed: u64, split: &str, index: usize, paired: bool) -> Self {
+    pub fn seeded(seed: u64, split: &str, index: usize, plan: super::plan::SearchPlan) -> Self {
         let mut root = Sha256::new();
         root.update(VERSION);
         root.update(seed.to_le_bytes());
         root.update((split.len() as u64).to_le_bytes());
         root.update(split.as_bytes());
         let key = |n: usize| root.clone().chain_update((n as u64).to_le_bytes());
-        let sample = if paired { index / 2 } else { index };
+        let sample = if plan.paired() { index / 2 } else { index };
         Self {
             task: key(index),
             pair: key(sample),

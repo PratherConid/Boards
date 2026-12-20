@@ -57,7 +57,7 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
             .into_iter(),
     )
     .unwrap();
-    assert_eq!(options.model, "uniform");
+    assert_eq!(options.model, service::PlayerSpec::Named("uniform".into()));
     let config = json!({
         "game":"quantum-go", "players":2, "board":Grid::square(4).graph().unwrap(),
         "resolution":"random", "resolutionOrder":"opponents-first", "resolveSameColor":true,
@@ -65,7 +65,7 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     });
     options.pool = schedule::Pool::default();
     options.pool.load(config.clone()).unwrap();
-    let service = Service::new(&options.model, &options).unwrap();
+    let service = Service::new(&options.model, &options.runtime).unwrap();
     let players = [service.player.clone()];
     let record = play::play(
         &options,
@@ -187,7 +187,7 @@ fn archived_teachers_are_optional_but_sampled_paths_are_evidence() {
         "--output unused --sizes 6 --seed 1 --visits 6 --model default --cheap-probability 0";
     let options =
         Options::parse(Mode::Selfplay, args.split_whitespace().map(String::from)).unwrap();
-    let service = Service::new(&options.model, &options).unwrap();
+    let service = Service::new(&options.model, &options.runtime).unwrap();
     let players = [service.player.clone()];
     let mut r = play::play(
         &options,

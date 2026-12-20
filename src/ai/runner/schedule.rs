@@ -20,8 +20,19 @@ impl Pool {
         self.add(Declaration::single(source))
     }
 
+    pub fn new(sources: impl IntoIterator<Item = Declaration>) -> Result<Self> {
+        let mut pool = Self::default();
+        for source in sources {
+            pool.add(source)?;
+        }
+        if pool.items.is_empty() {
+            return Err("Empty recipe pool.".into());
+        }
+        Ok(pool)
+    }
+
     fn add(&mut self, declaration: Declaration) -> Result<()> {
-        let weight = declaration.weight.unwrap_or(1);
+        let weight = declaration.weight;
         let source = declaration
             .prepare()
             .map_err(|e| format!("Source {}: {e}", self.items.len()))?;
@@ -102,13 +113,13 @@ impl Schedule {
     /// parallel for unrelated games. Only reversed seats share a draw.
     pub fn next(&self, o: &Options) -> Result<Option<(usize, Arc<Setup>)>> {
         let mut cursor = self.0.lock().map_err(|_| "Setup scheduling failed.")?;
-        if cursor.offset >= o.games {
+        if cursor.offset >= o.tasks.len() {
             return Ok(None);
         }
-        let index = o.index(cursor.offset);
+        let index = o.tasks.index(cursor.offset);
         cursor.offset += 1;
         let mut draw = cursor.next.take();
-        if o.against.is_some() && index.is_multiple_of(2) {
+        if o.plan.paired() && index.is_multiple_of(2) {
             cursor.next = Some(Arc::clone(draw.get_or_insert_default()));
         }
         drop(cursor);

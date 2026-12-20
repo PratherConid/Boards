@@ -1,11 +1,12 @@
 //! Budget, random streams and record bookkeeping for one searched event.
 use super::{
+    plan::SearchPlan,
     record::{Decision, Record},
     streams::Streams,
     targets,
 };
 use crate::{
-    ai::{scorer::Scorer, search::Rollouts, selfplay::TrainingRoot, Budget, Evaluate, Search},
+    ai::{scorer::Scorer, search::Rollouts, selfplay::TrainingRoot, Evaluate, Search},
     game::Position,
     moves::Choice,
     Id, Result,
@@ -23,27 +24,21 @@ pub(super) async fn search<G: Evaluate>(
     let start = Instant::now();
     let node = record.events.len();
     let id = Id::from(node);
-    let plan = &record.plan;
-    let full = plan.exploration.is_none()
-        || streams.game("budget", node).fraction() >= plan.cheap_probability;
-    let visits = if full { plan.visits } else { plan.cheap_visits };
-    let budget = Budget::new(
-        if plan.time_ms.is_some() {
-            u32::MAX
-        } else {
-            visits
-        },
-        plan.time_ms,
-    );
+    let plan = record.plan;
+    let full = match plan {
+        SearchPlan::SelfPlay(s) => streams.game("budget", node).fraction() >= s.cheap_probability,
+        SearchPlan::PairedMatch { .. } => true,
+    };
+    let budget = plan.limit(full)?.budget();
     let mut rng = streams.game("search", node);
     let finish = game.info().finish();
 
     tree.start(game, id, p, &[], evaluator).await?;
     let inherited = tree.visits();
-    let (choice, sampled) = if let Some(settings) = &plan.exploration {
+    let (choice, sampled) = if let SearchPlan::SelfPlay(s) = plan {
         let root = TrainingRoot::start(
             tree,
-            settings,
+            &s.exploration,
             full,
             p.ply,
             game.info().board.len(),
@@ -80,7 +75,7 @@ pub(super) async fn search<G: Evaluate>(
 
     let added = tree.visits() - inherited;
     let values = tree.nodes[0].values.clone();
-    if plan.exploration.is_some() {
+    if !plan.paired() {
         // Only paired matches promote search statistics. Keep the evaluator
         // and its prediction cache alive in either mode.
         tree.clear();

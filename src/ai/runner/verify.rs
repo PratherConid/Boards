@@ -9,7 +9,7 @@ use std::collections::BTreeSet;
 
 pub struct Audit<'a> {
     pub record: &'a Record,
-    pub policies: Vec<crate::ai::selfplay::Weights>,
+    consumed: usize,
     searches: Vec<u64>,
     visits: Vec<u64>,
 }
@@ -18,14 +18,14 @@ impl<'a> Audit<'a> {
     pub fn new(record: &'a Record) -> Self {
         Self {
             record,
-            policies: Vec::with_capacity(record.examples.len()),
+            consumed: 0,
             searches: vec![0; record.teachers.len()],
             visits: vec![0; record.teachers.len()],
         }
     }
 
     pub fn finish(&self) -> Result<()> {
-        if self.policies.len() != self.record.examples.len()
+        if self.consumed != self.record.examples.len()
             || self.searches != self.record.searches
             || self.visits != self.record.visits
         {
@@ -44,7 +44,7 @@ impl<'a> Audit<'a> {
         path: &[usize],
     ) -> Result<bool> {
         let r = self.record;
-        let training = r.teachers.len() == 1;
+        let training = !r.plan.paired();
         let k = r.seat_players[p.actor.index()];
         let expected = if node < r.branch_length {
             Decision::Recorded
@@ -56,7 +56,7 @@ impl<'a> Audit<'a> {
             }
         ) {
             Decision::Forced
-        } else if p.ply < r.plan.opening {
+        } else if p.ply < r.plan.opening() {
             Decision::Opening
         } else if let Some(recovery) = game.recovery_move(p) {
             if recovery.r#move != choice.r#move {
@@ -74,16 +74,10 @@ impl<'a> Audit<'a> {
             else {
                 return Err("Missing search details.".into());
             };
-            let budget = if *full {
-                r.plan.visits
-            } else {
-                r.plan.cheap_visits
-            };
+            let budget = r.plan.limit(*full)?;
             if *added == 0
                 || training && *inherited != 0
-                || (r.plan.time_ms.is_none() && *added != budget)
-                || !*full && (!training || r.plan.cheap_probability == 0.)
-                || *full && r.plan.cheap_probability == 1.
+                || matches!(budget, super::plan::Limit::Visits(n) if n != *added)
             {
                 return Err("Incorrect search budget.".into());
             }
@@ -117,8 +111,8 @@ impl<'a> Audit<'a> {
         node: usize,
         path: &[usize],
         labelled: bool,
-    ) -> Result<()> {
-        let start = self.policies.len();
+    ) -> Result<Vec<targets::Verified<'a>>> {
+        let mut rows = vec![];
         let samples = match self.record.events[node].trace.as_ref().map(|t| &t.decision) {
             Some(Decision::Search { sampled, .. }) => sampled.as_slice(),
             _ => &[],
@@ -133,7 +127,7 @@ impl<'a> Audit<'a> {
                 let row = self
                     .record
                     .examples
-                    .get(self.policies.len())
+                    .get(self.consumed)
                     .ok_or("Missing policy row.")?;
                 if row.node != node.into()
                     || row.ply != p.ply
@@ -159,14 +153,20 @@ impl<'a> Audit<'a> {
                 {
                     return Err("Selected action has no play weight.".into());
                 }
-                self.policies.push(weights);
+                rows.push(targets::Verified {
+                    example: row,
+                    weights,
+                });
+                self.consumed += 1;
             }
         }
-        let rows = &self.record.examples[start..self.policies.len()];
-        if rows.iter().any(|r| r.weight != 1. / rows.len() as f32) {
+        if rows
+            .iter()
+            .any(|r| r.example.weight != 1. / rows.len() as f32)
+        {
             return Err("Incorrect decision weight.".into());
         }
-        Ok(())
+        Ok(rows)
     }
 }
 

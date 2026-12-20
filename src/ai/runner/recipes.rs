@@ -5,11 +5,12 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Declaration {
-    recipe: Value,
-    pub weight: Option<usize>,
+    pub recipe: Value,
+    #[serde(default = "unit_weight")]
+    pub weight: usize,
     family: Option<String>,
     lineage: Option<String>,
 }
@@ -26,6 +27,14 @@ pub struct Origin {
     pub head: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub generator: Option<Value>,
+}
+
+#[derive(Clone, Serialize, Deserialize)]
+pub struct Description {
+    pub recipe: String,
+    pub family: String,
+    pub lineage: Option<String>,
+    pub keys: Vec<String>,
 }
 
 pub struct Setup {
@@ -79,11 +88,15 @@ pub struct Source {
     saved: Option<Saved>,
 }
 
+fn unit_weight() -> usize {
+    1
+}
+
 impl Declaration {
     pub fn single(recipe: Value) -> Self {
         Self {
             recipe,
-            weight: None,
+            weight: unit_weight(),
             family: None,
             lineage: None,
         }
@@ -148,17 +161,19 @@ impl Source {
     pub fn describe(
         &self,
         request: crate::ai::ModelRequest<'_>,
-    ) -> Result<(crate::ai::Contract, Value)> {
+    ) -> Result<(crate::ai::Contract, Description)> {
         let input = &self.input;
         let contract = if self.saved.is_none() && input["kind"] == "generated" {
             generated::describe(input, request)?
         } else {
             crate::with_game(input.get("config").unwrap_or(input).clone(), request)?
         };
-        let entry = json!({
-            "recipe":self.recipe, "family":self.family,
-            "lineage":self.saved.as_ref().map(|s| &s.lineage), "keys":contract.keys(),
-        });
+        let entry = Description {
+            recipe: self.recipe.clone(),
+            family: self.family.clone(),
+            lineage: self.saved.as_ref().map(|s| s.lineage.clone()),
+            keys: contract.keys(),
+        };
         Ok((contract, entry))
     }
 

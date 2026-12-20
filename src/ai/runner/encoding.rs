@@ -11,7 +11,27 @@ pub(super) struct EncoderArgs {
     overrides: EncoderOptions,
 }
 
+pub(super) fn override_field(flag: &str, value: &str) -> Result<(&'static str, serde_json::Value)> {
+    let key = match flag {
+        "--past-occu" => "pastOccu",
+        "--n-bound" => "nBound",
+        _ => return Err(format!("Unknown encoder argument {flag}.")),
+    };
+    let number = value
+        .parse::<std::num::NonZeroU64>()
+        .map_err(|_| format!("Go {flag} requires a positive integer."))?;
+    Ok((key, number.get().into()))
+}
+
 impl EncoderArgs {
+    pub fn new(id: String, options: EncoderOptions) -> Self {
+        Self {
+            id: Some(id),
+            options: Some(options),
+            overrides: EncoderOptions::new(),
+        }
+    }
+
     pub fn specified(&self) -> bool {
         self.id.is_some() || self.options.is_some() || !self.overrides.is_empty()
     }
@@ -25,30 +45,18 @@ impl EncoderArgs {
             {
                 return Err("Choose either --encoder-options or individual encoder flags.".into())
             }
-            "--past-occu" | "--n-bound" => {
-                let key = if flag == "--past-occu" {
-                    "pastOccu"
-                } else {
-                    "nBound"
-                };
-                let number = value
-                    .parse::<std::num::NonZeroU64>()
-                    .map_err(|_| format!("Go {flag} requires a positive integer."))?;
-                if self
-                    .overrides
-                    .insert(key.into(), number.get().into())
-                    .is_some()
-                {
-                    return Err(format!("Specify {flag} once."));
-                }
-            }
             "--encoder-options" => {
                 self.options = Some(
                     serde_json::from_str(&value)
                         .map_err(|e| format!("Invalid encoder options: {e}"))?,
                 );
             }
-            _ => return Err(format!("Unknown encoder argument {flag}.")),
+            _ => {
+                let (name, option) = override_field(flag, &value)?;
+                if self.overrides.insert(name.into(), option).is_some() {
+                    return Err(format!("Specify {flag} once."));
+                }
+            }
         }
         Ok(())
     }

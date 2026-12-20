@@ -14,7 +14,7 @@ use std::{
 #[derive(Clone, Debug, PartialEq, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GridSpec {
-    side_lens: Vec<usize>,
+    pub(super) side_lens: Vec<usize>,
     embed_scale: f64,
     conn_px: usize,
 }
@@ -173,7 +173,7 @@ fn quantize(positions: &[&[f64]], dim: usize, scale: f64) -> Result<Vec<[usize; 
 }
 
 /// Geometry is [cells, 1 + connPx^dimension]. Channel zero marks real vertices.
-#[derive(Debug, PartialEq, Serialize)]
+#[derive(Debug, PartialEq, Serialize, Deserialize)]
 pub struct GridInput {
     pub slots: Vec<i64>,
     pub geometry: Vec<f32>,

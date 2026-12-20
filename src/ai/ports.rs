@@ -3,6 +3,7 @@
 use super::Contract;
 use crate::Result;
 use serde::{Deserialize, Serialize};
+use std::sync::LazyLock;
 
 #[derive(Deserialize)]
 #[serde(untagged)]
@@ -25,32 +26,55 @@ pub struct Tensor<D = usize> {
 struct Schema {
     common: Vec<Tensor<Width>>,
     graph: Vec<Tensor<Width>>,
+    membership: Vec<Tensor<Width>>,
     grid: Vec<Tensor<Width>>,
     outputs: Vec<Tensor<Width>>,
+    supervision: Vec<Tensor<Width>>,
+    horizons: Vec<(String, f64)>,
 }
 
 #[derive(Serialize)]
 pub struct Ports {
     pub inputs: Vec<Tensor>,
     pub outputs: Vec<Tensor>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub supervision: Vec<Tensor>,
+}
+
+static SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
+    serde_json::from_str(include_str!("tensors.json")).expect("embedded tensor schema")
+});
+
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(super) fn horizons() -> &'static [(String, f64)] {
+    &SCHEMA.horizons
 }
 
 impl Ports {
     pub fn new(model: &Contract) -> Result<Self> {
-        let schema: Schema =
-            serde_json::from_str(include_str!("tensors.json")).expect("embedded tensor schema");
+        Self::resolve(model, false)
+    }
+
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    pub fn learner(model: &Contract) -> Result<Self> {
+        Self::resolve(model, true)
+    }
+
+    fn resolve(model: &Contract, training: bool) -> Result<Self> {
+        let schema = &*SCHEMA;
         let layout = &model.layout;
         let grid = model.grid.as_ref().map(|g| g.shape()).transpose()?;
-        let resolve = |port: Tensor<Width>| {
+        let resolve = |port: &Tensor<Width>| {
             let mut dims = vec![];
-            for width in port.dims {
+            for width in &port.dims {
                 dims.push(match width {
-                    Width::Fixed(n) => n,
+                    Width::Fixed(n) => *n,
                     Width::Field(field) => match field.as_str() {
                         "vertex" => layout.vertex.len(),
                         "global" => layout.global.len(),
                         "extras" => layout.extras.len(),
                         "values" => layout.values.len(),
+                        "horizons" => schema.horizons.len(),
                         "cells" => grid.as_ref().ok_or("Missing grid")?.cells,
                         "channels" => grid.as_ref().ok_or("Missing grid")?.channels,
                         _ => return Err(format!("Unknown dimension {field}")),
@@ -58,30 +82,33 @@ impl Ports {
                 });
             }
             Ok(Tensor {
-                name: port.name,
-                dtype: port.dtype,
-                axis: port.axis,
+                name: port.name.clone(),
+                dtype: port.dtype.clone(),
+                axis: port.axis.clone(),
                 dims,
                 optional: port.optional,
             })
         };
-        let specific = if grid.is_some() {
-            schema.grid
+        let mut inputs: Vec<_> = schema.common.iter().collect();
+        let mut labels = vec![];
+        if training {
+            labels.extend(&schema.supervision);
+        }
+        if grid.is_some() {
+            inputs.extend(&schema.grid);
+            // Ownership loss needs the vertex-to-board mapping even when the
+            // CNN's forward pass gets its batch dimension from the grid.
+            if training {
+                labels.extend(&schema.membership);
+            }
         } else {
-            schema.graph
-        };
+            inputs.extend(&schema.graph);
+            inputs.extend(&schema.membership);
+        }
         Ok(Self {
-            inputs: schema
-                .common
-                .into_iter()
-                .chain(specific)
-                .map(resolve)
-                .collect::<Result<_>>()?,
-            outputs: schema
-                .outputs
-                .into_iter()
-                .map(resolve)
-                .collect::<Result<_>>()?,
+            inputs: inputs.into_iter().map(resolve).collect::<Result<_>>()?,
+            supervision: labels.into_iter().map(resolve).collect::<Result<_>>()?,
+            outputs: schema.outputs.iter().map(resolve).collect::<Result<_>>()?,
         })
     }
 }

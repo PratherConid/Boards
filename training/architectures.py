@@ -1,10 +1,21 @@
 """Network-specific settings and factories. Import torch only when building."""
 
-import math
 from dataclasses import dataclass
 from typing import Callable
 
-from options import fields, positive
+
+def fields(data, required, **defaults):
+    unknown = data.keys() - set(required) - defaults.keys()
+    missing = set(required) - data.keys()
+    if unknown or missing:
+        raise ValueError(f"Unknown network fields {sorted(unknown)}, missing fields {sorted(missing)}")
+    return {**defaults, **data}
+
+
+def positive(**fields_to_check):
+    for key, value in fields_to_check.items():
+        if type(value) is not int or value <= 0:
+            raise ValueError(f"Expected a positive integer for {key}")
 
 
 @dataclass(frozen=True)
@@ -43,15 +54,6 @@ def _graph(spec):
 
 def _cnn_settings(network, grid, auxiliary):
     sides = grid["sideLens"]
-    if not isinstance(sides, list) or len(sides) not in (2, 3):
-        raise ValueError("A CNN needs two or three grid side lengths")
-    for side in sides:
-        positive(side=side)
-    scale, px = grid["embedScale"], grid["connPx"]
-    if type(scale) not in (int, float) or not math.isfinite(scale) or scale <= 0:
-        raise ValueError("Expected a finite positive embedScale")
-    if type(px) is not int or px < 0:
-        raise ValueError("Expected a nonnegative integer for connPx")
     net = fields(network, ("kind",), width=64, layers=max(sides), kernelSize=3)
     positive(layers=net["layers"], kernelSize=net["kernelSize"])
     if net["kernelSize"] < 3 or net["kernelSize"] % 2 == 0:
@@ -78,26 +80,25 @@ def architecture(network):
     return ARCHITECTURES[kind]
 
 
-def configure(cfg):
-    network = cfg["network"].copy()
+def resolve(network, grid, *, ownership, temporal):
+    """Resolve architecture parameters against the requested input and output heads."""
+    network = network.copy()
     arch = architecture(network)
-    grid = cfg.pop("grid")
-    if arch.uses_grid:
-        grid = cfg["grid"] = fields(grid, ("sideLens",), embedScale=1.0, connPx=0)
-    elif grid is not None:
-        raise ValueError("Unexpected grid for this architecture")
-    # The head can remain in a warm-start checkpoint even when its loss is off.
-    learn_ownership = cfg["training"]["ownership"] > 0
-    auxiliary = network.pop("auxiliary", learn_ownership)
-    if type(auxiliary) is not bool or (learn_ownership and not auxiliary):
-        raise ValueError("network.auxiliary must be a boolean and enabled for positive ownership loss")
-    cfg["network"] = arch.settings(network, grid, auxiliary)
-    cfg["network"]["temporal"] = cfg["training"]["valueTargets"] == "separate"
-    positive(width=cfg["network"]["width"])
+    if arch.uses_grid != (grid is not None):
+        raise ValueError("Network and input layout disagree")
+    auxiliary = network.pop("auxiliary", ownership)
+    if type(auxiliary) is not bool or (ownership and not auxiliary):
+        raise ValueError("Enable network.auxiliary for positive ownership loss")
+    settings = arch.settings(network, grid, auxiliary)
+    settings["temporal"] = temporal
+    positive(width=settings["width"])
+    return settings
 
 
 def create_model(spec):
     arch = architecture(spec["network"])
     if arch.uses_grid != ("grid" in spec):
         raise ValueError("Network and input layout disagree")
+    if spec["network"].get("auxiliary") and not spec["layout"]["ownership"]:
+        raise ValueError("The encoder does not provide ownership targets")
     return arch.build(spec)

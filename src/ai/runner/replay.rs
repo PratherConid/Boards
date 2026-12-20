@@ -4,9 +4,10 @@ use super::{
     encoding::EncoderArgs,
     recipes::digest,
     record::{self, Event, Record, Teacher},
-    streams,
+    streams, targets,
     verify::Audit,
 };
+use crate::ai::{ports::horizons, tensors::Topology};
 use crate::{
     ai::{evaluation::utilities, Codec, Contract, Evaluate, Registry},
     event::RuleEvent,
@@ -14,6 +15,23 @@ use crate::{
     GameOperation, Id, Result,
 };
 use serde_json::{json, Value};
+use std::sync::Arc;
+
+/// Only the standalone replay command serializes reconstructed tensors to JSON.
+pub(super) struct Decoded<'a> {
+    pub topology: Arc<Topology>,
+    pub topology_group: String,
+    pub contract: Contract,
+    pub start: String,
+    pub trajectory: String,
+    pub decisions: Vec<targets::DecisionRows<'a>>,
+}
+
+pub(super) enum Verified<'a> {
+    Summary,
+    Snapshot(Value),
+    Features(Box<Decoded<'a>>),
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Output {
@@ -22,15 +40,15 @@ pub(super) enum Output {
     Snapshot,
 }
 
-pub(super) struct Replay<'a> {
-    pub record: &'a Record,
+pub(super) struct Replay<'r, 'a> {
+    pub record: &'r Record,
     pub output: Output,
     pub encoder: &'a EncoderArgs,
     pub learner: Option<&'a Contract>,
     pub teacher: Option<&'a super::lineup::Selection>,
 }
 
-impl Replay<'_> {
+impl<'r> Replay<'r, '_> {
     /// A learner defines its complete input. Explicit settings re-encode old
     /// records. Without either override, reproduce the recorded codec.
     fn codec<G: Evaluate>(&self, game: &G, registry: &Registry<G>) -> Result<Option<Codec<G>>> {
@@ -57,9 +75,69 @@ impl Replay<'_> {
         self.encoder.configure(game, registry, saved).map(Some)
     }
 
-    pub fn validate(self) -> Result<Value> {
+    fn execute(self) -> Result<Verified<'r>> {
         let game = self.record;
         crate::with_game(game.config.clone(), self).map_err(|e| format!("Task {}: {e}", game.index))
+    }
+
+    pub fn validate(self) -> Result<Value> {
+        let r = self.record;
+        let result = self.execute()?;
+        let mut summary =
+            json!({"index":r.index,"samples":r.samples(),"setupDigest":r.setup_digest});
+        match result {
+            Verified::Summary => (),
+            Verified::Snapshot(saved) => return Ok(saved),
+            Verified::Features(decoded) => {
+                summary["topology"] = json!(&*decoded.topology);
+                summary["topologyGroup"] = json!(decoded.topology_group);
+                summary["contract"] = json!(decoded.contract);
+                summary["start"] = json!(decoded.start);
+                summary["trajectory"] = json!(decoded.trajectory);
+                summary["keys"] = json!(decoded.contract.keys());
+                summary["lineage"] = json!(r.lineage());
+                // Flatten only for consumers of the standalone JSON command.
+                let mut values = vec![];
+                let mut policies = vec![];
+                let mut features = vec![];
+                let mut temporal = vec![vec![]; horizons().len()];
+                for decision in &decoded.decisions {
+                    for prefix in &decision.prefixes {
+                        values.push(decision.utility);
+                        policies.push(&prefix.policy.weights);
+                        features.push(&prefix.features);
+                        for (rows, target) in temporal.iter_mut().zip(&decision.temporal) {
+                            rows.push(target);
+                        }
+                    }
+                }
+                summary["valueTargets"] = json!(values);
+                for ((name, _), rows) in horizons().iter().zip(temporal) {
+                    summary["temporalTargets"][name] = json!(rows);
+                }
+                summary["policyTargets"] = json!(policies);
+                summary["features"] = json!(features);
+            }
+        }
+        Ok(summary)
+    }
+}
+
+pub(super) fn decode<'a>(
+    record: &'a Record,
+    learner: &Contract,
+    teacher: Option<&super::lineup::Selection>,
+) -> Result<Decoded<'a>> {
+    let replay = Replay {
+        record,
+        output: Output::Features,
+        encoder: &EncoderArgs::default(),
+        learner: Some(learner),
+        teacher,
+    };
+    match replay.execute()? {
+        Verified::Features(decoded) => Ok(*decoded),
+        _ => Err("Missing replay observations.".into()),
     }
 }
 
@@ -75,9 +153,9 @@ pub fn validate(record: &Record) -> Result<Value> {
     .validate()
 }
 
-impl GameOperation for Replay<'_> {
-    type Output = Value;
-    fn apply<G: Evaluate>(self, game: G) -> Result<Value> {
+impl<'a> GameOperation for Replay<'a, '_> {
+    type Output = Verified<'a>;
+    fn apply<G: Evaluate>(self, game: G) -> Result<Self::Output> {
         let r = self.record;
         check_header(r, &game)?;
         let registry = super::lineup::registry(&game)?;
@@ -91,16 +169,21 @@ impl GameOperation for Replay<'_> {
             .codec(&game, &registry)?
             .filter(|_| self.output == Output::Features);
         let mut audit = Audit::new(r);
-        let mut rows = vec![];
+        let mut groups = vec![];
         let mut nodes = vec![];
         let mut p = game.initial()?;
         for (node, event) in r.events.iter().enumerate() {
-            let start = audit.policies.len();
-            let next = advance(&game, &p, &mut audit, node, event)
+            let (next, policies) = advance(&game, &p, &mut audit, node, event)
                 .map_err(|e| format!("Event {node}: {e}"))?;
             if let Some(codec) = &codec {
-                for row in &r.examples[start..audit.policies.len()] {
-                    rows.push(codec.features(&game, &p, &Id::offsets(&row.draft))?);
+                if !policies.is_empty() {
+                    let mut rows = Vec::with_capacity(policies.len());
+                    for policy in policies {
+                        let draft = Id::offsets(&policy.example.draft);
+                        let features = codec.features(&game, &p, &draft)?;
+                        rows.push(targets::Prefix { policy, features });
+                    }
+                    groups.push(rows);
                 }
             }
             if self.output == Output::Snapshot {
@@ -118,33 +201,21 @@ impl GameOperation for Replay<'_> {
             return Err("Terminal result, utility or labels do not match the replay.".into());
         }
         if self.output == Output::Snapshot {
-            return Ok(super::branch::snapshot(r, nodes));
+            return Ok(Verified::Snapshot(super::branch::snapshot(r, nodes)));
         }
-        let mut summary =
-            json!({"index":r.index,"samples":r.samples(),"setupDigest":r.setup_digest});
-        if let Some(codec) = codec {
-            let board = &game.info().board;
-            summary["topology"] = json!(&*codec.topology(&game)?);
-            summary["topologyGroup"] = json!(super::topology::group(board));
-            summary["contract"] = json!(codec.contract);
-            let keys = codec.contract.keys();
-            let (start, trajectory) = super::branch::identities(r, &game);
-            summary["start"] = json!(start);
-            summary["trajectory"] = json!(trajectory);
-            summary["keys"] = json!(keys);
-            summary["lineage"] = json!(r.lineage());
-            let head = &codec.head;
-            let targets: Vec<_> = r
-                .examples
-                .iter()
-                .map(|row| head.target(&r.values, row.actor.index()))
-                .collect();
-            summary["valueTargets"] = json!(targets);
-            summary["temporalTargets"] = json!(super::targets::temporal(r, head, board.len()));
-            summary["policyTargets"] = json!(audit.policies);
-            summary["features"] = json!(rows);
-        }
-        Ok(summary)
+        let Some(codec) = codec else {
+            return Ok(Verified::Summary);
+        };
+        let board = &game.info().board;
+        let (start, trajectory) = super::branch::identities(r, &game);
+        Ok(Verified::Features(Box::new(Decoded {
+            topology: codec.topology(&game)?,
+            topology_group: super::topology::group(board),
+            start,
+            trajectory,
+            decisions: targets::label(r, &codec.head, board.len(), groups),
+            contract: codec.contract,
+        })))
     }
 }
 
@@ -162,17 +233,13 @@ fn check_header<G: Evaluate>(r: &Record, game: &G) -> Result<()> {
     }
     // Historical records carry their own seat assignments. The current
     // pairing schedule only governs new draws.
-    let lineup = match r.teachers.len() {
-        1 => r.seat_players.iter().all(|&k| k == 0),
-        2 => matches!(r.seat_players.as_slice(), [0, 1] | [1, 0]),
-        _ => false,
+    r.plan.validate()?;
+    let lineup = if r.plan.paired() {
+        r.teachers.len() == 2 && matches!(r.seat_players.as_slice(), [0, 1] | [1, 0])
+    } else {
+        r.teachers.len() == 1 && r.seat_players.iter().all(|&k| k == 0)
     };
-    if let Some(settings) = &r.plan.exploration {
-        settings.validate()?;
-    }
     if !lineup
-        || r.plan.exploration.is_some() != (r.teachers.len() == 1)
-        || r.teachers.len() == 2 && r.plan.cheap_probability != 0.
         || r.seat_players.len() != game.info().seats.len()
         || r.branch_length > r.events.len()
         || r.teachers.iter().any(|t| match t {
@@ -182,13 +249,8 @@ fn check_header<G: Evaluate>(r: &Record, game: &G) -> Result<()> {
                 encoder,
                 ..
             } => evaluator.is_empty() || model.is_some() != encoder.is_some(),
-            Teacher::Sample { algorithm } => algorithm.is_empty() || r.teachers.len() == 1,
+            Teacher::Sample { algorithm } => algorithm.is_empty() || !r.plan.paired(),
         })
-        || r.plan.time_ms == Some(0)
-        || r.plan.visits == 0
-        || r.plan.cheap_visits == 0
-        || r.plan.cheap_visits > r.plan.visits
-        || !(0.0..=1.0).contains(&r.plan.cheap_probability)
         || r.run.is_empty()
         || r.split.is_empty()
     {
@@ -197,15 +259,15 @@ fn check_header<G: Evaluate>(r: &Record, game: &G) -> Result<()> {
     Ok(())
 }
 
-fn advance<G: Evaluate>(
+fn advance<'a, G: Evaluate>(
     game: &G,
     p: &Position<G::State>,
-    audit: &mut Audit<'_>,
+    audit: &mut Audit<'a>,
     node: usize,
     event: &Event,
-) -> Result<Position<G::State>> {
+) -> Result<(Position<G::State>, Vec<targets::Verified<'a>>)> {
     let applied = event.rule.apply(game, p, None)?;
-    match (&event.rule, &event.trace) {
+    let labels = match (&event.rule, &event.trace) {
         (RuleEvent::Move { r#move, .. }, Some(trace)) => {
             if trace.ply != p.ply {
                 return Err("Wrong rule ply.".into());
@@ -217,14 +279,14 @@ fn advance<G: Evaluate>(
                 return Err("Selection path and structured move disagree.".into());
             }
             let labelled = audit.decision(game, p, node, &trace.decision, &choice, &path)?;
-            audit.path(game, p, node, &path, labelled)?;
+            audit.path(game, p, node, &path, labelled)?
         }
         (RuleEvent::Move { .. }, None) | (_, Some(_)) => {
             return Err("Missing or unexpected move trace.".into())
         }
-        (RuleEvent::Chance { .. }, None) => {}
-        _ if node < audit.record.branch_length => {}
+        (RuleEvent::Chance { .. }, None) => vec![],
+        _ if node < audit.record.branch_length => vec![],
         _ => return Err("Unexpected terminal event.".into()),
-    }
-    Ok(applied.position)
+    };
+    Ok((applied.position, labels))
 }

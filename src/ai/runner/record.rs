@@ -1,5 +1,6 @@
 //! Durable targets are independent of the transient feature cache.
 use super::{
+    plan::SearchPlan,
     recipes::{self, Setup},
     streams,
     targets::Example,
@@ -14,7 +15,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v6";
+pub const FORMAT: &str = "boards-selfplay-v7";
 pub const TARGETS: &str = "search-targets-v2";
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
@@ -76,17 +77,6 @@ pub enum Teacher {
     Sample {
         algorithm: String,
     },
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct SearchPlan {
-    pub visits: u32,
-    pub cheap_visits: u32,
-    pub cheap_probability: f64,
-    pub time_ms: Option<u64>,
-    pub opening: usize,
-    pub exploration: Option<crate::ai::selfplay::Exploration>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -173,14 +163,7 @@ impl Record {
             encoder,
             encoder_options,
             teachers,
-            plan: SearchPlan {
-                visits: o.visits,
-                cheap_visits: o.cheap_visits,
-                cheap_probability: o.cheap_probability,
-                time_ms: o.ms,
-                opening: o.opening,
-                exploration: o.against.is_none().then_some(o.exploration),
-            },
+            plan: o.plan,
             events: vec![],
             examples: vec![],
             plies: 0,

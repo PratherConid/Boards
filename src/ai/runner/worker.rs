@@ -22,9 +22,11 @@ pub fn run(
     schedule: &Schedule,
     records: &SyncSender<Result<Record>>,
 ) -> Result<()> {
-    let (tx, rx) = sync_channel::<Reply>(o.slots);
-    let mut slots = (0..o.slots).map(|_| None).collect::<Vec<Option<Waiting>>>();
-    let mut available = (0..o.slots).collect::<Vec<_>>();
+    let (tx, rx) = sync_channel::<Reply>(o.runtime.slots);
+    let mut slots = (0..o.runtime.slots)
+        .map(|_| None)
+        .collect::<Vec<Option<Waiting>>>();
+    let mut available = (0..o.runtime.slots).collect::<Vec<_>>();
     let mut waiting = 0;
     loop {
         let (slot, index, mut task) = if let Some(slot) = available.pop() {

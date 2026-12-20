@@ -1,0 +1,64 @@
+"""Fixtures for exercising the public boards-ai commands in an isolated directory."""
+
+import json
+import os
+import subprocess
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+from runtime import ROOT, configure, inside
+
+configure()
+
+TARGET = Path(os.environ.get("CARGO_TARGET_DIR", ROOT / "target"))
+RUNNER = TARGET / "release" / ("boards-ai.exe" if os.name == "nt" else "boards-ai")
+
+
+def load(path):
+    return json.loads(path.read_bytes())
+
+
+def save(path, data):
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def small_go(*, cnn=False):
+    cfg = load(ROOT / "training" / ("go-cnn-run.json" if cnn else "go-run.json"))
+    recipe = load(ROOT / "training/go.json")
+    recipe["board"]["source"] = "rectB(4, 4);"
+    recipe["rules"]["maxPlies"] = 3
+    cfg.update(sources=[{"recipe": recipe}], evaluation=None)
+    cfg["network"].update(width=8, layers=1)
+    cfg["search"].update(games=4, visits=4, cheapProbability=0, cheapVisits=1)
+    cfg["training"].update(steps=1, batch=2)
+    return cfg
+
+
+class RunnerCase(unittest.TestCase):
+    def setUp(self):
+        self.base = Path(self.enterContext(tempfile.TemporaryDirectory(dir=inside(ROOT / "checkpoints"))))
+
+    def invoke(self, command, *args, error=None):
+        options = []
+        if command in ("train", "selfplay", "match"):
+            options = ["--python", sys.executable, "--workers", "1", "--games-per-worker", "2"]
+        result = subprocess.run([RUNNER, command, *options, *map(str, args)], cwd=ROOT,
+                                capture_output=True, text=True, encoding="utf-8")
+        if error:
+            self.assertNotEqual(result.returncode, 0, result.stdout)
+            self.assertIn(error, result.stderr)
+        else:
+            self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        return result.stdout
+
+    def train(self, name, config=None, *options, error=None):
+        run = self.base / name
+        args = ["--resume"]
+        if config is not None:
+            path = self.base / f"{name}.json"
+            save(path, config)
+            args = ["--config", path]
+        self.invoke("train", "--run", run, *args, *options, error=error)
+        return run

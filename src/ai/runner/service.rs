@@ -1,11 +1,11 @@
 use super::{
-    python::{Model, Python},
-    Options,
+    python::{Model, Predictor},
+    runtime::Runtime,
 };
 use crate::ai::batch;
 use crate::Result;
 use serde_json::{json, Value};
-use std::{sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc, time::Duration};
 
 #[derive(Clone)]
 pub(super) struct Player {
@@ -19,13 +19,43 @@ pub(super) struct Service {
     worker: Option<batch::Worker>,
 }
 
+/// Only user-supplied strings use the CLI syntax. Native callers already
+/// know whether they are passing a registry name or a checkpoint path.
+#[derive(Clone, Debug, PartialEq)]
+pub enum PlayerSpec {
+    Named(String),
+    Network {
+        evaluator: Option<String>,
+        path: PathBuf,
+    },
+}
+
+impl PlayerSpec {
+    pub fn checkpoint(path: PathBuf) -> Self {
+        Self::Network {
+            evaluator: None,
+            path,
+        }
+    }
+
+    pub fn parse(name: &str) -> Self {
+        match name.split_once('=') {
+            Some((id, path)) if !id.contains(['/', '\\', ':']) => Self::Network {
+                evaluator: Some(id.into()),
+                path: path.into(),
+            },
+            _ if name.ends_with(".pt") || name.ends_with(".onnx") => Self::checkpoint(name.into()),
+            _ => Self::Named(name.into()),
+        }
+    }
+}
+
 impl Service {
-    pub fn new(name: &str, o: &Options) -> Result<Self> {
+    pub fn new(player: &PlayerSpec, o: &Runtime) -> Result<Self> {
         use super::lineup::Selection;
-        let (id, path) = match name.split_once('=') {
-            Some((id, path)) => (Some(id), path),
-            None if name.ends_with(".pt") || name.ends_with(".onnx") => (None, name),
-            None => {
+        let (id, path) = match player {
+            PlayerSpec::Network { evaluator, path } => (evaluator, path),
+            PlayerSpec::Named(name) => {
                 return Ok(Self {
                     player: Player {
                         selection: Selection::named(name),
@@ -36,11 +66,12 @@ impl Service {
                 })
             }
         };
+        let path = path.to_str().ok_or("Non-UTF-8 checkpoint path.")?;
         let (mut runtime, model) =
-            Python::start(&o.python, path, &o.device, o.inference_timeout_ms)?;
+            Predictor::start(&o.python, path, &o.device, o.inference_timeout_ms)?;
         let model = Arc::new(model);
         let selection = Selection {
-            id: id.map(str::to_owned),
+            id: id.clone(),
             model: Some(model.digest.clone()),
             encoder: Some(model.contract.encoder.clone()),
         };

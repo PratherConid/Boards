@@ -9,7 +9,7 @@ pub fn check(pool: &Pool, record: &Record) -> Result<()> {
         record.seed.value(),
         &record.split,
         record.index,
-        record.teachers.len() == 2,
+        record.plan,
     );
     let setup = pool.draw(&streams, record.origin.head)?;
     if setup.origin != record.origin || setup.branch.len() != record.branch_length {

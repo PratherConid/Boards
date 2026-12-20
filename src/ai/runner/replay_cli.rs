@@ -115,7 +115,7 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     }
     if let Some((index, path)) = extract {
         let saved = snapshot.ok_or_else(|| format!("No game at index {index}."))?;
-        let mut file = super::create_records(&path)?;
+        let mut file = super::create_records(path.as_ref())?;
         serde_json::to_writer_pretty(&mut file, &saved).map_err(|e| e.to_string())?;
         file.flush().map_err(|e| e.to_string())?;
     }

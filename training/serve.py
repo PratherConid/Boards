@@ -8,8 +8,6 @@ import struct
 import sys
 from pathlib import Path
 
-from math import prod
-
 from runtime import configure, configure_torch
 from ports import OUTPUTS, input_names, resolve
 
@@ -17,6 +15,7 @@ if __name__ == "__main__":
     configure()
 
 import numpy as np
+from wire import read_batch, shape, write
 
 
 class PyTorch:
@@ -57,30 +56,6 @@ class Portable:
     def forward(self, inputs):
         table = dict(zip(input_names(self.spec), inputs, strict=True))
         return self.session.run(list(OUTPUTS), {key: table[key] for key in self.keys})
-
-
-def shape(port, counts):
-    return (counts[port["axis"]], *port["dims"])
-
-
-def read_batch(stream, ports, counts):
-    # One contiguous payload. Optional model ports are still sent on the wire.
-    arrays = [(shape(p, counts), np.dtype(p["dtype"]).newbyteorder("<")) for p in ports]
-    data = bytearray(sum(prod(dims) * dtype.itemsize for dims, dtype in arrays))
-    if stream.readinto(data) != len(data):
-        raise EOFError("Incomplete tensor payload")
-    result, offset = [], 0
-    for dims, dtype in arrays:
-        array = np.ndarray(dims, dtype, buffer=data, offset=offset)
-        result.append(array)
-        offset += array.nbytes
-    return result
-
-
-def write(stream, data):
-    stream.write(struct.pack("<Q", len(data)))
-    stream.write(data)
-    stream.flush()
 
 
 def serve(path: Path, device: str):

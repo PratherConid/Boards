@@ -11,7 +11,7 @@ use std::{
     sync::Arc,
 };
 
-#[derive(PartialEq, Eq, Hash, Serialize, Debug)]
+#[derive(PartialEq, Eq, Hash, Serialize, Deserialize, Debug)]
 #[serde(untagged)]
 pub(super) enum StaticInputs {
     Graph {
@@ -90,7 +90,7 @@ impl Topology {
     }
 }
 
-#[derive(Debug, Serialize, Default)]
+#[derive(Debug, Serialize, Deserialize, Default)]
 pub struct Features {
     pub nodes: Vec<f32>,
     pub context: Vec<f32>,

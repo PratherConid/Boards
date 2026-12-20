@@ -4,7 +4,7 @@ from typing import NamedTuple
 
 from torch import Tensor, nn
 
-from options import HORIZONS
+from ports import HORIZONS
 
 
 class Predictions(NamedTuple):

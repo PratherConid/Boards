@@ -9,7 +9,7 @@ path = "src/engine/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
 [features]
-training = []
+training = ["dep:tempfile", "dep:rmp-serde"]
 
 [[bin]]
 name = "boards-ai"
@@ -28,6 +28,8 @@ prost = { version = "0.14", default-features = false, features = ["derive", "std
 wasm-bindgen = "0.2"
 
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+tempfile = { version = "3", optional = true }
+rmp-serde = { version = "1", optional = true }
 napi = { version = "3", default-features = false, features = ["napi6", "dyn-symbols"] }
 napi-derive = "3"
 
