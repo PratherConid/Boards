@@ -6,7 +6,7 @@ import { displayOption, type BoardFrameInput, type BoardInstance } from "../../.
 export const goBoardBackground = "#dcb35c";
 
 export const stoneDisplay = {
-  label: "Stone Display",
+  label: "Stone display",
   options: [{ label: "Billboard", billboard: true }, { label: "Sphere", billboard: false }],
 };
 

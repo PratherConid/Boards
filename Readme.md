@@ -279,6 +279,8 @@ To stop a run, enter `s` again, click **Stop self-play** or press Escape in the 
 
 ### Games and rule options
 
+Open **Cleg reference** below **Command reference** in **Games**, or beside **Board Constructor** while editing a board. Both buttons open the same reference. Choose a section for signatures and examples you can paste into the Cleg program. **Back** and **Forward** retrace your visits, **Up** opens the parent section, and **Home** returns to the index. Close the reference with Escape or the close button to resume editing your draft.
+
 The game picker includes Chess, generalized Go, Quantum Go, English checkers, international draughts, Othello, Gomoku, Hex, Dots and Boxes, and Amazons.
 
 In **Chess**, choose a preset in **Board Constructor** or edit the Cleg program. Start with `rectB(8, 8);` for standard chess or `prod(lineB(8), regpolyB(8));` for a cylinder with adjacent outer files. Use `trihexB(5);` for Gliński’s 91-cell hexagon. The 5 is the radius, so each side has six cells. [Cylinder Chess reference](https://www.chessvariants.com/dictionary/cv-guide.pdf#page=9) · [Hexagonal Chess rules](https://www.chessvariants.com/books.dir/cecv/203212.pdf#page=2)
@@ -368,7 +370,7 @@ Before selecting an intersection, look beside **to move** for the colors with at
 
 Expand **Stone colors** to see who scores for each color, how many stones remain on the board and how much territory they surround. Placement counts show **used / limit** globally and by seat. A captured stone still counts as a placement. Setup stones and passes use no placements. The current scores, captures and counts follow the position you are reviewing. A seat has a color dot when it scores for exactly one color.
 
-In Go, Gomoku, and Quantum Go, open **Control → Game → Display preferences**. Set **Stone Display** to **Billboard** (the default) for flat circles that always face you, or **Sphere** for shaded 3D stones. Unresolved Quantum Go groups keep their numbered disks in both modes. Each game remembers its selection in this tab until you reload.
+In Go, Gomoku, and Quantum Go, open **Control → Game → Display preferences**. Set **Stone display** to **Billboard** (the default) for flat circles that always face you, or **Sphere** for shaded 3D stones. Unresolved Quantum Go groups keep their numbered disks in both modes. Each game remembers its selection in this tab until you reload.
 
 Go and Quantum Go also offer **Center info**, initially **None**. Choose **Territory** to mark empty regions bordered by exactly one stone color. Gray-bordered squares show that color at the reviewed position, including during Quantum Go resolution. They take precedence over AI ownership estimates at those intersections.
 

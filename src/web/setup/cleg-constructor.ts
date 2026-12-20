@@ -19,7 +19,9 @@ export function installBoardConstructor(host: HTMLElement, options: ConstructorO
   const fields = document.createElement("fieldset");
   fields.className = "cleg-constructor";
   fields.innerHTML = `
-    <legend>Board Constructor</legend>
+    <legend>Board Constructor
+      <button type="button" class="quiet" aria-haspopup="dialog" aria-controls="cleg-reference-dialog">Cleg reference</button>
+    </legend>
     <label>Cleg preset<select></select></label>
     <label>Cleg program<textarea class="code-input" rows="5" spellcheck="false"></textarea></label>
   `;

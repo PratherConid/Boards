@@ -200,7 +200,7 @@ export async function projection(page) {
   await click("#game-tab-button");
   const stoneDisplay = 'document.querySelector("#display-preferences select")';
   await page.activate("#display-preferences summary");
-  assert.equal(await evaluate(`${stoneDisplay}.labels[0].firstChild.textContent`), "Stone Display");
+  assert.equal(await evaluate(`${stoneDisplay}.labels[0].firstChild.textContent`), "Stone display");
   assert.deepEqual(await evaluate(`Array.from(${stoneDisplay}.options, option => option.text)`), ["Billboard", "Sphere"]);
   assert.equal(await evaluate(`${stoneDisplay}.value`), "Billboard");
   const center = 'document.querySelectorAll("#display-preferences select")[1]';
@@ -233,8 +233,26 @@ export async function projection(page) {
 }
 
 export async function cleg(page) {
-  const { evaluate, waitFor, click, setupFields, submitSetup } = page;
+  const { evaluate, waitFor, activate, click, setupFields, submitSetup } = page;
   await openLocal(page);
+  await activate("#open-help + #open-cleg-reference");
+  const referenceTitle = () => evaluate('document.getElementById("cleg-reference-heading").textContent');
+  const navigate = action => activate(`#cleg-reference-dialog [data-action=${action}]`);
+  assert.equal(await referenceTitle(), "Cleg reference");
+  await activate(".reference-links button:first-child");
+  await activate(".reference-links button");
+  assert.equal(await referenceTitle(), "Custom lattice examples");
+  await navigate("back");
+  assert.ok(await evaluate('document.querySelector(".reference-body").scrollTop > 0'));
+  await navigate("forward");
+  await navigate("up");
+  assert.equal(await referenceTitle(), "Prescribed boards");
+  await navigate("back");
+  await navigate("home");
+  assert.equal(await referenceTitle(), "Cleg reference");
+  assert.ok(await evaluate('document.querySelector("#cleg-reference-dialog [data-action=forward]").disabled'));
+  await activate("#cleg-reference-dialog .dialog-close");
+  assert.equal(await evaluate("document.activeElement.id"), "open-cleg-reference");
   await click("#new-game");
   const previewFollows = selector => evaluate(`document.querySelector("${selector} + #setup-preview-holder + #setup-preview")?.checkVisibility()`);
   await setupFields({ "setup-game": "quantum-go" });
@@ -252,6 +270,13 @@ export async function cleg(page) {
   await setupFields({ "go-cleg-source": "1 + 2;" });
   await waitFor('document.getElementById("setup-error").textContent.includes("must produce an egr")');
   assert.equal(await previewHeight(), height, "invalid Cleg keeps the board preview slot");
+  assert.equal(await evaluate('document.getElementById("setup-submit").disabled'), true);
+  await activate(".cleg-constructor:has(#go-cleg-source) [aria-controls=cleg-reference-dialog]");
+  await activate(".reference-links button:last-child");
+  assert.equal(await referenceTitle(), "Built-in functions");
+  await activate("#cleg-reference-dialog .dialog-close");
+  assert.ok(await evaluate('document.getElementById("setup-dialog").open'));
+  assert.equal(await evaluate('document.getElementById("go-cleg-source").value'), "1 + 2;");
   assert.equal(await evaluate('document.getElementById("setup-submit").disabled'), true);
   await setupFields({ "go-cleg-source": 'string message = "GO"; strB(message, "OpenSans-Bold", 12, 12);' });
   await waitFor('!document.getElementById("setup-submit").disabled && document.getElementById("go-board-preset").value === ""');

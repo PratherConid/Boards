@@ -5,6 +5,18 @@ import { restoreGame } from "../src/games/catalog.js";
 import { convertGoes } from "../src/games/go/goes-record.js";
 import { readMatchFile } from "../src/match/files.js";
 import { withNodeClegFonts } from "../src/terminal/cleg-files.js";
+import { clegReference } from "../src/web/cleg-reference/index.js";
+import type { ReferencePage } from "../src/web/reference.js";
+
+test("every program in the Cleg reference builds a board", async () => {
+  async function check(page: ReferencePage) {
+    for (const { title, example } of [page, ...(page.groups ?? [])]) {
+      if (example) await assert.doesNotReject(withNodeClegFonts(() => compileClegBoard(example)), title);
+    }
+    for (const child of page.children ?? []) await check(child);
+  }
+  await check(clegReference);
+});
 
 test("Cleg functions, loops, and modifiers build the graph used by a Go match", () => {
   const program = `

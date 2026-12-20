@@ -13,6 +13,12 @@
     <symbol id="close-icon" viewBox="0 0 16 16">
       <path d="M3 3 13 13M13 3 3 13" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>
     </symbol>
+    <symbol id="home-icon" viewBox="0 0 16 16">
+      <path d="M1 7 8 1l7 6M3 6v8h3.5V9h3v5H13V6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
+    <symbol id="arrow-icon" viewBox="0 0 16 16">
+      <path d="M2 8h12M8 2l6 6-6 6" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+    </symbol>
   </svg>
   <header class="app-header">
     <div class="brand" aria-label="Boards">
@@ -58,6 +64,7 @@
         <button type="button" id="import-game" class="quiet">Import game or preset</button>
         <button type="button" id="import-ai-resources" class="quiet" aria-haspopup="dialog" aria-controls="ai-resources-dialog">Import AI resources</button>
         <button type="button" id="open-help" class="quiet">Command reference</button>
+        <button type="button" id="open-cleg-reference" class="quiet" aria-haspopup="dialog" aria-controls="cleg-reference-dialog">Cleg reference</button>
         <input id="import-file" type="file" hidden>
       </div>
     </aside>
@@ -365,6 +372,17 @@
       </dl>
       <p class="panel-note">Use Tab to complete a command or selection. Up and Down recall recent commands.</p>
     </div>
+  </dialog>
+
+  <dialog id="cleg-reference-dialog" class="reference-dialog" aria-labelledby="cleg-reference-heading">
+    <div class="dialog-heading">
+      <h2 id="cleg-reference-heading" aria-live="polite"></h2>
+      <button type="button" class="close-button dialog-close" aria-label="Close Cleg reference">
+        <svg aria-hidden="true"><use href="#close-icon"/></svg>
+      </button>
+    </div>
+    <div class="reference-body" role="region" aria-labelledby="cleg-reference-heading" tabindex="0" autofocus></div>
+    <nav aria-label="Reference navigation"></nav>
   </dialog>
 
   <dialog id="resign-dialog" aria-labelledby="resign-heading">

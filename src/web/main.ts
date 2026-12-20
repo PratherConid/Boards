@@ -3,6 +3,7 @@ import { matchFileAccept, readMatchFile, writeMatchFile } from "../match/files.j
 import { MatchSession } from "../match/session.js";
 import { installAiResources } from "./ai-resources.js";
 import { withBrowserClegFonts } from "./cleg-files.js";
+import { clegReference } from "./cleg-reference/index.js";
 import { installCommandBar } from "./command-bar.js";
 import { element } from "./dom.js";
 import { renderCards } from "./game-cards.js";
@@ -11,6 +12,7 @@ import { installLayout } from "./layout.js";
 import { LocalLibrary } from "./local-library.js";
 import { OnlineLobby } from "./lobby.js";
 import { Playroom } from "./playroom.js";
+import { installReference } from "./reference.js";
 import { installSetup } from "./setup.js";
 
 void discoverServer();
@@ -52,6 +54,7 @@ element("new-game").addEventListener("click", () => {
   openSetup(online.isSignedIn, playroom.match?.online ? "online" : "local");
 });
 element("open-help").addEventListener("click", () => element<HTMLDialogElement>("help-dialog").showModal());
+installReference(element("cleg-reference-dialog"), clegReference);
 installAiResources();
 const importFile = element<HTMLInputElement>("import-file");
 importFile.accept = matchFileAccept();

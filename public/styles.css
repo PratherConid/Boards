@@ -3,6 +3,7 @@
 @import "./styles/play-layout.css";
 @import "./styles/board.css";
 @import "./styles/controls.css";
+@import "./styles/reference.css";
 @import "./styles/game-summary.css";
 @import "./styles/ai.css";
 @import "../src/games/go/web/setup.css";
