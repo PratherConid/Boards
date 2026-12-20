@@ -1,101 +1,22 @@
-pub use crate::sampling::Sampler;
-use crate::{graph::Graph, moves::*, Id, Result};
+pub use crate::{
+    game_views::{GameId, GameMetadata, GameView},
+    info::{Features, Info, Setting, VertexMarker},
+    sampling::Sampler,
+    status::{Automatic, Chance, Outcome, Status, Termination},
+    view::{pieces, stones, BoardView, PieceView, PieceViews},
+};
+use crate::{moves::*, Id, Result};
 use serde::Serialize;
-use serde_json::{json, Value};
-
-#[derive(Serialize, Default)]
-pub struct Features {
-    pub preview: bool,
-    pub notation: bool,
-    pub retained: bool,
-    pub draw: bool,
-}
-
-pub struct Info {
-    pub id: &'static str,
-    pub title: String,
-    pub version: usize,
-    pub board: Graph,
-    pub seats: Vec<String>,
-    pub colors: Vec<String>,
-    pub palette: Vec<(String, String)>,
-    pub features: Features,
-    pub extra: Value,
-}
-impl Info {
-    pub fn new(id: &'static str, title: &'static str, board: Graph) -> Self {
-        Self {
-            id,
-            title: title.into(),
-            board,
-            version: 1,
-            seats: vec!["Black".into(), "White".into()],
-            colors: vec!["#26302c".into(), "#fff8e4".into()],
-            palette: vec![],
-            features: Features::default(),
-            extra: json!({}),
-        }
-    }
-    pub fn action(&self, id: &str) -> Option<usize> {
-        self.palette
-            .iter()
-            .position(|(key, _)| key == id)
-            .map(|i| i + self.board.len())
-    }
-    pub fn finish(&self) -> usize {
-        self.board.len() + self.palette.len()
-    }
-    pub fn view(&self) -> Value {
-        let palette: Vec<_> = self
-            .palette
-            .iter()
-            .map(|(id, label)| json!({"id":id,"label":label}))
-            .collect();
-        let mut value = json!({
-            "id": self.id,
-            "title": self.title,
-            "version": self.version,
-            "board": self.board,
-            "seats": self.seats,
-            "colors": self.colors,
-            "palette": palette,
-            "features": self.features,
-        });
-        value
-            .as_object_mut()
-            .unwrap()
-            .extend(self.extra.as_object().unwrap().clone());
-        value
-    }
-}
 
 /// A replayable opening. Games expose validated settings and concrete starting
 /// positions. Requests, generator seeds and presentation metadata stay separate.
 #[derive(Serialize)]
 pub struct Definition<Setup> {
-    game: &'static str,
+    game: GameId,
     #[serde(flatten)]
     setup: Setup,
 }
 
-#[derive(Clone, Serialize, Debug)]
-pub struct Outcome {
-    pub kind: &'static str,
-    pub winners: Vec<Id>,
-    pub reason: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub margin: Option<f64>,
-}
-impl Outcome {
-    pub fn new(kind: &'static str, winners: Vec<usize>, reason: impl Into<String>) -> Self {
-        Self {
-            kind,
-            winners: winners.into_iter().map(Id::from).collect(),
-            reason: reason.into(),
-            margin: None,
-        }
-    }
-}
 #[derive(Clone)]
 pub struct Position<T> {
     pub state: T,
@@ -114,57 +35,6 @@ impl<T> Position<T> {
     }
 }
 
-pub fn board_view(pieces: Vec<Value>) -> Value {
-    json!({"pieces":pieces})
-}
-pub fn pieces(cells: &[u64], kind: &str) -> Vec<Value> {
-    cells
-        .iter()
-        .map(|&n| {
-            if n == 0 {
-                Value::Null
-            } else {
-                json!({"kind":kind,"color":n-1})
-            }
-        })
-        .collect()
-}
-
-#[derive(Serialize)]
-pub struct Chance {
-    pub id: String,
-    pub label: String,
-    pub weight: usize,
-}
-
-/// Only an active position can have an automatic continuation. Games with
-/// both kinds choose exactly one before the host sees the position.
-pub enum Automatic {
-    Forced(Choice),
-    Chance(Vec<Chance>),
-}
-
-#[derive(Serialize)]
-#[serde(tag = "kind", rename_all = "camelCase")]
-pub enum Status<'a> {
-    Decision { actor: Id },
-    Forced { actor: Id, choice: Choice },
-    Chance { outcomes: Vec<Chance> },
-    Terminal { result: &'a Outcome },
-}
-
-pub fn stones(cells: &[u64], labels: &[&str]) -> Vec<Value> {
-    cells
-        .iter()
-        .map(|&n| {
-            if n == 0 {
-                Value::Null
-            } else {
-                json!({"kind":"stone","color":n-1,"label":labels[Id::new(n-1).index()]})
-            }
-        })
-        .collect()
-}
 /// A game owns the fixed board and settings. Positions and their rule history are
 /// branch-local. Only pass choices from inspect, decode, validate or random_move to play.
 pub trait Game {
@@ -172,6 +42,9 @@ pub trait Game {
     fn info(&self) -> &Info;
     fn initial(&self) -> Result<Position<Self::State>>;
     fn setup(&self) -> impl Serialize + '_;
+    fn metadata(&self) -> GameMetadata<'_> {
+        GameMetadata::None
+    }
     fn definition(&self) -> Definition<impl Serialize + '_> {
         Definition {
             game: self.info().id,
@@ -185,7 +58,7 @@ pub trait Game {
     }
     /// Discard the suffix of game-local indexes when a replay rolls back.
     fn after_rollback(&self, _retained: &[Position<Self::State>]) {}
-    fn view(&self, p: &Position<Self::State>) -> Value;
+    fn view<'a>(&'a self, p: &'a Position<Self::State>) -> BoardView<'a>;
     /// These facts are available even when no host has requested a board view.
     fn displayed_ply(&self, p: &Position<Self::State>) -> usize {
         p.ply
@@ -230,8 +103,8 @@ pub trait Game {
     fn timeout(&self, p: &Position<Self::State>, actor: usize) -> Result<Position<Self::State>> {
         let mut next = self.resign(p, actor)?;
         if let Some(end) = &mut next.result {
-            if end.kind == "resignation" {
-                end.kind = "timeout";
+            if end.kind == Termination::Resignation {
+                end.kind = Termination::Timeout;
                 end.reason = "Time expired".into()
             }
         }
@@ -242,10 +115,18 @@ pub trait Game {
             return Err("A draw by agreement is unavailable.".into());
         }
         let mut next = p.clone();
-        next.result = Some(Outcome::new("agreement", vec![], "Draw by agreement"));
+        next.result = Some(Outcome::new(
+            Termination::Agreement,
+            vec![],
+            "Draw by agreement",
+        ));
         Ok(next)
     }
-    fn preview(&self, _p: &Position<Self::State>, _actions: &[usize]) -> Option<Vec<Value>> {
+    fn preview<'a>(
+        &'a self,
+        _p: &'a Position<Self::State>,
+        _actions: &[usize],
+    ) -> Option<PieceViews<'a>> {
         None
     }
     fn resolve(&self, _p: &Position<Self::State>, _outcome: &str) -> Result<Position<Self::State>> {
@@ -262,7 +143,11 @@ pub trait Game {
             return Err("That seat cannot resign.".into());
         }
         let mut next = p.clone();
-        next.result = Some(Outcome::new("resignation", vec![1 - actor], "Resignation"));
+        next.result = Some(Outcome::new(
+            Termination::Resignation,
+            vec![1 - actor],
+            "Resignation",
+        ));
         Ok(next)
     }
     fn inspect(&self, p: &Position<Self::State>, prefix: &[usize]) -> Draft {

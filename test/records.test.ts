@@ -53,7 +53,7 @@ test("PGN imports nested variations, canonical Chess notation, and a recorded re
   assert.deepEqual(game.describe(queensPawn).children.map(id => game.describe(id).label), ["d5", "Nf6"]);
   assert.equal(game.view(head).ply, 6);
   assert.deepEqual(game.view(head).result, { kind: "recorded", winners: [0], reason: "Recorded win" });
-  assert.equal(game.actions(head).canFinish, false);
+  assert.equal(game.actions(head).finishKind, null);
   assert.throws(() => game.branch(head, [12, 28, game.actions(head).finish]), /has ended/);
   const replay = readMatchFile("exported.pgn", writeMatchFile("exported.pgn", imported));
   assert.deepEqual(replay.game.history(), game.history());

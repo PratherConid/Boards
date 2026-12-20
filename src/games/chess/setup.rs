@@ -112,7 +112,6 @@ pub(super) struct RecordedOpening {
     layout: BoardLayout,
     text: String,
     palace_centers: Option<[String; 2]>,
-    extension: String,
 }
 
 impl Chess {
@@ -147,7 +146,7 @@ impl Chess {
                 _ => Text::Position(&self.opening.text),
             },
             palace_centers: &self.opening.palace_centers,
-            base_definitions: &self.opening.extension,
+            base_definitions: &self.programs.extension,
             custom_pieces: &self.pieces.custom,
             draw_limits: &self.draw_limits,
             check_attack_on_king: self.check_attack_on_king,
@@ -226,7 +225,7 @@ impl Chess {
         {
             adjudication.custom_movement();
         }
-        let mut info = Info::new("chess", "Chess", graph);
+        let mut info = Info::new(GameId::Chess, "Chess", graph);
         info.title = if custom {
             format!("{title} · Custom moves")
         } else {
@@ -241,37 +240,34 @@ impl Chess {
             ("knight", "Knight"),
             ("claim-draw", "Claim draw"),
         ]
-        .map(|(id, label)| (id.into(), label.into()))
+        .map(|(id, label)| MoveOption::new(id, label))
         .into();
         info.features = Features {
             draw: true,
             notation: algebraic,
             ..Features::default()
         };
-        info.extra = json!({
-            "defaultPrograms": programs.record(),
-            "pieceSymbols": pieces.symbols(),
-            "settings": [
-                {"label": "Check Attack on King or General", "value": if check_attack_on_king { "On" } else { "Off" }},
-                draw_limits.setting()
-            ]
-        });
-        if let Some(ends) = geo.wraparound_files() {
-            info.extra["markers"] = json!([{"vertices":ends,"color":2,"label":"Wraparound file"}]);
-        }
+        info.settings = vec![
+            Setting::new(
+                "Check Attack on King or General",
+                if check_attack_on_king { "On" } else { "Off" },
+            ),
+            draw_limits.setting(),
+        ];
+        info.markers.extend(geo.wraparound_marker());
         if opening.board.cells.contains(&GENERAL) && opening.board.cells.contains(&-GENERAL) {
             info.seats[0] = "Red".into();
         }
         let mut game = Self {
             movement,
             pieces,
+            programs,
             info,
             start: opening.board,
             opening: RecordedOpening {
                 layout,
                 text: String::new(),
                 palace_centers,
-                extension: programs.extension,
             },
             castles: opening.castles,
             geo,

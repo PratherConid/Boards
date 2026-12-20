@@ -3,6 +3,7 @@ use crate::Id;
 use std::collections::BTreeSet;
 
 #[derive(Clone, Default, serde::Serialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
 pub(super) struct ColorCount {
     pub stones: usize,
     pub territory: usize,

@@ -1,4 +1,4 @@
-import { parseCommand } from "../core/commands.js";
+import { moveLabels, parseCommand } from "../core/commands.js";
 import { element } from "./dom.js";
 import type { Playroom } from "./playroom.js";
 
@@ -48,8 +48,7 @@ export function installCommandBar(playroom: Playroom) {
         case "analyze": playroom.search(false, command.visits); break;
         case "s": playroom.toggleSelfPlay(); break;
         case "play": await playroom.selectLabels(command.targets); break;
-        case "pass": await playroom.pass(); break;
-        case "finish": await playroom.finish(); break;
+        case "pass": case "finish": await playroom.finish(command.kind); break;
         case "cancel": playroom.cancel(); break;
         case "back": case "next": case "live": playroom.go(command.kind); break;
         case "go": playroom.go(command.node); break;
@@ -58,13 +57,8 @@ export function installCommandBar(playroom: Playroom) {
         case "draw": await playroom.draw(); break;
         case "help": element<HTMLDialogElement>("help-dialog").showModal(); break;
         case "moves": {
-          const actions = playroom.actions();
-          const vertices = playroom.match?.session.game.info.board.vertices;
-          playroom.feedback([
-            ...actions.vertices.map(id => vertices?.[id]?.label),
-            ...actions.options.map(option => option.id),
-            ...(actions.canFinish ? [actions.finishLabel] : []),
-          ].join(" · ") || "No selections are available.");
+          const vertices = playroom.match?.session.game.info.board.vertices ?? [];
+          playroom.feedback(moveLabels(vertices, playroom.actions()).join(" · ") || "No selections are available.");
           break;
         }
         case "board": playroom.feedback(`Viewing position ${playroom.node}.`); break;

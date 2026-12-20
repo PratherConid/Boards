@@ -1,4 +1,4 @@
-import type { ActionView } from "../core/move.js";
+import { finishLabel, type ActionView } from "../core/move.js";
 import type { OpenGame } from "../games/catalog.js";
 import { matchExportFormats } from "../match/files.js";
 import { ProjectionEditor } from "./board/projection-editor.js";
@@ -85,6 +85,10 @@ export class PlayroomView {
     for (const button of this.resignButtons) button.addEventListener("click", matchActions.resign);
   }
 
+  renderViewLock(locked: boolean): void {
+    element("lock-view").setAttribute("aria-pressed", String(locked));
+  }
+
   renderProgress(match: MatchAccess, viewed: number): void {
     const { game } = match.session;
     const position = game.view(viewed);
@@ -118,7 +122,7 @@ export class PlayroomView {
     this.activeBoard = { info, presenter, viewport };
     this.projectionEditor.show(viewport, dimensions);
     this.board.setGame(info, presenter, viewport);
-    element("lock-view").setAttribute("aria-pressed", String(viewport.locked));
+    this.renderViewLock(viewport.locked);
     this.board.setPending(busy || playing);
     if (!busy || this.renderedBoard?.game !== game || this.renderedBoard.node !== viewed) {
       const preview = game.preview(viewed, draft);
@@ -139,8 +143,9 @@ export class PlayroomView {
     element("ply-number").textContent = `Ply ${position.ply}`;
     element("move-options").replaceChildren(...actions.options.map(option => button(option.label, () => this.select(option.action))));
     const finish = element<HTMLButtonElement>("finish-move");
-    finish.hidden = !actions.canFinish;
-    finish.textContent = actions.finishLabel;
+    const completion = finishLabel(actions);
+    finish.hidden = completion === null;
+    finish.textContent = completion;
     element<HTMLButtonElement>("cancel-move").disabled = busy || !draft.length;
     element("stop-self-play").hidden = !playing;
     const rewindLabel = live ? "Rewind before your last move" : "Rewind to viewed position";

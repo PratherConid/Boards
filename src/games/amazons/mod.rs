@@ -41,20 +41,24 @@ impl Amazons {
             ply,
         );
         if p.state.routes.is_empty() {
-            p.result = Some(Outcome::new("no-moves", vec![1 - actor], "No legal move"));
+            p.result = Some(Outcome::new(
+                Termination::NoMoves,
+                vec![1 - actor],
+                "No legal move",
+            ));
         }
         Ok(p)
     }
 }
 
-fn render(cells: &[u64]) -> Vec<Value> {
-    let mut v = pieces(cells, "amazon");
-    for (i, &n) in cells.iter().enumerate() {
-        if n == ARROW {
-            v[i]["kind"] = json!("arrow")
+fn render(cells: &[u64]) -> PieceViews<'static> {
+    let mut pieces = pieces(cells, "amazon");
+    for piece in pieces.iter_mut().flatten() {
+        if piece.color == (ARROW - 1) as usize {
+            piece.kind = "arrow";
         }
     }
-    v
+    pieces
 }
 
 impl Game for Amazons {
@@ -79,8 +83,8 @@ impl Game for Amazons {
     fn initial(&self) -> Result<Board> {
         self.position(self.start.cells.clone(), self.start.actor.index(), 0)
     }
-    fn view(&self, p: &Board) -> Value {
-        board_view(render(&p.state.cells))
+    fn view<'a>(&'a self, p: &'a Board) -> BoardView<'a> {
+        BoardView::new(GameView::Amazons, render(&p.state.cells))
     }
     fn fields(&self) -> &[&str] {
         &["route", "arrow"]
@@ -133,7 +137,7 @@ impl Game for Amazons {
             [("route", vertices(&a[..2])), ("arrow", vertex(arrow))],
         ))
     }
-    fn preview(&self, p: &Board, a: &[usize]) -> Option<Vec<Value>> {
+    fn preview<'a>(&'a self, p: &'a Board, a: &[usize]) -> Option<PieceViews<'a>> {
         let &[from, to, ..] = a else {
             return None;
         };

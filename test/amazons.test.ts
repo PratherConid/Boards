@@ -10,7 +10,7 @@ import { boardPresenter } from "../src/web/board-presenters.js";
 test("Amazons requires the arrow, previews the move, and detects a trapped player", () => {
   const game = new GameTree(amazonsRules());
   const shifted = game.selectLabels(0, [], ["d1", "d2"]);
-  assert.equal(game.actions(0, shifted).canFinish, false);
+  assert.equal(game.actions(0, shifted).finishKind, null);
   assert.ok(game.actions(0, shifted).vertices.includes(shifted[0]), "the moved amazon vacated the arrow target");
   assert.equal(game.preview(0, shifted)?.[shifted[1]]?.kind, "amazon");
   assert.equal(game.view(0).pieces[shifted[1]], null);

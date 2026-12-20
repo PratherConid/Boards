@@ -10,6 +10,24 @@ struct Face {
     #[serde(skip)]
     edges: Vec<Id>,
 }
+#[derive(serde::Serialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct DotsView<'a> {
+    #[cfg_attr(feature = "view-types", ts(as = "&'a [Option<usize>]"))]
+    edge_colors: &'a [Option<Id>],
+    faces: Vec<ClaimedFace<'a>>,
+}
+
+#[derive(serde::Serialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+struct ClaimedFace<'a> {
+    #[cfg_attr(feature = "view-types", ts(as = "&'a [usize]"))]
+    vertices: &'a [Id],
+    #[cfg_attr(feature = "view-types", ts(as = "usize"))]
+    color: Id,
+}
+
 pub struct Dots {
     info: Info,
     faces: Vec<Face>,
@@ -95,11 +113,11 @@ impl Dots {
         } else {
             "Dots and Polygons"
         };
-        let mut info = Info::new("dots", title, board);
+        let mut info = Info::new(GameId::Dots, title, board);
         info.seats = vec!["Blue".into(), "Rust".into()];
         info.colors = vec!["#315e95".into(), "#a65536".into()];
-        info.extra =
-            json!({"settings":[{"label":"Claimable shapes","value":faces.len().to_string()}]});
+        info.settings
+            .push(Setting::new("Claimable shapes", faces.len().to_string()));
         Ok(Self {
             info,
             faces,
@@ -134,23 +152,29 @@ impl Game for Dots {
             0,
         ))
     }
-    fn view(&self, p: &Position<Claims>) -> Value {
-        let mut v = board_view(vec![Value::Null; self.info.board.len()]);
+    fn view<'a>(&'a self, p: &'a Position<Claims>) -> BoardView<'a> {
         let s = &p.state;
-        let faces: Vec<_> = s
+        let faces = s
             .faces
             .iter()
-            .enumerate()
-            .filter_map(|(i, c)| {
-                c.map(|color| json!({"vertices":self.faces[i].vertices,"color":color}))
+            .zip(&self.faces)
+            .filter_map(|(&owner, face)| {
+                owner.map(|color| ClaimedFace {
+                    vertices: &face.vertices,
+                    color,
+                })
             })
             .collect();
-        v["decoration"] = json!({"edgeColors":s.edges,"faces":faces});
-        v["scores"] = json!(s.scores);
+        let details = DotsView {
+            edge_colors: &s.edges,
+            faces,
+        };
+        let mut view = BoardView::new(GameView::Dots(details), vec![None; self.info.board.len()]);
+        view.scores = Some(s.scores.map(|n| n as f64).into());
         if p.result.is_none() && s.closed > 0 {
-            v["notice"] = json!(format!("{} claimed · Play again", s.closed))
+            view.notice = Some(format!("{} claimed · Play again", s.closed));
         }
-        v
+        view
     }
     fn fields(&self) -> &[&str] {
         &["edge"]
@@ -230,7 +254,7 @@ impl Game for Dots {
         if next.ply == self.edge_faces.len() {
             let scores = next.state.scores;
             next.result = Some(Outcome::new(
-                "score",
+                Termination::Score,
                 (0..2).filter(|&i| scores[i] > scores[1 - i]).collect(),
                 "All edges claimed",
             ))

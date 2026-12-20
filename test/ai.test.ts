@@ -55,19 +55,19 @@ test("search stays outside the recorded tree and returns complete legal moves in
     assert.deepEqual(game.info.samplers, config.game === "go" ? ["random", "random-no-eye-fill"] : ["random"]);
     assert.ok(game.info.evaluators.every(e => !game.info.samplers.includes(e.id)));
     const sampled = await random.search({ ...root, settings: { algorithm: "random" } });
-    assert.ok("choice" in sampled && game.actions(0, sampled.choice.selections).canFinish, config.game);
+    assert.ok("choice" in sampled && game.actions(0, sampled.choice.selections).finishKind, config.game);
     const site = report.candidates.find(c => c.selections.length > 1)?.selections[0];
     if (site !== undefined) {
       const task = requestSearch("test", session, 0, { algorithm: "random" }, [site]);
       const partial = await random.search(task);
       assert.ok("choice" in partial && partial.choice.selections.includes(site));
-      assert.ok(game.actions(0, partial.choice.selections).canFinish);
+      assert.equal(game.actions(0, partial.choice.selections).finishKind, "move");
     }
     const replay = new MatchSession(config, config.game);
     assert.deepEqual(report.line[0].move, report.candidates[0].move);
     for (const step of report.line) {
       assert.equal(replay.game.actor(replay.head), step.actor);
-      assert.ok(replay.game.actions(replay.head, step.selections).canFinish);
+      assert.ok(replay.game.actions(replay.head, step.selections).finishKind);
       replay.submit(replay.revision, step.move);
     }
     assert.equal(report.visits, 12);
@@ -76,7 +76,7 @@ test("search stays outside the recorded tree and returns complete legal moves in
     assert.ok(report.values.every(v => v >= -1 && v <= 1));
     assert.ok(Math.abs(report.policy.reduce((p, a) => p + a.prior, 0) - 1) < 1e-5);
     for (const candidate of report.candidates) {
-      assert.ok(game.actions(0, candidate.selections).canFinish, config.game);
+      assert.ok(game.actions(0, candidate.selections).finishKind, config.game);
       assert.ok(session.variation(0, candidate.move) > 0, config.game);
     }
     session.submit(0, report.candidates[0].move);
@@ -239,7 +239,7 @@ test("a timed play can stop early while review still gets the requested visits",
   assert.ok(move.stopAt! <= Date.now());
   const report = await new NativeMcts(new WorkerGame()).search(move);
   assert.equal(report.visits, 1);
-  assert.ok(session.game.actions(0, report.candidates[0].selections).canFinish);
+  assert.ok(session.game.actions(0, report.candidates[0].selections).finishKind);
   assert.equal((await new NativeMcts(new WorkerGame()).search(review)).visits, 12);
 });
 

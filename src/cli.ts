@@ -4,7 +4,8 @@ import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
 import { outputPath } from "./project-paths.js";
 import { TerminalAI } from "./terminal/ai.js";
-import { parseCommand } from "./core/commands.js";
+import { moveLabels, parseCommand } from "./core/commands.js";
+import { completeSelection } from "./core/move.js";
 import { readMatchFile, writeMatchFile } from "./match/files.js";
 import { MatchSession, type Decision } from "./match/session.js";
 import { RandomSelfPlay } from "./match/self-play.js";
@@ -62,12 +63,6 @@ function display() {
   if (view.result && view.scores) {
     console.log(view.scores.map((score, seat) => `${seats[seat]} ${score}`).join(" · "));
   }
-}
-
-function commit() {
-  const actions = session.game.actions(viewed, draft);
-  if (!actions.canFinish) throw new Error("Complete the move before submitting.");
-  submit([...draft, actions.finish]);
 }
 
 function submit(selection: Decision, variation = viewed !== session.head) {
@@ -141,32 +136,22 @@ for await (const input of reader) {
         break;
       }
       case "board": display(); break;
-      case "moves": {
-        const actions = game.actions(viewed, draft);
-        console.log([
-          ...actions.vertices.map(id => game.info.board.vertices[id].label),
-          ...actions.options.map(option => option.id),
-          ...(actions.canFinish ? [actions.finishLabel] : []),
-        ].join(" "));
+      case "moves":
+        console.log(moveLabels(game.info.board.vertices, game.actions(viewed, draft)).join(" "));
         break;
-      }
-      case "play": {
-        draft = game.selectLabels(viewed, draft, command.targets);
-        const options = game.actions(viewed, draft);
-        if (options.canFinish && options.vertices.length === 0 && options.options.length === 0) {
-          commit();
+      case "play":
+      case "pass":
+      case "finish": {
+        if (command.kind === "play") draft = game.selectLabels(viewed, draft, command.targets);
+        const decision = completeSelection(draft, game.actions(viewed, draft), command.kind);
+        if (decision) {
+          submit(decision);
           display();
         } else {
           console.log("Selection stored. Enter moves to see available continuations.");
         }
         break;
       }
-      case "pass":
-        if (draft.length || game.actions(viewed).finishLabel !== "Pass") throw new Error("Passing is unavailable.");
-        commit();
-        display();
-        break;
-      case "finish": commit(); display(); break;
       case "cancel": draft = []; break;
       case "back":
       case "next":

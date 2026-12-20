@@ -23,6 +23,7 @@ export async function dots(page) {
     await waitFor(`document.getElementById("ply-number").textContent === "Ply ${index + 1}"`);
   }
   assert.match(await evaluate('document.getElementById("turn-status").textContent'), /All edges claimed · Blue wins/);
+  assert.match(await evaluate('document.querySelector("#board [data-label=V1]").ariaLabel'), /Blue line to V2/);
 }
 
 export async function variants(page) {
@@ -258,8 +259,11 @@ export async function variants(page) {
   assert.equal(await evaluate(clearColor("board")), "220,179,92,255");
   assert.equal(await evaluate('document.getElementById("quantum-same-color").checked'), true);
   assert.equal(await evaluate('document.getElementById("quantum-autocollapse").checked'), true);
+  assert.equal(await evaluate('document.getElementById("finish-move").textContent'), "Pass");
   await mouseClick("A1");
   await waitFor('!document.getElementById("finish-move").hidden && document.getElementById("finish-move").textContent === "Finish"');
+  await evaluate('document.getElementById("command-input").value = "pass"; document.getElementById("command-form").requestSubmit()');
+  await waitFor('document.getElementById("command-output").textContent === "Passing is unavailable."');
   await mouseClick("C3");
   await mouseClickControl("#focused-toggle");
   await waitFor('document.body.classList.contains("focused-mode") && document.getElementById("finish-move").getClientRects().length');

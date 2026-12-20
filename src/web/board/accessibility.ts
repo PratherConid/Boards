@@ -29,35 +29,29 @@ function describePiece(piece: PieceView | null, seats: readonly string[], custom
   return custom?.(piece) ?? `${color} ${piece.kind}`;
 }
 
-function annotations(info: BoardInfo, position: BoardFrameInput["position"]): ReadonlyMap<number, string[]> {
+function annotations(info: BoardInfo, position: BoardFrameInput["position"], presenter: PreparedBoard) {
   const labels = new Map<number, string[]>();
   const attach = (vertex: number, label: string) => {
     const entries = labels.get(vertex);
     if (entries) entries.push(label);
     else labels.set(vertex, [label]);
   };
-  for (const mark of info.markers ?? []) {
+  for (const mark of info.markers) {
     for (const id of mark.vertices) attach(id, mark.label);
   }
-  const edges = "decoration" in position ? position.decoration.edgeColors : [];
-  for (const [id, color] of edges.entries()) {
-    if (color === null) continue;
-    const [first, second] = info.board.edges[id];
-    attach(first, `${info.seats[color]} line to ${info.board.vertices[second].label}`);
-    attach(second, `${info.seats[color]} line to ${info.board.vertices[first].label}`);
-  }
+  presenter.annotateVertices?.(position, attach);
   for (const id of position.highlighted ?? []) attach(id, "highlighted");
   return labels;
 }
 
 export function describeBoard(
   info: BoardInfo, nodes: readonly HTMLButtonElement[], { position, enabled, selected }: BoardFrameInput,
-  custom?: PreparedBoard["describePiece"],
+  presenter: PreparedBoard,
 ): void {
-  const available = new Set(enabled), draft = new Set(selected), labels = annotations(info, position);
+  const available = new Set(enabled), draft = new Set(selected), labels = annotations(info, position, presenter);
   for (const [id, node] of nodes.entries()) {
     const piece = position.pieces[id];
-    const text = [info.board.vertices[id].label, describePiece(piece, info.seats, custom),
+    const text = [info.board.vertices[id].label, describePiece(piece, info.seats, presenter.describePiece),
       ...(piece?.captureTarget ? ["capture target"] : []), ...(labels.get(id) ?? [])].join(", ");
     if (node.getAttribute("aria-label") !== text) node.setAttribute("aria-label", text);
     const disabled = String(!available.has(id)), pressed = String(draft.has(id));

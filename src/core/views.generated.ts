@@ -1,0 +1,196 @@
+// Generated from Rust by npm run generate:views. Edit the Rust definitions.
+import type { BoardGraph } from "./board.js";
+import type { Id64 } from "./id.js";
+import type { Move } from "./move.js";
+export const chessPieceNames = ["pawn", "knight", "bishop", "rook", "queen", "king", "cannon", "elephant", "horse", "general", "advisor", "chariot", "soldier"] as const;
+export const chessProgramNames = ["base_definitions", ...chessPieceNames] as const;
+type ChessPieceName = typeof chessPieceNames[number];
+type ChessProgramName = typeof chessProgramNames[number];
+export type ActionOption = {
+    readonly action: number;
+    readonly id: string;
+    readonly label: string;
+};
+export type ActionView = {
+    readonly vertices: ReadonlyArray<number>;
+    readonly options: ReadonlyArray<ActionOption>;
+    readonly finish: number;
+    /**
+     * What Finish submits at this prefix, or null when it is unavailable.
+     */
+    readonly finishKind: FinishKind | null;
+    readonly hint?: string;
+};
+export type BoardView = {
+    readonly pieces: ReadonlyArray<PieceView | null>;
+    readonly scores?: ReadonlyArray<number>;
+    readonly seatColors?: ReadonlyArray<number>;
+    readonly notice?: string;
+    readonly highlighted?: ReadonlyArray<number>;
+} & ({
+    readonly "game": "amazons";
+} | {
+    readonly "game": "checkers";
+} | {
+    readonly "game": "chess";
+} | {
+    readonly "game": "dots";
+    readonly "details": DotsView;
+} | {
+    readonly "game": "go";
+    readonly "details": GoView;
+} | {
+    readonly "game": "gomoku";
+} | {
+    readonly "game": "hex";
+} | {
+    readonly "game": "othello";
+} | {
+    readonly "game": "quantum-go";
+    readonly "details": GoScoringView;
+});
+export type ChanceOutcome = {
+    readonly id: string;
+    readonly label: string;
+    readonly weight: number;
+};
+export type ChessMetadata = {
+    readonly programs: Readonly<Record<ChessProgramName, string>>;
+    readonly pieceSymbols: Readonly<Record<ChessPieceName, string>>;
+};
+export type ClaimedFace = {
+    readonly vertices: ReadonlyArray<number>;
+    readonly color: number;
+};
+export type ColorCount = {
+    readonly stones: number;
+    readonly territory: number;
+};
+export type DotsView = {
+    readonly edgeColors: ReadonlyArray<number | null>;
+    readonly faces: ReadonlyArray<ClaimedFace>;
+};
+export type EvaluatorInfo = {
+    readonly id: string;
+    readonly label: string;
+    readonly encoder?: string;
+    readonly key?: string;
+};
+export type Features = {
+    readonly preview: boolean;
+    readonly notation: boolean;
+    readonly retained: boolean;
+    readonly draw: boolean;
+};
+export type FinishKind = "move" | "pass";
+export type GameMetadata = ChessMetadata | null;
+export type GameResult = {
+    readonly kind: Termination;
+    /**
+     * Winning seat indices. A draw or solo resignation has no winner.
+     */
+    readonly winners: ReadonlyArray<number>;
+    /**
+     * Display text only.
+     */
+    readonly reason: string;
+    readonly margin?: number;
+};
+export type GoScoringView = {
+    readonly captures: ReadonlyArray<number>;
+    /**
+     * Stone number at each owned empty vertex, zero elsewhere.
+     */
+    readonly territory: ReadonlyArray<number>;
+};
+export type GoView = {
+    /**
+     * Indexed by stone color, independently of the scoring rule.
+     */
+    readonly counts: ReadonlyArray<ColorCount>;
+    /**
+     * Cumulative placements by color and seat, including captured stones.
+     */
+    readonly placements: ReadonlyArray<ReadonlyArray<number>>;
+    readonly totals: ReadonlyArray<number>;
+    /**
+     * Whether each color has a legal placement anywhere on this turn.
+     */
+    readonly playable: ReadonlyArray<boolean>;
+    readonly captures: ReadonlyArray<number>;
+    /**
+     * Stone number at each owned empty vertex, zero elsewhere.
+     */
+    readonly territory: ReadonlyArray<number>;
+};
+export type Initialization<Resolved> = {
+    readonly root: StoredPosition;
+    readonly resolved: Resolved;
+    readonly metadata: GameMetadata;
+    readonly samplers: ReadonlyArray<string>;
+    readonly evaluators: ReadonlyArray<EvaluatorInfo>;
+    readonly id: BoardView["game"];
+    readonly title: string;
+    readonly version: number;
+    readonly board: BoardGraph;
+    readonly seats: ReadonlyArray<string>;
+    readonly colors: ReadonlyArray<string>;
+    readonly palette: ReadonlyArray<MoveOption>;
+    readonly features: Features;
+    readonly markers: ReadonlyArray<VertexMarker>;
+    readonly settings: ReadonlyArray<Setting>;
+};
+export type MoveChoice = {
+    readonly move: Move;
+    readonly label: string;
+    readonly selections: ReadonlyArray<number>;
+};
+export type MoveOption = {
+    readonly id: string;
+    readonly label: string;
+};
+export type PieceView = {
+    readonly kind: string;
+    readonly color: number;
+    readonly label?: string;
+    /**
+     * Short glyph for a game-defined piece without built-in artwork.
+     */
+    readonly symbol?: string;
+    /**
+     * A legal selection can capture this piece even if it lands elsewhere.
+     */
+    readonly captureTarget?: boolean;
+};
+export type PositionStatus = {
+    readonly "kind": "decision";
+    readonly actor: number;
+} | {
+    readonly "kind": "forced";
+    readonly actor: number;
+    readonly choice: MoveChoice;
+} | {
+    readonly "kind": "chance";
+    readonly outcomes: ReadonlyArray<ChanceOutcome>;
+} | {
+    readonly "kind": "terminal";
+    readonly result: GameResult;
+};
+export type Setting = {
+    readonly label: string;
+    readonly value: string;
+};
+export type StoredPosition = {
+    readonly handle: Id64;
+    readonly checkpoint: Id64;
+    readonly status: PositionStatus;
+    readonly ply: number;
+    readonly resigned: ReadonlyArray<number>;
+};
+export const terminationKinds = ["goal", "checkmate", "king-capture", "stalemate", "dead-position", "no-moves", "board-full", "passes", "score", "move-limit", "repetition", "claim", "agreement", "resignation", "timeout", "forfeit", "recorded"] as const;
+export type Termination = typeof terminationKinds[number];
+export type VertexMarker = {
+    readonly vertices: ReadonlyArray<number>;
+    readonly color: number;
+    readonly label: string;
+};

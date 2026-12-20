@@ -2,11 +2,28 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { compileClegBoard } from "../src/core/cleg/index.js";
 import { GameTree } from "../src/core/game-tree.js";
+import { completeSelection } from "../src/core/move.js";
 import { quantumRules } from "../src/games/quantum-go/rules.js";
 import { MatchSession } from "../src/match/session.js";
 
 const small = compileClegBoard("rectB(3, 3);");
 const medium = compileClegBoard("rectB(5, 5);");
+
+test("human input distinguishes passing, optional Finish and the last selection", () => {
+  const game = new GameTree(quantumRules({ board: small, groupSizes: [2, 3] }));
+  const start = game.actions(0);
+  assert.equal(start.finishKind, "pass");
+  assert.deepEqual(completeSelection([], start, "pass"), [start.finish]);
+  assert.deepEqual(completeSelection([], start, "finish"), [start.finish]);
+  assert.throws(() => completeSelection([0], game.actions(0, [0]), "finish"), /Complete the move/);
+  const pair = game.actions(0, [0, 1]);
+  assert.equal(completeSelection([0, 1], pair, "play"), undefined);
+  assert.throws(() => completeSelection([0, 1], pair, "pass"), /Passing is unavailable/);
+  assert.deepEqual(completeSelection([0, 1], pair, "finish"), [0, 1, start.finish]);
+  const three = [0, 1, 2];
+  assert.deepEqual(completeSelection(three, game.actions(0, three), "play"), [...three, start.finish]);
+  assert.throws(() => game.validate(0, three), /must end with Finish/);
+});
 
 test("allowed sizes control completion, continuations and self-play as the board fills", () => {
   for (const groupSizes of [[], [0, 1], [-1], [1.5]]) {
@@ -18,7 +35,7 @@ test("allowed sizes control completion, continuations and self-play as the board
   const sites = [0, 1, 2, 3, 4, 5];
   for (let n = 1; n <= sites.length; n++) {
     const draft = tree.actions(0, sites.slice(0, n));
-    assert.equal(draft.canFinish, n === 4 || n === 6);
+    assert.equal(draft.finishKind, n === 4 || n === 6 ? "move" : null);
     assert.equal(draft.vertices.length, n < 6 ? 9 - n : 0);
   }
   assert.throws(() => tree.branch(0, [0, 1, 2, 2, 9]));
@@ -40,7 +57,7 @@ test("a single stone triggers contact across layers of a saved Cleg board in eit
   const board = compileClegBoard("cublatB(2, 2, 2);");
   for (const resolutionOrder of ["opponents-first", "mover-first"] as const) {
     const session = new MatchSession({ game: "quantum-go", board, resolutionOrder }, "Single");
-    assert.equal(session.game.actions(0, [0]).canFinish, true);
+    assert.equal(session.game.actions(0, [0]).finishKind, "move");
     session.submit(0, [0, 3, 7, 8]);
     session.submit(1, [4, 8]); // Directly above site 0.
     const { game, head, config } = MatchSession.restore(session.snapshot());
@@ -59,7 +76,7 @@ test("touch autocollapse ends the first selection and rejects later contact in e
   const tree = new GameTree(quantumRules({ board: small, groupSizes: [2] }));
   const first = tree.branch(0, [0, 8, 9]);
   const touching = tree.actions(first, [1]);
-  assert.equal(touching.canFinish, true);
+  assert.equal(touching.finishKind, "move");
   assert.deepEqual(touching.vertices, []);
   assert.deepEqual(tree.actions(first, [4]).vertices, [2, 6]);
   assert.throws(() => tree.branch(first, [4, 1, 9]));
@@ -79,7 +96,7 @@ test("autocollapse respects same-color contact and keeps forced single stones av
     const black = tree.branch(0, [0, 2, 6, 8, 9]);
     const again = tree.branch(black, [9]);
     const draft = tree.actions(again, [1]);
-    assert.equal(draft.canFinish, resolveSameColor);
+    assert.equal(draft.finishKind, resolveSameColor ? "move" : null);
     assert.equal(draft.vertices.length, resolveSameColor ? 0 : 4);
     if (resolveSameColor) {
       // Only the center avoids contact. It cannot complete a group of four.
@@ -97,7 +114,7 @@ test("indirect captures remove entangled sites and leave a lone survivor fixed",
   const head = moves.reduce((node, sites) => tree.branch(node, [...sites, 9]), 0);
   const view = tree.view(head);
   assert.equal(view.game, "quantum-go");
-  assert.deepEqual(view.captures, [0, 3]);
+  assert.deepEqual(view.details.captures, [0, 3]);
   assert.equal(view.pieces[0], null);
   assert.equal(view.pieces[8]?.kind, "stone");
   assert.ok(tree.actions(head).vertices.includes(0));
@@ -163,7 +180,7 @@ test("opponents-only contact resolves independent groups in cyclic seat order", 
   for (const [actor, sites] of [[2, [10, 14]], [0, [0, 20]], [0, [1, 21]], [1, [5, 6, 9]]] as const) {
     assert.equal(session.game.actor(session.head), actor);
     assert.deepEqual(session.game.actions(session.head).vertices, sites);
-    assert.equal(session.game.actions(session.head).canFinish, false);
+    assert.equal(session.game.actions(session.head).finishKind, null);
     play(sites[0]);
   }
   assert.equal(session.game.actor(session.head), 2);
@@ -234,7 +251,7 @@ test("capture and suicide are evaluated after resolution, including contact with
   const captured = play(3);
   assert.equal(captured.pieces[0], null);
   assert.equal(captured.game, "quantum-go");
-  assert.deepEqual(captured.captures, [0, 1]);
+  assert.deepEqual(captured.details.captures, [0, 1]);
 });
 
 test("failed placements pass, optionally preserving earlier resolutions, and never score captures", () => {
@@ -251,7 +268,7 @@ test("failed placements pass, optionally preserving earlier resolutions, and nev
     const failed = play(0); // Both neighboring groups kept the stones next to 0.
     assert.match(failed.notice!, /Suicide/);
     assert.equal(failed.game, "quantum-go");
-    assert.deepEqual(failed.captures, [0, 0]);
+    assert.deepEqual(failed.details.captures, [0, 0]);
     if (failedPlacement === "restore") assert.deepEqual(failed.pieces, before.pieces);
     else assert.deepEqual(failed.pieces.map(p => p?.kind ?? null),
       [null, "stone", null, "stone", null, null, null, null, null]);
@@ -293,13 +310,13 @@ test("superko checks the settled board after captures and retry preserves the pr
     play(0, 8);
     const capture = play(0);
     assert.equal(capture.game, "quantum-go");
-    assert.deepEqual(capture.captures, [1, 0]);
+    assert.deepEqual(capture.details.captures, [1, 0]);
     play(1, 7);
     const recapture = play(1);
     assert.match(recapture.notice!, /Superko/);
     assert.deepEqual(recapture.pieces, capture.pieces);
     assert.equal(recapture.game, "quantum-go");
-    assert.deepEqual(recapture.captures, capture.captures);
+    assert.deepEqual(recapture.details.captures, capture.details.captures);
     if (failedPlacement === "retry") {
       assert.deepEqual(recapture, { ...capture, notice: recapture.notice });
       assert.match(tree.describe(head).label, /Superko.*retry/);

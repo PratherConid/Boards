@@ -13,7 +13,7 @@ use crate::datalog::{Budget, Facts, Program, Schema};
 use inputs::Inputs;
 use query::Dependencies;
 
-const BASE_DEFINITIONS: &str = "base_definitions";
+pub(crate) const BASE_DEFINITIONS: &str = "base_definitions";
 
 struct Piece {
     kind: i8,

@@ -122,6 +122,8 @@ export async function localHistory(page) {
   await startGame("go", { "go-cleg-source": program, "setup-rules": JSON.stringify(rules), "setup-title": "Review test" });
   await click("#game-tab-button");
   assert.equal(await evaluate('document.querySelector("#game-summary h3").textContent'), "Game · Go");
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".seat-roster tr > :nth-child(3):not([hidden])"), el => el.textContent)'),
+    ["Captures", "0", "0"]);
   assert.equal(await evaluate('document.querySelector("#game-title").textContent'), "Review test");
   assert.doesNotMatch(await evaluate('document.querySelector("#game-summary").textContent'), /Review test/);
   const openSections = 'document.querySelectorAll("#game-summary details[open]").length';

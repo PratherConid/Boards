@@ -1,7 +1,21 @@
 use crate::{Id, Info, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
 use std::collections::BTreeMap;
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+pub struct MoveOption {
+    pub id: String,
+    pub label: String,
+}
+impl MoveOption {
+    pub fn new(id: impl Into<String>, label: impl Into<String>) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+        }
+    }
+}
 
 #[derive(Clone, Serialize, Deserialize, PartialEq, Eq, PartialOrd, Ord, Debug)]
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
@@ -52,9 +66,12 @@ impl Move {
 }
 
 #[derive(Clone, Serialize, Debug)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS), ts(rename = "MoveChoice"))]
 pub struct Choice {
+    #[cfg_attr(feature = "view-types", ts(type = "Move"))]
     pub r#move: Move,
     pub label: String,
+    #[cfg_attr(feature = "view-types", ts(as = "Vec<usize>"))]
     pub selections: Vec<Id>,
 }
 impl Choice {
@@ -80,6 +97,36 @@ impl Choice {
     pub fn pass() -> Self {
         Self::new(&[], "Pass", [])
     }
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+struct ActionOption<'a> {
+    #[serde(flatten)]
+    option: &'a MoveOption,
+    action: usize,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+#[serde(rename_all = "lowercase")]
+enum FinishKind {
+    Move,
+    Pass,
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ActionView<'a> {
+    vertices: Vec<usize>,
+    options: Vec<ActionOption<'a>>,
+    finish: usize,
+    /// What Finish submits at this prefix, or null when it is unavailable.
+    finish_kind: Option<FinishKind>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "view-types", ts(optional))]
+    hint: Option<String>,
 }
 
 #[derive(Default)]
@@ -114,25 +161,34 @@ impl Draft {
         (self.next, self.complete)
     }
 
-    pub fn view(&self, info: &Info) -> Value {
+    pub fn into_view(mut self, info: &Info) -> ActionView<'_> {
         let count = info.board.len();
-        let options: Vec<_> = info
+        let options = info
             .palette
             .iter()
             .enumerate()
-            .filter_map(|(i, (id, label))| {
+            .filter_map(|(i, option)| {
                 let action = count + i;
                 self.next
                     .contains(&action)
-                    .then(|| json!({ "id":id,"label":label,"action":action }))
+                    .then_some(ActionOption { option, action })
             })
             .collect();
-        let mut value = json!({"vertices":self.next.iter().filter(|&&i|i<count).collect::<Vec<_>>(),
-            "options":options,"finish":info.finish(),"canFinish":self.complete.is_some(),
-            "finishLabel":if self.complete.as_ref().is_some_and(|c|c.r#move.fields.is_empty()){"Pass"}else{"Finish"}});
-        if let Some(hint) = &self.hint {
-            value["hint"] = json!(hint)
+        self.next.retain(|&action| action < count);
+        let finish_kind = self.complete.map(|choice| {
+            // The empty structured move is reserved for a pass.
+            if choice.r#move.fields.is_empty() {
+                FinishKind::Pass
+            } else {
+                FinishKind::Move
+            }
+        });
+        ActionView {
+            vertices: self.next,
+            options,
+            finish: info.finish(),
+            finish_kind,
+            hint: self.hint,
         }
-        value
     }
 }

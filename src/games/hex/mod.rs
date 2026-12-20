@@ -5,7 +5,7 @@ use crate::{
     moves::*,
     Id, Result,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 const COLORS: [&str; 2] = ["Red", "Blue"];
 pub struct Hex {
     info: Info,
@@ -33,7 +33,7 @@ impl Hex {
             _ => return Err("The Hex swap setting must be true or false.".into()),
         };
         let board = grid.build(Layout::Hex)?;
-        let mut info = Info::new("hex", "Hex", board);
+        let mut info = Info::new(GameId::Hex, "Hex", board);
         let goals: [(Vec<_>, Vec<_>); 2] = [
             (
                 (0..size).map(Id::from).collect(),
@@ -46,19 +46,16 @@ impl Hex {
         ];
         info.seats = vec!["Player 1".into(), "Player 2".into()];
         info.colors = vec!["#b14b3f".into(), "#385d9c".into()];
-        info.palette = vec![("swap".into(), "Swap colors".into())];
-        let markers: Vec<_> = goals
+        info.palette.push(MoveOption::new("swap", "Swap colors"));
+        info.markers = goals
             .iter()
             .enumerate()
-            .map(|(color, (first, last))| {
-                json!({
-                    "color": color,
-                    "label": format!("{} goal edge", COLORS[color]),
-                    "vertices": first.iter().chain(last).collect::<Vec<_>>(),
-                })
+            .map(|(color, (first, last))| VertexMarker {
+                color,
+                label: format!("{} goal edge", COLORS[color]),
+                vertices: first.iter().chain(last).copied().collect(),
             })
             .collect();
-        info.extra = json!({"markers": markers});
         Ok(Self {
             info,
             settings: Settings { size, swap },
@@ -115,14 +112,14 @@ impl Game for Hex {
             0,
         ))
     }
-    fn view(&self, p: &Position<State>) -> Value {
-        let mut v = board_view(stones(&p.state.cells, &COLORS));
-        v["seatColors"] = json!(p.state.colors);
-        v["highlighted"] = json!(p.state.chain);
+    fn view<'a>(&'a self, p: &'a Position<State>) -> BoardView<'a> {
+        let mut view = BoardView::new(GameView::Hex, stones(&p.state.cells, &COLORS));
+        view.seat_colors = Some(p.state.colors.map(|id| id.index() as i64).into());
+        view.highlighted = Some(p.state.chain.as_slice().into());
         if self.settings.swap && p.ply == 1 && p.result.is_none() {
-            v["notice"] = json!("Place a stone or swap colors")
+            view.notice = Some("Place a stone or swap colors".into());
         }
-        v
+        view
     }
     fn fields(&self) -> &[&str] {
         &["at", "opening"]
@@ -163,7 +160,7 @@ impl Game for Hex {
             next.state.chain = self.connection(&next.state.cells, color);
             if !next.state.chain.is_empty() {
                 next.result = Some(Outcome::new(
-                    "goal",
+                    Termination::Goal,
                     vec![p.actor.index()],
                     "Connected opposite edges",
                 ))

@@ -1,5 +1,8 @@
+import type { ActionView, MoveChoice } from "./views.generated.js";
 import type { Id64 } from "./id.js";
-import type { VertexId, VertexIndex } from "./board.js";
+import type { VertexId } from "./board.js";
+
+export type { ActionView, MoveChoice };
 
 export type VertexSelection = { readonly kind: "vertex"; readonly id: VertexId };
 export type VertexList<Ids extends readonly VertexId[] = readonly VertexId[]> = { readonly kind: "vertices"; readonly ids: Ids };
@@ -16,26 +19,6 @@ export type ActionId = Id64;
 export type ActionIndex = number;
 export const actionVersion = 1;
 
-export interface MoveOption {
-  readonly id: string;
-  readonly label: string;
-}
-
-export interface MoveChoice<Structured extends Move = Move> {
-  readonly move: Structured;
-  readonly label: string;
-  readonly selections: readonly ActionIndex[];
-}
-
-export interface ActionView {
-  readonly vertices: readonly VertexIndex[];
-  readonly options: readonly (MoveOption & { action: ActionIndex })[];
-  readonly finish: ActionIndex;
-  readonly canFinish: boolean;
-  readonly finishLabel: string;
-  readonly hint?: string;
-}
-
 export interface MoveInput {
   inspect(prefix: readonly ActionId[]): ActionView;
   decode(actions: readonly ActionId[]): MoveChoice;
@@ -48,5 +31,20 @@ export const vertices = <const Ids extends readonly VertexId[]>(...ids: Ids): Ve
 export const option = <Id extends string>(id: Id): OptionSelection<Id> => ({ kind: "option", id });
 
 export function inactiveActions(finish: ActionIndex): ActionView {
-  return { vertices: [], options: [], finish, canFinish: false, finishLabel: "Finish" };
+  return { vertices: [], options: [], finish, finishKind: null };
+}
+
+/** Return the human player's action sequence, or undefined to keep the draft open. */
+export function completeSelection(
+  draft: readonly ActionIndex[], actions: ActionView, intent: "play" | "finish" | "pass",
+): ActionIndex[] | undefined {
+  if (intent === "play" && (actions.finishKind !== "move" || actions.vertices.length || actions.options.length)) return;
+  if (intent === "pass" && actions.finishKind !== "pass") throw new Error("Passing is unavailable.");
+  if (actions.finishKind === null) throw new Error("Complete the move before submitting.");
+  return [...draft, actions.finish];
+}
+
+export function finishLabel({ finishKind }: ActionView): string | null {
+  if (finishKind === null) return null;
+  return finishKind === "pass" ? "Pass" : "Finish";
 }

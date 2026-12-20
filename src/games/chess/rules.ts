@@ -1,8 +1,7 @@
 import type { EmbeddedGraph } from "../../core/board.js";
 import type { GridDimensions } from "../../core/grid.js";
 import { engineRules } from "../../engine/adapter.js";
-import type { pieceNames } from "./pieces.js";
-import type { ProgramName } from "./program-names.js";
+import type { ChessMetadata } from "../../core/views.generated.js";
 
 type Generated =
   | { readonly opening: "xiangqi"; readonly seed?: never }
@@ -23,8 +22,6 @@ type ChessStart =
   | ({ readonly variant: "rectangular" | "cylinder"; readonly dimensions: GridDimensions } & GridStart)
   | ({ readonly variant: "hexagonal"; readonly size: number; readonly fen?: never } & LabeledStart)
   | ({ readonly variant: "graph"; readonly board: EmbeddedGraph; readonly fen?: never } & LabeledStart);
-
-export type ChessPrograms = Readonly<Record<ProgramName, string>>;
 
 export interface CustomPiece {
   readonly name: string;
@@ -57,35 +54,19 @@ export type ChessDefinition = { readonly game: "chess" } & ChessSettings & Chess
   | { readonly variant: "graph"; readonly board: EmbeddedGraph; readonly position: string; readonly fen?: never }
 );
 
-type PieceSymbols = Readonly<Record<typeof pieceNames[number], string>>;
-
-export interface ChessMetadata {
-  readonly defaultPrograms: ChessPrograms;
-  readonly pieceSymbols: PieceSymbols;
-}
-
-export interface ChessRuleDefaults {
-  readonly programs: ChessPrograms;
-  readonly pieceSymbols: PieceSymbols;
-}
-
 export function chessRules(options: ChessOptions = {}) {
   return engineRules({ ...options, game: "chess" });
 }
 
-type ChessDefaults = ChessSettings & ChessRuleDefaults & { readonly fen: string };
+type ChessDefaults = ChessSettings & ChessMetadata & { readonly fen: string };
 let defaults: ChessDefaults | undefined;
 
 /** The setup editor and record tools share the engine's defaults. */
 export function chessDefaults(): ChessDefaults {
   if (!defaults) {
-    const { defaultPrograms: programs, pieceSymbols, resolved: { fen, checkAttackOnKing, drawLimits } } = chessRules();
+    const { metadata, resolved: { fen, checkAttackOnKing, drawLimits } } = chessRules();
     if (!fen) throw new Error("Missing standard Chess opening.");
-    defaults = Object.freeze({
-      fen,
-      programs: Object.freeze(programs), pieceSymbols: Object.freeze(pieceSymbols),
-      checkAttackOnKing, drawLimits: Object.freeze(drawLimits),
-    });
+    defaults = Object.freeze({ ...metadata, fen, checkAttackOnKing, drawLimits });
   }
   return defaults;
 }

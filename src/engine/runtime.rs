@@ -1,8 +1,9 @@
 use crate::{
-    ai::{Analysis, Evaluate, Prediction, Settings},
+    ai::{Analysis, Descriptor, Evaluate, Prediction, Settings},
     event::RuleEvent,
     game::*,
     moves::*,
+    status::StoredPosition,
     Id, Result,
 };
 use serde::Deserialize;
@@ -73,6 +74,19 @@ pub trait Runtime {
     fn info(&self) -> Value;
     fn request(&mut self, position: Option<Id>, request: Request, sequence: Id) -> Result<Value>;
 }
+
+#[derive(serde::Serialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+pub struct Initialization<'a, Resolved> {
+    #[serde(flatten)]
+    info: &'a Info,
+    root: StoredPosition<'a>,
+    resolved: Resolved,
+    metadata: GameMetadata<'a>,
+    samplers: Vec<&'static str>,
+    evaluators: Vec<Descriptor>,
+}
+
 struct Store<G: Evaluate> {
     game: Rc<G>,
     validated: Option<(Id, Choice)>,
@@ -80,15 +94,15 @@ struct Store<G: Evaluate> {
     analysis: Analysis<G>,
 }
 impl<G: Evaluate> Store<G> {
-    fn point(&self, handle: Id) -> Value {
+    fn point(&self, handle: Id) -> StoredPosition<'_> {
         let p = &self.positions[handle.index()];
-        json!({
-            "handle":handle,
-            "checkpoint":Id::from(self.positions.len()),
-            "status":self.game.status(p),
-            "ply":self.game.displayed_ply(p),
-            "resigned":self.game.resigned(p),
-        })
+        StoredPosition {
+            handle,
+            checkpoint: Id::from(self.positions.len()),
+            status: self.game.status(p),
+            ply: self.game.displayed_ply(p),
+            resigned: self.game.resigned(p),
+        }
     }
 }
 
@@ -106,17 +120,14 @@ impl crate::GameOperation for Open {
 }
 impl<G: Evaluate> Runtime for Store<G> {
     fn info(&self) -> Value {
-        let mut info = self.game.info().view();
-        info["root"] = self.point(0.into());
-        info["resolved"] = json!(self.game.definition());
-        info["samplers"] = json!(self
-            .game
-            .samplers()
-            .iter()
-            .map(|s| s.id)
-            .collect::<Vec<_>>());
-        info["evaluators"] = json!(self.analysis.registry.descriptors());
-        info
+        json!(Initialization {
+            info: self.game.info(),
+            root: self.point(0.into()),
+            resolved: self.game.definition(),
+            metadata: self.game.metadata(),
+            samplers: self.game.samplers().iter().map(|s| s.id).collect(),
+            evaluators: self.analysis.registry.descriptors(),
+        })
     }
     fn request(&mut self, id: Option<Id>, request: Request, sequence: Id) -> Result<Value> {
         let game = &*self.game;
@@ -167,16 +178,12 @@ impl<G: Evaluate> Runtime for Store<G> {
             | Request::Rollback { .. }
             | Request::Evaluator { .. } => unreachable!(),
             Request::Preview { actions: ids } => Ok(json!(game.preview(p, &actions(&ids)?))),
-            Request::View => {
-                let mut view = game.view(p);
-                view["game"] = json!(game.info().id);
-                Ok(view)
-            }
+            Request::View => Ok(json!(game.view(p))),
             Request::Retained { target } => Ok(json!(game.retained(p, position(target)?))),
             Request::Notation { text } => Ok(json!(game.notation(p, &text)?)),
-            Request::Inspect { actions: ids } => {
-                Ok(game.inspect(p, &actions(&ids)?).view(game.info()))
-            }
+            Request::Inspect { actions: ids } => Ok(json!(game
+                .inspect(p, &actions(&ids)?)
+                .into_view(game.info()))),
             Request::Analyze { settings } => {
                 self.analysis
                     .start(Rc::clone(&self.game), p.clone(), id, settings, sequence)

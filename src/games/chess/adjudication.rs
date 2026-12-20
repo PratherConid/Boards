@@ -38,11 +38,14 @@ impl DrawLimits {
         Ok(limits)
     }
 
-    pub(super) fn setting(&self) -> Value {
-        json!({
-            "label": "No capture or pawn move",
-            "value": format!("Claim after {}, automatic after {} (moves per player)", self.claim, self.automatic)
-        })
+    pub(super) fn setting(&self) -> Setting {
+        Setting::new(
+            "No capture or pawn move",
+            format!(
+                "Claim after {}, automatic after {} (moves per player)",
+                self.claim, self.automatic
+            ),
+        )
     }
 
     fn claimable(&self, half: u64) -> bool {
@@ -91,7 +94,7 @@ impl Adjudication {
     }
 
     pub fn scores(&self, result: Option<&Outcome>, side: i8) -> Option<[f64; 2]> {
-        if self.stalemate != Stalemate::Split || result?.kind != "stalemate" {
+        if self.stalemate != Stalemate::Split || result?.kind != Termination::Stalemate {
             return None;
         }
         let mut scores = [0.75; 2];
@@ -122,7 +125,7 @@ impl Chess {
             },
             actor: actor.into(),
             ply,
-            result: Some(Outcome::new("king-capture", vec![winner], reason)),
+            result: Some(Outcome::new(Termination::KingCapture, vec![winner], reason)),
         }
     }
 
@@ -157,13 +160,13 @@ impl Chess {
     fn no_moves(&self, b: &Board, in_check: bool) -> Outcome {
         let winner = seat(-b.side);
         if in_check {
-            return Outcome::new("checkmate", vec![winner], "Checkmate");
+            return Outcome::new(Termination::Checkmate, vec![winner], "Checkmate");
         }
         let winners = match self.adjudication.stalemate {
             Stalemate::Draw => vec![],
             Stalemate::Split => vec![winner],
         };
-        Outcome::new("stalemate", winners, "Stalemate")
+        Outcome::new(Termination::Stalemate, winners, "Stalemate")
     }
 
     pub(super) fn can_win(
@@ -215,19 +218,27 @@ impl Chess {
             return Some(self.no_moves(b, s.in_check));
         }
         if s.can_win == [false, false] {
-            return Some(Outcome::new("dead-position", vec![], "Dead position"));
+            return Some(Outcome::new(
+                Termination::DeadPosition,
+                vec![],
+                "Dead position",
+            ));
         }
         let limit = self.draw_limits.automatic;
         if b.half / 2 >= limit {
             let unit = if limit == 1 { "move" } else { "moves" };
             return Some(Outcome::new(
-                "move-limit",
+                Termination::MoveLimit,
                 vec![],
                 format!("{limit} {unit} per player without a capture or pawn move"),
             ));
         }
         if s.repeats() >= 5 {
-            return Some(Outcome::new("repetition", vec![], "Fivefold repetition"));
+            return Some(Outcome::new(
+                Termination::Repetition,
+                vec![],
+                "Fivefold repetition",
+            ));
         }
         None
     }
@@ -252,7 +263,11 @@ impl Chess {
         };
         let mut next = p.clone();
         next.result = Some(Outcome::new(
-            if timeout { "timeout" } else { "resignation" },
+            if timeout {
+                Termination::Timeout
+            } else {
+                Termination::Resignation
+            },
             if possible { vec![winner] } else { vec![] },
             reason,
         ));

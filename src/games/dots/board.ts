@@ -1,10 +1,19 @@
 import type { EmbeddedGraph, GraphDefinition, VertexIndex } from "../../core/board.js";
+import type { BoardView } from "../../core/rules.js";
 
-export interface DotsView {
-  readonly decoration: {
-    readonly edgeColors: readonly (number | null)[];
-    readonly faces: readonly { readonly vertices: readonly VertexIndex[]; readonly color: number }[];
-  };
+export function claims(position: BoardView) {
+  if (position.game !== "dots") throw new Error("Expected a Dots and Boxes position.");
+  return position.details;
+}
+
+export function forEachClaimedEdge(
+  board: EmbeddedGraph, position: BoardView, visit: (a: VertexIndex, b: VertexIndex, color: number) => void,
+) {
+  for (const [id, color] of claims(position).edgeColors.entries()) {
+    if (color === null) continue;
+    const [a, b] = board.edges[id];
+    visit(a, b, color);
+  }
 }
 
 export interface DotsConfig {

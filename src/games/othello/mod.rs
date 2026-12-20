@@ -5,7 +5,7 @@ use crate::{
     moves::*,
     Result,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 
 pub struct Othello {
     info: Info,
@@ -34,13 +34,13 @@ pub(crate) fn recipe(size: &str) -> Result<Value> {
         .width
         .checked_mul(dimensions.height)
         .ok_or("Grid size overflow.")?;
-    Ok(json!({"game":"othello","dimensions":dimensions}))
+    Ok(serde_json::json!({"game":"othello","dimensions":dimensions}))
 }
 
 impl Othello {
     pub fn new(config: &Value) -> Result<Self> {
         let grid = Grid::dimensions(config.get("dimensions"), 8, 2)?;
-        let info = Info::new("othello", "Othello", grid.graph()?);
+        let info = Info::new(GameId::Othello, "Othello", grid.graph()?);
         Ok(Self { info, grid })
     }
     /// Directions with bracketed opponent discs and the length of each run.
@@ -73,7 +73,7 @@ impl Othello {
         let scores = [1, 2].map(|color| cells.iter().filter(|&&n| n == color).count());
         let result = (legal.is_empty() && playable(2 - actor as u64).next().is_none()).then(|| {
             let winners = (0..2).filter(|&i| scores[i] > scores[1 - i]).collect();
-            Outcome::new("no-moves", winners, "Neither player can move")
+            Outcome::new(Termination::NoMoves, winners, "Neither player can move")
         });
         Position {
             state: Discs {
@@ -111,10 +111,10 @@ impl Game for Othello {
         cells[c + width] = 1;
         Ok(self.position(cells, 0, 0))
     }
-    fn view(&self, p: &Position<Discs>) -> Value {
-        let mut v = board_view(pieces(&p.state.cells, "disc"));
-        v["scores"] = json!(p.state.scores);
-        v
+    fn view<'a>(&'a self, p: &'a Position<Discs>) -> BoardView<'a> {
+        let mut view = BoardView::new(GameView::Othello, pieces(&p.state.cells, "disc"));
+        view.scores = Some(p.state.scores.map(|n| n as f64).into());
+        view
     }
     fn draft(&self, p: &Position<Discs>, prefix: &[usize]) -> Draft {
         match prefix {

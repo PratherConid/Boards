@@ -126,7 +126,10 @@ impl Evaluate for Go {
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     fn terminal_labels(&self, p: &Position<State>) -> Option<Vec<usize>> {
-        if !matches!(p.result.as_ref()?.kind, "passes" | "move-limit") {
+        if !matches!(
+            p.result.as_ref()?.kind,
+            Termination::Passes | Termination::MoveLimit
+        ) {
             return None;
         }
         let cells = p.state.world.cells();

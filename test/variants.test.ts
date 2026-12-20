@@ -24,7 +24,7 @@ test("checkers keeps a double jump in the draft and settles the full capture at 
   assert.deepEqual(tree.actions(0).vertices, [9]);
   const intermediate = tree.actions(0, [9, 27]);
   assert.deepEqual(intermediate.vertices, [45]);
-  assert.equal(intermediate.canFinish, false);
+  assert.equal(intermediate.finishKind, null);
   assert.equal(tree.preview(0, [9, 27])?.[27]?.color, 0);
   assert.equal(tree.view(0).pieces[18]?.color, 1, "the draft leaves the parent intact");
   const last = tree.branch(0, [9, 27, 45, intermediate.finish]);
@@ -53,7 +53,7 @@ test("international draughts requires maximum capture and crowns only after the 
   const flying = new GameTree(checkersRules({ setup: blockers, variant: "international" }));
   assert.ok(flying.actions(0, [44]).vertices.includes(77));
   assert.deepEqual(flying.preview(0, [44])!.flatMap((piece, id) => piece?.captureTarget ? [id] : []), [33, 55]);
-  assert.equal(flying.actions(0, [44, 77]).canFinish, true, "the jumped disc still blocks a return along that diagonal");
+  assert.equal(flying.actions(0, [44, 77]).finishKind, "move", "the jumped disc still blocks a return along that diagonal");
 });
 
 test("rectangular checkers balance the starting armies and use the last rank for promotion", () => {
@@ -106,7 +106,7 @@ test("rectangular Othello can play and replay moves beyond the board width", () 
 test("Gomoku preserves ordered Swap2 placements and distinguishes a five from an overline", () => {
   const swap = new GameTree(gomokuRules("swap2", 9));
   const finish = swap.actions(0).finish;
-  assert.equal(swap.actions(0, [40, 40]).canFinish, false);
+  assert.equal(swap.actions(0, [40, 40]).finishKind, null);
   const opening = swap.branch(0, [40, 41, 49, finish]);
   assert.deepEqual(swap.view(opening).pieces.slice(40, 42).map(piece => piece?.color), [0, 1]);
   const offer = swap.actions(opening).options.find(choice => choice.id === "extend")!.action;
@@ -185,7 +185,7 @@ test("Dots and Boxes can claim two faces with one edge and grants the same playe
   assert.equal(position.game, "dots");
   assert.equal(position.actor, 0);
   assert.deepEqual(position.scores, [2, 0]);
-  assert.equal(position.decoration.faces.length, 2);
+  assert.equal(position.details.faces.length, 2);
   assert.deepEqual(tree.view(before).scores, [0, 0]);
   const end = [[2, 3], [3, 7], [6, 7]].reduce(apply, shared);
   assert.deepEqual(tree.view(end).result, { kind: "score", winners: [0], reason: "All edges claimed" });
@@ -225,7 +225,7 @@ test("Dots and Boxes awards only the faces chosen by a Cleg selector", () => {
   const end = restored.view(head);
   assert.equal(end.scores?.reduce((total, score) => total + score, 0), 1);
   assert.equal(end.game, "dots");
-  assert.deepEqual(end.decoration.faces.map(face => face.vertices), faces);
+  assert.deepEqual(end.details.faces.map(face => face.vertices), faces);
 });
 
 test("a Goes twisted-square preset and its recorded moves import", () => {

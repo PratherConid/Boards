@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { gzip } from "node:zlib";
 import { boardPresetNames, boardPresetUrl } from "../assets/cleg-presets.js";
 import { clegFontNames } from "../core/cleg/font-names.js";
-import { programFile, programNames as chessProgramNames } from "../games/chess/program-names.js";
+import { programFile, programNames as chessProgramNames } from "../games/chess/pieces.js";
 import { projectRoot } from "../project-paths.js";
 
 const types: Record<string, string> = {

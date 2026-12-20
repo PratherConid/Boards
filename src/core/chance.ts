@@ -1,8 +1,6 @@
-export interface ChanceOutcome {
-  readonly id: string;
-  readonly label: string;
-  readonly weight: number;
-}
+import type { ChanceOutcome } from "./views.generated.js";
+
+export type { ChanceOutcome };
 
 export type RandomIndex = (size: number) => number;
 

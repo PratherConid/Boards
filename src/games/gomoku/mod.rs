@@ -48,7 +48,7 @@ impl Gomoku {
             .as_u64()
             .filter(|n| (1..=9007199254740991).contains(n))
             .ok_or("Stones in a row to win must be a positive integer.")?;
-        let mut info = Info::new("gomoku", "Gomoku", grid.graph()?);
+        let mut info = Info::new(GameId::Gomoku, "Gomoku", grid.graph()?);
         if variant == Variant::Swap2 {
             info.title.push_str(" · Swap2");
             info.seats = vec!["Player 1".into(), "Player 2".into()];
@@ -57,7 +57,7 @@ impl Gomoku {
                 ("white", "Play White"),
                 ("extend", "Add two stones"),
             ]
-            .map(|(k, v)| (k.into(), v.into()))
+            .map(|(id, label)| MoveOption::new(id, label))
             .into();
         }
         info.title += &format!(
@@ -98,7 +98,11 @@ impl Gomoku {
             .any(|n| self.wins(n))
     }
     fn win(&self, actor: usize) -> Outcome {
-        Outcome::new("goal", vec![actor], format!("{} in a row", self.target))
+        Outcome::new(
+            Termination::Goal,
+            vec![actor],
+            format!("{} in a row", self.target),
+        )
     }
 }
 impl Game for Gomoku {
@@ -133,13 +137,19 @@ impl Game for Gomoku {
             0,
         ))
     }
-    fn view(&self, p: &Position<State>) -> Value {
-        let mut v = board_view(stones(&p.state.cells, &["Black", "White"]));
-        v["seatColors"] = p
-            .state
-            .black
-            .map_or_else(|| json!([-1, -1]), |b| json!([b, 1 - b.index()]));
-        v
+    fn view<'a>(&'a self, p: &'a Position<State>) -> BoardView<'a> {
+        let mut view = BoardView::new(
+            GameView::Gomoku,
+            stones(&p.state.cells, &["Black", "White"]),
+        );
+        view.seat_colors = Some(match p.state.black {
+            Some(black) => {
+                let black = black.index() as i64;
+                vec![black, 1 - black]
+            }
+            None => vec![-1, -1],
+        });
+        view
     }
     fn fields(&self) -> &[&str] {
         &["at", "color", "choice", "opening"]
@@ -183,7 +193,7 @@ impl Game for Gomoku {
                 });
             }
             if a.len() == 1 && (n..=n + 1).contains(&a[0]) {
-                let (id, label) = &self.info.palette[a[0] - n];
+                let MoveOption { id, label } = &self.info.palette[a[0] - n];
                 return Draft::done(Choice::new(a, label, [("color", option(id))]));
             }
             if phase != Phase::Respond || a[0] != n + 2 {
@@ -225,7 +235,11 @@ impl Game for Gomoku {
             if self.line(&s.cells, i) {
                 next.result = Some(self.win(p.actor.index()))
             } else if !s.cells.contains(&0) {
-                next.result = Some(Outcome::new("board-full", vec![], "Board is full"))
+                next.result = Some(Outcome::new(
+                    Termination::BoardFull,
+                    vec![],
+                    "Board is full",
+                ))
             }
         } else if a.len() == 1 {
             let black = if a[0] == self.grid.len() {

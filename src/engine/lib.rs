@@ -18,6 +18,8 @@ mod datalog;
 mod dots;
 mod event;
 mod game;
+#[path = "../games/views.rs"]
+mod game_views;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 mod generated;
 #[path = "../games/go/mod.rs"]
@@ -28,6 +30,7 @@ mod graph;
 #[path = "../games/hex/mod.rs"]
 mod hex;
 mod id;
+mod info;
 mod moves;
 #[path = "../games/othello/mod.rs"]
 mod othello;
@@ -35,6 +38,13 @@ mod othello;
 mod quantum;
 mod runtime;
 mod sampling;
+mod status;
+mod view;
+
+#[cfg(feature = "view-types")]
+mod view_types;
+#[cfg(feature = "view-types")]
+pub use view_types::view_types;
 
 use game::Info;
 use id::Id;
@@ -51,17 +61,21 @@ trait GameOperation {
 }
 
 fn with_game<T: GameOperation>(mut config: Value, operation: T) -> Result<T::Output> {
-    match config["game"].as_str() {
-        Some("quantum-go") => operation.apply(quantum::Quantum::new(config)?),
-        Some("gomoku") => operation.apply(gomoku::Gomoku::new(&config)?),
-        Some("hex") => operation.apply(hex::Hex::new(&config)?),
-        Some("dots") => operation.apply(dots::Dots::new(config)?),
-        Some("amazons") => operation.apply(amazons::Amazons::new(config)?),
-        Some("checkers") => operation.apply(checkers::Checkers::new(config)?),
-        Some("chess") => operation.apply(chess::Chess::new(config)?),
-        Some("go") => operation.apply(go::Go::new(config["rules"].take())?),
-        Some("othello") => operation.apply(othello::Othello::new(&config)?),
-        _ => Err("Unknown game.".into()),
+    use game::GameId;
+    let game = config["game"]
+        .as_str()
+        .and_then(|id| id.parse().ok())
+        .ok_or("Unknown game.")?;
+    match game {
+        GameId::Amazons => operation.apply(amazons::Amazons::new(config)?),
+        GameId::Checkers => operation.apply(checkers::Checkers::new(config)?),
+        GameId::Chess => operation.apply(chess::Chess::new(config)?),
+        GameId::Dots => operation.apply(dots::Dots::new(config)?),
+        GameId::Go => operation.apply(go::Go::new(config["rules"].take())?),
+        GameId::Gomoku => operation.apply(gomoku::Gomoku::new(&config)?),
+        GameId::Hex => operation.apply(hex::Hex::new(&config)?),
+        GameId::Othello => operation.apply(othello::Othello::new(&config)?),
+        GameId::QuantumGo => operation.apply(quantum::Quantum::new(config)?),
     }
 }
 

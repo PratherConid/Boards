@@ -76,7 +76,7 @@ test("graph pawns advance on every edge ahead and promote only where none contin
   const board = compileClegBoard("twsqB(7,7,2);");
   const start = chessRules({ variant: "graph", board });
   const step = start.input(start.initial).inspect([15, 40]); // V16–V41, followed by two slanted edges
-  assert.ok(step.canFinish);
+  assert.equal(step.finishKind, "move");
   assert.deepEqual(step.options, []);
   const far = chessRules({ variant: "graph", board, position: "w KV1 PV178 kV196" });
   assert.equal(far.input(far.initial).inspect([177, 179]).options.length, 4);

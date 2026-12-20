@@ -27,6 +27,8 @@ npm start
 
 In Windows PowerShell, use `npm.cmd` if the shell blocks `npm.ps1`. The build uses `.rust/cargo` for the Cargo cache and recognizes an optional project-local rustup installation under `.rust/cargo/bin` and `.rust/rustup`. By default, npm runs Rust tests under `target/tests/` so the editor can keep using `target/debug/`. Keep build outputs, including any `CARGO_TARGET_DIR` override, inside Boards.
 
+When changing the [Rust game views](Architecture.md#game-and-move-input-apis), run `npm run generate:views` to refresh the TypeScript types. `npm test` checks that they match.
+
 Open `http://127.0.0.1:4173`. The site opens a local Chess game. Use **New game** to choose a ruleset and board, or **Connect** to register or log in. Local games live in the current tab until you reload or close it. Use **More → Export game** to keep a JSON copy, then **Import game or preset** to reopen it.
 
 For online play, connect to the same Boards server. You can sign in as different players in two tabs or windows of one browser. If a copied tab opens with the first player's account, choose **Switch account** to sign in as the second player there. Click **Connect** or your username to enter a server URL, match link, or match ID.
@@ -390,9 +392,9 @@ Dots and Boxes shares the **Board Constructor** and adds a **Shape Selector**. T
 
 Board sizes have no fixed upper bound in local or online games. For example, you can start 30×30 Hex by entering 30 for **Board width**. Openings still need enough space for their pieces. Very large games can run out of memory, exceed the Cleg or Datalog work budget, or exceed the 2 MiB online request limit. Online Go supports up to 12 seats and 16 colors.
 
-All boards and setup previews use WebGL 2 and open with the camera directly overhead. **Reset view** returns to that angle. In Go, Quantum Go, Gomoku, and Dots and Boxes, you can select unmarked intersections directly. Go marks hoshi with small spheres and centers stones on their vertices.
+All boards and setup previews use WebGL 2 and open with the camera directly overhead. **View → Reset** restores the starting angle, center, and zoom. In Go, Quantum Go, Gomoku, and Dots and Boxes, you can select unmarked intersections directly. Go marks hoshi with small spheres and centers stones on their vertices.
 
-Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. **Lock board view** disables camera gestures for the current game. Each game starts unlocked and remembers its own lock setting in this tab until you reload. **Zoom in** and **Zoom out** work while the view is locked. Arrow keys move focus across the board, and Enter selects the focused point.
+Drag to orbit, Shift+drag to pan, and scroll or pinch to zoom. On touchscreens, drag with two fingers to pan. In the **View** menu, **Lock board** toggles camera gestures for the current game. **Reset and Lock** restores the starting view and disables camera gestures. Each game starts unlocked and remembers its own lock setting in this tab until you reload. **Zoom in** and **Zoom out** work while the view is locked. Arrow keys move focus across the board, and Enter selects the focused point.
 
 Choose **Focused** next to **Control** to hide the sidebars and secondary controls while keeping the board in the current browser window. The history arrows and ply count are centered in the left half of the toolbar, with move controls centered in the right half. On narrow screens, each group gets its own centered row. Use **Exit focused mode** (shortened to **Exit** on phones) or Escape to return to the workspace.
 

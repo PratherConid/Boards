@@ -1,4 +1,5 @@
-import type { ActionView, Move } from "../core/move.js";
+import { selectionLabels } from "../core/commands.js";
+import { completeSelection, inactiveActions, type ActionView, type Move } from "../core/move.js";
 import type { RandomSelfPlay } from "../match/self-play.js";
 import { AiController } from "./ai-controller.js";
 import { AiSearch } from "./ai-search.js";
@@ -13,7 +14,7 @@ import type { MatchAccess } from "./match-access.js";
 import { canDecide, playControls } from "./play-controls.js";
 import { PlayroomView } from "./playroom-view.js";
 
-const hideAction: ActionView = { vertices: [], options: [], finish: 0, canFinish: false, finishLabel: "Finish" };
+const hideAction = inactiveActions(0);
 
 export class Playroom {
   private readonly ai = new AiController(new AiSearch(), {
@@ -60,10 +61,10 @@ export class Playroom {
     this.when("reset-view", () => this.board.reset());
     this.when("zoom-in", () => this.board.changeZoom(1.25));
     this.when("zoom-out", () => this.board.changeZoom(.8));
-    this.when("lock-view", () => {
-      const { viewport } = this.place;
-      viewport.locked = !viewport.locked;
-      element("lock-view").setAttribute("aria-pressed", String(viewport.locked));
+    this.when("lock-view", () => this.setViewLocked(!this.place.viewport.locked));
+    this.when("reset-and-lock", () => {
+      this.board.reset();
+      this.setViewLocked(true);
     });
     window.setInterval(() => {
       if (!this.match?.session.clock) return;
@@ -96,6 +97,11 @@ export class Playroom {
 
   private when(id: string, action: () => unknown): void {
     element(id).addEventListener("click", () => { void this.run(action); });
+  }
+
+  private setViewLocked(locked: boolean): void {
+    this.place.viewport.locked = locked;
+    this.view.renderViewLock(locked);
   }
 
   async run<T>(action: () => T | Promise<T>): Promise<void> {
@@ -220,8 +226,7 @@ export class Playroom {
     const { game } = this.place.match.session;
     try {
       const next = game.selectLabels(this.node, this.draft, targets);
-      const { vertices, options } = game.actions(this.node, next);
-      return [...vertices.map(id => game.info.board.vertices[id].label), ...options.map(option => option.id)];
+      return selectionLabels(game.info.board.vertices, game.actions(this.node, next));
     } catch { return []; }
   }
 
@@ -239,17 +244,15 @@ export class Playroom {
     await this.choose(game.selectLabels(this.node, this.draft, targets));
   }
 
-  private async choose(draft: number[]): Promise<void> {
+  private async choose(draft: number[], intent: "play" | "finish" | "pass" = "play"): Promise<void> {
     this.draft = draft;
-    const actions = this.actions();
-    if (actions.canFinish && !actions.vertices.length && !actions.options.length) await this.finish();
+    const decision = completeSelection(draft, this.actions(), intent);
+    if (decision) await this.commit(decision);
     else this.positionChanged();
   }
 
-  async finish(): Promise<void> {
-    const actions = this.actions();
-    if (!actions.canFinish) throw new Error("Complete the move before submitting.");
-    await this.commit([...this.draft, actions.finish]);
+  finish(intent: "finish" | "pass" = "finish"): Promise<void> {
+    return this.choose(this.draft, intent);
   }
 
   private async commit(decision: Move | number[], variation = false): Promise<void> {
@@ -264,11 +267,6 @@ export class Playroom {
         }
       } else await match.submit(revision, decision);
     });
-  }
-
-  async pass(): Promise<void> {
-    if (this.draft.length || this.actions().finishLabel !== "Pass") throw new Error("Passing is unavailable.");
-    await this.finish();
   }
 
   async resign(): Promise<void> {

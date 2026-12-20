@@ -1,4 +1,9 @@
-use crate::{game::Info, graph::Graph, Id, Result};
+use crate::{
+    game::{GameId, Info, Setting},
+    graph::Graph,
+    moves::MoveOption,
+    Id, Result,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
@@ -69,17 +74,17 @@ pub(super) const MAX_LIMIT: u64 = (1 << 53) - 1;
 
 impl Config {
     pub fn info(&self, board: Graph) -> Info {
-        let mut info = Info::new("go", "Go", board);
+        let mut info = Info::new(GameId::Go, "Go", board);
         info.version = REVISION;
         info.seats = (1..=self.seat_count)
             .map(|seat| format!("Seat {seat}"))
             .collect();
         info.colors = self.stones.clone();
         info.palette = (1..=self.stones.len())
-            .map(|id| (format!("stone-{id}"), id.to_string()))
+            .map(|id| MoveOption::new(format!("stone-{id}"), id.to_string()))
             .collect();
         info.features.retained = true;
-        info.extra = json!({"settings":self.settings(&info.seats)});
+        info.settings = self.settings(&info.seats);
         info
     }
 
@@ -167,10 +172,9 @@ impl Config {
         }
         Ok(c)
     }
-    pub(super) fn settings(&self, seats: &[String]) -> Vec<Value> {
+    fn settings(&self, seats: &[String]) -> Vec<Setting> {
         let mut settings = vec![];
-        let mut add =
-            |label: &str, value: String| settings.push(json!({"label":label,"value":value}));
+        let mut add = |label, value: String| settings.push(Setting::new(label, value));
         add(
             "Scoring",
             match self.score_rule {

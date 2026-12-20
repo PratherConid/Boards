@@ -2,7 +2,8 @@ import { element } from "../../../web/dom.js";
 import type { SetupChanged } from "../../../web/setup/fields.js";
 import { predicateReference } from "../../../web/setup/move-programs.js";
 import { pieceNames } from "../pieces.js";
-import type { ChessExtensions, ChessRuleDefaults, CustomPiece } from "../rules.js";
+import type { ChessMetadata } from "../../../core/views.generated.js";
+import type { ChessExtensions, CustomPiece } from "../rules.js";
 
 export const ruleFields = `
   <fieldset class="move-programs" id="chess-base">
@@ -27,7 +28,7 @@ export const ruleFields = `
       <p>When attack checking is off, <code>enemy(T)</code> and <code>available(T)</code> include the opposing King or General. Save custom games with Boards JSON.</p>`)}
   </fieldset>`;
 
-export function installRuleEditor(defaults: ChessRuleDefaults, changed: SetupChanged): () => ChessExtensions {
+export function installRuleEditor(defaults: ChessMetadata, changed: SetupChanged): () => ChessExtensions {
   element("chess-base-default").textContent = defaults.programs.base_definitions;
   const extra = element<HTMLTextAreaElement>("chess-base-definitions");
   for (const section of [element("chess-base"), element("chess-programs")]) {

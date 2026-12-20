@@ -330,7 +330,7 @@ test("Quantum Go anchors the disc, number and resolution ring together until the
   const territory = (node: number) => {
     const view = game.view(node);
     assert.equal(view.game, "quantum-go");
-    return view.territory;
+    return view.details.territory;
   };
   assert.deepEqual(territory(first), [0, 1, 1, 1, 1, 1, 1, 1, 0]);
   assert.deepEqual(territory(pending), Array(9).fill(0), "the new stone already borders the region during resolution");

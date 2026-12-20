@@ -96,6 +96,14 @@
 .tool-popover button { text-align: left; white-space: normal; }
 #game-exports { display: contents; }
 .view-gestures { max-width: 185px; padding: 5px; font-size: .78rem; color: var(--muted); }
+@media (max-height: 510px) and (min-width: 480px) {
+  #view-menu .tool-popover {
+    grid-template-columns: 9rem repeat(2, 1fr);
+    max-width: 75vw;
+  }
+  .view-gestures { grid-area: 1 / 1 / span 3; align-self: center; }
+  #reset-and-lock { grid-column: 2 / -1; }
+}
 .command-area {
   display: grid;
   grid-template-rows: var(--button-min-height) minmax(0, 1fr);

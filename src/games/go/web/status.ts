@@ -74,12 +74,13 @@ export function goStatus(rules: Rules, seats: readonly string[]) {
   let current: Element | undefined;
   function update(position: PositionView) {
     if (position.game !== "go") throw new Error("Expected a Go position.");
+    const { counts, totals, placements, playable } = position.details;
     for (const [i, row] of colors.entries()) {
-      row.stones.textContent = String(position.counts[i].stones);
-      row.territory.textContent = String(position.counts[i].territory);
-      row.global.textContent = placed(position.totals[i], rules.globalLimits[i]);
+      row.stones.textContent = String(counts[i].stones);
+      row.territory.textContent = String(counts[i].territory);
+      row.global.textContent = placed(totals[i], rules.globalLimits[i]);
       for (const { seat, limit, value } of row.limits) {
-        value.textContent = placed(position.placements[i][seat], limit);
+        value.textContent = placed(placements[i][seat], limit);
       }
     }
     const index = position.ply % rules.turns.length;
@@ -90,7 +91,7 @@ export function goStatus(rules: Rules, seats: readonly string[]) {
       current?.setAttribute("aria-current", "step");
     }
     if (position.actor === null) return;
-    const choices = rules.turns[index].stones.filter(stone => position.playable[stone - 1]);
+    const choices = rules.turns[index].stones.filter(stone => playable[stone - 1]);
     return choices.length ? markers(rules, choices) : label("span", "Pass only");
   }
   return { panel, boardProgram: rules.cleg?.source, scoreColors, update };

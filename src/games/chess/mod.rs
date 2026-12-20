@@ -27,7 +27,7 @@ use patterns::Patterns;
 use pieces::Pieces;
 use program::Movement;
 use serde_json::{json, Value};
-use std::rc::Rc;
+use std::{collections::BTreeMap, rc::Rc};
 
 const PAWN: i8 = 1;
 const KNIGHT: i8 = 2;
@@ -42,7 +42,7 @@ const GENERAL: i8 = 10;
 const ADVISOR: i8 = 11;
 const CHARIOT: i8 = 12;
 const SOLDIER: i8 = 13;
-const NAMES: [&str; 14] = [
+pub(crate) const NAMES: [&str; 14] = [
     "", "pawn", "knight", "bishop", "rook", "queen", "king", "cannon", "elephant", "horse",
     "general", "advisor", "chariot", "soldier",
 ];
@@ -97,8 +97,19 @@ impl Board {
             .any(|&p| p * side > 0 && !pieces::royal(p))
     }
 }
+#[derive(serde::Serialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ChessMetadata<'a> {
+    #[cfg_attr(feature = "view-types", ts(type = "Record<ChessProgramName, string>"))]
+    programs: &'a BTreeMap<String, String>,
+    #[cfg_attr(feature = "view-types", ts(type = "Record<ChessPieceName, string>"))]
+    piece_symbols: BTreeMap<&'a str, char>,
+}
+
 pub struct Chess {
     info: Info,
+    programs: program::Sources,
     start: Board,
     opening: setup::RecordedOpening,
     geo: Geometry,
@@ -162,6 +173,12 @@ impl Game for Chess {
     fn setup(&self) -> impl serde::Serialize + '_ {
         self.record_setup()
     }
+    fn metadata(&self) -> GameMetadata<'_> {
+        GameMetadata::Chess(ChessMetadata {
+            programs: self.programs.record(),
+            piece_symbols: self.pieces.symbols(),
+        })
+    }
     fn info(&self) -> &Info {
         &self.info
     }
@@ -186,38 +203,37 @@ impl Game for Chess {
     fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
         self.choices(&p.state, a)
     }
-    fn view(&self, p: &Position<State>) -> Value {
+    fn view<'a>(&'a self, p: &'a Position<State>) -> BoardView<'a> {
         let b = &p.state.board;
-        let mut v = board_view(
-            b.cells
-                .iter()
-                .map(|&piece| {
-                    if piece == 0 {
-                        Value::Null
-                    } else {
-                        let mut view = json!({"kind":self.pieces.name(piece),"color":seat(piece)});
-                        if !pieces::orthodox(piece) {
-                            view["symbol"] = json!(self.pieces.symbol(piece.abs()));
-                        }
-                        view
-                    }
+        let pieces = b
+            .cells
+            .iter()
+            .map(|&piece| {
+                if piece == 0 {
+                    return None;
+                }
+                Some(PieceView {
+                    symbol: (!pieces::orthodox(piece)).then(|| self.pieces.symbol(piece.abs())),
+                    ..PieceView::new(self.pieces.name(piece), seat(piece))
                 })
-                .collect(),
-        );
+            })
+            .collect();
+        let mut view = BoardView::new(GameView::Chess, pieces);
         if p.state.in_check {
-            v["notice"] = json!("Check");
-            v["highlighted"] = json!([b.royal(b.side)]);
+            view.notice = Some("Check".into());
+            view.highlighted = Some(vec![b.royal(b.side).into()].into());
         }
-        if let Some(scores) = self.adjudication.scores(p.result.as_ref(), b.side) {
-            v["scores"] = json!(scores);
-        }
-        v
+        view.scores = self
+            .adjudication
+            .scores(p.result.as_ref(), b.side)
+            .map(Into::into);
+        view
     }
     fn play(&self, p: &Position<State>, choice: &Choice) -> Result<Position<State>> {
         if choice.r#move.fields.contains_key("command") {
             let mut next = p.clone();
             next.state.notation = None;
-            next.result = Some(Outcome::new("claim", vec![], "Draw claimed"));
+            next.result = Some(Outcome::new(Termination::Claim, vec![], "Draw claimed"));
             return Ok(next);
         }
         let s = &p.state;

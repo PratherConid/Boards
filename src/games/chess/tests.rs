@@ -29,7 +29,7 @@ fn stalemate_depends_on_adjudication() {
     let standard = Chess::new(json!({"fen":"8/8/8/8/8/k7/2q5/K7 w - - 0 1"})).unwrap();
     let p = standard.initial().unwrap();
     let result = p.result.unwrap();
-    assert_eq!(result.kind, "stalemate");
+    assert_eq!(result.kind, Termination::Stalemate);
     assert!(result.winners.is_empty());
 
     let hex = |position: &str| {
@@ -38,12 +38,12 @@ fn stalemate_depends_on_adjudication() {
     let game = hex("w Ka1 ka3 qd2");
     let p = game.initial().unwrap();
     let result = p.result.as_ref().unwrap();
-    assert_eq!(result.kind, "stalemate");
+    assert_eq!(result.kind, Termination::Stalemate);
     assert_eq!(result.winners, [Id::from(1)]);
-    assert_eq!(game.view(&p)["scores"], json!([0.25, 0.75]));
+    assert_eq!(game.view(&p).scores, Some(vec![0.25, 0.75]));
 
     let kings = hex("w Ka1 ka3").initial().unwrap();
-    assert_eq!(kings.result.unwrap().kind, "dead-position");
+    assert_eq!(kings.result.unwrap().kind, Termination::DeadPosition);
 }
 
 #[test]
@@ -61,7 +61,7 @@ fn hex_openings_fit_and_reopen_without_the_seed() {
             // A checkmate at ply zero is a valid opening, including after a shuffle.
             if size == 3 && matches!(seed, None | Some(42)) {
                 let result = initial.result.unwrap();
-                assert_eq!(result.kind, "checkmate");
+                assert_eq!(result.kind, Termination::Checkmate);
                 assert_eq!(result.winners, [Id::from(1)]);
             } else {
                 assert!(initial.result.is_none(), "size {size}, seed {seed:?}");

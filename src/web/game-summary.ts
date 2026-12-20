@@ -1,5 +1,6 @@
 import type { PositionView } from "../core/rules.js";
 import type { GameDefinition, OpenGame } from "../games/catalog.js";
+import { goScoring } from "../games/go/rules.js";
 import { goStatus } from "../games/go/web/status.js";
 import { detailRow, disclosure, element, label } from "./dom.js";
 import type { MatchAccess } from "./match-access.js";
@@ -34,7 +35,7 @@ function seatDisplay(index: number, detailed: boolean) {
   if (captures) item.append(captures);
   item.append(clock);
 
-  function update(name: string, position: PositionView, color: string | undefined, timed: boolean) {
+  function update(name: string, position: PositionView, color: string | undefined, timed: boolean, captured?: number) {
     const winners = position.result?.winners ?? [];
     item.classList.toggle("active", position.actor === index);
     item.classList.toggle("featured", index === (position.actor ?? winners[0] ?? 0));
@@ -49,8 +50,8 @@ function seatDisplay(index: number, detailed: boolean) {
       score.setAttribute("aria-label", `${score.title} ${score.textContent}`);
     }
     if (captures) {
-      captures.hidden = !("captures" in position);
-      if ("captures" in position) captures.textContent = String(position.captures[index]);
+      captures.hidden = captured === undefined;
+      if (captured !== undefined) captures.textContent = String(captured);
     }
     clock.hidden = !timed;
     if (timed) clock.dataset.clockSeat = String(index);
@@ -64,7 +65,7 @@ function settings(info: OpenGame["info"], pointName: string, program?: string) {
   const board = `Board · ${info.board.vertices.length} ${pointName}`;
   setup.append(label("h3", `Game · ${info.title}`),
     program ? disclosure(board, label("pre", program, "board-program")) : label("p", board));
-  if (info.settings?.length) {
+  if (info.settings.length) {
     const list = label("dl", "");
     for (const setting of info.settings) detailRow(list, setting.label, setting.value);
     setup.append(list);
@@ -104,7 +105,8 @@ function prepareSummary(game: OpenGame, pointName: string) {
     cursor.textContent = `Position ${viewed}`;
     live.textContent = viewed === head ? "Live" : `Live position ${head}`;
     scores.hidden = !position.scores;
-    captures.hidden = !("captures" in position);
+    const counts = goScoring(position)?.captures;
+    captures.hidden = !counts;
     time.hidden = !timed;
     columns.hidden = scores.hidden && captures.hidden && time.hidden;
     for (const [index, { header, detail }] of players.entries()) {
@@ -113,7 +115,7 @@ function prepareSummary(game: OpenGame, pointName: string) {
         : info.colors[position.seatColors?.[index] ?? index] ?? "transparent";
       const name = match.names?.[index];
       header.update(seatName(match, index), position, color, timed);
-      detail.update(name ? `${info.seats[index]} · ${name}` : info.seats[index], position, color, timed);
+      detail.update(name ? `${info.seats[index]} · ${name}` : info.seats[index], position, color, timed, counts?.[index]);
     }
     return status?.update(position);
   }

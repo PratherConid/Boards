@@ -174,9 +174,10 @@ test("Chess counts quiet moves per player for declared claims, immediate claims 
   const one = tree.branch(0, chessMove("g1", "f3"));
   const { action } = tree.actions(one).options.find(o => o.id === "claim-draw")!;
   const intended = tree.actions(one, [action]);
-  assert.ok(!intended.canFinish && intended.vertices.includes(square("g8")) && !intended.vertices.includes(square("e7")));
+  assert.equal(intended.finishKind, null);
+  assert.ok(intended.vertices.includes(square("g8")) && !intended.vertices.includes(square("e7")));
   const two = tree.branch(one, chessMove("g8", "f6"));
-  assert.ok(tree.actions(two, [action]).canFinish);
+  assert.equal(tree.actions(two, [action]).finishKind, "move");
   const three = tree.branch(two, chessMove("b1", "c3"));
   assert.equal(tree.view(three).result, null);
   assert.equal(tree.view(tree.branch(three, chessMove("b8", "c6"))).result?.kind, "move-limit");
@@ -214,7 +215,7 @@ test("Go supports multiple offered colors, placement caps, forced pass, and scor
     turns: [{ player: 0, stones: [1, 2] }, { player: 1, stones: [2] }],
   };
   const tree = new GameTree(goRules(config));
-  assert.equal(tree.actions(0).canFinish, false);
+  assert.equal(tree.actions(0).finishKind, null);
   assert.equal(tree.actions(0, [0]).options.length, 0, "only the color within its placement limit is offered");
   const played = tree.branch(0, tree.encode(0, placeStone(0, 1)));
   const once = tree.branch(played, pass);
@@ -238,21 +239,21 @@ test("Go counts territory separately from scoring and retains placements on the 
   const setupFields = new Set(["rules", "settings", ...Object.keys(tree.config.rules)]);
   assert.deepEqual(Object.keys(taken).filter(key => setupFields.has(key)), [], "the view keeps setup data on the game");
   assert.deepEqual(taken.scores, [0, 1]);
-  assert.deepEqual(taken.captures, [0, 1]);
-  assert.deepEqual(taken.counts, [{ stones: 0, territory: 0 }, { stones: 1, territory: 2 }]);
-  assert.deepEqual(taken.territory, [2, 0, 2]);
-  assert.deepEqual(taken.placements, [[1, 0], [0, 1]]);
-  assert.deepEqual(taken.playable, [false, false]);
+  assert.deepEqual(taken.details.captures, [0, 1]);
+  assert.deepEqual(taken.details.counts, [{ stones: 0, territory: 0 }, { stones: 1, territory: 2 }]);
+  assert.deepEqual(taken.details.territory, [2, 0, 2]);
+  assert.deepEqual(taken.details.placements, [[1, 0], [0, 1]]);
+  assert.deepEqual(taken.details.playable, [false, false]);
   const other = replay.view(separate);
   assert.equal(other.game, "go");
-  assert.deepEqual(other.counts, [{ stones: 1, territory: 0 }, { stones: 1, territory: 0 }]);
-  assert.deepEqual(other.territory, [0, 0, 0]);
+  assert.deepEqual(other.details.counts, [{ stones: 1, territory: 0 }, { stones: 1, territory: 0 }]);
+  assert.deepEqual(other.details.territory, [0, 0, 0]);
   const before = replay.view(first);
   assert.equal(before.game, "go");
-  assert.deepEqual(before.territory, [0, 1, 1]);
-  assert.deepEqual(before.placements, [[1, 0], [0, 0]]);
-  assert.deepEqual(before.totals, [1, 0]);
-  assert.deepEqual(before.playable, [false, true]);
+  assert.deepEqual(before.details.territory, [0, 1, 1]);
+  assert.deepEqual(before.details.placements, [[1, 0], [0, 0]]);
+  assert.deepEqual(before.details.totals, [1, 0]);
+  assert.deepEqual(before.details.playable, [false, true]);
 });
 
 test("Three-player Protected Go lets two seats fill the eyes of a third seat's group", () => {
@@ -284,7 +285,7 @@ test("Limited-color Go shares the first color's budget across both seats", () =>
   const first = tree.branch(0, placeStone(0, 1));
   const second = tree.branch(first, placeStone(8, 1));
   assert.deepEqual(tree.actions(first, [4]).options.map(option => option.label), ["1", "2"]);
-  assert.equal(tree.actions(second, [4]).canFinish, true);
+  assert.equal(tree.actions(second, [4]).finishKind, "move");
   assert.equal(tree.view(tree.branch(second, placeStone(4, 2))).pieces[4]?.color, 1);
 });
 

@@ -1,4 +1,5 @@
 import { hasPolicy, type EvaluatedMove, type Evaluation, type SearchScore } from "../ai/protocol.js";
+import { finishLabel } from "../core/move.js";
 import type { OpenGame } from "../games/catalog.js";
 import { label } from "./dom.js";
 
@@ -90,7 +91,8 @@ export function showAnalysis(game: OpenGame, node: number, draft: readonly numbe
       .map(c => [c.label, String(c.visits), c.winsNow ? "Win" : score(c.values[actor])])));
   const actions = game.actions(node, draft);
   const names = new Map(actions.options.map(option => [option.action, option.label]));
-  names.set(actions.finish, actions.finishLabel);
+  const finish = finishLabel(actions);
+  if (finish !== null) names.set(actions.finish, finish);
   const next = [...report.policy].sort((a, b) => b.visits - a.visits || b.prior - a.prior);
   const details = document.createElement("details");
   details.append(label("summary", "Next actions"),

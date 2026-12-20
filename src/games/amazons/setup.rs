@@ -39,14 +39,13 @@ impl Amazons {
         let (layout, geo, graph) = spec.build()?;
         let start = Opening::new(&geo, &graph, position, seed)?;
         let movement = Movement::compile(&geo, &graph, &sources)?;
-        let mut info = Info::new("amazons", "Amazons", graph);
+        let mut info = Info::new(GameId::Amazons, "Amazons", graph);
         info.seats = vec!["White".into(), "Black".into()];
         info.colors = vec!["#f5f4ee".into(), "#262a33".into(), "#673e32".into()];
         info.features.preview = true;
-        if let Some(ends) = geo.wraparound_files() {
+        if let Some(marker) = geo.wraparound_marker() {
             info.title = "Cylinder Amazons".into();
-            info.extra["markers"] =
-                json!([{"vertices":ends, "color":2, "label":"Wraparound file"}]);
+            info.markers.push(marker);
         }
         if sources.custom {
             info.title.push_str(" · Custom moves");

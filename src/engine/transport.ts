@@ -8,33 +8,27 @@ import type { BoardGraph, EmbeddedGraph } from "../core/board.js";
 import type { GridDimensions } from "../core/grid.js";
 import type { Id64 } from "../core/id.js";
 import type { ActionId, ActionView, Move, MoveChoice, MoveInput } from "../core/move.js";
-import type { BoardView, GameInfo, PieceView, RuleEvent, RulePosition, Transition } from "../core/rules.js";
+import type { BoardView, RuleEvent, Transition } from "../core/rules.js";
+import type { Initialization, StoredPosition } from "../core/views.generated.js";
 import type { GameDetails, GameId, GameRequest } from "../games/definition.js";
 
 export interface Binding {
   request(input: string): string;
 }
 
-export interface StoredPosition extends RulePosition {
-  readonly handle: Id64;
-  readonly checkpoint: Id64;
-}
+export type { StoredPosition };
 
 type At = { position: Id64 };
 type Draft = At & { actions: readonly ActionId[] };
 type Prediction = { sites: number[]; extras: number[]; values: number[] };
 type SearchReply = Analysis | { ticket: Id64; evaluation: Observation };
-type Feature = "preview" | "draw" | "retained" | "notation";
-type Initialization<K extends GameId> = GameInfo & GameDetails<K> & {
-  readonly root: StoredPosition;
-  readonly features: Record<Feature, boolean>;
-};
+type GameInitialization<K extends GameId> = Initialization<unknown> & GameDetails<K>;
 
 /** Each operation pairs its request fields with its only possible success reply. */
 interface Queries {
   view: [At, BoardView];
   inspect: [Draft, ActionView];
-  preview: [Draft, readonly (PieceView | null)[] | null];
+  preview: [Draft, BoardView["pieces"] | null];
   decode: [Draft, MoveChoice];
   validate: [At & { move: Move }, MoveChoice];
   randomMove: [At & { seed: number }, Move | null];
@@ -48,7 +42,7 @@ interface Queries {
 }
 
 interface Operations<K extends GameId> extends Queries {
-  init: [{ config: GameRequest<K> }, Initialization<K>];
+  init: [{ config: GameRequest<K> }, GameInitialization<K>];
   apply: [At & { event: RuleEvent }, Transition<StoredPosition>];
   rollback: [{ checkpoint: Id64 }, null];
 }

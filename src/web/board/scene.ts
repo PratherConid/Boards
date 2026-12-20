@@ -67,6 +67,7 @@ export interface PreparedBoard extends BoardBase {
   frame(view: BoardFrameInput, now: number): BoardFrame;
   positionChanged?(previous: PositionView | undefined, current: PositionView, now: number): void;
   describePiece?(piece: PieceView): string | undefined;
+  annotateVertices?(position: PositionView, add: (vertex: VertexIndex, text: string) => void): void;
 }
 
 export type PrepareBoard = (info: BoardInfo, projection?: ProjectionMatrix) => PreparedBoard;

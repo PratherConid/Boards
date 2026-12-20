@@ -1,6 +1,7 @@
 import type { Vec3 } from "../../../web/board/geometry.js";
 import { shape } from "../../../web/board/primitives.js";
 import { displayOption, type BoardFrameInput, type BoardInstance } from "../../../web/board/scene.js";
+import { goScoring } from "../rules.js";
 
 export const centerInfo = {
   label: "Center info",
@@ -9,8 +10,7 @@ export const centerInfo = {
 
 /** Exact territory uses stone numbers, whereas AI estimates use zero-based colors. */
 export function centerRenderer(view: BoardFrameInput, spacing: number, colors: readonly string[]) {
-  const territory = displayOption(view, centerInfo).territory && "territory" in view.position
-    ? view.position.territory : undefined;
+  const territory = displayOption(view, centerInfo).territory ? goScoring(view.position)?.territory : undefined;
   const square = (at: Vec3, half: number, color: string): BoardInstance => ({
     ...shape("quad", at, half, half, half, color), billboardDepth: .04 * spacing, overlay: true,
   });

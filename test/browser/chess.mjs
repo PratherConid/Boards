@@ -35,8 +35,14 @@ export async function desktop(page) {
     await evaluate('document.querySelector("#board canvas").dispatchEvent(new WheelEvent("wheel", { deltaY: -180, cancelable: true }))');
     await boardBounds();
   };
-  assert.equal(await evaluate('document.querySelector("#view-menu").textContent.includes("Find on board")'), false);
-  await click("#lock-view");
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#view-menu button"), b => b.textContent)'),
+    ["Zoom in", "Zoom out", "Reset", "Lock board", "Reset and Lock"]);
+  await wheelZoom();
+  assert.ok((await boardCenter("a1")).x < chessAtReset.x - 2);
+  await page.activate("#view-menu summary");
+  await page.activate("#reset-and-lock");
+  await boardBounds();
+  assert.deepEqual(await boardCenter("a1"), chessAtReset);
   assert.ok(await viewLocked());
   await click("#zoom-in");
   await waitFor(`document.querySelector('#board [data-label="a1"]').getBoundingClientRect().x < ${chessAtReset.x - 2}`);

@@ -18,6 +18,11 @@ type State<G> = Position<<G as Game>::State>;
 type Score<G, T> = fn(&G, &T, &State<G>, &[usize], &[usize]) -> Result<Evaluation>;
 
 #[derive(Serialize, Clone)]
+#[cfg_attr(
+    feature = "view-types",
+    derive(ts_rs::TS),
+    ts(optional_fields, rename = "EvaluatorInfo")
+)]
 pub struct Descriptor {
     pub id: &'static str,
     pub label: &'static str,

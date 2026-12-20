@@ -216,7 +216,7 @@ impl Game for Quantum {
     fn resigned<'p>(&self, p: &'p Position<State>) -> &'p [crate::Id] {
         &p.state.world.resigned
     }
-    fn view(&self, p: &Position<State>) -> Value {
+    fn view<'a>(&'a self, p: &'a Position<State>) -> BoardView<'a> {
         self.describe(p)
     }
 

@@ -22,6 +22,28 @@ pub struct Go {
     history: std::rc::Rc<HistoryManager>,
 }
 
+#[derive(serde::Serialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+pub struct GoScoringView<'a> {
+    captures: &'a [usize],
+    /// Stone number at each owned empty vertex, zero elsewhere.
+    territory: Vec<u64>,
+}
+
+#[derive(serde::Serialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+pub struct GoView<'a> {
+    #[serde(flatten)]
+    scoring: GoScoringView<'a>,
+    /// Indexed by stone color, independently of the scoring rule.
+    counts: Vec<regions::ColorCount>,
+    /// Cumulative placements by color and seat, including captured stones.
+    placements: &'a [Vec<u64>],
+    totals: &'a [u64],
+    /// Whether each color has a legal placement anywhere on this turn.
+    playable: Vec<bool>,
+}
+
 #[derive(Clone)]
 pub struct World {
     board: GoAlgoState,
@@ -33,6 +55,12 @@ pub struct World {
     pub(crate) resigned: Vec<Id>,
 }
 impl World {
+    pub(crate) fn scoring_view(&self, territory: Vec<u64>) -> GoScoringView<'_> {
+        GoScoringView {
+            captures: &self.captures,
+            territory,
+        }
+    }
     pub(crate) fn fork_history(&mut self) {
         self.history.fork();
     }
@@ -101,9 +129,6 @@ impl Go {
     pub fn retain_worlds<'a>(&self, worlds: impl Iterator<Item = &'a World>) {
         self.history.after_rollback(worlds.map(|w| &w.history))
     }
-    pub fn settings(&self) -> Vec<Value> {
-        self.config.settings(&self.info.seats)
-    }
     pub fn outcome(&self, world: &World, ply: usize) -> Option<Outcome> {
         let cfg = &self.config;
         let remaining: Vec<_> = (0..cfg.seat_count)
@@ -111,7 +136,11 @@ impl Go {
             .collect();
         let limited = cfg.max_plies.is_some_and(|n| ply as u64 >= n);
         if !world.resigned.is_empty() && remaining.len() <= 1 {
-            Some(Outcome::new("resignation", remaining, "Resignation"))
+            Some(Outcome::new(
+                Termination::Resignation,
+                remaining,
+                "Resignation",
+            ))
         } else if limited || world.passes >= cfg.turns.len() {
             let scores = self.score(world).seats;
             let best = remaining
@@ -123,9 +152,9 @@ impl Go {
                 .filter(|&i| scores[i] == best)
                 .collect();
             Some(if limited {
-                Outcome::new("move-limit", winners, "Move limit reached")
+                Outcome::new(Termination::MoveLimit, winners, "Move limit reached")
             } else {
-                Outcome::new("passes", winners, "All turns passed")
+                Outcome::new(Termination::Passes, winners, "All turns passed")
             })
         } else {
             None
@@ -166,7 +195,7 @@ impl Go {
         self.placement_choice(m, &actions)
     }
     fn placement_choice(&self, m: &Placement, actions: &[usize]) -> Choice {
-        let (id, number) = &self.info.palette[m.color_index()];
+        let MoveOption { id, label: number } = &self.info.palette[m.color_index()];
         Choice::new(
             actions,
             format!("Color {number} · {}", self.info.board.name(m.site())),
@@ -205,22 +234,23 @@ impl Game for Go {
     fn resigned<'p>(&self, p: &'p Position<State>) -> &'p [Id] {
         &p.state.world.resigned
     }
-    fn view(&self, p: &Position<State>) -> Value {
+    fn view<'a>(&'a self, p: &'a Position<State>) -> BoardView<'a> {
         let world = &p.state.world;
-        let mut v = board_view(pieces(world.cells(), "stone"));
         let score = self.score(world);
         let mut playable = vec![false; score.counts.len()];
         for placement in &p.state.legal.placements {
             playable[placement.color_index()] = true;
         }
-        v["counts"] = json!(score.counts);
-        v["placements"] = json!(world.placements);
-        v["totals"] = json!(world.totals);
-        v["playable"] = json!(playable);
-        v["scores"] = json!(score.seats);
-        v["territory"] = json!(score.territory);
-        v["captures"] = json!(world.captures);
-        v
+        let details = GoView {
+            counts: score.counts,
+            placements: &world.placements,
+            totals: &world.totals,
+            playable,
+            scoring: world.scoring_view(score.territory),
+        };
+        let mut view = BoardView::new(GameView::Go(details), pieces(world.cells(), "stone"));
+        view.scores = Some(score.seats);
+        view
     }
     fn actions(&self, p: &Position<State>, m: &Move) -> Result<Vec<usize>> {
         let mut a = m.actions(&self.info, &["at", "stone"])?;

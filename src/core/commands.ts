@@ -1,4 +1,4 @@
-import type { ActionIndex, ActionView } from "./move.js";
+import { finishLabel, type ActionIndex, type ActionView } from "./move.js";
 import type { Vertex } from "./board.js";
 
 export type Command =
@@ -64,6 +64,17 @@ export function parseCommand(text: string): Command {
       throw new Error(`Unknown command “${verb}”. Enter help for examples.`);
     }
   }
+}
+
+export function selectionLabels(vertices: readonly Vertex[], actions: ActionView): string[] {
+  return [...actions.vertices.map(id => vertices[id].label), ...actions.options.map(option => option.id)];
+}
+
+export function moveLabels(vertices: readonly Vertex[], actions: ActionView): string[] {
+  const labels = selectionLabels(vertices, actions);
+  const finish = finishLabel(actions);
+  if (finish !== null) labels.push(finish);
+  return labels;
 }
 
 export function selectByLabel(

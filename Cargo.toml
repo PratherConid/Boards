@@ -9,6 +9,7 @@ path = "src/engine/lib.rs"
 crate-type = ["cdylib", "rlib"]
 
 [features]
+view-types = ["dep:ts-rs"]
 training = [
     "dep:average", "dep:bigdecimal", "dep:clap", "dep:hashlink",
     "dep:itertools", "dep:rmp-serde", "dep:tempfile",
@@ -19,11 +20,18 @@ name = "boards-ai"
 path = "src/ai/main.rs"
 required-features = ["training"]
 
+[[bin]]
+name = "boards-view-types"
+path = "scripts/view-types.rs"
+required-features = ["view-types"]
+
 [dependencies]
 ttf-parser = { version = "0.25", default-features = false, features = ["std"] }
 libm = "0.2"
 serde = { version = "1", features = ["derive"] }
 serde_json = { version = "1", features = ["float_roundtrip"] }
+strum = { version = "0.28", features = ["derive"] }
+ts-rs = { version = "12.0.1", optional = true }
 sha2 = "0.10.9"
 prost = { version = "0.14", default-features = false, features = ["derive", "std"] }
 

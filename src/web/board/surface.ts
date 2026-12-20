@@ -140,7 +140,7 @@ export class BoardSurface {
     if (this.view?.position !== position) this.cancelGesture?.();
     if (!this.reducedMotion.matches) this.prepared.positionChanged?.(this.view?.position, position, performance.now());
     this.view = { position, enabled, selected, control };
-    if (this.select) describeBoard(this.info, this.nodes, this.view, this.prepared.describePiece);
+    if (this.select) describeBoard(this.info, this.nodes, this.view, this.prepared);
     this.invalidate();
   }
 

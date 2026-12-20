@@ -2,7 +2,7 @@ mod ai;
 mod movement;
 use crate::{game::*, graph::Grid, moves::*, Result};
 use movement::Options;
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::rc::Rc;
 
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
@@ -93,7 +93,7 @@ impl Checkers {
         } else {
             "Checkers"
         };
-        let mut info = Info::new("checkers", title, board);
+        let mut info = Info::new(GameId::Checkers, title, board);
         info.seats = if international {
             vec!["White".into(), "Black".into()]
         } else {
@@ -153,10 +153,14 @@ impl Checkers {
             .filter(|_| !progress)
             .map_or_else(Vec::new, |s| s.history.clone());
         let result = if options.starts.is_empty() {
-            Some(Outcome::new("no-moves", vec![1 - actor], "No legal moves"))
+            Some(Outcome::new(
+                Termination::NoMoves,
+                vec![1 - actor],
+                "No legal moves",
+            ))
         } else if quiet >= if self.international() { 50 } else { 80 } {
             Some(Outcome::new(
-                "move-limit",
+                Termination::MoveLimit,
                 vec![],
                 if self.international() {
                     "Twenty-five king moves per player without a capture"
@@ -166,7 +170,7 @@ impl Checkers {
             ))
         } else if deadline.is_some_and(|n| ply >= n) {
             Some(Outcome::new(
-                "move-limit",
+                Termination::MoveLimit,
                 vec![],
                 "Endgame move limit reached",
             ))
@@ -179,7 +183,11 @@ impl Checkers {
             .count()
             >= 2
         {
-            Some(Outcome::new("repetition", vec![], "Threefold repetition"))
+            Some(Outcome::new(
+                Termination::Repetition,
+                vec![],
+                "Threefold repetition",
+            ))
         } else {
             None
         };
@@ -198,20 +206,19 @@ impl Checkers {
         }
     }
 }
-fn render(cells: &[i8], targets: &[usize]) -> Vec<Value> {
+fn render(cells: &[i8], targets: &[usize]) -> PieceViews<'static> {
     cells
         .iter()
         .enumerate()
         .map(|(i, &n)| {
             if n == 0 {
-                return Value::Null;
+                return None;
             }
-            let mut v =
-                json!({"kind":if n.abs()==1{"disc"}else{"king-disc"},"color":usize::from(n<0)});
-            if targets.contains(&i) {
-                v["captureTarget"] = json!(true)
-            }
-            v
+            let kind = if n.abs() == 1 { "disc" } else { "king-disc" };
+            Some(PieceView {
+                capture_target: targets.contains(&i).then_some(true),
+                ..PieceView::new(kind, usize::from(n < 0))
+            })
         })
         .collect()
 }
@@ -238,13 +245,13 @@ impl Game for Checkers {
     fn initial(&self) -> Result<Position<State>> {
         Ok(self.position(self.setup.clone(), self.actor.index(), 0, None, true))
     }
-    fn view(&self, p: &Position<State>) -> Value {
-        board_view(render(&p.state.cells, &[]))
+    fn view<'a>(&'a self, p: &'a Position<State>) -> BoardView<'a> {
+        BoardView::new(GameView::Checkers, render(&p.state.cells, &[]))
     }
     fn fields(&self) -> &[&str] {
         &["squares"]
     }
-    fn preview(&self, p: &Position<State>, a: &[usize]) -> Option<Vec<Value>> {
+    fn preview<'a>(&'a self, p: &'a Position<State>, a: &[usize]) -> Option<PieceViews<'a>> {
         if p.result.is_some() || (!p.state.options.capture && a.len() == 1) {
             return None;
         }

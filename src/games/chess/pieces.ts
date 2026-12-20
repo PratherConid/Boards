@@ -1,4 +1,7 @@
-export const pieceNames = [
-  "pawn", "knight", "bishop", "rook", "queen", "king",
-  "cannon", "elephant", "horse", "general", "advisor", "chariot", "soldier",
-] as const;
+import { chessPieceNames, chessProgramNames } from "../../core/views.generated.js";
+
+export { chessPieceNames as pieceNames, chessProgramNames as programNames };
+
+export function programFile(name: typeof chessProgramNames[number]): string {
+  return (name === "chariot" ? "rook" : name) + ".dl";
+}

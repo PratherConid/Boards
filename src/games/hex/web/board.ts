@@ -27,7 +27,7 @@ function goalBorders(info: BoardInfo, { points, spacing }: BoardLayout): BoardIn
   const size = Math.sqrt(points.length);
   const mesh = goalBorder(size);
   const borders: BoardInstance[] = [];
-  for (const { vertices, color } of info.markers ?? []) {
+  for (const { vertices, color } of info.markers) {
     // Use the row and column directions even when both ends are the same cell.
     const direction: Vec3 = color === 0 ? [1, 0, 0] : [.5, Math.sqrt(3) / 2, 0];
     for (const [start, sign] of [[vertices[0], 1], [vertices[2 * size - 1], -1]]) {

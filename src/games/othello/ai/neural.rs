@@ -30,7 +30,7 @@ channels! {
 impl Othello {
     pub(super) fn encoder(&self) -> Encoder<Self> {
         Encoder::new(
-            self.info.id,
+            self.info.id.into(),
             self.info.version,
             "othello-v1",
             Default::default(),

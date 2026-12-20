@@ -105,7 +105,7 @@ test("native and WebAssembly agents honor a live clock and resume suspended neur
   }
 });
 
-test("all games return the same replayable definition and initial status on both hosts", t => {
+test("all games return the same definition, status and tagged board view on both hosts", t => {
   const query = bindings(t, new NativeEngine(), new WebEngine());
   for (const config of [
     { game: "chess", seed: 13 }, { game: "checkers", variant: "international" },
@@ -114,8 +114,15 @@ test("all games return the same replayable definition and initial status on both
     { game: "gomoku", variant: "swap2" }, { game: "quantum-go", groupSizes: [95, 2, 2] },
     { game: "go", rules: standardGo(5) },
   ] as const) {
-    const { resolved, root } = query({ op: "init", config }, config.game).Ok;
+    const { id, resolved, root, board, metadata } = query({ op: "init", config }, config.game).Ok;
+    assert.equal(id, config.game);
     assert.equal(resolved.game, config.game);
+    const view = query({ op: "view", position: root.handle }, config.game).Ok;
+    assert.equal(view.game, id);
+    assert.equal(view.pieces.length, board.vertices.length);
+    assert.equal("metadata" in view, false);
+    if (id === "chess") assert.equal(metadata.pieceSymbols.knight, "N");
+    else assert.equal(metadata, null);
     const session = new MatchSession(config, config.game);
     assert.deepEqual(session.header().config, resolved);
     assert.deepEqual(session.game.status(0), root.status);

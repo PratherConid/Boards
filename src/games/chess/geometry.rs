@@ -1,5 +1,5 @@
 use crate::graph::{Graph, Grid, Layout, TileShape, Tiling, Vertex};
-use crate::Result;
+use crate::{game::VertexMarker, Id, Result};
 
 /// Forward progress and the river use the original embedding, even if a
 /// higher-dimensional board is projected differently in the viewer.
@@ -214,18 +214,20 @@ impl Geometry {
         Ok(geo.tiled(graph, TileShape::Square))
     }
 
-    pub(crate) fn wraparound_files(&self) -> Option<Vec<usize>> {
+    pub(crate) fn wraparound_marker(&self) -> Option<VertexMarker> {
         let Self::Cylinder(grid) = self else {
             return None;
         };
-        Some(
-            (0..grid.height)
+        Some(VertexMarker {
+            label: "Wraparound file".into(),
+            color: 2,
+            vertices: (0..grid.height)
                 .flat_map(|rank| {
                     let first = rank * grid.width;
-                    [first, first + grid.width - 1]
+                    [Id::from(first), Id::from(first + grid.width - 1)]
                 })
                 .collect(),
-        )
+        })
     }
 
     pub(crate) fn hexagonal(hex: Hexagon) -> Result<(Self, Graph)> {

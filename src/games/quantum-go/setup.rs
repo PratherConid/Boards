@@ -90,38 +90,61 @@ impl Quantum {
                 "scoreRule":"area", "komi":if players == 2 {vec![0,4]} else {vec![0;players]}
             }),
         )?;
-        go.info.id = "quantum-go";
+        go.info.id = GameId::QuantumGo;
         go.info.title = "Quantum Go".into();
         go.info.version = 3;
         go.info.palette.clear();
-        let mut settings = go.settings();
-        settings.push(json!({"label":"Turns per cycle","value":turns.len().to_string()}));
-        settings.push(json!({
-            "label":"Allowed group sizes","value":rules.group_sizes.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
-        }));
-        settings.push(json!({
-            "label":"Group resolution","value":if rules.resolution == Resolution::Random {"Uniform random choice"} else {"Owner chooses"}
-        }));
-        settings.push(json!({
-            "label":"Resolve on same-color contact","value":if rules.resolve_same_color {"Yes"} else {"No"}
-        }));
-        settings.push(json!({
-            "label":"Touch autocollapse","value":if rules.touch_autocollapse {"Yes"} else {"No"}
-        }));
-        settings.push(json!({
-            "label":"Resolution order","value":match rules.resolution_order {
-                ResolutionOrder::OpponentsFirst => "Opponents first",
-                ResolutionOrder::MoverFirst => "Placing player first",
-            }
-        }));
-        settings.push(json!({
-            "label":"Suicide or superko","value":match rules.failed_placement {
-                FailedPlacement::Restore => "Restore the board and pass",
-                FailedPlacement::KeepResolutions => "Keep earlier groups’ resolutions and pass",
-                FailedPlacement::Retry => "Restore the board and retry",
-            }
-        }));
-        go.info.extra = json!({"settings":settings});
+        go.info.settings.extend([
+            Setting::new("Turns per cycle", turns.len().to_string()),
+            Setting::new(
+                "Allowed group sizes",
+                rules
+                    .group_sizes
+                    .iter()
+                    .map(u64::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            ),
+            Setting::new(
+                "Group resolution",
+                if rules.resolution == Resolution::Random {
+                    "Uniform random choice"
+                } else {
+                    "Owner chooses"
+                },
+            ),
+            Setting::new(
+                "Resolve on same-color contact",
+                if rules.resolve_same_color {
+                    "Yes"
+                } else {
+                    "No"
+                },
+            ),
+            Setting::new(
+                "Touch autocollapse",
+                if rules.touch_autocollapse {
+                    "Yes"
+                } else {
+                    "No"
+                },
+            ),
+            Setting::new(
+                "Resolution order",
+                match rules.resolution_order {
+                    ResolutionOrder::OpponentsFirst => "Opponents first",
+                    ResolutionOrder::MoverFirst => "Placing player first",
+                },
+            ),
+            Setting::new(
+                "Suicide or superko",
+                match rules.failed_placement {
+                    FailedPlacement::Restore => "Restore the board and pass",
+                    FailedPlacement::KeepResolutions => "Keep earlier groups’ resolutions and pass",
+                    FailedPlacement::Retry => "Restore the board and retry",
+                },
+            ),
+        ]);
         // Preserve every requested size in records. Move input indexes only sizes that can fit.
         let group_sizes = rules
             .group_sizes

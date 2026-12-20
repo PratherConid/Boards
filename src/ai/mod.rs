@@ -33,7 +33,7 @@ pub(crate) use encoder::ModelRequest;
 pub(crate) use encoder::{Encoder, Encoding};
 pub(crate) use evaluation::{Evaluate, Evaluation, Evaluator, MoveSampler};
 pub(crate) use model::{Contract, Layout, ModelConfig};
-pub(crate) use registry::{Registration, Registry};
+pub(crate) use registry::{Descriptor, Registration, Registry};
 pub(crate) use scorer::{Codec, ValueHead};
 pub(crate) use search::Search;
 pub(crate) use tensors::{Features, Prediction};

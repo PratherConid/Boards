@@ -68,4 +68,9 @@ export async function workspace(page) {
   await activate("#control-close", true);
   assert.ok(await evaluate(boardActive));
   assert.equal(await evaluate("document.activeElement.id"), "control-toggle");
+  await activate("#view-menu summary", true);
+  await activate("#zoom-in", true);
+  await activate("#view-menu summary", true);
+  await activate("#reset-and-lock", true);
+  assert.ok(await evaluate(lock), "resetting an already locked board keeps it locked");
 }
