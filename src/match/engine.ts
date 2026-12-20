@@ -16,9 +16,9 @@ function moveDeadline(session: MatchSession, node: number, now?: number) {
 
 export function searchRoot(match: string, session: MatchSession, node: number, prefix: readonly number[]): SearchRoot {
   const { game, revision } = session;
-  const actor = game.actor(node);
-  if (actor === null || !game.isDecision(node)) throw new Error("Choose a playable position for the engine.");
-  return { match, revision, node, actor, prefix: [...prefix] };
+  const status = game.status(node);
+  if (status.kind !== "decision") throw new Error("Choose a playable position for the engine.");
+  return { match, revision, node, actor: status.actor, prefix: [...prefix] };
 }
 
 export function requestSearch<Id extends AlgorithmId>(match: string, session: MatchSession, node: number,
@@ -36,6 +36,7 @@ export function requestSearch<Id extends AlgorithmId>(match: string, session: Ma
 export function currentRoot(root: SearchRoot, match: string, session: MatchSession, node = session.head,
   prefix: readonly number[] = []): boolean {
   if (root.match !== match || root.revision !== session.revision || node !== root.node
-    || node >= session.game.size || !session.game.isDecision(node)) return false;
-  return sameRoot(root, { match, revision: session.revision, node, actor: session.game.actor(node)!, prefix });
+    || node >= session.game.size) return false;
+  const status = session.game.status(node);
+  return status.kind === "decision" && sameRoot(root, { match, revision: session.revision, node, actor: status.actor, prefix });
 }

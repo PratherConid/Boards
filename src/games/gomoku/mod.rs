@@ -1,10 +1,18 @@
 mod ai;
 use crate::{game::*, graph::Grid, moves::*, Result};
 use serde_json::{json, Value};
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Variant {
+    Freestyle,
+    Exact,
+    Swap2,
+}
+
 pub struct Gomoku {
     info: Info,
     grid: Grid,
-    freestyle: bool,
+    variant: Variant,
     target: u64,
 }
 #[derive(Clone, Copy, PartialEq)]
@@ -24,21 +32,24 @@ pub struct State {
 
 impl Gomoku {
     pub fn new(config: &Value) -> Result<Self> {
-        let variant = config["variant"]
-            .as_str()
-            .filter(|v| matches!(*v, "freestyle" | "exact" | "swap2"))
-            .ok_or("Choose a Gomoku variant.")?;
-        let grid = Grid::square_from_size(&config["size"])?;
-        if variant == "swap2" && grid.width == 1 {
+        let variant = match config.get("variant") {
+            None => Variant::Freestyle,
+            Some(value) => {
+                serde_json::from_value(value.clone()).map_err(|_| "Choose a Gomoku variant.")?
+            }
+        };
+        let grid = Grid::square_from_size(config.get("size"), 15)?;
+        if variant == Variant::Swap2 && grid.width == 1 {
             return Err("The Swap2 opening needs three distinct intersections.".into());
         }
-        let target = config["winLength"]
+        let target = config
+            .get("winLength")
+            .unwrap_or(&json!(5))
             .as_u64()
             .filter(|n| (1..=9007199254740991).contains(n))
             .ok_or("Stones in a row to win must be a positive integer.")?;
-        let freestyle = variant == "freestyle";
         let mut info = Info::new("gomoku", "Gomoku", grid.graph()?);
-        if variant == "swap2" {
+        if variant == Variant::Swap2 {
             info.title.push_str(" · Swap2");
             info.seats = vec!["Player 1".into(), "Player 2".into()];
             info.palette = [
@@ -51,13 +62,17 @@ impl Gomoku {
         }
         info.title += &format!(
             " · {} {target} in a row",
-            if freestyle { "At least" } else { "Exactly" }
+            if variant == Variant::Freestyle {
+                "At least"
+            } else {
+                "Exactly"
+            }
         );
         info.colors = vec!["#282929".into(), "#f9f5e8".into()];
         Ok(Self {
             info,
             grid,
-            freestyle,
+            variant,
             target,
         })
     }
@@ -75,7 +90,7 @@ impl Gomoku {
         })
     }
     fn wins(&self, length: u64) -> bool {
-        length == self.target || (self.freestyle && length > self.target)
+        length == self.target || (self.variant == Variant::Freestyle && length > self.target)
     }
     fn line(&self, cells: &[u64], i: usize) -> bool {
         self.runs(cells, i, cells[i])
@@ -88,11 +103,25 @@ impl Gomoku {
 }
 impl Game for Gomoku {
     type State = State;
+    fn setup(&self) -> impl serde::Serialize {
+        #[derive(serde::Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Setup {
+            variant: Variant,
+            size: usize,
+            win_length: u64,
+        }
+        Setup {
+            variant: self.variant,
+            size: self.grid.width,
+            win_length: self.target,
+        }
+    }
     fn info(&self) -> &Info {
         &self.info
     }
     fn initial(&self) -> Result<Position<State>> {
-        let normal = self.info.palette.is_empty();
+        let normal = self.variant != Variant::Swap2;
         Ok(Position::new(
             State {
                 cells: vec![0; self.grid.len()],
@@ -105,7 +134,7 @@ impl Game for Gomoku {
         ))
     }
     fn view(&self, p: &Position<State>) -> Value {
-        let mut v = p.view(stones(&p.state.cells, &["Black", "White"]));
+        let mut v = board_view(stones(&p.state.cells, &["Black", "White"]));
         v["seatColors"] = p
             .state
             .black

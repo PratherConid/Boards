@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { WorkerGame } from "../src/ai/native.js";
 import { engineOptions } from "../src/ai/options.js";
 import type { ChosenMove } from "../src/ai/protocol.js";
 import { remoteSearch } from "../src/ai/remote.js";
@@ -32,11 +33,11 @@ test("UCI belongs to server chess and only offers options declared by the instal
   assert.ok(availableAlgorithms(info, "server").includes("uci"));
   assert.ok(!availableAlgorithms(info, "browser").includes("uci"));
   assert.ok(!availableAlgorithms({ id: "go", samplers: [] }, "server").includes("uci"));
-  assert.throws(() => readEngine(settings, "server", engineOptions(session, [], {})), /unavailable/);
+  assert.throws(() => readEngine(settings, "server", engineOptions(session.game, [], {})), /unavailable/);
   const registry = uciRegistry(import.meta.dirname, {});
   t.after(() => registry.close());
   const installed = registry.catalog.chess;
-  const available = engineOptions(session, [], installed);
+  const available = engineOptions(session.game, [], installed);
   assert.equal(algorithms.uci.review(installed, "example").preview, "suggestion");
   assert.deepEqual(readEngine(settings, "server", available), settings);
   for (const extra of [{ skillLevel: 0 }, { multiPv: 1 }, { modelId: "a" }, { limit: "nodes\nquit" },
@@ -44,10 +45,11 @@ test("UCI belongs to server chess and only offers options declared by the instal
     assert.throws(() => readEngine({ ...settings, ...extra }, "server", available));
   }
   const shuffled = new MatchSession({ game: "chess", variant: "chess960", number: 17 }, "960");
-  assert.throws(() => readEngine(settings, "server", engineOptions(shuffled, [], installed)), /Chess960/);
+  assert.throws(() => readEngine(settings, "server", engineOptions(shuffled.game, [], installed)), /Chess960/);
   assert.throws(() => resolveUciCapabilities({ uci_options: { Hash: 64 } }), /options/);
   assert.throws(() => resolveUciCapabilities({ uci_options: extendedUci.uci_options }), /pv/);
-  const position = inspectUciGame({ game: "chess" }).position!;
+  assert.equal(session.config.game, "chess");
+  const position = inspectUciGame(session.config).position!;
   const reply = await registry.run({ game: "chess", ...position, operation: "play", settings, moves: [] },
     AbortSignal.timeout(5000));
   assert.deepEqual(reply, { move: "e2e4" });
@@ -65,6 +67,10 @@ test("FEN limits belong to an installation and include their endpoints", () => {
   assert.throws(() => resolveUciCapabilities({ fen_limits: { max_fullmove_number: 0 } }), /max_fullmove/);
 });
 
+function input(session: MatchSession, node: number) {
+  return new WorkerGame().sync(requestSearch("test", session, node, settings)).turn().input;
+}
+
 test("UCI round trips special chess moves and verifies proposals without modifying the tree", () => {
   for (const [variant, fen, move] of [
     ["standard", "r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1", "e1g1"],
@@ -72,14 +78,16 @@ test("UCI round trips special chess moves and verifies proposals without modifyi
     ["standard", "k7/4P3/7K/8/8/8/8/8 w - - 0 1", "e7e8r"],
     ["standard", "4k3/8/8/3pP3/8/8/8/4K3 w - d6 0 2", "e5d6"],
   ] as const) {
-    const { game } = new MatchSession({ game: "chess", variant, fen }, "Special");
-    const proposal = uciChoice(game, 0, move);
+    const session = new MatchSession({ game: "chess", variant, fen }, "Special");
+    const { game } = session;
+    const proposal = uciChoice(input(session, 0), move);
     assert.equal(game.size, 1);
     const node = game.branch(0, proposal.move);
-    assert.deepEqual(uciMoves(game, game.lineTo(node)), [move]);
+    assert.deepEqual(uciMoves(game.info.board, game.lineTo(node)), [move]);
   }
-  const { game } = new MatchSession({ game: "chess" }, "Standard");
-  for (const move of ["e2e5", "e2e4q", "0000", "e2e4\nquit"]) assert.throws(() => uciChoice(game, 0, move));
+  const session = new MatchSession({ game: "chess" }, "Standard");
+  const { game } = session;
+  for (const move of ["e2e5", "e2e4q", "0000", "e2e4\nquit"]) assert.throws(() => uciChoice(input(session, 0), move));
   assert.equal(game.size, 1);
 });
 
@@ -95,14 +103,14 @@ test("UCI reviews use the requested branch, reset options and play bestmove inde
   assert.equal(review.evaluation?.nodes, 130);
   assert.deepEqual(review.evaluation?.candidates.map(c => c.pv), [["e2e4", "e7e5"], ["g1f3"]]);
   assert.deepEqual(review.evaluation?.candidates[1].score, { unit: "mate", value: -3 });
-  assert.deepEqual(review.choice.move, uciChoice(session.game, 0, "d2d4").move);
+  assert.deepEqual(review.choice.move, uciChoice(input(session, 0), "d2d4").move);
   const other = await search({ operation: "play" });
   assert.equal(other.evaluation?.candidates.length, 1);
-  assert.deepEqual(other.choice.move, uciChoice(session.game, 0, "e2e4").move);
+  assert.deepEqual(other.choice.move, uciChoice(input(session, 0), "e2e4").move);
   session.submit(0, other.choice.move);
   const branch = session.variation(0, review.choice.move);
   const reply = await search(remoteSearch(requestSearch("test", session, branch, settings)));
-  assert.deepEqual(reply.choice.move, uciChoice(session.game, branch, "d7d5").move);
+  assert.deepEqual(reply.choice.move, uciChoice(input(session, branch), "d7d5").move);
   for (const invalid of [{ config: { game: "chess", checkAttackOnKing: false } },
     { config: { game: "chess", variant: "hexagonal", size: 6 } },
     { settings: { ...settings, skillLevel: 21 } }, { settings: { ...settings, multiPv: 4 } }, { prefix: [0] }]) {

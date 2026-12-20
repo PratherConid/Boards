@@ -106,10 +106,7 @@ pub fn resolve(input: &Value, board_seed: u32, setup_seed: u32) -> Result<(Value
     let (graph, assets) = generate(&program)
         .map_err(|e| format!("Cleg seed {seed}, source {}: {e}", program.source))?;
     let origin = json!({"version":"cleg-v1","program":program,"assets":assets});
-    rules.insert(
-        "board".into(),
-        json!({"vertices":graph.vertices, "edges":graph.edges}),
-    );
+    rules.insert("board".into(), json!(graph.definition()));
     let setup = Generated {
         rules,
         origin,

@@ -1,6 +1,6 @@
 import type { BoardGraph, VertexIndex } from "./board.js";
-import type { ChanceRules } from "./chance.js";
-import type { ActionId, MoveChoice, MoveInput, MoveOption } from "./move.js";
+import type { ChanceOutcome } from "./chance.js";
+import type { ActionId, Move, MoveChoice, MoveInput, MoveOption } from "./move.js";
 
 export interface PieceView {
   readonly kind: string;
@@ -35,21 +35,26 @@ export interface BoardDecoration {
   readonly faces: readonly { readonly vertices: readonly VertexIndex[]; readonly color: number }[];
 }
 
-export interface PositionView {
+export interface PositionSummary {
   readonly actor: number | null;
-  readonly pieces: readonly (PieceView | null)[];
-  readonly ply: number;
   readonly result: GameResult | null;
+  readonly ply: number;
+  readonly resigned: readonly number[];
+}
+
+export interface BoardView {
+  readonly pieces: readonly (PieceView | null)[];
   readonly scores?: readonly number[];
   readonly captures?: readonly number[];
   readonly territory?: readonly number[];
-  readonly resigned?: readonly number[];
   readonly seatColors?: readonly number[];
   readonly notice?: string;
   readonly details?: readonly string[];
   readonly highlighted?: readonly VertexIndex[];
   readonly decoration?: BoardDecoration;
 }
+
+export type PositionView = PositionSummary & BoardView;
 
 export interface VertexMarker {
   readonly vertices: readonly VertexIndex[];
@@ -66,7 +71,30 @@ export interface EvaluatorInfo {
   readonly key?: string;
 }
 
-export interface Rules<Position, Choice extends MoveChoice = MoveChoice> {
+export type PositionStatus =
+  | { readonly kind: "decision"; readonly actor: number }
+  | { readonly kind: "forced"; readonly actor: number; readonly choice: MoveChoice }
+  | { readonly kind: "chance"; readonly outcomes: readonly ChanceOutcome[] }
+  | { readonly kind: "terminal"; readonly result: GameResult };
+
+export type RuleEvent =
+  | { readonly kind: "move"; readonly actor: number; readonly move: Move; readonly automatic?: boolean }
+  | { readonly kind: "resign"; readonly actor: number }
+  | { readonly kind: "timeout"; readonly actor: number }
+  | { readonly kind: "draw" }
+  | { readonly kind: "chance"; readonly outcome: string };
+
+export interface RulePosition extends Pick<PositionSummary, "ply" | "resigned"> {
+  readonly status: PositionStatus;
+}
+
+export interface Transition<Position> {
+  readonly position: Position;
+  readonly event: RuleEvent;
+  readonly label: string;
+}
+
+export interface GameInfo {
   readonly id: string;
   readonly version: number;
   readonly title: string;
@@ -78,24 +106,24 @@ export interface Rules<Position, Choice extends MoveChoice = MoveChoice> {
   readonly palette: readonly MoveOption[];
   readonly markers?: readonly VertexMarker[];
   readonly settings?: readonly { readonly label: string; readonly value: string }[];
-  initial(): Position;
+}
+
+export type Rules<Position extends RulePosition, Definition = unknown> = GameInfo & RuleOperations<Position> & {
+  readonly resolved: Definition;
+};
+
+export interface RuleOperations<Position extends RulePosition> {
+  readonly initial: Position;
+  readonly allowAgreedDraw: boolean;
   /** Undo speculative positions if replay or an automatic continuation fails. */
-  checkpoint(): number;
-  rollback(checkpoint: number): void;
-  /** Replay can check the turn without projecting every piece. */
-  actor(position: Position): number | null;
+  checkpoint(): Position;
+  rollback(checkpoint: Position): void;
+  apply(position: Position, event: RuleEvent): Transition<Position>;
   /** Sample a complete decision without changing the position. */
-  randomMove(position: Position, seed: number): Choice["move"] | null;
-  view(position: Position): PositionView;
-  readonly input: MoveInput<Position, Choice>;
-  readonly chance?: ChanceRules<Position>;
+  randomMove(position: Position, seed: number): Move | null;
+  view(position: Position): BoardView;
+  input(position: Position): MoveInput;
   preview?(position: Position, prefix: readonly ActionId[]): readonly (PieceView | null)[] | undefined;
-  play(position: Position, choice: Choice): Position;
-  resign(position: Position, seat: number): Position;
-  timeout(position: Position, seat: number): Position;
-  agreeDraw?(position: Position): Position;
-  forcedMove?(position: Position): Choice["move"] | undefined;
   retainedResignations?(previous: Position, target: Position): readonly number[];
-  transitionLabel?(before: Position, after: Position, choice: Choice): string | undefined;
-  readNotation?(position: Position, text: string): Choice["move"];
+  readNotation?(position: Position, text: string): Move;
 }

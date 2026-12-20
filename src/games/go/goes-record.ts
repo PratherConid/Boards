@@ -1,8 +1,8 @@
 import type { RecordedNode } from "../../core/game-tree.js";
 import { pass } from "../../core/move.js";
 import { placeStone } from "./move.js";
-import { gameRecordHeader, prepareGame, type SavedGame } from "../catalog.js";
-import { importGoesPreset, type GoesPreset } from "./goes-import.js";
+import { gameRecordHeader, openGame, type SavedGame } from "../catalog.js";
+import { goesRules, type GoesPreset } from "./goes-import.js";
 
 interface GoesRecord {
   readonly config: GoesPreset & { readonly boardSeed?: number | null };
@@ -42,7 +42,9 @@ function readSeed(value: unknown): number | null {
 export function convertGoes(value: unknown, title: string): SavedGame {
   const source = goesData(value);
   if (!source) throw new Error("Expected a Goes game preset or finished game.");
-  const rules = importGoesPreset(source.preset, source.seed ?? (source.record ? null : 0));
+  const seed = source.seed ?? (source.record ? null : 0);
+  const game = openGame({ game: "go", rules: goesRules(source.preset, seed) });
+  const { rules } = game.config;
   const entries: RecordedNode[] = [];
   const record = source.record;
   if (record) {
@@ -73,6 +75,5 @@ export function convertGoes(value: unknown, title: string): SavedGame {
       });
     }
   }
-  const { config, game } = prepareGame({ game: "go", rules });
-  return { ...gameRecordHeader(game, config, title, entries.length), tree: { nodes: entries } };
+  return { ...gameRecordHeader(game, title, entries.length), tree: { nodes: entries } };
 }

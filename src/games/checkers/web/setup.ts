@@ -1,7 +1,12 @@
-import { checkersPresets, type CheckersVariant } from "../rules.js";
+import { checkersRules, type CheckersVariant } from "../rules.js";
 import { element } from "../../../web/dom.js";
 import { mountSetupFields, type InstallGameSetup } from "../../../web/setup/fields.js";
 import { rectangleFields, rectangleInputs } from "../../../web/setup/rectangle-fields.js";
+
+const checkersPresets = {
+  english: { label: "English checkers", ...checkersRules({ variant: "english" }).resolved.dimensions },
+  international: { label: "International draughts", ...checkersRules({ variant: "international" }).resolved.dimensions },
+};
 
 const fields = `
   <label>Preset<select id="checkers-variant"></select></label>

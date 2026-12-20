@@ -93,7 +93,7 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
         .as_array()
         .unwrap()
         .iter()
-        .position(|event| event["kind"] == "chance")
+        .position(|event| event["rule"]["kind"] == "chance")
         .unwrap();
     let corrupt = |edit: &dyn Fn(&mut Value)| {
         let mut value = data.clone();
@@ -101,7 +101,11 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
         let record = serde_json::from_value(value).unwrap();
         assert!(replay::validate(&record).is_err());
     };
-    corrupt(&|r| r["events"][chance]["outcome"] = json!("unknown"));
+    corrupt(&|r| r["events"][chance]["rule"]["outcome"] = json!("unknown"));
+    corrupt(&|r| r["events"][0]["rule"]["actor"] = json!(1));
+    corrupt(&|r| r["events"][0]["rule"]["automatic"] = json!(true));
+    corrupt(&|r| r["events"][0]["trace"] = Value::Null);
+    corrupt(&|r| r["events"][chance]["trace"] = r["events"][0]["trace"].clone());
     corrupt(&|r| r["examples"][0]["selected"] = json!(999999));
     corrupt(&|r| r["values"][0] = json!(0.25));
     corrupt(&|r| {
@@ -111,7 +115,7 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
             .pop();
     });
     corrupt(&|r| {
-        r["events"][0]["decision"]["values"][0] = json!(1.5);
+        r["events"][0]["trace"]["decision"]["values"][0] = json!(1.5);
     });
     corrupt(&|r| {
         let rows = r["examples"].as_array_mut().unwrap();

@@ -6,11 +6,8 @@ use serde_json::{json, Value};
 #[derive(Serialize, Default)]
 pub struct Features {
     pub preview: bool,
-    pub chance: bool,
-    pub transition: bool,
     pub notation: bool,
     pub retained: bool,
-    pub forced: bool,
     pub draw: bool,
 }
 
@@ -23,8 +20,6 @@ pub struct Info {
     pub colors: Vec<String>,
     pub palette: Vec<(String, String)>,
     pub features: Features,
-    /// Canonical opening shared by interactive records and native replay.
-    pub resolved: Option<Value>,
     pub extra: Value,
 }
 impl Info {
@@ -38,7 +33,6 @@ impl Info {
             colors: vec!["#26302c".into(), "#fff8e4".into()],
             palette: vec![],
             features: Features::default(),
-            resolved: None,
             extra: json!({}),
         }
     }
@@ -50,10 +44,6 @@ impl Info {
     }
     pub fn finish(&self) -> usize {
         self.board.len() + self.palette.len()
-    }
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    pub fn record_board(&self) -> Value {
-        json!({"vertices":self.board.vertices,"edges":self.board.edges})
     }
     pub fn view(&self) -> Value {
         let palette: Vec<_> = self
@@ -71,15 +61,21 @@ impl Info {
             "palette": palette,
             "features": self.features,
         });
-        if let Some(setup) = &self.resolved {
-            value["resolved"] = setup.clone();
-        }
         value
             .as_object_mut()
             .unwrap()
             .extend(self.extra.as_object().unwrap().clone());
         value
     }
+}
+
+/// A replayable opening. Games expose validated settings and concrete starting
+/// positions. Requests, generator seeds and presentation metadata stay separate.
+#[derive(Serialize)]
+pub struct Definition<Setup> {
+    game: &'static str,
+    #[serde(flatten)]
+    setup: Setup,
 }
 
 #[derive(Clone, Serialize, Debug)]
@@ -116,9 +112,10 @@ impl<T> Position<T> {
             result: None,
         }
     }
-    pub fn view(&self, pieces: Vec<Value>) -> Value {
-        json!({"actor":self.result.is_none().then_some(self.actor),"pieces":pieces,"ply":self.ply,"result":self.result})
-    }
+}
+
+pub fn board_view(pieces: Vec<Value>) -> Value {
+    json!({"pieces":pieces})
 }
 pub fn pieces(cells: &[u64], kind: &str) -> Vec<Value> {
     cells
@@ -140,6 +137,22 @@ pub struct Chance {
     pub weight: usize,
 }
 
+/// Only an active position can have an automatic continuation. Games with
+/// both kinds choose exactly one before the host sees the position.
+pub enum Automatic {
+    Forced(Choice),
+    Chance(Vec<Chance>),
+}
+
+#[derive(Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum Status<'a> {
+    Decision { actor: Id },
+    Forced { actor: Id, choice: Choice },
+    Chance { outcomes: Vec<Chance> },
+    Terminal { result: &'a Outcome },
+}
+
 pub fn stones(cells: &[u64], labels: &[&str]) -> Vec<Value> {
     cells
         .iter()
@@ -158,10 +171,12 @@ pub trait Game {
     type State: Clone;
     fn info(&self) -> &Info;
     fn initial(&self) -> Result<Position<Self::State>>;
-    /// Supply a replayable opening, including all generated choices.
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    fn resolved_setup(&self, input: &Value) -> Value {
-        self.info().resolved.as_ref().unwrap_or(input).clone()
+    fn setup(&self) -> impl Serialize + '_;
+    fn definition(&self) -> Definition<impl Serialize + '_> {
+        Definition {
+            game: self.info().id,
+            setup: self.setup(),
+        }
     }
     /// Start an isolated batch of hypothetical moves. Descendants can share
     /// batch-local data. Dropping them must leave recorded positions intact.
@@ -171,8 +186,26 @@ pub trait Game {
     /// Discard the suffix of game-local indexes when a replay rolls back.
     fn after_rollback(&self, _retained: &[Position<Self::State>]) {}
     fn view(&self, p: &Position<Self::State>) -> Value;
-    fn actor(&self, p: &Position<Self::State>) -> Option<Id> {
-        p.result.is_none().then_some(p.actor)
+    /// These facts are available even when no host has requested a board view.
+    fn displayed_ply(&self, p: &Position<Self::State>) -> usize {
+        p.ply
+    }
+    fn resigned<'p>(&self, _p: &'p Position<Self::State>) -> &'p [Id] {
+        &[]
+    }
+    fn automatic(&self, _p: &Position<Self::State>) -> Option<Automatic> {
+        None
+    }
+    fn status<'p>(&self, p: &'p Position<Self::State>) -> Status<'p> {
+        if let Some(result) = &p.result {
+            return Status::Terminal { result };
+        }
+        let actor = p.actor;
+        match self.automatic(p) {
+            None => Status::Decision { actor },
+            Some(Automatic::Forced(choice)) => Status::Forced { actor, choice },
+            Some(Automatic::Chance(outcomes)) => Status::Chance { outcomes },
+        }
     }
     fn draft(&self, p: &Position<Self::State>, prefix: &[usize]) -> Draft;
     /// Sample a complete move continuing this draft. Override for unequal branch weights.
@@ -215,9 +248,6 @@ pub trait Game {
     fn preview(&self, _p: &Position<Self::State>, _actions: &[usize]) -> Option<Vec<Value>> {
         None
     }
-    fn outcomes(&self, _p: &Position<Self::State>) -> Vec<Chance> {
-        vec![]
-    }
     fn resolve(&self, _p: &Position<Self::State>, _outcome: &str) -> Result<Position<Self::State>> {
         Err("Unknown chance outcome.".into())
     }
@@ -227,11 +257,8 @@ pub trait Game {
     fn retained(&self, _before: &Position<Self::State>, _after: &Position<Self::State>) -> Vec<Id> {
         vec![]
     }
-    fn forced(&self, _p: &Position<Self::State>) -> Option<Move> {
-        None
-    }
     fn resign(&self, p: &Position<Self::State>, actor: usize) -> Result<Position<Self::State>> {
-        if p.result.is_some() || !self.outcomes(p).is_empty() || actor > 1 {
+        if actor > 1 {
             return Err("That seat cannot resign.".into());
         }
         let mut next = p.clone();

@@ -60,7 +60,7 @@ export class LocalMatch implements LocalMatchAccess {
 
   canPlay(): boolean { return true; }
   get resignableSeats(): readonly number[] {
-    const actor = this.session.game.view(this.session.head).actor;
+    const actor = this.session.game.actor(this.session.head);
     return actor === null ? [] : [actor];
   }
   readonly messages: ChatMessage[] = [];

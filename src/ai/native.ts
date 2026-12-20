@@ -1,62 +1,31 @@
+import { recordKey } from "../core/record.js";
 import { SearchAgent } from "./agent.js";
 import type { InferenceBackend } from "./inference.js";
 import { NativeMcts } from "./mcts.js";
 import type { ChosenMove, SearchRequest } from "./protocol.js";
 import type { SamplingId } from "./types.js";
-import type { RecordEvent } from "../core/game-tree.js";
-import type { MoveChoice } from "../core/move.js";
-import { recordKey } from "../core/record-key.js";
-import { channel } from "../engine/transport.js";
+import { lineClient } from "../engine/transport.js";
 
-/** Native algorithms share one private replay of the branch in this worker. */
-export class NativeLine {
-  private readonly send = channel();
-  private identity?: string;
-  private events: string[] = [];
-  private revision = 0;
-
-  private advance(event: RecordEvent) {
-    switch (event.kind) {
-      case "move": return { op: "play", move: event.move };
-      case "chance": return { op: "resolve", outcome: event.outcome };
-      case "timeout":
-      case "resign": return { op: event.kind, actor: event.actor };
-      default: throw new Error("Cannot search past the end of a game.");
-    }
-  }
+/** Algorithms running in the same worker share the branch and its search tree. */
+export class WorkerGame {
+  private current?: { identity: string; client: ReturnType<typeof lineClient> };
 
   sync({ root, config, line }: SearchRequest) {
-    const identity = JSON.stringify([root.match, config]);
-    if (this.identity !== identity) {
-      this.send({ op: "init", config });
-      this.events = [];
-      this.revision++;
-      this.identity = identity;
+    const identity = recordKey([root.match, config]);
+    if (this.current?.identity !== identity) {
+      this.current = { identity, client: lineClient(config) };
     }
-    const serialized = line.map(recordKey);
-    let shared = 0;
-    while (shared < serialized.length && this.events[shared] === serialized[shared]) shared++;
-    if (shared < this.events.length) {
-      this.send({ op: "rollback", length: shared + 1 });
-      this.events.length = shared;
-    }
-    for (let i = shared; i < line.length; ++i) {
-      this.send({ position: i, ...this.advance(line[i]) });
-      this.events.push(serialized[i]);
-    }
-
-    const position = line.length;
-    if (this.send({ position, op: "actor" }) !== root.actor) throw new Error("The search root has changed.");
-    return { send: this.send, position, revision: this.revision };
+    const { client } = this.current;
+    const { status } = client.replay(line);
+    if (status.kind !== "decision" || status.actor !== root.actor) throw new Error("The search root has changed.");
+    return client;
   }
 }
 
-export function nativeAlgorithms(backend?: InferenceBackend) {
-  const line = new NativeLine();
+export function nativeAlgorithms(line: WorkerGame, backend?: InferenceBackend) {
   const sampling = {
     async search(request: SearchRequest<SamplingId>): Promise<ChosenMove> {
-      const { send, position } = line.sync(request);
-      const choice = send<MoveChoice>({ position, op: "sample", algorithm: request.settings.algorithm,
+      const choice = line.sync(request).sample({ algorithm: request.settings.algorithm,
         seed: request.seed, actions: request.root.prefix });
       return { choice, sampled: true };
     },
@@ -69,5 +38,5 @@ export function nativeAlgorithms(backend?: InferenceBackend) {
 }
 
 export function nativeAgent(backend?: InferenceBackend) {
-  return new SearchAgent(nativeAlgorithms(backend));
+  return new SearchAgent(nativeAlgorithms(new WorkerGame(), backend));
 }

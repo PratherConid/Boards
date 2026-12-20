@@ -1,4 +1,6 @@
 import { readFileSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
+import { outputPath } from "../../../project-paths.ts";
 import { Resvg } from "@resvg/resvg-js";
 import { contours } from "d3-contour";
 
@@ -102,4 +104,4 @@ for (const [kind, filename] of Object.entries(kinds)) {
 lines.push('} satisfies Record<typeof pieceNames[number], readonly [',
   "{ outlines: readonly (readonly Point[])[]; runs: string }, { outlines: readonly (readonly Point[])[]; runs: string },",
   "]>;", "");
-writeFileSync(new URL("./piece-artwork.generated.ts", import.meta.url), lines.join("\n"));
+writeFileSync(outputPath(join(import.meta.dirname, "piece-artwork.generated.ts")), lines.join("\n"));

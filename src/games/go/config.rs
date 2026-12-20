@@ -68,22 +68,19 @@ pub(super) const REVISION: usize = 3;
 pub(super) const MAX_LIMIT: u64 = (1 << 53) - 1;
 
 impl Config {
-    pub fn parse(mut raw: Value) -> Result<(Self, Info)> {
-        let board = Graph::parse(raw.get_mut("board").ok_or("Go needs a board.")?.take())?;
-        let c = Self::rules(raw, Some(board.len()))?;
+    pub fn info(&self, board: Graph) -> Info {
         let mut info = Info::new("go", "Go", board);
         info.version = REVISION;
-        info.seats = (1..=c.seat_count)
+        info.seats = (1..=self.seat_count)
             .map(|seat| format!("Seat {seat}"))
             .collect();
-        info.colors = c.stones.clone();
-        info.palette = (1..=c.stones.len())
+        info.colors = self.stones.clone();
+        info.palette = (1..=self.stones.len())
             .map(|id| (format!("stone-{id}"), id.to_string()))
             .collect();
         info.features.retained = true;
-        info.features.forced = true;
-        info.extra = json!({"settings":c.settings(&info.seats),"resolved":c});
-        Ok((c, info))
+        info.extra = json!({"settings":self.settings(&info.seats)});
+        info
     }
 
     // A training recipe declares its rules before any board is generated.

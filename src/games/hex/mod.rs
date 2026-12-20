@@ -9,8 +9,13 @@ use serde_json::{json, Value};
 const COLORS: [&str; 2] = ["Red", "Blue"];
 pub struct Hex {
     info: Info,
-    swap: bool,
+    settings: Settings,
     goals: [(Vec<Id>, Vec<Id>); 2],
+}
+#[derive(serde::Serialize)]
+struct Settings {
+    size: usize,
+    swap: bool,
 }
 #[derive(Clone)]
 pub struct State {
@@ -20,11 +25,13 @@ pub struct State {
 }
 impl Hex {
     pub fn new(config: &Value) -> Result<Self> {
-        let grid = Grid::square_from_size(&config["size"])?;
+        let grid = Grid::square_from_size(config.get("size"), 11)?;
         let size = grid.width;
-        let swap = config["swap"]
-            .as_bool()
-            .ok_or("The Hex swap setting must be true or false.")?;
+        let swap = match config.get("swap") {
+            None => true,
+            Some(Value::Bool(value)) => *value,
+            _ => return Err("The Hex swap setting must be true or false.".into()),
+        };
         let board = grid.build(Layout::Hex)?;
         let mut info = Info::new("hex", "Hex", board);
         let goals: [(Vec<_>, Vec<_>); 2] = [
@@ -52,7 +59,11 @@ impl Hex {
             })
             .collect();
         info.extra = json!({"markers": markers});
-        Ok(Self { info, swap, goals })
+        Ok(Self {
+            info,
+            settings: Settings { size, swap },
+            goals,
+        })
     }
     fn connection(&self, cells: &[u64], color: Id) -> Vec<Id> {
         let (first, last) = &self.goals[color.index()];
@@ -87,6 +98,9 @@ impl Hex {
 }
 impl Game for Hex {
     type State = State;
+    fn setup(&self) -> impl serde::Serialize + '_ {
+        &self.settings
+    }
     fn info(&self) -> &Info {
         &self.info
     }
@@ -102,10 +116,10 @@ impl Game for Hex {
         ))
     }
     fn view(&self, p: &Position<State>) -> Value {
-        let mut v = p.view(stones(&p.state.cells, &COLORS));
+        let mut v = board_view(stones(&p.state.cells, &COLORS));
         v["seatColors"] = json!(p.state.colors);
         v["highlighted"] = json!(p.state.chain);
-        if self.swap && p.ply == 1 && p.result.is_none() {
+        if self.settings.swap && p.ply == 1 && p.result.is_none() {
             v["notice"] = json!("Place a stone or swap colors")
         }
         v
@@ -115,7 +129,7 @@ impl Game for Hex {
     }
     fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
         let cells = &p.state.cells;
-        let swap = self.swap && p.ply == 1;
+        let swap = self.settings.swap && p.ply == 1;
         match *a {
             [] => {
                 let mut next: Vec<_> = (0..cells.len()).filter(|&i| cells[i] == 0).collect();

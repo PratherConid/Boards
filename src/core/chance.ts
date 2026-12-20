@@ -4,11 +4,6 @@ export interface ChanceOutcome {
   readonly weight: number;
 }
 
-export interface ChanceRules<Position> {
-  outcomes(position: Position): readonly ChanceOutcome[];
-  resolve(position: Position, outcome: string): Position;
-}
-
 export type RandomIndex = (size: number) => number;
 
 export function uniformIndex(size: number): number {

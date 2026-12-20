@@ -11,18 +11,14 @@ use crate::{
     Result,
 };
 use serde_json::{json, Value};
-use setup::{FailedPlacement, ResolutionOrder};
+use setup::{FailedPlacement, Resolution, ResolutionOrder};
 use std::rc::Rc;
 use turn::{Group, Turn};
 
 pub struct Quantum {
     go: Go,
     group_sizes: Vec<usize>,
-    random: bool,
-    resolve_same_color: bool,
-    touch_autocollapse: bool,
-    order: ResolutionOrder,
-    failure_rule: FailedPlacement,
+    rules: setup::Settings,
 }
 
 #[derive(Clone)]
@@ -50,13 +46,14 @@ pub(crate) fn generated(setup: crate::generated::Generated) -> (Value, Value) {
 
 impl Quantum {
     fn relevant_stone(&self, actor: crate::Id, color: u64) -> bool {
-        color != 0 && (self.resolve_same_color || color != actor.value() + 1)
+        color != 0 && (self.rules.resolve_same_color || color != actor.value() + 1)
     }
 
-    fn automatic(&self, p: &Position<State>) -> bool {
+    fn random_resolution(&self, p: &Position<State>) -> bool {
         p.result.is_none()
             && p.state.active().is_some()
-            && (self.random || p.state.world.resigned.contains(&p.actor))
+            && (self.rules.resolution == Resolution::Random
+                || p.state.world.resigned.contains(&p.actor))
     }
 
     fn completed(&self, state: State, ply: usize) -> Position<State> {
@@ -99,7 +96,7 @@ impl Quantum {
         let settled = self
             .go
             .settle_sites(&state.world, previous_ply, &turn.cells);
-        let (world, failure) = match (settled, self.failure_rule) {
+        let (world, failure) = match (settled, self.rules.failed_placement) {
             (Ok(world), _) => (world, None),
             (Err(reason), FailedPlacement::Retry) => {
                 // The last resolver may be another player. Restore the placer
@@ -163,11 +160,11 @@ impl Quantum {
 impl Game for Quantum {
     type State = State;
 
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    fn resolved_setup(&self, _: &Value) -> Value {
-        let mut config = self.info().resolved.clone().expect("Quantum Go setup");
-        config["board"] = self.info().record_board();
-        config
+    fn setup(&self) -> impl serde::Serialize + '_ {
+        crate::graph::OnBoard {
+            board: self.info().board.definition(),
+            rules: &self.rules,
+        }
     }
     fn info(&self) -> &Info {
         &self.go.info
@@ -209,8 +206,15 @@ impl Game for Quantum {
     ) -> Result<Choice> {
         self.sample(p, prefix, rng)
     }
-    fn actor(&self, p: &Position<State>) -> Option<crate::Id> {
-        (p.result.is_none() && !self.automatic(p)).then_some(p.actor)
+    fn displayed_ply(&self, p: &Position<State>) -> usize {
+        // A pending placement may be retried without consuming a ply.
+        p.ply
+            - usize::from(
+                self.rules.failed_placement == FailedPlacement::Retry && p.state.pending.is_some(),
+            )
+    }
+    fn resigned<'p>(&self, p: &'p Position<State>) -> &'p [crate::Id] {
+        &p.state.world.resigned
     }
     fn view(&self, p: &Position<State>) -> Value {
         self.describe(p)
@@ -224,18 +228,24 @@ impl Game for Quantum {
         }
     }
     fn transition(&self, after: &Position<State>, _: &Move) -> Option<String> {
-        after.state.failure.map(|reason| match self.failure_rule {
-            FailedPlacement::Retry => format!("{reason} — retry"),
-            _ => format!("{reason} — involuntary pass"),
-        })
+        after
+            .state
+            .failure
+            .map(|reason| match self.rules.failed_placement {
+                FailedPlacement::Retry => format!("{reason} — retry"),
+                _ => format!("{reason} — involuntary pass"),
+            })
     }
 
-    fn outcomes(&self, p: &Position<State>) -> Vec<Chance> {
-        if !self.automatic(p) {
-            return vec![];
+    fn automatic(&self, p: &Position<State>) -> Option<Automatic> {
+        if p.state.pending.is_none() && p.state.world.resigned.contains(&p.actor) {
+            return Some(Automatic::Forced(Choice::pass()));
         }
-        let group = p.state.active().unwrap();
-        group
+        if !self.random_resolution(p) {
+            return None;
+        }
+        let group = p.state.active()?;
+        let outcomes = group
             .sites
             .iter()
             .map(|id| id.index())
@@ -244,10 +254,11 @@ impl Game for Quantum {
                 label: self.keep_label(group, site),
                 weight: 1,
             })
-            .collect()
+            .collect();
+        Some(Automatic::Chance(outcomes))
     }
     fn resolve(&self, p: &Position<State>, id: &str) -> Result<Position<State>> {
-        if !self.automatic(p) {
+        if !self.random_resolution(p) {
             return Err("No random choice is pending.".into());
         }
         let site = id
@@ -255,12 +266,6 @@ impl Game for Quantum {
             .and_then(|s| s.parse().ok())
             .ok_or("Unknown stone.")?;
         self.keep(p, site)
-    }
-    fn forced(&self, p: &Position<State>) -> Option<Move> {
-        (p.result.is_none()
-            && p.state.pending.is_none()
-            && p.state.world.resigned.contains(&p.actor))
-        .then(Move::default)
     }
     fn resign(&self, p: &Position<State>, actor: usize) -> Result<Position<State>> {
         if p.result.is_some() {

@@ -4,7 +4,7 @@ use super::{
     record::{Decision, Record, Teacher},
     targets,
 };
-use crate::{ai::Evaluate, game::Position, moves::Choice, Id, Result};
+use crate::{ai::Evaluate, event::RuleEvent, game::Position, moves::Choice, Id, Result};
 use std::collections::BTreeSet;
 
 pub struct Audit<'a> {
@@ -46,13 +46,15 @@ impl<'a> Audit<'a> {
         let r = self.record;
         let training = r.teachers.len() == 1;
         let k = r.seat_players[p.actor.index()];
-        let forced = game.forced(p);
-        if forced.as_ref().is_some_and(|m| *m != choice.r#move) {
-            return Err("Wrong forced move.".into());
-        }
         let expected = if node < r.branch_length {
             Decision::Recorded
-        } else if forced.is_some() {
+        } else if matches!(
+            r.events[node].rule,
+            RuleEvent::Move {
+                automatic: true,
+                ..
+            }
+        ) {
             Decision::Forced
         } else if p.ply < r.plan.opening {
             Decision::Opening
@@ -117,11 +119,8 @@ impl<'a> Audit<'a> {
         labelled: bool,
     ) -> Result<()> {
         let start = self.policies.len();
-        let samples = match &self.record.events[node] {
-            super::record::Event::Move {
-                decision: Decision::Search { sampled, .. },
-                ..
-            } => sampled.as_slice(),
+        let samples = match self.record.events[node].trace.as_ref().map(|t| &t.decision) {
+            Some(Decision::Search { sampled, .. }) => sampled.as_slice(),
             _ => &[],
         };
         for (step, &selected) in path.iter().enumerate() {

@@ -1,5 +1,6 @@
 use crate::{
     ai::{Analysis, Evaluate, Prediction, Settings},
+    event::RuleEvent,
     game::*,
     moves::*,
     Id, Result,
@@ -15,13 +16,15 @@ pub enum Request {
         config: Value,
     },
     Rollback {
-        length: usize,
+        checkpoint: Id,
+    },
+    Apply {
+        event: RuleEvent,
     },
     Preview {
         actions: Vec<Id>,
     },
     View,
-    Actor,
     Inspect {
         actions: Vec<Id>,
     },
@@ -52,42 +55,23 @@ pub enum Request {
     Validate {
         r#move: Move,
     },
-    Play {
-        r#move: Move,
-    },
     Retained {
         target: Id,
-    },
-    Outcomes,
-    Resolve {
-        outcome: String,
-    },
-    Transition {
-        r#move: Move,
     },
     Notation {
         text: String,
     },
-    Timeout {
-        actor: Id,
-    },
-    Draw,
-    Forced,
-    Resign {
-        actor: Id,
-    },
 }
 #[derive(Deserialize)]
 pub struct Query {
-    #[serde(default)]
-    position: Id,
+    position: Option<Id>,
     #[serde(flatten)]
     request: Request,
 }
 
 pub trait Runtime {
     fn info(&self) -> Value;
-    fn request(&mut self, position: Id, request: Request, sequence: Id) -> Result<Value>;
+    fn request(&mut self, position: Option<Id>, request: Request, sequence: Id) -> Result<Value>;
 }
 struct Store<G: Evaluate> {
     game: Rc<G>,
@@ -95,6 +79,19 @@ struct Store<G: Evaluate> {
     positions: Vec<Position<G::State>>,
     analysis: Analysis<G>,
 }
+impl<G: Evaluate> Store<G> {
+    fn point(&self, handle: Id) -> Value {
+        let p = &self.positions[handle.index()];
+        json!({
+            "handle":handle,
+            "checkpoint":Id::from(self.positions.len()),
+            "status":self.game.status(p),
+            "ply":self.game.displayed_ply(p),
+            "resigned":self.game.resigned(p),
+        })
+    }
+}
+
 struct Open;
 impl crate::GameOperation for Open {
     type Output = Box<dyn Runtime>;
@@ -110,6 +107,8 @@ impl crate::GameOperation for Open {
 impl<G: Evaluate> Runtime for Store<G> {
     fn info(&self) -> Value {
         let mut info = self.game.info().view();
+        info["root"] = self.point(0.into());
+        info["resolved"] = json!(self.game.definition());
         info["samplers"] = json!(self
             .game
             .samplers()
@@ -119,7 +118,7 @@ impl<G: Evaluate> Runtime for Store<G> {
         info["evaluators"] = json!(self.analysis.registry.descriptors());
         info
     }
-    fn request(&mut self, id: Id, request: Request, sequence: Id) -> Result<Value> {
+    fn request(&mut self, id: Option<Id>, request: Request, sequence: Id) -> Result<Value> {
         let game = &*self.game;
         match request {
             Request::Resume { ticket, prediction } => {
@@ -132,24 +131,12 @@ impl<G: Evaluate> Runtime for Store<G> {
             _ if self.analysis.waiting() => {
                 return Err("Resume or cancel the pending analysis first.".into())
             }
-            _ => (),
-        }
-        let position = |id: Id| {
-            id.checked(self.positions.len())
-                .map(|i| &self.positions[i])
-                .ok_or("Unknown game position.")
-        };
-        let p = position(id)?;
-        let seat = |id: Id| id.checked(game.info().seats.len()).ok_or("Unknown seat.");
-        let actions = |ids: &[Id]| {
-            Id::checked_offsets(ids, game.info().finish() + 1).ok_or("Invalid action ID.")
-        };
-        let next_id = Id::from(self.positions.len());
-        let next = match request {
-            Request::Init { .. } | Request::Resume { .. } | Request::Cancel => unreachable!(),
-            Request::Rollback { length } => {
+            Request::Rollback { checkpoint } => {
+                let length = checkpoint
+                    .checked(self.positions.len() + 1)
+                    .filter(|&n| n > 0)
+                    .ok_or("Invalid rollback point.")?;
                 self.validated = None;
-                let length = length.max(1);
                 if length < self.positions.len() {
                     self.analysis.tree.clear();
                     self.positions.truncate(length);
@@ -157,48 +144,45 @@ impl<G: Evaluate> Runtime for Store<G> {
                 }
                 return Ok(Value::Null);
             }
-            Request::Preview { actions: ids } => {
-                return Ok(json!(game.preview(p, &actions(&ids)?)))
-            }
-            Request::Actor => return Ok(json!(game.actor(p))),
-            Request::View => return Ok(game.view(p)),
-            Request::Retained { target } => return Ok(json!(game.retained(p, position(target)?))),
-            Request::Outcomes => return Ok(json!(game.outcomes(p))),
-            Request::Resolve { outcome } => {
-                let next = game.resolve(p, &outcome)?;
-                self.analysis.tree.resolved(id, next_id, &outcome);
-                next
-            }
-            Request::Transition { r#move } => return Ok(json!(game.transition(p, &r#move))),
-            Request::Notation { text } => return Ok(json!(game.notation(p, &text)?)),
-            Request::Timeout { actor } => game.timeout(p, seat(actor)?)?,
-            Request::Draw => game.draw(p)?,
-            Request::Forced => return Ok(json!(game.forced(p))),
-            Request::Inspect { actions: ids } => {
-                return Ok(game.inspect(p, &actions(&ids)?).view(game.info()))
-            }
             Request::Evaluator { id, checkpoint } => {
                 self.analysis.select(game, &id, checkpoint)?;
                 return Ok(Value::Null);
             }
+            _ => (),
+        }
+        let id = id.ok_or("Missing position handle.")?;
+        let position = |id: Id| {
+            id.checked(self.positions.len())
+                .map(|i| &self.positions[i])
+                .ok_or("Unknown game position.")
+        };
+        let p = position(id)?;
+        let actions = |ids: &[Id]| {
+            Id::checked_offsets(ids, game.info().finish() + 1).ok_or("Invalid action ID.")
+        };
+        match request {
+            Request::Init { .. }
+            | Request::Resume { .. }
+            | Request::Cancel
+            | Request::Rollback { .. }
+            | Request::Evaluator { .. } => unreachable!(),
+            Request::Preview { actions: ids } => Ok(json!(game.preview(p, &actions(&ids)?))),
+            Request::View => Ok(game.view(p)),
+            Request::Retained { target } => Ok(json!(game.retained(p, position(target)?))),
+            Request::Notation { text } => Ok(json!(game.notation(p, &text)?)),
+            Request::Inspect { actions: ids } => {
+                Ok(game.inspect(p, &actions(&ids)?).view(game.info()))
+            }
             Request::Analyze { settings } => {
-                return self.analysis.start(
-                    Rc::clone(&self.game),
-                    p.clone(),
-                    id,
-                    settings,
-                    sequence,
-                );
+                self.analysis
+                    .start(Rc::clone(&self.game), p.clone(), id, settings, sequence)
             }
             Request::Sample {
                 algorithm,
                 seed,
                 actions: ids,
             } => {
-                if game.actor(p).is_none()
-                    || game.forced(p).is_some()
-                    || !game.outcomes(p).is_empty()
-                {
+                if !matches!(game.status(p), Status::Decision { .. }) {
                     return Err("Choose a playable position for the engine.".into());
                 }
                 let sampler = game
@@ -213,27 +197,27 @@ impl<G: Evaluate> Runtime for Store<G> {
                         return Ok(json!(choice));
                     }
                 }
-                return Ok(json!((sampler.pick)(
+                Ok(json!((sampler.pick)(
                     game,
                     p,
                     &prefix,
                     &mut Sampler(seed.into())
-                )?));
+                )?))
             }
             Request::RandomMove { seed } => {
-                if game.actor(p).is_none() || game.forced(p).is_some() {
+                if !matches!(game.status(p), Status::Decision { .. }) {
                     return Ok(Value::Null);
                 }
                 let choice = game.random_move(p, &[], &mut Sampler(seed.into()))?;
                 let value = json!(choice.r#move);
                 self.validated = Some((id, choice));
-                return Ok(value);
+                Ok(value)
             }
             Request::Decode { actions: ids } => {
                 let choice = game.decode(p, &actions(&ids)?)?;
                 let value = json!(choice);
                 self.validated = Some((id, choice));
-                return Ok(value);
+                Ok(value)
             }
             Request::Validate { r#move } => {
                 if let Some((parent, choice)) = &self.validated {
@@ -244,24 +228,26 @@ impl<G: Evaluate> Runtime for Store<G> {
                 let choice = game.validate(p, &r#move)?;
                 let value = json!(choice);
                 self.validated = Some((id, choice));
-                return Ok(value);
+                Ok(value)
             }
-            Request::Play { r#move } => {
-                // Reuse only a choice checked against this exact immutable parent.
-                let choice = match self.validated.take() {
-                    Some((parent, choice)) if parent == id && choice.r#move == r#move => choice,
-                    _ => game.validate(p, &r#move)?,
-                };
-                let next = game.play(p, &choice)?;
-                self.analysis
-                    .tree
-                    .played(id, next_id, &choice, game.info().finish());
-                next
+            Request::Apply { event } => {
+                let checked = self
+                    .validated
+                    .take()
+                    .and_then(|(parent, choice)| (parent == id).then_some(choice));
+                let applied = event.apply(game, p, checked)?;
+                let next = Id::from(self.positions.len());
+                if let Some(choice) = applied.choice {
+                    self.analysis
+                        .tree
+                        .played(id, next, &choice, game.info().finish());
+                } else if let RuleEvent::Chance { outcome } = &event {
+                    self.analysis.tree.resolved(id, next, outcome);
+                }
+                self.positions.push(applied.position);
+                Ok(json!({"position":self.point(next), "label":applied.label, "event":event}))
             }
-            Request::Resign { actor } => game.resign(p, seat(actor)?)?,
-        };
-        self.positions.push(next);
-        Ok(json!(next_id))
+        }
     }
 }
 

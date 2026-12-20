@@ -4,7 +4,11 @@ use super::{
     tree::{Branch, Node},
     Evaluate,
 };
-use crate::{game::Position, moves::Choice, Id, Result};
+use crate::{
+    game::{Position, Status},
+    moves::Choice,
+    Id, Result,
+};
 pub(super) use root::{Rollouts, RootPolicy};
 use std::rc::Rc;
 
@@ -46,10 +50,7 @@ impl Search {
             self.clear();
         }
         if self.nodes.is_empty() {
-            if game.actor(root).is_none()
-                || game.forced(root).is_some()
-                || !game.outcomes(root).is_empty()
-            {
+            if !matches!(game.status(root), Status::Decision { .. }) {
                 return Err("Select a playable position for analysis.".into());
             }
             self.position = id;

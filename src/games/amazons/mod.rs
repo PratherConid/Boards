@@ -12,6 +12,8 @@ const ARROW: u64 = 3;
 
 pub struct Amazons {
     info: Info,
+    layout: crate::chess::geometry::BoardLayout,
+    sources: crate::chess::program::Sources,
     start: opening::Opening,
     movement: Movement,
 }
@@ -57,6 +59,20 @@ fn render(cells: &[u64]) -> Vec<Value> {
 
 impl Game for Amazons {
     type State = State;
+    fn setup(&self) -> impl serde::Serialize + '_ {
+        #[derive(serde::Serialize)]
+        struct Setup<'a> {
+            #[serde(flatten)]
+            layout: crate::chess::geometry::RecordedBoard<'a>,
+            position: String,
+            programs: &'a std::collections::BTreeMap<String, String>,
+        }
+        Setup {
+            layout: self.layout.record(&self.info.board),
+            position: self.start.text(&self.info.board),
+            programs: self.sources.record(),
+        }
+    }
     fn info(&self) -> &Info {
         &self.info
     }
@@ -64,7 +80,7 @@ impl Game for Amazons {
         self.position(self.start.cells.clone(), self.start.actor.index(), 0)
     }
     fn view(&self, p: &Board) -> Value {
-        p.view(render(&p.state.cells))
+        board_view(render(&p.state.cells))
     }
     fn fields(&self) -> &[&str] {
         &["route", "arrow"]

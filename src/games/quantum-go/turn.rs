@@ -47,7 +47,7 @@ impl Turn {
         let mut queue = VecDeque::new();
         let seats = game.info().seats.len();
         // Visit the mover's older groups on their seat's turn, oldest first.
-        let first = match game.order {
+        let first = match game.rules.resolution_order {
             ResolutionOrder::OpponentsFirst => 1,
             ResolutionOrder::MoverFirst => 0,
         };
@@ -66,7 +66,7 @@ impl Turn {
         // A single stone can force other groups to resolve, but is fixed itself.
         if sites.len() > 1 {
             let placed = Id::from(groups.len());
-            match game.order {
+            match game.rules.resolution_order {
                 ResolutionOrder::OpponentsFirst => queue.push_back(placed),
                 ResolutionOrder::MoverFirst => queue.push_front(placed),
             }

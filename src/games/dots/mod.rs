@@ -3,8 +3,11 @@ use crate::{game::*, graph::Graph, moves::*, Id, Result};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
+#[derive(serde::Serialize)]
+#[serde(transparent)]
 struct Face {
     vertices: Vec<Id>,
+    #[serde(skip)]
     edges: Vec<Id>,
 }
 pub struct Dots {
@@ -41,6 +44,20 @@ pub(crate) fn generated(mut setup: crate::generated::Generated) -> Result<(Value
 
 impl Dots {
     pub fn new(mut config: Value) -> Result<Self> {
+        if config.get("columns").is_some() || config.get("rows").is_some() {
+            return Err("Use a board and faces instead of box dimensions.".into());
+        }
+        match (config.get("board"), config.get("faces")) {
+            (None, None) => {
+                let graph = crate::cleg::preset(include_str!(
+                    "../../../public/board_presets/rect_5_5.cleg"
+                ))?;
+                config["board"] = json!(graph.definition());
+                config["faces"] = json!(crate::cleg::faces(graph, "(all quad)", 0)?);
+            }
+            (Some(board), Some(faces)) if !board.is_null() && !faces.is_null() => {}
+            _ => return Err("Supply both a board and faces.".into()),
+        }
         let board = Graph::parse(config["board"].take())?;
         let boundaries: Vec<Vec<Id>> =
             serde_json::from_value(config["faces"].take()).map_err(|_| "Invalid board faces.")?;
@@ -92,6 +109,16 @@ impl Dots {
 }
 impl Game for Dots {
     type State = Claims;
+    fn setup(&self) -> impl serde::Serialize + '_ {
+        #[derive(serde::Serialize)]
+        struct Rules<'a> {
+            faces: &'a [Face],
+        }
+        crate::graph::OnBoard {
+            board: self.info.board.definition(),
+            rules: Rules { faces: &self.faces },
+        }
+    }
     fn info(&self) -> &Info {
         &self.info
     }
@@ -108,7 +135,7 @@ impl Game for Dots {
         ))
     }
     fn view(&self, p: &Position<Claims>) -> Value {
-        let mut v = p.view(vec![Value::Null; self.info.board.len()]);
+        let mut v = board_view(vec![Value::Null; self.info.board.len()]);
         let s = &p.state;
         let faces: Vec<_> = s
             .faces

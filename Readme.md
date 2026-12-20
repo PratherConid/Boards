@@ -25,7 +25,7 @@ npm test
 npm start
 ```
 
-In Windows PowerShell, use `npm.cmd` if the shell blocks `npm.ps1`. The build also recognizes an optional project-local rustup installation under `.rust/cargo` and `.rust/rustup`.
+In Windows PowerShell, use `npm.cmd` if the shell blocks `npm.ps1`. The build uses `.rust/cargo` for the Cargo cache and recognizes an optional project-local rustup installation under `.rust/cargo/bin` and `.rust/rustup`. By default, npm runs Rust tests under `target/tests/` so the editor can keep using `target/debug/`. Keep build outputs, including any `CARGO_TARGET_DIR` override, inside Boards.
 
 Open `http://127.0.0.1:4173`. The site opens a local Chess game. Use **New game** to choose a ruleset and board, or **Connect** to register or log in. Local games live in the current tab until you reload or close it. Use **More → Export game** to keep a JSON copy, then **Import game or preset** to reopen it.
 
@@ -394,7 +394,7 @@ Choose a clock in **New game** for timed play. Online clocks start when all seat
 
 At the live position in an online game, **Rewind before your last move** proposes returning to just before the most recent move you played with any of your seats. To pick a different target, navigate to an earlier position on the live line and choose **Rewind to viewed position**. Each other account with an active seat votes once. Approval preserves the previous continuation in the game tree.
 
-The default database is `data/boards.sqlite` under the repository root. Set `BOARDS_DATA` to override its path. The default listener is `127.0.0.1:4173`. Set `BOARDS_HOST` and `BOARDS_PORT` for a different listener.
+The default database is `data/boards.sqlite` under the repository root. Set `BOARDS_DATA` to another path inside Boards or to `:memory:` for a temporary database. The default listener is `127.0.0.1:4173`. Set `BOARDS_HOST` and `BOARDS_PORT` for a different listener.
 
 To play across a local network, set `BOARDS_HOST=0.0.0.0` on the server and open its LAN address from both devices.
 
@@ -410,7 +410,7 @@ Run `npm run test:browser -- /path/to/chromium` for a browser smoke test using a
 
 **Import game or preset** and the terminal `record` command accept one PGN or Go SGF game per file. PGN imports Chess and Chess960 moves, including FEN starts and nested variations. Go SGF imports rectangular boards, root setup stones, komi, passes, and variations. SGF coordinates support up to 52 points per side. Use Boards JSON for larger boards. Both import the declared main-line result. Comments and board markup are omitted. [PGN specification](https://www.saremba.de/chessgml/standards/pgn/pgn-complete.htm) · [SGF specification](https://www.red-bean.com/sgf/sgf4.html) · [Go SGF properties](https://www.red-bean.com/sgf/go.html)
 
-Use **More** to export PGN from standard Chess or Chess960 and SGF from compatible two-color rectangular Go. The terminal `save` command chooses the format from the filename. Interchange files follow the live line and can extend it through a stored continuation. Boards JSON preserves the exact live position, each control and chance event, and clocks.
+Use **More** to export PGN from standard Chess or Chess960 and SGF from compatible two-color rectangular Go. The terminal `save` command chooses the format from the filename. Terminal saves and `import:goes` outputs must stay inside the Boards repository. You can read input files from other directories. Interchange files follow the live line and can extend it through a stored continuation. Boards JSON preserves the exact live position, each control and chance event, and clocks.
 
 ### Import from Goes
 

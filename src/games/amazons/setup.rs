@@ -1,32 +1,11 @@
 use super::{opening::Opening, *};
 use crate::{
     chess::{
-        geometry::{Geometry, Hexagon},
+        geometry::{BoardLayout, BoardRequest},
         program::Sources,
     },
-    graph::{Graph, Grid},
+    graph::Grid,
 };
-use serde::{Deserialize, Serialize};
-
-#[derive(Deserialize, Serialize)]
-#[serde(tag = "variant", rename_all = "lowercase", deny_unknown_fields)]
-enum BoardSpec {
-    Rectangular { dimensions: Grid },
-    Cylinder { dimensions: Grid },
-    Hexagonal { size: usize },
-    Graph { board: Value },
-}
-
-impl BoardSpec {
-    fn build(self) -> Result<(Geometry, Graph)> {
-        match self {
-            Self::Rectangular { dimensions } => Geometry::grid(dimensions, false),
-            Self::Cylinder { dimensions } => Geometry::grid(dimensions, true),
-            Self::Hexagonal { size } => Geometry::hexagonal(Hexagon::from_size(size)?),
-            Self::Graph { board } => Ok((Geometry::Graph, Graph::parse(board)?)),
-        }
-    }
-}
 
 impl Amazons {
     pub fn new(mut config: Value) -> Result<Self> {
@@ -49,23 +28,21 @@ impl Amazons {
             input.insert("variant".into(), json!("rectangular"));
             input.entry("dimensions").or_insert(json!(Grid::square(10)));
         }
-        let spec: BoardSpec = serde_json::from_value(config)
+        let spec: BoardRequest = serde_json::from_value(config)
             .map_err(|e| format!("Invalid Amazons configuration: {e}"))?;
-        let mut resolved = json!(spec);
-        let (geo, graph) = spec.build()?;
+        if matches!(
+            spec.layout,
+            BoardLayout::Standard {} | BoardLayout::Chess960 {}
+        ) {
+            return Err("Choose an Amazons board layout.".into());
+        }
+        let (layout, geo, graph) = spec.build()?;
         let start = Opening::new(&geo, &graph, position, seed)?;
         let movement = Movement::compile(&geo, &graph, &sources)?;
-        if matches!(geo, Geometry::Graph) {
-            resolved["board"] = json!({"vertices":graph.vertices, "edges":graph.edges});
-        }
-        resolved["game"] = json!("amazons");
-        resolved["position"] = json!(start.text(&graph));
-        resolved["programs"] = sources.record();
         let mut info = Info::new("amazons", "Amazons", graph);
         info.seats = vec!["White".into(), "Black".into()];
         info.colors = vec!["#f5f4ee".into(), "#262a33".into(), "#673e32".into()];
         info.features.preview = true;
-        info.resolved = Some(resolved);
         if let Some(ends) = geo.wraparound_files() {
             info.title = "Cylinder Amazons".into();
             info.extra["markers"] =
@@ -76,6 +53,8 @@ impl Amazons {
         }
         Ok(Self {
             info,
+            layout,
+            sources,
             start,
             movement,
         })

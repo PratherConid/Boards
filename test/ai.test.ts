@@ -3,7 +3,7 @@ import test from "node:test";
 import { testCheckpoint } from "./ai-fixture.js";
 import { engineOptions } from "../src/ai/options.js";
 import { NativeMcts } from "../src/ai/mcts.js";
-import { NativeLine, nativeAgent } from "../src/ai/native.js";
+import { WorkerGame, nativeAgent } from "../src/ai/native.js";
 import { engineMove } from "../src/ai/decision.js";
 import { AgentClient } from "../src/ai/client.js";
 import { currentRoot, requestSearch } from "../src/match/engine.js";
@@ -30,19 +30,19 @@ test("checkpoint choices depend on the declared Cleg program across different bo
   const cnn = { ...graph, name: "CNN", id: "cnn" };
   const files = [graph, cnn, { ...graph, id: "other", keys: ["other-rules"] }];
   assert.deepEqual([small, large].map(s => s.game.info.board.vertices.length), [12, 16]);
-  const a = engineOptions(small, files), b = engineOptions(large, files);
+  const a = engineOptions(small.game, files), b = engineOptions(large.game, files);
   assert.deepEqual(a.evaluators, b.evaluators);
   assert.deepEqual(a.evaluators.find(e => e.id === "neural")!.checkpoints.map(c => c.id), ["graph", "cnn"]);
 });
 
 test("search stays outside the recorded tree and returns complete legal moves in all games", async () => {
-  const agent = new NativeMcts(new NativeLine());
+  const agent = new NativeMcts(new WorkerGame());
   const random = nativeAgent();
   for (const config of [
     { game: "othello", dimensions: { width: 6, height: 8 } }, { game: "go", rules: standardGo(5) },
     { game: "hex", size: 5 }, { game: "gomoku", size: 7 }, { game: "chess" }, { game: "dots" },
     { game: "amazons" }, { game: "checkers" }, { game: "quantum-go", board: compileClegBoard("rectB(4, 3);") },
-  ]) {
+  ] as const) {
     const session = new MatchSession(config, config.game);
     const { game } = session;
     const root = request(session, 12);
@@ -104,7 +104,7 @@ test("Random draws complete chess moves and honors a selected source", async () 
 
 test("neural evaluation is repeatable, reuses the played subtree, and rebuilds after rewind", async () => {
   const session = new MatchSession({ game: "othello" }, "Othello");
-  const agent = new NativeMcts(new NativeLine());
+  const agent = new NativeMcts(new WorkerGame());
   const task = request(session, 64);
   assert.equal(task.settings.evaluator, "position-mobility");
   const search = (evaluator: string) => agent.search({ ...task, settings: { ...task.settings, evaluator } });
@@ -121,7 +121,7 @@ test("neural evaluation is repeatable, reuses the played subtree, and rebuilds a
   await assert.rejects(agent.search({ ...neural(8), checkpoint: undefined }), /model is unavailable/);
   await assert.rejects(agent.search({ ...neural(8), checkpoint: testCheckpoint(-0.3) }), /model changed/);
   const first = await agent.search(neural(64));
-  assert.deepEqual(first, await new NativeMcts(new NativeLine()).search(neural(64)));
+  assert.deepEqual(first, await new NativeMcts(new WorkerGame()).search(neural(64)));
   const best = first.candidates[0];
   session.submit(0, best.move);
   const next = neural(16);
@@ -139,7 +139,7 @@ test("neural evaluation is repeatable, reuses the played subtree, and rebuilds a
 test("move temperature samples by visits and leaves the analysis intact", async () => {
   const session = new MatchSession({ game: "othello" }, "Sampling");
   const task = request(session, 24);
-  const report = await new NativeMcts(new NativeLine()).search(task);
+  const report = await new NativeMcts(new WorkerGame()).search(task);
   const [first, second] = report.candidates;
   const choices = { ...report, candidates: [{ ...first, visits: 3 }, { ...second, visits: 1 }] };
   const pick = (temperature: number) => engineMove(choices, { ...task.settings, temperature }, size => Math.floor(0.8 * size));
@@ -156,7 +156,7 @@ test("a verified back-rank mate ranks ahead of popular nonwinning moves", async 
   const session = new MatchSession({ game: "chess", fen: "6k1/5ppp/8/8/8/3Q4/6PP/6K1 w - - 0 1" }, "Mate");
   // Use uniform priors so tuning Positional doesn't change which moves the test explores.
   const task = request(session, 96);
-  const [best, ...others] = (await new NativeMcts(new NativeLine()).search({
+  const [best, ...others] = (await new NativeMcts(new WorkerGame()).search({
     ...task, settings: { ...task.settings, evaluator: "material" },
   })).candidates;
   assert.equal(best.winsNow, true);
@@ -168,7 +168,7 @@ test("a verified back-rank mate ranks ahead of popular nonwinning moves", async 
 test("a Quantum Go draft can finish or continue, and sampled collapses replay on the selected branch", async () => {
   const session = new MatchSession({ game: "quantum-go", board: compileClegBoard("rectB(3, 3);"),
     resolution: "random", touchAutocollapse: false }, "Groups");
-  const agent = new NativeMcts(new NativeLine());
+  const agent = new NativeMcts(new WorkerGame());
   const task = request(session, 128, [8, 0]);
   const opening = await agent.search(task);
   assert.ok(opening.policy.some(p => p.action === 9 && p.visits));
@@ -188,13 +188,13 @@ test("a Quantum Go draft can finish or continue, and sampled collapses replay on
   const other = session.variation(branch, [4, 9]);
   const alternative = request(session, 12, [], other);
   assert.equal(alternative.line.length, 2);
-  assert.deepEqual(await agent.search(alternative), await new NativeMcts(new NativeLine()).search(alternative));
+  assert.deepEqual(await agent.search(alternative), await new NativeMcts(new WorkerGame()).search(alternative));
 });
 
 test("an automated retry can always leave a position where every placement fails", async () => {
   const session = new MatchSession({ game: "quantum-go", board: compileClegBoard("rectB(1,1);"),
     failedPlacement: "retry" }, "Retry");
-  const agent = new NativeMcts(new NativeLine());
+  const agent = new NativeMcts(new WorkerGame());
   const failed = [0, 1];
   for (let i = 0; i < 3; i++) {
     assert.equal((await agent.search(request(session, 4))).recovery, undefined);
@@ -213,7 +213,7 @@ test("analysis respects superko even when a different history reaches the same b
   const setup = Array<number>(25).fill(0);
   for (const point of [12, 8, 18, 14]) setup[point] = 1;
   for (const point of [7, 17, 11]) setup[point] = 2;
-  const rules = { ...standardGo(5), koRule: "positional", setup };
+  const rules = { ...standardGo(5), koRule: "positional", setup } as const;
   const played = new MatchSession({ game: "go", rules: {
     ...rules, turns: [{ player: 1, stones: [2] }, { player: 0, stones: [1] }],
   } }, "Captured");
@@ -223,7 +223,7 @@ test("analysis respects superko even when a different history reaches the same b
   after[13] = 2;
   const fresh = new MatchSession({ game: "go", rules: { ...rules, setup: after } }, "Set up");
   assert.deepEqual(played.game.view(played.head).pieces, fresh.game.view(0).pieces);
-  const agent = new NativeMcts(new NativeLine());
+  const agent = new NativeMcts(new WorkerGame());
   for (const session of [played, fresh, played]) {
     const report = await agent.search(request(session, 12));
     assert.equal(report.policy.some(p => p.action === 12), session === fresh);
@@ -237,10 +237,10 @@ test("a timed play can stop early while review still gets the requested visits",
   const move = requestSearch("test", session, 0, review.settings, [], "play", 2999);
   assert.equal(review.stopAt, undefined);
   assert.ok(move.stopAt! <= Date.now());
-  const report = await new NativeMcts(new NativeLine()).search(move);
+  const report = await new NativeMcts(new WorkerGame()).search(move);
   assert.equal(report.visits, 1);
   assert.ok(session.game.actions(0, report.candidates[0].selections).canFinish);
-  assert.equal((await new NativeMcts(new NativeLine()).search(review)).visits, 12);
+  assert.equal((await new NativeMcts(new WorkerGame()).search(review)).visits, 12);
 });
 
 test("stopping a search drops its late reply even after another job has started", async () => {

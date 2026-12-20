@@ -3,7 +3,7 @@ import { outcomeOf } from "../../core/rules.js";
 import type { BoardGraph } from "../../core/board.js";
 import type { OpenGame, SavedGame } from "../catalog.js";
 import { exchangeLines } from "../record-lines.js";
-import { defaultStoneOwners, type GoConfig } from "./config.js";
+import type { GoDefinition } from "./config.js";
 import { sgfCoordinates } from "./sgf.js";
 
 function sgfBoard(board: BoardGraph) {
@@ -20,30 +20,30 @@ function sgfBoard(board: BoardGraph) {
   return new Set(labels).size === labels.length ? { width, height, labels } : undefined;
 }
 
-function ruleName(rules: GoConfig): string | undefined {
+function ruleName(rules: GoDefinition["rules"]): string | undefined {
   if (rules.seatCount !== 2 || rules.stones.length !== 2 || rules.turns.length !== 2 || rules.turns[0].player === rules.turns[1].player
-      || rules.turns.some(turn => turn.stones.length !== 1 || turn.stones[0] !== turn.player + 1 || turn.friendly?.length || turn.protected?.length)
-      || rules.forcedPassOnly || rules.maxPlies != null || rules.globalLimits?.some(limit => limit !== null)
-      || rules.playerLimits?.some(row => row.some(limit => limit !== null))) return undefined;
-  if (!defaultStoneOwners(rules).every((seats, color) => seats.length === 1 && seats[0] === color)) return undefined;
-  const { koRule = "situational", scoreRule = "area", allowSuicide } = rules;
+      || rules.turns.some(turn => turn.stones.length !== 1 || turn.stones[0] !== turn.player + 1 || turn.friendly.length || turn.protected.length)
+      || rules.forcedPassOnly || rules.maxPlies != null || rules.globalLimits.some(limit => limit !== null)
+      || rules.playerLimits.some(row => row.some(limit => limit !== null))) return undefined;
+  if (!rules.stoneOwners.every((seats, color) => seats.length === 1 && seats[0] === color)) return undefined;
+  const { koRule, scoreRule, allowSuicide } = rules;
   if (scoreRule === "territory" && koRule === "simple" && !allowSuicide) return "Japanese";
   if (scoreRule !== "area") return undefined;
   if (allowSuicide) return koRule === "positional" ? "Tromp-Taylor" : koRule === "situational" ? "New Zealand" : undefined;
   return koRule === "positional" ? "Chinese" : koRule === "simple" ? "Boards simple ko" : "Boards situational superko";
 }
 
-function profile(game: OpenGame, config: SavedGame["config"]) {
-  if (config.game !== "go" || game.info.board.vertices.length > 52 ** 2) return undefined;
-  const board = sgfBoard(game.info.board);
+function profile({ info, config }: OpenGame) {
+  if (config.game !== "go" || info.board.vertices.length > 52 ** 2) return undefined;
+  const board = sgfBoard(info.board);
   const name = ruleName(config.rules);
-  const komi = (config.rules.komi?.[1] ?? 0) - (config.rules.komi?.[0] ?? 0);
+  const komi = config.rules.komi[1] - config.rules.komi[0];
   if (!board || !name || !/^-?\d+(\.\d+)?$/.test(String(komi))) return undefined;
   return { ...board, name, komi, rules: config.rules };
 }
 
-export function canExportSgf(game: OpenGame, config: SavedGame["config"]): boolean {
-  return !!profile(game, config);
+export function canExportSgf(game: OpenGame): boolean {
+  return !!profile(game);
 }
 
 function sgfResult(game: OpenGame, node: number): string | undefined {
@@ -60,9 +60,9 @@ function sgfResult(game: OpenGame, node: number): string | undefined {
 const escape = (text: string) => text.replace(/[\r\n\t]+/g, " ").replace(/[\\\]]/g, "\\$&");
 
 export function exportSgf(
-  game: OpenGame, record: Pick<SavedGame, "config" | "title" | "head">, players?: readonly (string | null)[],
+  game: OpenGame, record: Pick<SavedGame, "title" | "head">, players?: readonly (string | null)[],
 ): string {
-  const board = profile(game, record.config);
+  const board = profile(game);
   if (!board) throw new Error("SGF export supports rectangular Go with two alternating colors and a compatible rule profile.");
   const { width, height, labels, name, komi, rules } = board;
   const lines = exchangeLines(game, record.head, event => event.kind === "move");
@@ -74,8 +74,8 @@ export function exportSgf(
   if (rules.turns[0].player === 1) header.push("PL[W]");
   if (result) header.push(`RE[${result}]`);
   for (const [color, key] of [[1, "AB"], [2, "AW"]] as const) {
-    const list = rules.setup?.flatMap((stone, at) => stone === color ? [`[${labels[at]}]`] : []);
-    if (list?.length) header.push(key + list.join(""));
+    const list = rules.setup.flatMap((stone, at) => stone === color ? [`[${labels[at]}]`] : []);
+    if (list.length) header.push(key + list.join(""));
   }
 
   const work: (number | string)[] = [0];

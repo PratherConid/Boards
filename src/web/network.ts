@@ -50,8 +50,8 @@ export class RemoteMatch implements OnlineMatchAccess {
   }
   get resignableSeats(): readonly number[] {
     if (this.state.mode !== "playing" || this.state.rewind || this.disconnected) return [];
-    const { resigned } = this.session.game.view(this.session.head);
-    return this.state.viewerSeats.filter(seat => !resigned?.includes(seat));
+    const { resigned } = this.session.game.summary(this.session.head);
+    return this.state.viewerSeats.filter(seat => !resigned.includes(seat));
   }
   canPlay(seat: number): boolean { return this.resignableSeats.includes(seat); }
   rewindTarget(viewed: NodeIndex): NodeIndex | null {

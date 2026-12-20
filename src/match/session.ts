@@ -1,7 +1,7 @@
 import type { NodeIndex, RecordedNode } from "../core/game-tree.js";
 import { randomToken } from "../core/id.js";
 import type { ActionId, Move } from "../core/move.js";
-import { gameConfigKey, gameRecordHeader, prepareGame, restoreGameState, validateVersions, type GameConfig, type OpenGame, type SavedGame } from "../games/catalog.js";
+import { gameConfigKey, gameRecordHeader, openGame, restoreGameState, validateVersions, type GameDefinition, type GameRequest, type OpenGame, type SavedGame } from "../games/catalog.js";
 import { clockDeadline, initialClock, readClock, switchClock, type ClockSnapshot, type TimeControl } from "./clock.js";
 
 export type Decision = Move | readonly ActionId[];
@@ -32,13 +32,11 @@ export class MatchSession {
   private origin: string;
   private timing?: ClockSnapshot;
   private readonly definitionKey: string;
-  readonly config: GameConfig;
+  get config(): GameDefinition { return this.game.config; }
   readonly game: OpenGame;
 
-  constructor(config: unknown, readonly title: string, saved?: SessionRecord, clock?: TimeControl) {
-    const definition = prepareGame(config);
-    this.config = definition.config;
-    this.game = definition.game;
+  constructor(config: GameRequest, readonly title: string, saved?: SessionRecord, clock?: TimeControl) {
+    this.game = openGame(config);
     this.definitionKey = gameConfigKey(this.config);
     this.origin = lineage(saved?.lineage);
     if (saved) {
@@ -76,7 +74,8 @@ export class MatchSession {
   private validClock(clock: ClockSnapshot, node: NodeIndex): ClockSnapshot {
     if (!clock || typeof clock !== "object") throw new Error("Invalid saved match clock.");
     const checked = readClock(clock, this.game.info.seats.length);
-    if (checked.running && checked.running.seat !== this.game.view(node).actor) {
+    const status = this.game.status(node);
+    if (checked.running && (status.kind !== "decision" || checked.running.seat !== status.actor)) {
       throw new Error("The saved match clock belongs to a different turn.");
     }
     return checked;
@@ -88,9 +87,9 @@ export class MatchSession {
 
   startClock(now = Date.now()): boolean {
     if (!this.timing || this.timing.running) return false;
-    if (!this.game.isDecision(this.head)) return false;
-    const actor = this.game.view(this.head).actor!;
-    this.timing = switchClock(this.timing, actor, now);
+    const status = this.game.status(this.head);
+    if (status.kind !== "decision") return false;
+    this.timing = switchClock(this.timing, status.actor, now);
     return true;
   }
 
@@ -142,7 +141,7 @@ export class MatchSession {
   rewind(expected: number, target: NodeIndex, now = Date.now()): NodeIndex {
     this.check(expected);
     if (this.expireClock(now)) return this.head;
-    const wasFinished = this.game.view(this.head).result !== null;
+    const wasFinished = this.game.status(this.head).kind === "terminal";
     this.position = this.game.rewind(this.position, target);
     if (wasFinished) this.startClock(now);
     else this.advanceClock(now);
@@ -185,7 +184,7 @@ export class MatchSession {
 
   header(): MatchHeader {
     return {
-      ...gameRecordHeader(this.game, this.config, this.title, this.head), revision: this.revision, lineage: this.origin,
+      ...gameRecordHeader(this.game, this.title, this.head), revision: this.revision, lineage: this.origin,
       ...(this.timing && { clock: this.timing }),
     };
   }

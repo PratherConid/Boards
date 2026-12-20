@@ -5,7 +5,7 @@ import { id64 } from "../src/core/id.js";
 import { readPick, writePick } from "../src/web/board/picking.js";
 import { GameTree } from "../src/core/game-tree.js";
 import { gridBoard } from "../src/engine/graph.js";
-import { openGame, type GameConfig } from "../src/games/catalog.js";
+import { openGame, type GameRequest } from "../src/games/catalog.js";
 import { checkersRules } from "../src/games/checkers/rules.js";
 import { pieceNames } from "../src/games/chess/pieces.js";
 import { xiangqiBoard, xiangqiOpening } from "../src/games/chess/position.js";
@@ -64,7 +64,7 @@ test("orbiting combines diagonal motion and follows the camera's current axes", 
 });
 
 test("all game boards provide selectable WebGL geometry at the fitted camera pose", () => {
-  const games: GameConfig[] = [
+  const games: GameRequest[] = [
     { game: "chess" }, { game: "chess", variant: "hexagonal", size: 6 }, { game: "checkers" }, { game: "othello" },
     { game: "amazons" }, { game: "hex" }, { game: "dots" }, { game: "gomoku" }, { game: "quantum-go" },
     { game: "go", rules: standardGo() }, { game: "go", rules: standardGo(3, compileClegBoard("hcubB(4, [3, 3, 3, 2]);")) },
@@ -89,14 +89,14 @@ test("all game boards provide selectable WebGL geometry at the fitted camera pos
 
 test("the Chess surface stays the same when the opening changes", () => {
   const presenter = boardPresenter("chess");
-  const surface = (config: GameConfig) => presenter.prepare(openGame(config).info).base;
+  const surface = (config: GameRequest) => presenter.prepare(openGame(config).info).base;
   assert.deepEqual(surface(xiangqiOpening), surface(xiangqiBoard));
 });
 
 test("Chess uses image-derived prisms and matching top artwork on square and hexagonal boards", () => {
   const meshes = new Map<string, Float32Array>();
   const faces = new Set<string>();
-  const games: GameConfig[] = [
+  const games: GameRequest[] = [
     { game: "chess" },
     { game: "chess", variant: "hexagonal", size: 6 },
     xiangqiOpening,
@@ -263,7 +263,7 @@ test("Hex draws two goal borders per color and shows keyboard focus without mark
 });
 
 test("empty intersections remain selectable without vertex dots or legal move markers", () => {
-  const configs: GameConfig[] = [{ game: "gomoku" }, { game: "quantum-go" }, { game: "dots" }];
+  const configs: GameRequest[] = [{ game: "gomoku" }, { game: "quantum-go" }, { game: "dots" }];
   for (const config of configs) {
     const game = openGame(config);
     const id = game.info.id;
@@ -347,7 +347,7 @@ test("Go uses the same stone geometry and picking targets across embeddings", ()
 test("Go and Quantum Go billboard rings on every projection, Dots and Boxes only on spatial ones", () => {
   for (let i = 2; i < boardMeshes.ring.length; i += 8) assert.equal(boardMeshes.ring[i], 0);
   const board = compileClegBoard("cublatB(3, 3, 3);");
-  const games: GameConfig[] = [
+  const games: GameRequest[] = [
     { game: "go", rules: standardGo(3, board) },
     { game: "quantum-go", board },
     { game: "dots", board, faces: selectClegFaces(board, "(all quad)", 0) },
@@ -392,7 +392,7 @@ test("Checkers marks the next jumped disc and its landing separately throughout 
   const squares = Array<number>(64).fill(0);
   squares[9] = 1;
   squares[18] = squares[36] = -1;
-  const game = new GameTree(checkersRules(squares));
+  const game = new GameTree(checkersRules({ setup: squares }));
   const board = boardPresenter("checkers").prepare(game.info);
   const { points, spacing } = board.layout;
   for (const [selected, target, landing] of [[[9], 18, 27], [[9, 27], 36, 45]] as const) {

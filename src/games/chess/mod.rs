@@ -100,6 +100,7 @@ impl Board {
 pub struct Chess {
     info: Info,
     start: Board,
+    opening: setup::RecordedOpening,
     geo: Geometry,
     castles: Vec<Castle>,
     patterns: Patterns,
@@ -158,6 +159,9 @@ impl Chess {
 }
 impl Game for Chess {
     type State = State;
+    fn setup(&self) -> impl serde::Serialize + '_ {
+        self.record_setup()
+    }
     fn info(&self) -> &Info {
         &self.info
     }
@@ -184,7 +188,7 @@ impl Game for Chess {
     }
     fn view(&self, p: &Position<State>) -> Value {
         let b = &p.state.board;
-        let mut v = p.view(
+        let mut v = board_view(
             b.cells
                 .iter()
                 .map(|&piece| {

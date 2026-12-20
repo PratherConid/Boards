@@ -85,7 +85,7 @@ export class Room {
 
   serialize(): RoomSummary {
     const mode = this.mode;
-    const { actor, ply } = this.session.game.view(this.session.head);
+    const { actor, ply } = this.session.game.summary(this.session.head);
     return {
       actor, ply, sequence: this.sequence, slots: this.slots, rewind: this.rewind,
       owner: this.owner, listed: this.listed, mode,
@@ -129,7 +129,7 @@ export class Room {
   get mode(): MatchListing["mode"] {
     if (this.cancelled) return "cancelled";
     if (this.slots.some(slot => !slot.user && !slot.engine)) return "waiting";
-    return this.session.game.view(this.session.head).result ? "finished" : "playing";
+    return this.session.game.summary(this.session.head).result ? "finished" : "playing";
   }
 
   private engineStatus(slot: Slot, finished: boolean): EngineStatus | undefined {

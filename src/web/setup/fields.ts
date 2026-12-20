@@ -1,8 +1,8 @@
-import type { GameConfig } from "../../games/catalog.js";
+import type { GameRequest } from "../../games/catalog.js";
 import { element } from "../dom.js";
 
 export interface GameSetupSelection {
-  readonly config: GameConfig;
+  readonly config: GameRequest;
   readonly title?: string;
   readonly previewDetail?: string;
 }
@@ -32,7 +32,7 @@ export function setting(id: string): string {
   return element<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>(id).value;
 }
 
-export function basicSetup(markup: string, readConfig: () => GameConfig): InstallGameSetup {
+export function basicSetup(markup: string, readConfig: () => GameRequest): InstallGameSetup {
   return (host, changed) => {
     const fields = mountSetupFields(host, markup);
     fields.addEventListener("change", () => changed());

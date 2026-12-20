@@ -1,7 +1,9 @@
 import type { BoardGraph } from "../../../core/board.js";
-import type { GoConfig, KoRule, ScoreRule } from "../config.js";
+import type { GoDefinition, KoRule, ScoreRule } from "../config.js";
 import { gtpBoard } from "./board.js";
 import type { GtpCapabilities } from "./capabilities.js";
+
+type Rules = GoDefinition["rules"];
 
 export interface GtpPosition {
   readonly width: number;
@@ -30,38 +32,38 @@ function validSetup(stones: readonly number[], board: BoardGraph) {
   return stones.every((color, i) => !color || reachable.has(i));
 }
 
-function inspect(rules: GoConfig, board: BoardGraph) {
+function inspect(rules: Rules, board: BoardGraph) {
   if (rules.seatCount !== 2 || rules.stones.length !== 2
-    || rules.stoneOwners?.some((owners, i) => owners.length !== 1 || owners[0] !== i)) {
+    || rules.stoneOwners.some((owners, i) => owners.length !== 1 || owners[0] !== i)) {
     return { error: "GTP needs two players, each owning one stone color." } as const;
   }
   if (rules.turns.length !== 2 || rules.turns[0].player === rules.turns[1].player
-    || rules.turns.some(t => t.stones.length !== 1 || t.stones[0] !== t.player + 1 || t.friendly?.length || t.protected?.length)) {
+    || rules.turns.some(t => t.stones.length !== 1 || t.stones[0] !== t.player + 1 || t.friendly.length || t.protected.length)) {
     return { error: "GTP needs alternating turns with ordinary captures." } as const;
   }
-  if (rules.forcedPassOnly || rules.maxPlies != null || rules.globalLimits?.some(n => n != null)
-    || rules.playerLimits?.some(row => row.some(n => n != null))) {
+  if (rules.forcedPassOnly || rules.maxPlies != null || rules.globalLimits.some(n => n != null)
+    || rules.playerLimits.some(row => row.some(n => n != null))) {
     return { error: "GTP needs voluntary passes and no placement or ply limits." } as const;
   }
   const grid = gtpBoard(board);
   if (!grid) return { error: "GTP needs a rectangular grid with ordinary orthogonal edges." } as const;
-  if (rules.setup?.some(Boolean) && !validSetup(rules.setup, board)) {
+  if (rules.setup.some(Boolean) && !validSetup(rules.setup, board)) {
     return { error: "GTP set_position needs every group of setup stones to have a liberty." } as const;
   }
   const position: GtpPosition = {
-    width: grid.width, height: grid.height, ko: rules.koRule ?? "situational",
-    scoring: rules.scoreRule ?? "area", suicide: rules.allowSuicide ?? false,
-    komi: (rules.komi?.[1] ?? 0) - (rules.komi?.[0] ?? 0),
-    initial: rules.setup?.flatMap((stone, i) => stone ? [gtpColor(stone - 1) + " " + grid.points[i]] : []) ?? [],
+    width: grid.width, height: grid.height, ko: rules.koRule,
+    scoring: rules.scoreRule, suicide: rules.allowSuicide,
+    komi: rules.komi[1] - rules.komi[0],
+    initial: rules.setup.flatMap((stone, i) => stone ? [gtpColor(stone - 1) + " " + grid.points[i]] : []),
   };
   return { grid, position };
 }
 
 // Game definitions are immutable. A new draw of the same Cleg program
 // has a new board, so it must pass the topology check independently.
-const checked = new WeakMap<BoardGraph, { rules: GoConfig; result: ReturnType<typeof inspect> }>();
+const checked = new WeakMap<BoardGraph, { rules: Rules; result: ReturnType<typeof inspect> }>();
 
-export function inspectGtpGame(rules: GoConfig, board: BoardGraph) {
+export function inspectGtpGame(rules: Rules, board: BoardGraph) {
   const previous = checked.get(board);
   if (previous?.rules === rules) return previous.result;
   const result = inspect(rules, board);

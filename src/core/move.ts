@@ -36,10 +36,10 @@ export interface ActionView {
   readonly hint?: string;
 }
 
-export interface MoveInput<Position, Choice extends MoveChoice = MoveChoice> {
-  inspect(position: Position, prefix: readonly ActionId[]): ActionView;
-  decode(position: Position, actions: readonly ActionId[]): Choice;
-  validate(position: Position, move: Move): Choice;
+export interface MoveInput {
+  inspect(prefix: readonly ActionId[]): ActionView;
+  decode(actions: readonly ActionId[]): MoveChoice;
+  validate(move: Move): MoveChoice;
 }
 
 export const pass: Move<Record<string, never>> = { fields: {} };

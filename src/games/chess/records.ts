@@ -7,7 +7,7 @@ export const pgnFormat: RecordFormat = {
   read: importPgn,
   export: {
     label: "Export PGN",
-    canWrite: (_, config) => canExportPgn(config),
+    canWrite: game => canExportPgn(game.config),
     write: exportPgn,
   },
 };

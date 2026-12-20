@@ -64,10 +64,10 @@ def event_counts(game):
     labelled = {row["node"] for row in game["examples"]}
     previous_cheap = False
     for node, event in enumerate(game["events"]):
-        if event["kind"] != "move":
-            counts[event["kind"]] += 1
+        if "trace" not in event:
+            counts[event["rule"]["kind"]] += 1
             continue
-        decision = event["decision"]
+        decision = event["trace"]["decision"]
         mode = decision["mode"]
         if mode == "search":
             mode = "full" if decision["full"] else "cheap"

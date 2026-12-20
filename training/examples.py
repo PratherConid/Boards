@@ -13,7 +13,7 @@ GAME_PHASES = ("early", "middle", "late")
 
 def game_phases(events):
     """Thirds of the searched continuation. Center each decision in its interval."""
-    nodes = [i for i, e in enumerate(events) if e.get("decision", {}).get("mode") == "search"]
+    nodes = [i for i, e in enumerate(events) if "trace" in e and e["trace"]["decision"]["mode"] == "search"]
     return {node: (2 * index + 1) * len(GAME_PHASES) // (2 * len(nodes)) for index, node in enumerate(nodes)}
 
 

@@ -69,7 +69,7 @@ impl Sources {
     pub fn get(&self, name: &str) -> &str {
         &self.text[name]
     }
-    pub fn record(&self) -> Value {
-        json!(self.text)
+    pub fn record(&self) -> &BTreeMap<String, String> {
+        &self.text
     }
 }

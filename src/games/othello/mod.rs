@@ -39,12 +39,8 @@ pub(crate) fn recipe(size: &str) -> Result<Value> {
 
 impl Othello {
     pub fn new(config: &Value) -> Result<Self> {
-        let grid: Grid = serde_json::from_value(config["dimensions"].clone()).map_err(|_| {
-            "Choose a whole-number board width of at least 2 and height of at least 2."
-        })?;
-        let grid = grid.check(2)?;
-        let mut info = Info::new("othello", "Othello", grid.graph()?);
-        info.features.forced = true;
+        let grid = Grid::dimensions(config.get("dimensions"), 8, 2)?;
+        let info = Info::new("othello", "Othello", grid.graph()?);
         Ok(Self { info, grid })
     }
     /// Directions with bracketed opponent discs and the length of each run.
@@ -93,6 +89,15 @@ impl Othello {
 }
 impl Game for Othello {
     type State = Discs;
+    fn setup(&self) -> impl serde::Serialize {
+        #[derive(serde::Serialize)]
+        struct Setup {
+            dimensions: Grid,
+        }
+        Setup {
+            dimensions: self.grid,
+        }
+    }
     fn info(&self) -> &Info {
         &self.info
     }
@@ -107,7 +112,7 @@ impl Game for Othello {
         Ok(self.position(cells, 0, 0))
     }
     fn view(&self, p: &Position<Discs>) -> Value {
-        let mut v = p.view(pieces(&p.state.cells, "disc"));
+        let mut v = board_view(pieces(&p.state.cells, "disc"));
         v["scores"] = json!(p.state.scores);
         v
     }
@@ -142,7 +147,10 @@ impl Game for Othello {
         }
         Ok(self.position(cells, 1 - p.actor.index(), p.ply + 1))
     }
-    fn forced(&self, p: &Position<Discs>) -> Option<Move> {
-        (p.result.is_none() && p.state.legal.is_empty()).then(Move::default)
+    fn automatic(&self, p: &Position<Discs>) -> Option<Automatic> {
+        p.state
+            .legal
+            .is_empty()
+            .then(|| Automatic::Forced(Choice::pass()))
     }
 }

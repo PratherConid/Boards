@@ -1,7 +1,7 @@
 use super::{
     branch,
     recipes::Setup,
-    record::{Decision, Event, Record, Teacher},
+    record::{Decision, Event, MoveTrace, Record, Teacher},
     streams::Streams,
     Options, Player,
 };
@@ -11,6 +11,8 @@ use crate::{
         task::{Port, Task},
         Evaluate, MoveSampler, Search,
     },
+    event::RuleEvent,
+    game::Status,
     sampling::ChanceTable,
     GameOperation, Id, Result,
 };
@@ -124,66 +126,86 @@ impl Run<'_> {
             position = next;
             record.events.push(saved);
         }
-        while position.result.is_none() {
+        loop {
             let node = record.events.len();
-            if node >= o.max_events {
-                return Err("Reached --max-events without a result.".into());
-            }
             let id = Id::from(node);
             let next_id = Id::from(node + 1);
-            let outcomes = game.outcomes(&position);
-            if !outcomes.is_empty() {
-                let table = ChanceTable::new(outcomes)?;
-                let outcome = table.ids()[table.draw(&mut chance_rng)].clone();
-                position = game.resolve(&position, &outcome)?;
-                for tree in strategies.iter_mut().filter_map(Strategy::tree) {
-                    tree.resolved(id, next_id, &outcome);
+            let (choice, decision) = match game.status(&position) {
+                Status::Terminal { .. } => break,
+                _ if node >= o.max_events => {
+                    return Err("Reached --max-events without a result.".into())
                 }
-                record.events.push(Event::Chance { outcome });
-                continue;
-            }
-
-            let actor = game
-                .actor(&position)
-                .ok_or("No decision in an active game.")?;
-            let k = record.seat_players[actor.index()];
-            let (choice, decision) = if let Some(m) = game.forced(&position) {
-                (game.validate(&position, &m)?, Decision::Forced)
-            } else if position.ply < o.opening {
-                (
+                Status::Chance { outcomes } => {
+                    let table = ChanceTable::new(outcomes)?;
+                    let outcome = table.ids()[table.draw(&mut chance_rng)].clone();
+                    position = game.resolve(&position, &outcome)?;
+                    for tree in strategies.iter_mut().filter_map(Strategy::tree) {
+                        tree.resolved(id, next_id, &outcome);
+                    }
+                    record.events.push(Event {
+                        rule: RuleEvent::Chance { outcome },
+                        trace: None,
+                    });
+                    continue;
+                }
+                Status::Forced { choice, .. } => (choice, Decision::Forced),
+                Status::Decision { .. } if position.ply < o.opening => (
                     game.random_move(&position, &[], &mut open_rng)?,
                     Decision::Opening,
-                )
-            } else {
-                match (&mut strategies[k], game.recovery_move(&position)) {
-                    (_, Some(recovery)) => (recovery, Decision::Recovery),
-                    (Strategy::Sample(sampler), None) => (
-                        (sampler.pick)(&game, &position, &[], &mut streams.game("sample", node))?,
-                        Decision::Sample,
-                    ),
-                    (Strategy::Mcts { evaluator, tree }, None) => {
-                        super::decision::search(
-                            &game,
-                            &position,
-                            tree,
-                            evaluator,
-                            &streams,
-                            &mut record,
-                        )
-                        .await?
+                ),
+                Status::Decision { actor } => {
+                    let k = record.seat_players[actor.index()];
+                    match (&mut strategies[k], game.recovery_move(&position)) {
+                        (_, Some(recovery)) => (recovery, Decision::Recovery),
+                        (Strategy::Sample(sampler), None) => (
+                            (sampler.pick)(
+                                &game,
+                                &position,
+                                &[],
+                                &mut streams.game("sample", node),
+                            )?,
+                            Decision::Sample,
+                        ),
+                        (Strategy::Mcts { evaluator, tree }, None) => {
+                            super::decision::search(
+                                &game,
+                                &position,
+                                tree,
+                                evaluator,
+                                &streams,
+                                &mut record,
+                            )
+                            .await?
+                        }
                     }
                 }
             };
-            // Some games sort sites in the structured move. Preserve the exact
-            // path selected in the search tree for conditional training targets.
-            let checked = game.validate(&position, &choice.r#move)?;
-            let next = game.play(&position, &checked)?;
+            // Search keeps the selected action order for training. Reconstruct
+            // the canonical choice when playing it (e.g. an undirected edge).
+            let canonical;
+            let played = if matches!(decision, Decision::Search { .. }) {
+                canonical = game.validate(&position, &choice.r#move)?;
+                &canonical
+            } else {
+                &choice
+            };
+            let next = game.play(&position, played)?;
             for tree in strategies.iter_mut().filter_map(Strategy::tree) {
-                tree.played(id, next_id, &checked, finish);
+                tree.played(id, next_id, played, finish);
             }
-            record
-                .events
-                .push(Event::played(&position, choice, finish, decision));
+            record.events.push(Event {
+                rule: RuleEvent::Move {
+                    actor: position.actor,
+                    r#move: choice.r#move,
+                    automatic: matches!(decision, Decision::Forced),
+                },
+                trace: Some(MoveTrace::new(
+                    position.ply,
+                    choice.selections,
+                    finish,
+                    decision,
+                )),
+            });
             position = next;
         }
         record.complete(&game, &position)?;

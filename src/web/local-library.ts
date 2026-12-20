@@ -10,7 +10,7 @@ export class LocalLibrary {
 
   cards() {
     return Array.from(this.games, ([id, { session }]) => {
-      const { ply, result } = session.game.view(session.head);
+      const { ply, result } = session.game.summary(session.head);
       const status = result ? "Finished" : `Ply ${ply}`;
       return { id, title: session.title, detail: `${session.game.info.title} · ${status}` };
     }).reverse();

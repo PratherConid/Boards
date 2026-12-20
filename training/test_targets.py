@@ -43,8 +43,8 @@ class Targets(unittest.TestCase):
                          "--cheap-visits", 2, "--cheap-probability", 0.4, "--opening", 1)
             game = json.loads(path.read_bytes())
             decoded = invoke(runtime.runner, "replay", "--input", path, "--features")
-        searched = {i: e["decision"] for i, e in enumerate(game["events"])
-                    if e.get("decision", {}).get("mode") == "search"}
+        searched = {i: e["trace"]["decision"] for i, e in enumerate(game["events"])
+                    if "trace" in e and e["trace"]["decision"]["mode"] == "search"}
         cheap = {i for i, d in searched.items() if not d["full"]}
         self.assertTrue(cheap)
         self.assertTrue(all(d["inherited"] == 0 for d in searched.values()))

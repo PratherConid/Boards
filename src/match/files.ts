@@ -25,7 +25,7 @@ export function readMatchFile(filename: string, source: string): MatchSession {
 }
 
 export function matchExportFormats(session: MatchSession) {
-  return Array.from(formats.values()).flatMap(format => format.export?.canWrite(session.game, session.config)
+  return Array.from(formats.values()).flatMap(format => format.export?.canWrite(session.game)
     ? [{ extension: format.extension, label: format.export.label }] : []);
 }
 
@@ -36,7 +36,7 @@ export function writeMatchFile(filename: string, match: MatchSession, options?: 
   const format = formats.get(extensionOf(filename) ?? "");
   if (format) {
     if (!format.export) throw new Error(`.${format.extension} is an import-only format. Save the match as .json instead.`);
-    return format.export.write(match.game, match.header(), options?.players);
+    return format.export.write(match.game, match, options?.players);
   }
   const snapshot = match.snapshot();
   const clock = snapshot.clock && options?.pauseClockAt !== undefined

@@ -1,9 +1,14 @@
 import { mkdirSync } from "node:fs";
-import { dirname, resolve } from "node:path";
+import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { outputPath } from "../project-paths.js";
 
 export function openDatabase(filename: string): DatabaseSync {
-  if (filename !== ":memory:") mkdirSync(dirname(resolve(filename)), { recursive: true });
+  if (filename !== ":memory:") {
+    filename = outputPath(filename);
+    for (const suffix of ["-journal", "-wal", "-shm"]) outputPath(filename + suffix);
+    mkdirSync(dirname(filename), { recursive: true });
+  }
   const db = new DatabaseSync(filename);
   db.exec(`
     PRAGMA foreign_keys = ON;

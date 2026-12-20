@@ -1,5 +1,4 @@
 import { compileClegBoard } from "../../core/cleg/index.js";
-import { goRules } from "./rules.js";
 import { goStonePalette, type GoConfig, type KoRule, type ScoreRule } from "./config.js";
 
 function flags(marked: number[] | undefined, count: number): number[] {
@@ -26,7 +25,7 @@ export interface GoesPreset {
   readonly maxPlies?: number | null;
 }
 
-export function importGoesPreset(preset: GoesPreset, seed: number | null = 0): GoConfig {
+export function goesRules(preset: GoesPreset, seed: number | null): GoConfig {
   const { numPlayers, numStones } = preset;
   if (!Number.isSafeInteger(numPlayers) || numPlayers < 1 || numPlayers > 128
       || !Number.isSafeInteger(numStones) || numStones < 1 || numStones > 128) {
@@ -34,7 +33,7 @@ export function importGoesPreset(preset: GoesPreset, seed: number | null = 0): G
   }
   if (typeof preset.boardDescr !== "string" || !Array.isArray(preset.turnList)) throw new Error("Invalid Goes game preset.");
   const stones = Array.from({ length: numStones }, (_, index) => goStonePalette[index % goStonePalette.length]);
-  const config: GoConfig = {
+  return {
     board: compileClegBoard(preset.boardDescr, seed),
     cleg: { source: preset.boardDescr, seed },
     seatCount: numPlayers,
@@ -49,6 +48,4 @@ export function importGoesPreset(preset: GoesPreset, seed: number | null = 0): G
     forcedPassOnly: preset.forcedPassOnly, scoreRule: preset.scoreRule, komi: preset.komi,
     koRule: preset.koRule, allowSuicide: preset.allowSuicide, maxPlies: preset.maxPlies,
   };
-  goRules(config);
-  return config;
 }

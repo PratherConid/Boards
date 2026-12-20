@@ -132,7 +132,7 @@ To compare architectures on identical data, use `--retrain` with a dataset snaps
 
 ## Run files and recovery
 
-Run artifacts stay under the repository root in ignored directories. Each run has its own ID even when the recipe and seed are identical. The current formats are `boards-run-v6`, `boards-dataset-v4` and `boards-selfplay-v5`. Use a new run for these settings. Older self-play records lack the root statistics needed for replay. The ONNX model format remains `boards-model-v1`. The directory names below follow the first example.
+Run artifacts stay under the repository root in ignored directories. Each run has its own ID even when the recipe and seed are identical. The current formats are `boards-run-v6`, `boards-dataset-v4` and `boards-selfplay-v6`. Each event has a `rule` shared with Boards game records. Only moves carry a `trace` with the rule ply, ordered action path through Finish and decision details. Start a new run with this format. Older self-play records cannot be mixed into it. The ONNX model format remains `boards-model-v1`. The directory names below follow the first example.
 
 | Under `checkpoints/go/trial/` | Purpose |
 | --- | --- |

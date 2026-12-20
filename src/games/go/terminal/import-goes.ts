@@ -1,5 +1,6 @@
 import { readFile, writeFile } from "node:fs/promises";
 import { basename, extname } from "node:path";
+import { outputPath } from "../../../project-paths.js";
 import { withNodeClegFonts } from "../../../terminal/cleg-files.js";
 import { MatchSession } from "../../../match/session.js";
 import { convertGoes } from "../goes-record.js";
@@ -18,5 +19,5 @@ const saved = await withNodeClegFonts(() => {
   return convertGoes(JSON.parse(data), title);
 });
 const snapshot = MatchSession.fromRecord(saved).snapshot();
-await writeFile(output, JSON.stringify(snapshot, null, 2) + "\n", { flag: "wx" });
+await writeFile(outputPath(output), JSON.stringify(snapshot, null, 2) + "\n", { flag: "wx" });
 console.log(`Wrote ${output}`);

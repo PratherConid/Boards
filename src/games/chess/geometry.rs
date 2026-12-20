@@ -32,6 +32,59 @@ pub(crate) enum Geometry {
     Graph,
 }
 
+/// The same layout describes a request and its replayable board. Standard
+/// Chess and Chess960 retain distinct castling conventions on an 8×8 grid.
+#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
+#[serde(tag = "variant", rename_all = "lowercase", deny_unknown_fields)]
+pub(crate) enum BoardLayout {
+    Standard {},
+    Chess960 {},
+    Rectangular { dimensions: Grid },
+    Cylinder { dimensions: Grid },
+    Hexagonal { size: usize },
+    Graph {},
+}
+
+#[derive(serde::Serialize, serde::Deserialize)]
+pub(crate) struct BoardConfig<B> {
+    #[serde(flatten)]
+    pub layout: BoardLayout,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    board: Option<B>,
+}
+
+pub(crate) type BoardRequest = BoardConfig<serde_json::Value>;
+pub(crate) type RecordedBoard<'a> = BoardConfig<crate::graph::BoardDefinition<'a>>;
+
+impl BoardRequest {
+    pub fn build(self) -> Result<(BoardLayout, Geometry, Graph)> {
+        use BoardLayout::*;
+        if self.board.is_some() && !matches!(self.layout, Graph {}) {
+            return Err("Only a graph layout takes an explicit board.".into());
+        }
+        let (geo, board) = match self.layout {
+            Standard {} | Chess960 {} => Geometry::grid(Grid::square(8), false)?,
+            Rectangular { dimensions } => Geometry::grid(dimensions, false)?,
+            Cylinder { dimensions } => Geometry::grid(dimensions, true)?,
+            Hexagonal { size } => Geometry::hexagonal(Hexagon::from_size(size)?)?,
+            Graph {} => (
+                Geometry::Graph,
+                crate::graph::Graph::parse(self.board.ok_or("Missing graph board.")?)?,
+            ),
+        };
+        Ok((self.layout, geo, board))
+    }
+}
+
+impl BoardLayout {
+    pub fn record(self, graph: &Graph) -> RecordedBoard<'_> {
+        BoardConfig {
+            layout: self,
+            board: matches!(self, Self::Graph {}).then(|| graph.definition()),
+        }
+    }
+}
+
 /// Axial coordinates are kept separate from the compact vertex numbering.
 pub(crate) struct Hexagon {
     cells: Vec<Dir>,

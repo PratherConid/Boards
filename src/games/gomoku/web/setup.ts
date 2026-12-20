@@ -1,6 +1,7 @@
-import { gomokuDefaults, type GomokuVariant } from "../rules.js";
+import { gomokuRules, type GomokuVariant } from "../rules.js";
 import { mountSetupFields, setting, type InstallGameSetup } from "../../../web/setup/fields.js";
 
+const gomokuDefaults = gomokuRules().resolved;
 const markup = `
   <label>Rules
     <select id="gomoku-variant">
@@ -17,6 +18,7 @@ const markup = `
 
 export const installGomokuSetup: InstallGameSetup = (host, changed) => {
   const fields = mountSetupFields(host, markup);
+  fields.querySelector("select")!.value = gomokuDefaults.variant;
   fields.addEventListener("change", () => changed());
   return {
     fields,

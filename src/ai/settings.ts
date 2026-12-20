@@ -1,4 +1,4 @@
-import { recordKey } from "../core/record-key.js";
+import { recordKey } from "../core/record.js";
 import type { EvaluatorInfo } from "../core/rules.js";
 import type { ExternalId } from "./external.js";
 import { describeExternal, externalAlgorithm, externalIssue, isExternalEngine } from "./external-settings.js";

@@ -1,4 +1,4 @@
-import type { GraphDefinition } from "../../core/board.js";
+import type { EmbeddedGraph, GraphDefinition } from "../../core/board.js";
 import { compileClegBoard } from "../../core/cleg/index.js";
 
 export type ScoreRule = "stone" | "territoryonly" | "area" | "territory";
@@ -41,6 +41,14 @@ export type GoOptions = Omit<GoConfig, "board" | "cleg">;
 export interface GoGameConfig {
   readonly game: "go";
   readonly rules: GoConfig;
+}
+
+export interface GoDefinition {
+  readonly game: "go";
+  readonly rules: Required<Omit<GoConfig, "cleg" | "board" | "turns">> & Pick<GoConfig, "cleg"> & {
+    readonly board: EmbeddedGraph;
+    readonly turns: readonly Required<GoTurn>[];
+  };
 }
 
 export function defaultStoneOwners(options: GoOptions): readonly (readonly number[])[] {

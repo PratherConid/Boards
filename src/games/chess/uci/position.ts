@@ -1,4 +1,4 @@
-import { initialFen, orthodoxChess, type ChessGameConfig } from "../rules.js";
+import { orthodoxChess, type ChessDefinition } from "../rules.js";
 import type { UciCapabilities } from "./capabilities.js";
 
 export interface UciPosition {
@@ -8,12 +8,12 @@ export interface UciPosition {
 
 /** The rules engine has already validated the setup. Canonicalize the six
  * fields because a custom FEN may contain line breaks or uppercase EP files. */
-export function inspectUciGame(config: ChessGameConfig): { position: UciPosition; issue?: never }
+export function inspectUciGame(config: ChessDefinition): { position: UciPosition; issue?: never }
   | { position?: never; issue: string } {
   if (!orthodoxChess(config)) {
     return { issue: "UCI needs standard 8×8 chess or Chess960, ordinary pieces and moves, and Check Attack on King enabled." };
   }
-  const fields = initialFen(config).trim().split(/\s+/);
+  const fields = config.fen.trim().split(/\s+/);
   if (fields.length !== 6) return { issue: "UCI needs a full FEN starting position." };
   fields[3] = fields[3].toLowerCase();
   const fen = fields.join(" ");

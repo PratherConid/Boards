@@ -1,4 +1,4 @@
-import { gameRecordHeader, prepareGame, type OpenGame, type SavedGame } from "../catalog.js";
+import { gameRecordHeader, openGame, type OpenGame, type SavedGame } from "../catalog.js";
 
 export type PgnResult = "1-0" | "0-1" | "1/2-1/2" | "*";
 
@@ -10,7 +10,7 @@ function finish(game: OpenGame, head: number, result: PgnResult | undefined, ter
   if (!result || result === "*") return head;
   const winner = result === "1-0" ? 0 : result === "0-1" ? 1 : undefined;
   const winners = winner === undefined ? [] : [winner];
-  const calculated = game.view(head).result;
+  const calculated = game.summary(head).result;
   if (calculated) {
     if (calculated.winners.length === winners.length && calculated.winners[0] === winners[0]) return head;
     throw new Error("The PGN result conflicts with the final Chess position.");
@@ -50,8 +50,8 @@ export function importPgn(input: string, fallbackTitle: string): SavedGame {
   const limits = tags.get("BoardsDrawLimits");
   const counts = limits?.trim().match(/^(\d+)\s+(\d+)$/);
   if (limits !== undefined && !counts) throw new Error("BoardsDrawLimits needs the claim and automatic draw limits.");
-  const { config, game } = prepareGame({
-    game: "chess", ...(fen && { fen }), ...(randomized && { variant: "chess960" }),
+  const game = openGame({
+    game: "chess", ...(randomized ? { variant: "chess960", fen: fen! } : { fen }),
     drawLimits: counts ? { claim: Number(counts[1]), automatic: Number(counts[2]) } : undefined,
   });
   const main: Line = { start: 0, head: 0 };
@@ -92,5 +92,5 @@ export function importPgn(input: string, fallbackTitle: string): SavedGame {
   const players = [tags.get("White"), tags.get("Black")].filter(name => name && name !== "?");
   const title = (event && event !== "?" ? event : players.join(" vs ") || fallbackTitle).slice(0, 80);
   const head = finish(game, main.head, main.result ?? declared, tags.get("Termination"));
-  return { ...gameRecordHeader(game, config, title, head), tree: game.record() };
+  return { ...gameRecordHeader(game, title, head), tree: game.record() };
 }

@@ -12,6 +12,7 @@ import type { Move } from "../core/move.js";
 import { uniformIndex, type RandomIndex } from "../core/chance.js";
 import type { TimeControl } from "../match/clock.js";
 import { matchIdBytes, maxMatchTitleLength, type ActivityChange, type MatchCursor, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
+import type { GameRequest } from "../games/catalog.js";
 import { MatchSession } from "../match/session.js";
 import { findAccount, type User } from "./accounts.js";
 import { activityCard, Directory } from "./match-directory.js";
@@ -25,11 +26,11 @@ import { MatchStore } from "./match-store.js";
 import { Room, type RoomData } from "./room.js";
 
 function newSession(title: string, input: unknown, clock: unknown): MatchSession {
-  const config = asObject(input);
-  validateOnlineGame(config);
+  validateOnlineGame(asObject(input));
   try {
     const timer = clock === undefined ? undefined : asObject(clock) as unknown as TimeControl;
-    return new MatchSession(config, title, undefined, timer);
+    // Rust validates the request before the session exposes a game definition.
+    return new MatchSession(input as GameRequest, title, undefined, timer);
   } catch (error) {
     throw new HttpError(400, (error as Error).message);
   }
@@ -55,7 +56,7 @@ export class Matches {
 
   private options(session: MatchSession) {
     const id = session.config.game;
-    return engineOptions(session, this.models.get(id), this.engines[id] ?? {});
+    return engineOptions(session.game, this.models.get(id), this.engines[id] ?? {});
   }
 
   private room(id: string, session: MatchSession, data: RoomData) {
@@ -143,7 +144,7 @@ export class Matches {
     if (typeof body.listed !== "boolean") throw new HttpError(400, "Set whether the game is listed.");
     if (body.randomizeSeats !== undefined && typeof body.randomizeSeats !== "boolean") throw new HttpError(400, "Set how seats are assigned.");
     const session = newSession(title, body.config, body.clock);
-    if (session.game.view(session.head).result) throw new HttpError(400, "Start online games from a playable position.");
+    if (session.game.summary(session.head).result) throw new HttpError(400, "Start online games from a playable position.");
     const slots = planSeats(body.seats, session.game.info, this.options(session), user, name => findAccount(this.db, name));
     const id = randomBytes(matchIdBytes).toString("hex");
     const room = this.room(id, session, {

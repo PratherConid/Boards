@@ -39,6 +39,14 @@ pub enum Output {
     Font(String),
 }
 
+/// Built-in opening boards use fixed, font-free Cleg programs.
+pub fn preset(source: &str) -> Result<Graph> {
+    match compile(source, Some(0), &mut Fonts::default())? {
+        Output::Graph(board) => Ok(board),
+        Output::Font(_) => Err("A built-in board cannot require a font.".into()),
+    }
+}
+
 pub fn compile(source: &str, seed: Option<u32>, fonts: &mut Fonts) -> Result<Output> {
     limits::source_limit(source)?;
     let program = syntax::compile(source)?;

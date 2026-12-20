@@ -1,6 +1,6 @@
 //! A source supplies an auditable recipe, a sampling family and (for saved
 //! games) a lineage shared by related trees. None depends on pool order.
-use crate::{generated, Result};
+use crate::{event::RuleEvent, generated, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -31,7 +31,7 @@ pub struct Origin {
 pub struct Setup {
     pub config: Value,
     pub origin: Origin,
-    pub branch: Vec<Value>,
+    pub branch: Vec<RuleEvent>,
     pub rules: Option<usize>,
 }
 
@@ -204,7 +204,7 @@ impl Source {
     }
 }
 
-fn path(input: &Value, mut head: usize) -> Result<Vec<Value>> {
+fn path(input: &Value, mut head: usize) -> Result<Vec<RuleEvent>> {
     let nodes = input["tree"]["nodes"]
         .as_array()
         .ok_or("Missing record tree.")?;
@@ -214,7 +214,10 @@ fn path(input: &Value, mut head: usize) -> Result<Vec<Value>> {
     let mut events = Vec::new();
     while head != 0 {
         let node = &nodes[head - 1];
-        events.push(node["event"].clone());
+        events.push(
+            serde_json::from_value(node["event"].clone())
+                .map_err(|e| format!("Invalid starting event at node {head}: {e}"))?,
+        );
         head = node["parent"]
             .as_u64()
             .filter(|&n| n < head as u64)

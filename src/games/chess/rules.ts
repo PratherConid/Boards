@@ -50,7 +50,19 @@ type ChessOptions = ChessStart & ChessExtensions & {
 
 export type ChessGameConfig = { readonly game: "chess" } & ChessOptions;
 
+export type ChessDefinition = { readonly game: "chess" } & ChessSettings & ChessExtensions & (
+  | { readonly variant: "standard" | "chess960"; readonly fen: string }
+  | { readonly variant: "rectangular" | "cylinder"; readonly dimensions: GridDimensions; readonly fen: string }
+  | { readonly variant: "hexagonal"; readonly size: number; readonly position: string; readonly fen?: never }
+  | { readonly variant: "graph"; readonly board: EmbeddedGraph; readonly position: string; readonly fen?: never }
+);
+
 type PieceSymbols = Readonly<Record<typeof pieceNames[number], string>>;
+
+export interface ChessMetadata {
+  readonly defaultPrograms: ChessPrograms;
+  readonly pieceSymbols: PieceSymbols;
+}
 
 export interface ChessRuleDefaults {
   readonly programs: ChessPrograms;
@@ -58,17 +70,19 @@ export interface ChessRuleDefaults {
 }
 
 export function chessRules(options: ChessOptions = {}) {
-  return engineRules<ChessGameConfig & ChessSettings, { readonly defaultPrograms: ChessPrograms; readonly pieceSymbols: PieceSymbols }>({ ...options, game: "chess" });
+  return engineRules({ ...options, game: "chess" });
 }
 
-type ChessDefaults = ChessSettings & ChessRuleDefaults;
+type ChessDefaults = ChessSettings & ChessRuleDefaults & { readonly fen: string };
 let defaults: ChessDefaults | undefined;
 
 /** The setup editor and record tools share the engine's defaults. */
 export function chessDefaults(): ChessDefaults {
   if (!defaults) {
-    const { defaultPrograms: programs, pieceSymbols, resolved: { checkAttackOnKing, drawLimits } } = chessRules();
+    const { defaultPrograms: programs, pieceSymbols, resolved: { fen, checkAttackOnKing, drawLimits } } = chessRules();
+    if (!fen) throw new Error("Missing standard Chess opening.");
     defaults = Object.freeze({
+      fen,
       programs: Object.freeze(programs), pieceSymbols: Object.freeze(pieceSymbols),
       checkAttackOnKing, drawLimits: Object.freeze(drawLimits),
     });
@@ -80,22 +94,11 @@ export function customChessPrograms(config: ChessExtensions): boolean {
   return !!(config.customPieces?.length || config.baseDefinitions?.trim());
 }
 
-export type OrthodoxConfig = Extract<ChessGameConfig, { variant?: "standard" | "chess960" }>;
+export type OrthodoxConfig = Extract<ChessDefinition, { variant: "standard" | "chess960" }>;
 
-/** PGN and UCI share the ordinary piece alphabet and move semantics.
- * A standard-sized board alone does not establish either property. */
-export function orthodoxChess(config: ChessGameConfig): config is OrthodoxConfig {
-  return config.checkAttackOnKing !== false && !config.palaceCenters && !customChessPrograms(config)
-    && (config.variant === undefined || config.variant === "standard" || config.variant === "chess960")
-    && !("opening" in config && config.opening)
-    && (!config.fen || /^[pnbrqk1-8/]+$/i.test(config.fen.trim().split(/\s+/, 1)[0]));
-}
-
-let standardStart: string | undefined;
-
-/** Resolved records already contain the actual FEN, including shuffled starts. */
-export function initialFen(config: OrthodoxConfig) {
-  if (config.fen) return config.fen;
-  if (config.variant === "chess960" || config.seed !== undefined) return chessRules(config).resolved.fen!;
-  return standardStart ??= chessRules().resolved.fen!;
+/** PGN and UCI share the ordinary piece alphabet and move semantics. */
+export function orthodoxChess(config: ChessDefinition): config is OrthodoxConfig {
+  return config.checkAttackOnKing && !config.palaceCenters && !customChessPrograms(config)
+    && (config.variant === "standard" || config.variant === "chess960")
+    && /^[pnbrqk1-8/]+$/i.test(config.fen.trim().split(/\s+/, 1)[0]);
 }

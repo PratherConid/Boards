@@ -1,5 +1,6 @@
 import { algorithms, availableAlgorithms, defaultAlgorithm, readEngine } from "../ai/settings.js";
-import { engineOptions, type EngineGame } from "../ai/options.js";
+import { engineOptions } from "../ai/options.js";
+import type { OpenGame } from "../games/catalog.js";
 import type { AlgorithmId, EngineChoice, EngineOptions, EngineSettings } from "../ai/types.js";
 import { label } from "./dom.js";
 import { browserModels } from "./browser-models.js";
@@ -33,7 +34,7 @@ const editors: Record<AlgorithmId, ((field: Field, initial?: EngineChoice) => Al
   "random-no-eye-fill": null,
 };
 
-export function engineFields(prefix: string, definition: EngineGame, serverOnly = false, initial?: EngineChoice) {
+export function engineFields(prefix: string, game: OpenGame, serverOnly = false, initial?: EngineChoice) {
   const fields = label("div", "", "engine-fields");
   function fieldsIn(parent: HTMLElement): Field {
     return (title, name, control) => {
@@ -76,10 +77,10 @@ export function engineFields(prefix: string, definition: EngineGame, serverOnly 
     note.hidden = serverOnly || !remote;
     enable();
     if (!editor) return false;
-    const id = definition.game.info.id;
+    const id = game.info.id;
     const server = remote ? serverInfo() : undefined;
     const files = remote ? server?.checkpoints[id] : browserModels.get(id);
-    const available = engineOptions(definition, files, server ? server.engines[id] ?? {} : undefined);
+    const available = engineOptions(game, files, server ? server.engines[id] ?? {} : undefined);
     return editor.update({ available, host: activeHost, serverChanged });
   }
 
@@ -111,7 +112,7 @@ export function engineFields(prefix: string, definition: EngineGame, serverOnly 
   }
 
   function chooseHost() {
-    const available = availableAlgorithms(definition.game.info, selectedHost());
+    const available = availableAlgorithms(game.info, selectedHost());
     const preferred = selections.get(selectedHost()) ?? selectedAlgorithm();
     algorithm.replaceChildren(...available.map(id => new Option(algorithms[id].label, id)));
     algorithm.value = available.includes(preferred) ? preferred : defaultAlgorithm;
@@ -124,10 +125,10 @@ export function engineFields(prefix: string, definition: EngineGame, serverOnly 
     fields,
     review() {
       // Editing a visit budget or model must not hide the engine's controls.
-      const engines = selectedHost() === "server" ? serverInfo()?.engines[definition.game.info.id] : undefined;
+      const engines = selectedHost() === "server" ? serverInfo()?.engines[game.info.id] : undefined;
       return algorithms[selectedAlgorithm()].review(engines, editor?.engineId);
     },
-    setGame(next: EngineGame) { definition = next; update(); },
+    setGame(next: OpenGame) { game = next; update(); },
     refreshBrowserModels() { return selectedHost() === "browser" && update(); },
     show(enabled: boolean) { fields.hidden = !enabled; enable(); },
     setTemperature(value: number) {

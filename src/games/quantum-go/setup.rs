@@ -1,23 +1,64 @@
 use super::*;
+use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum Resolution {
+    Owner,
+    Random,
+}
+
+#[derive(Clone, Copy, Deserialize, Serialize)]
+#[serde(rename_all = "kebab-case")]
 pub(super) enum ResolutionOrder {
     OpponentsFirst,
     MoverFirst,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, PartialEq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
 pub(super) enum FailedPlacement {
     Restore,
+    #[serde(rename = "keep")]
     KeepResolutions,
     Retry,
 }
 
-fn group_sizes(raw: Value) -> Result<Vec<u64>> {
+#[derive(Deserialize, Serialize)]
+#[serde(default, rename_all = "camelCase")]
+pub(super) struct Settings {
+    players: usize,
+    #[serde(deserialize_with = "group_sizes")]
+    group_sizes: Vec<u64>,
+    pub resolution: Resolution,
+    pub resolve_same_color: bool,
+    pub touch_autocollapse: bool,
+    pub resolution_order: ResolutionOrder,
+    pub failed_placement: FailedPlacement,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            players: 2,
+            group_sizes: vec![1, 2, 3],
+            resolution: Resolution::Owner,
+            resolve_same_color: true,
+            touch_autocollapse: true,
+            resolution_order: ResolutionOrder::OpponentsFirst,
+            failed_placement: FailedPlacement::Restore,
+        }
+    }
+}
+
+fn group_sizes<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Vec<u64>, D::Error> {
+    use serde::de::Error;
     const INVALID: &str = "Enter one or more positive integer group sizes.";
-    let mut sizes: Vec<u64> = serde_json::from_value(raw).map_err(|_| INVALID)?;
+    let mut sizes = Vec::<u64>::deserialize(input).map_err(|_| D::Error::custom(INVALID))?;
     if sizes.is_empty() || sizes.contains(&0) {
-        return Err(INVALID.into());
+        return Err(D::Error::custom(INVALID));
     }
     sizes.sort_unstable();
     sizes.dedup();
@@ -26,94 +67,72 @@ fn group_sizes(raw: Value) -> Result<Vec<u64>> {
 
 impl Quantum {
     pub fn new(mut config: Value) -> Result<Self> {
-        let sizes = group_sizes(config["groupSizes"].take())?;
-        config["groupSizes"] = json!(sizes);
-        let board = config
-            .as_object_mut()
-            .and_then(|c| c.remove("board"))
-            .ok_or("Quantum Go needs a board.")?;
-        let random = match config["resolution"].as_str() {
-            Some("owner") => false,
-            Some("random") => true,
-            _ => return Err("Choose owner or random group resolution.".into()),
+        let board = match config.as_object_mut().and_then(|c| c.remove("board")) {
+            Some(board) => crate::graph::Graph::parse(board)?,
+            None => {
+                crate::cleg::preset(include_str!("../../../public/board_presets/rect_9_9.cleg"))?
+            }
         };
-        let resolve_same_color = config["resolveSameColor"]
-            .as_bool()
-            .ok_or("Choose whether same-color contact triggers resolution.")?;
-        let touch_autocollapse = config["touchAutocollapse"]
-            .as_bool()
-            .ok_or("Choose whether touch autocollapse is enabled.")?;
-        let order = match config["resolutionOrder"].as_str() {
-            Some("opponents-first") => ResolutionOrder::OpponentsFirst,
-            Some("mover-first") => ResolutionOrder::MoverFirst,
-            _ => return Err("Choose opponents-first or mover-first resolution order.".into()),
-        };
-        let failure_rule = match config["failedPlacement"].as_str() {
-            Some("restore") => FailedPlacement::Restore,
-            Some("keep") => FailedPlacement::KeepResolutions,
-            Some("retry") => FailedPlacement::Retry,
-            _ => return Err("Choose restore, keep, or retry for failed placements.".into()),
-        };
-        let players = config["players"]
-            .as_u64()
-            .filter(|n| (2..=4).contains(n))
-            .ok_or("Quantum Go supports 2 to 4 players.")? as usize;
+        let rules: Settings = serde_json::from_value(config)
+            .map_err(|e| format!("Invalid Quantum Go settings. {e}"))?;
+        let players = rules.players;
+        if !(2..=4).contains(&players) {
+            return Err("Quantum Go supports 2 to 4 players.".into());
+        }
         let stones = &["#282929", "#f9f5e8", "#b44640", "#385d9c"][..players];
         let turns: Vec<_> = (0..players)
             .map(|p| json!({"player":p,"stones":[p+1]}))
             .collect();
-        let mut go = Go::new(json!({
-            "board":board, "seatCount":players,"stones":stones,"turns":turns,
-            "scoreRule":"area", "komi":if players == 2 {vec![0,4]} else {vec![0;players]}
-        }))?;
+        let mut go = Go::on_board(
+            board,
+            json!({
+                "seatCount":players,"stones":stones,"turns":turns,
+                "scoreRule":"area", "komi":if players == 2 {vec![0,4]} else {vec![0;players]}
+            }),
+        )?;
         go.info.id = "quantum-go";
         go.info.title = "Quantum Go".into();
         go.info.version = 3;
         go.info.palette.clear();
         let mut settings = go.settings();
         settings.push(json!({
-            "label":"Allowed group sizes","value":sizes.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
+            "label":"Allowed group sizes","value":rules.group_sizes.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
         }));
         settings.push(json!({
-            "label":"Group resolution","value":if random {"Uniform random choice"} else {"Owner chooses"}
+            "label":"Group resolution","value":if rules.resolution == Resolution::Random {"Uniform random choice"} else {"Owner chooses"}
         }));
         settings.push(json!({
-            "label":"Resolve on same-color contact","value":if resolve_same_color {"Yes"} else {"No"}
+            "label":"Resolve on same-color contact","value":if rules.resolve_same_color {"Yes"} else {"No"}
         }));
         settings.push(json!({
-            "label":"Touch autocollapse","value":if touch_autocollapse {"Yes"} else {"No"}
+            "label":"Touch autocollapse","value":if rules.touch_autocollapse {"Yes"} else {"No"}
         }));
         settings.push(json!({
-            "label":"Resolution order","value":match order {
+            "label":"Resolution order","value":match rules.resolution_order {
                 ResolutionOrder::OpponentsFirst => "Opponents first",
                 ResolutionOrder::MoverFirst => "Placing player first",
             }
         }));
         settings.push(json!({
-            "label":"Suicide or superko","value":match failure_rule {
+            "label":"Suicide or superko","value":match rules.failed_placement {
                 FailedPlacement::Restore => "Restore the board and pass",
                 FailedPlacement::KeepResolutions => "Keep earlier groups’ resolutions and pass",
                 FailedPlacement::Retry => "Restore the board and retry",
             }
         }));
         go.info.extra = json!({"settings":settings});
-        go.info.resolved = Some(config);
-        go.info.features.chance = true;
-        go.info.features.transition = true;
-        // Preserve every configured size in records, even if it can't fit this board.
-        let group_sizes = sizes
-            .into_iter()
+        // Preserve every requested size in records. Move input indexes only sizes that can fit.
+        let group_sizes = rules
+            .group_sizes
+            .iter()
+            .copied()
             .take_while(|&size| size <= go.info.board.len() as u64)
             .map(|size| size as usize)
             .collect();
         Ok(Self {
             go,
             group_sizes,
-            random,
-            resolve_same_color,
-            touch_autocollapse,
-            order,
-            failure_rule,
+            rules,
         })
     }
 }

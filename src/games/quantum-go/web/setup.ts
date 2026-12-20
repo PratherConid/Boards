@@ -2,8 +2,9 @@ import { element } from "../../../web/dom.js";
 import { installBoardConstructor } from "../../../web/setup/cleg-constructor.js";
 import { mountSetupFields, setting, type InstallGameSetup } from "../../../web/setup/fields.js";
 import { goBoardDefaults } from "../../go/config.js";
-import { parseGroupSizes, quantumDefaults, type FailedPlacement, type Resolution, type ResolutionOrder } from "../rules.js";
+import { parseGroupSizes, quantumRules, type FailedPlacement, type Resolution, type ResolutionOrder } from "../rules.js";
 
+const quantumDefaults = quantumRules().resolved;
 const fields = `
   <label>Players<input id="quantum-players" type="number" min="2" max="4" value="${quantumDefaults.players}"></label>
   <label>Allowed group sizes
@@ -44,6 +45,9 @@ const fields = `
 
 export const installQuantumSetup: InstallGameSetup = (host, changed) => {
   const panel = mountSetupFields(host, fields);
+  element<HTMLSelectElement>("quantum-resolution").value = quantumDefaults.resolution;
+  element<HTMLSelectElement>("quantum-order").value = quantumDefaults.resolutionOrder;
+  element<HTMLSelectElement>("quantum-failure").value = quantumDefaults.failedPlacement;
   for (const field of panel.querySelectorAll("input, select")) field.addEventListener("change", () => changed());
   const editor = installBoardConstructor(panel, { game: "quantum-go", ...goBoardDefaults }, changed);
   return {

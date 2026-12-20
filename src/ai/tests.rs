@@ -47,9 +47,9 @@ fn interactive_predictions_are_single_use_and_reusable_by_input() {
     spec["network"] = json!({"kind":"pointwise-v1","width":4});
     let mut session = crate::Session::default();
     let mut send = |x: serde_json::Value| session.execute(&x.to_string());
-    send(json!({"op":"init","config":config})).unwrap();
+    let info = send(json!({"op":"init","config":config})).unwrap();
     send(json!({"op":"evaluator","id":"neural","checkpoint":spec})).unwrap();
-    let start = json!({"op":"analyze","seed":7,"visits":8});
+    let start = json!({"op":"analyze","position":info["root"]["handle"],"seed":7,"visits":8});
     let resume = |q: &serde_json::Value| {
         json!({"op":"resume","ticket":q["ticket"],
         "prediction":{"sites":vec![0.;16],"extras":[0.],"values":[0.1]}})

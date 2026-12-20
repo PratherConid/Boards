@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { WorkerGame } from "../src/ai/native.js";
 import { AnalysisCache } from "../src/ai/cache.js";
 import { engineMove } from "../src/ai/decision.js";
 import { engineOptions } from "../src/ai/options.js";
@@ -27,9 +28,10 @@ test("Go offers GTP only on the server and checks the resolved grid independentl
   assert.ok(!availableAlgorithms(info, "browser").includes("gtp"));
   assert.ok(!availableAlgorithms({ id: "chess", samplers: [] }, "server").includes("gtp"));
   assert.throws(() => readEngine(settings, "terminal"), /server/);
-  assert.throws(() => readEngine(settings, "server", engineOptions(session, [], {})), /unavailable/);
+  assert.throws(() => readEngine(settings, "server", engineOptions(session.game, [], {})), /unavailable/);
   const { board } = info;
-  const rules = standardGo(3);
+  assert.ok(session.config.game === "go");
+  const { rules } = session.config;
   const shuffle = [4, 8, 3, 2, 0, 5, 6, 7, 1];
   const rotated = {
     ...board,
@@ -61,7 +63,7 @@ test("eligibility and settings depend on the chosen installation, including fixe
     { id: "plain", name: "Plain", capabilities: plain },
     { id: "cpu", name: "CPU", capabilities: extended, models: [{ id: "test", name: "test" }] },
   ] };
-  const available = engineOptions(session, [], external);
+  const available = engineOptions(session.game, [], external);
   const basic = { algorithm: "gtp", engineId: "plain" } as const;
   assert.deepEqual(readEngine(basic, "server", available), basic);
   assert.equal(describeEngine([], basic, external), "GTP Engines · Plain");
@@ -70,11 +72,12 @@ test("eligibility and settings depend on the chosen installation, including fixe
     assert.throws(() => readEngine({ ...basic, ...extra }, "server", available));
   }
   const changed = new MatchSession({ game: "go", rules: { ...standardGo(9), koRule: "simple" } }, "Ko");
-  const options = engineOptions(changed, [], external);
+  const options = engineOptions(changed.game, [], external);
   assert.throws(() => readEngine(basic, "server", options), /ko/);
   assert.equal(effectiveEngine(basic, options).algorithm, "mcts");
   assert.equal(effectiveEngine(settings, options), settings);
-  const position = inspectGtpGame(standardGo(9), session.game.info.board).position!;
+  assert.ok(session.config.game === "go");
+  const position = inspectGtpGame(session.config.rules, session.game.info.board).position!;
   for (const change of [{ width: 13 }, { width: 12, height: 12 }, { initial: ["B C3"] }]) {
     assert.ok(gtpPositionIssue({ ...position, ...change }, plain));
     assert.equal(gtpPositionIssue({ ...position, ...change }, extended), undefined);
@@ -93,7 +96,7 @@ test("GTP launch options follow capabilities, board size and the process reuse k
     launch: () => ({ executable: "other", cwd: ".", args: ["--mode", "gtp"] }),
   }, tunableGtp);
   const game = (size: number) => new MatchSession({ game: "go", rules: standardGo(size) }, "Grid");
-  const options = (size: number) => engineOptions(game(size), [], { gtp: [engine.info] });
+  const options = (size: number) => engineOptions(game(size).game, [], { gtp: [engine.info] });
   const small = options(9), large = options(13);
   const base = { algorithm: "gtp", engineId: "other", gnuGoLevel: 0, gnuGoMonteCarlo: false } as const;
   const mc = { ...base, gnuGoLevel: 4, gnuGoMonteCarlo: true, gnuGoMcGamesPerLevel: 250 };
@@ -122,7 +125,7 @@ test("GTP extensions replay the selected branch, setup and rules and must return
   const live = session.submit(0, placeStone(9, 1));
   const node = session.variation(session.variation(0, placeStone(8, 1)), pass);
   const request = requestSearch<"gtp">("branch", session, node, settings);
-  const position = { game: session.game, node };
+  const position = new WorkerGame().sync(request).turn();
   const commands: string[] = [];
   const gtp = new Gtp({ async exchange(line, receive) {
     const id = commands.length + 1;
@@ -178,7 +181,7 @@ test("GTP evaluations use the acting seat, actual grid order and declared fields
     receive("", assert.fail);
   } });
   const { game } = session;
-  const report = await gtpMove({ game, node }, { ...request, includeOwnership: true }, turn => prepareGtpSearch(plan, turn)(gtp));
+  const report = await gtpMove(new WorkerGame().sync(request).turn(), { ...request, includeOwnership: true }, turn => prepareGtpSearch(plan, turn)(gtp));
   assert.deepEqual(commands.filter(command => command.startsWith("kata-")), [
     "kata-set-param maxTime 60", "kata-search_analyze W minmoves 1 maxmoves 10 rootInfo true ownership true",
   ]);

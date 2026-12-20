@@ -1,6 +1,6 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { RecordEvent, RecordedNode } from "../core/game-tree.js";
-import type { GameConfig } from "../games/catalog.js";
+import type { GameDefinition } from "../games/catalog.js";
 import { MatchSession, type MatchHeader } from "../match/session.js";
 import { HttpError } from "./errors.js";
 import type { Room } from "./room.js";
@@ -35,10 +35,10 @@ export class MatchStore {
     return rows.map(({ parent, event }) => ({ parent, event: JSON.parse(event) as RecordEvent }));
   }
 
-  private readConfig(id: string): GameConfig {
+  private readConfig(id: string): GameDefinition {
     const row = this.db.prepare("SELECT config FROM match_definitions WHERE match_id = ?").get(id) as { config: string } | undefined;
     if (!row) throw new Error(`Missing game definition for match ${id}.`);
-    return JSON.parse(row.config) as GameConfig;
+    return JSON.parse(row.config) as GameDefinition;
   }
 
   load(id: string) {

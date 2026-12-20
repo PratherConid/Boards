@@ -1,4 +1,4 @@
-import type { GameConfig } from "../games/catalog.js";
+import type { GameId } from "../games/catalog.js";
 import { installAmazonsSetup } from "../games/amazons/web/setup.js";
 import { installCheckersSetup } from "../games/checkers/web/setup.js";
 import { installChessSetup } from "../games/chess/web/setup.js";
@@ -20,4 +20,4 @@ export const gameSetups = {
   dots: { title: "Dots and Boxes", install: installDotsSetup },
   "quantum-go": { title: "Quantum Go", install: installQuantumSetup },
   amazons: { title: "Amazons", install: installAmazonsSetup },
-} satisfies Record<GameConfig["game"], { title: string; install: InstallGameSetup }>;
+} satisfies Record<GameId, { title: string; install: InstallGameSetup }>;

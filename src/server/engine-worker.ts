@@ -4,7 +4,6 @@ import type { ExternalId, ExternalResult, ExternalTurn, ExternalUpdate } from ".
 import type { EngineRegistry } from "./external-engines/registry.js";
 
 export interface WorkerContext {
-  readonly role: "live" | "review";
   readonly external: MessagePort;
 }
 
@@ -13,12 +12,12 @@ export type ExternalReply<Id extends ExternalId = ExternalId> =
 
 /** Only normalized turns cross this channel. Keep subprocesses in the server
  * so killing a search worker also cancels its lease on a running engine. */
-export function spawnAgent(engines: EngineRegistry, role: WorkerContext["role"]) {
+export function spawnAgent(engines: EngineRegistry) {
   return new AgentClient((receive, failed) => {
     const { port1, port2 } = new MessageChannel();
     const cancelled = new AbortController();
     const worker = new Worker(new URL("./ai-worker.js", import.meta.url), {
-      workerData: { role, external: port2 } satisfies WorkerContext, transferList: [port2],
+      workerData: { external: port2 } satisfies WorkerContext, transferList: [port2],
     });
     port1.on("message", async (turn: ExternalTurn) => {
       try {

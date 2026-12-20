@@ -9,12 +9,6 @@ export interface GomokuGameConfig {
   readonly winLength?: number;
 }
 
-export const gomokuDefaults = { variant: "freestyle", size: 15, winLength: 5 } as const;
-
-export function gomokuRules(
-  variant: GomokuVariant = gomokuDefaults.variant,
-  width: number = gomokuDefaults.size,
-  winLength: number = gomokuDefaults.winLength,
-) {
-  return engineRules({ game: "gomoku", variant, size: width, winLength });
+export function gomokuRules(variant?: GomokuVariant, size?: number, winLength?: number) {
+  return engineRules({ game: "gomoku", variant, size, winLength });
 }

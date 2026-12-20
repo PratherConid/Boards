@@ -1,5 +1,5 @@
 import type { BoardGraph } from "../core/board.js";
-import type { GameConfig } from "../games/catalog.js";
+import type { GameDefinition, GameId } from "../games/catalog.js";
 import { inspectUciGame } from "../games/chess/uci/position.js";
 import { describeUci, readUci, uciSettingsIssue } from "../games/chess/uci/settings.js";
 import { inspectGtpGame } from "../games/go/gtp/compatibility.js";
@@ -10,7 +10,7 @@ import type { EngineHost, EngineSettings } from "./types.js";
 type GameOf<Id extends ExternalId> = ExternalAlgorithms[Id]["turn"]["game"];
 type Protocol<Id extends ExternalId> = {
   game: GameOf<Id>;
-  inspect(config: Extract<GameConfig, { game: GameOf<Id> }>, board: BoardGraph): Compatibility<Id>;
+  inspect(config: GameDefinition<GameOf<Id>>, board: BoardGraph): Compatibility<Id>;
   read(input: Record<string, unknown>): EngineSettings<Id>;
   issue(engine: ExternalAlgorithms[Id]["info"], settings: ExternalAlgorithms[Id]["settings"],
     position: ExternalAlgorithms[Id]["position"]): string | undefined;
@@ -33,11 +33,11 @@ export function isExternalEngine(settings: EngineSettings): settings is EngineSe
   return Object.hasOwn(protocols, settings.algorithm);
 }
 
-function matches<Game extends GameConfig["game"]>(config: GameConfig, game: Game): config is Extract<GameConfig, { game: Game }> {
+function matches<Game extends GameId>(config: GameDefinition, game: Game): config is GameDefinition<Game> {
   return config.game === game;
 }
 
-export function externalOptions(config: GameConfig, board: BoardGraph, engines: ExternalEngines): ExternalOptions {
+export function externalOptions(config: GameDefinition, board: BoardGraph, engines: ExternalEngines): ExternalOptions {
   const result: ExternalOptions = {};
   function add<Id extends ExternalId>(id: Id) {
     const spec = protocols[id];

@@ -8,11 +8,10 @@ import { chessDefaults, chessRules } from "../src/games/chess/rules.js";
 import { canExportPgn } from "../src/games/chess/pgn-export.js";
 import { parseSquare } from "../src/games/chess/position.js";
 import { checkersRules } from "../src/games/checkers/rules.js";
-import { gameRecordHeader, openGame, prepareGame, restoreGame } from "../src/games/catalog.js";
+import { gameRecordHeader, openGame, restoreGame } from "../src/games/catalog.js";
 import { dotsDefaults } from "../src/games/dots/board.js";
 import { dotsRules } from "../src/games/dots/rules.js";
 import { gomokuRules } from "../src/games/gomoku/rules.js";
-import { importGoesPreset } from "../src/games/go/goes-import.js";
 import { convertGoes } from "../src/games/go/goes-record.js";
 import { hexRules } from "../src/games/hex/rules.js";
 import { othelloRules } from "../src/games/othello/rules.js";
@@ -21,7 +20,7 @@ test("checkers keeps a double jump in the draft and settles the full capture at 
   const setup = Array<number>(64).fill(0);
   setup[9] = 1;
   setup[18] = setup[36] = -1;
-  const tree = new GameTree(checkersRules(setup));
+  const tree = new GameTree(checkersRules({ setup }));
   assert.deepEqual(tree.actions(0).vertices, [9]);
   const intermediate = tree.actions(0, [9, 27]);
   assert.deepEqual(intermediate.vertices, [45]);
@@ -36,7 +35,7 @@ test("international draughts requires maximum capture and crowns only after the 
   const setup = Array<number>(100).fill(0);
   setup[73] = setup[20] = 1;
   setup[84] = setup[86] = setup[31] = -1;
-  const tree = new GameTree(checkersRules(setup, 1, "international"));
+  const tree = new GameTree(checkersRules({ setup, variant: "international" }));
   const options = tree.actions(0);
   assert.deepEqual(options.vertices, [73], "the other starting piece captures only once");
   assert.deepEqual(tree.actions(0, [73, 95]).vertices, [77], "the man can capture backwards after touching its promotion rank");
@@ -51,7 +50,7 @@ test("international draughts requires maximum capture and crowns only after the 
   const blockers = Array<number>(100).fill(0);
   blockers[44] = 2;
   blockers[33] = blockers[55] = -1;
-  const flying = new GameTree(checkersRules(blockers, 1, "international"));
+  const flying = new GameTree(checkersRules({ setup: blockers, variant: "international" }));
   assert.ok(flying.actions(0, [44]).vertices.includes(77));
   assert.deepEqual(flying.preview(0, [44])!.flatMap((piece, id) => piece?.captureTarget ? [id] : []), [33, 55]);
   assert.equal(flying.actions(0, [44, 77]).canFinish, true, "the jumped disc still blocks a return along that diagonal");
@@ -66,11 +65,11 @@ test("rectangular checkers balance the starting armies and use the last rank for
   const setup = Array<number>(60).fill(0);
   setup[43] = 1;
   setup[50] = setup[52] = -1;
-  const english = new GameTree(checkersRules(setup, 1, "english", dimensions));
+  const english = new GameTree(checkersRules({ setup, variant: "english", dimensions }));
   const next = english.branch(0, [43, 57, english.actions(0).finish]);
   assert.equal(english.view(next).pieces[57]?.kind, "king-disc");
 
-  const international = new GameTree(checkersRules(setup, 1, "international", dimensions));
+  const international = new GameTree(checkersRules({ setup, variant: "international", dimensions }));
   const capture = international.actions(0, [43, 57]);
   assert.deepEqual(capture.vertices, [47]);
   const end = international.branch(0, [43, 57, 47, capture.finish]);
@@ -98,7 +97,7 @@ test("rectangular Othello can play and replay moves beyond the board width", () 
   const game = openGame(config);
   assert.deepEqual(game.actions(0).vertices, [11, 15, 23, 27]);
   const head = game.branch(0, [27, game.actions(0).finish]);
-  const restored = restoreGame({ ...gameRecordHeader(game, config, "Tall Othello", head), tree: game.record() });
+  const restored = restoreGame({ ...gameRecordHeader(game, "Tall Othello", head), tree: game.record() });
   assert.deepEqual(rectangularDimensions(restored.info.board), [5, 9]);
   assert.deepEqual(restored.view(head).scores, [4, 1]);
   assert.equal(restored.view(head).pieces[22]?.color, 0);
@@ -127,11 +126,13 @@ test("Gomoku preserves ordered Swap2 placements and distinguishes a five from an
 
 test("Gomoku validates the target and replays custom wins, including short Swap2 openings", () => {
   for (const winLength of [0, -1, 1.5, NaN, Infinity, "3", null]) {
-    assert.throws(() => prepareGame({ game: "gomoku", winLength }), /positive integer/);
+    // @ts-expect-error Include values from malformed imports.
+    assert.throws(() => openGame({ game: "gomoku", winLength }), /positive integer/);
   }
-  const { game, config } = prepareGame({ game: "gomoku", variant: "exact", size: 5, winLength: 3 });
+  const game = openGame({ game: "gomoku", variant: "exact", size: 5, winLength: 3 });
+  const { config } = game;
   const head = [0, 1, 6, 2, 12].reduce((parent, at) => game.branch(parent, [at, game.actions(parent).finish]), 0);
-  const replay = restoreGame({ ...gameRecordHeader(game, config, "Three", head), tree: game.record() });
+  const replay = restoreGame({ ...gameRecordHeader(game, "Three", head), tree: game.record() });
   assert.deepEqual(replay.view(head).result, { kind: "goal", winners: [0], reason: "3 in a row" });
 
   const swap = openGame({ game: "gomoku", variant: "swap2", winLength: 2 });
@@ -191,13 +192,16 @@ test("Dots and Boxes can claim two faces with one edge and grants the same playe
 test("Dots defaults persist the same graph and faces as browser setup", () => {
   const board = compileClegBoard(dotsDefaults.source, 42);
   const faces = selectClegFaces(board, dotsDefaults.selector, 42);
-  const request = { game: "dots", board, faces };
-  const { config } = prepareGame({ game: "dots" });
-  assert.deepEqual(config, prepareGame(request).config);
+  const request = { game: "dots", board, faces } as const;
+  const { config } = openGame({ game: "dots" });
+  assert.deepEqual(config, openGame(request).config);
   assert.equal(faces.length, 16);
-  assert.throws(() => prepareGame({ ...request, columns: 4, rows: 4 }), /dimensions/);
-  assert.throws(() => prepareGame({ game: "dots", faces }), /both/);
-  assert.throws(() => prepareGame({ game: "dots", board }), /both/);
+  // @ts-expect-error The engine also rejects obsolete box dimensions at runtime.
+  assert.throws(() => openGame({ ...request, columns: 4, rows: 4 }), /dimensions/);
+  for (const partial of [{ board }, { faces }]) {
+    // @ts-expect-error Incomplete definitions from untyped clients must be rejected.
+    assert.throws(() => openGame({ game: "dots", ...partial }), /both/);
+  }
 });
 
 test("Dots and Boxes awards only the faces chosen by a Cleg selector", () => {
@@ -215,7 +219,7 @@ test("Dots and Boxes awards only the faces chosen by a Cleg selector", () => {
   const tree = new GameTree(dotsRules(config));
   const finish = tree.actions(0).finish;
   const head = board.edges.reduce((node, edge) => tree.branch(node, [...edge, finish]), 0);
-  const restored = restoreGame({ ...gameRecordHeader(tree, config, "Triangle game", head), tree: tree.record() });
+  const restored = restoreGame({ ...gameRecordHeader(tree, "Triangle game", head), tree: tree.record() });
   const end = restored.view(head);
   assert.equal(end.scores?.reduce((total, score) => total + score, 0), 1);
   assert.deepEqual(end.decoration?.faces.map(face => face.vertices), faces);
@@ -226,13 +230,12 @@ test("a Goes twisted-square preset and its recorded moves import", () => {
     boardDescr: "twsqB(2, 2, 2);", numPlayers: 2, numStones: 2,
     turnList: [{ player: 1, stones: [1, 0] }, { player: 2, stones: [0, 1] }],
   };
-  const rules = importGoesPreset(preset);
-  assert.equal(rules.board.vertices.length, 16);
-  assert.equal(rules.board.edges.length, 20);
   assert.equal(compileClegBoard("gtsqB(2, 2, 2);").vertices.length, 12);
   assert.equal(compileClegBoard("rectdB(5, 5, 2);").edges.length, 48);
   const saved = convertGoes({ config: preset, moves: [{ pos: 0, stone: 1 }], resigns: [[1, [2]]] }, "Sample");
   const restored = restoreGame(saved);
+  assert.equal(restored.info.board.vertices.length, 16);
+  assert.equal(restored.info.board.edges.length, 20);
   assert.equal(restored.view(saved.head).pieces[0]?.color, 0);
   assert.deepEqual(restored.view(saved.head).result?.winners, [0]);
 });
@@ -240,7 +243,8 @@ test("a Goes twisted-square preset and its recorded moves import", () => {
 test("Chess without king safety lets bare kings move into attack and win by capture", () => {
   assert.equal(chessDefaults().checkAttackOnKing, true);
   const fen = "8/8/8/8/8/4k3/8/4K3 w - - 0 1";
-  const { game, config } = prepareGame({ game: "chess", fen, checkAttackOnKing: false });
+  const game = openGame({ game: "chess", fen, checkAttackOnKing: false });
+  const { config } = game;
   assert.ok(config.game === "chess" && config.checkAttackOnKing === false);
   assert.equal(canExportPgn(config), false);
   const adjacent = game.branch(0, game.readNotation(0, "Ke2"));
@@ -249,7 +253,7 @@ test("Chess without king safety lets bare kings move into attack and win by capt
   const end = game.branch(adjacent, game.readNotation(adjacent, "Kxe2"));
   assert.deepEqual(game.view(end).result, { kind: "king-capture", winners: [1], reason: "King captured" });
   assert.equal(game.actor(end), null);
-  const saved = { ...gameRecordHeader(game, config, "King capture", end), tree: game.record() };
+  const saved = { ...gameRecordHeader(game, "King capture", end), tree: game.record() };
   const replay = restoreGame(JSON.parse(JSON.stringify(saved)));
   assert.deepEqual(replay.view(end), game.view(end));
 });
@@ -277,14 +281,15 @@ test("ordinary chess adds pawns beside the rooks on wide boards and preserves st
   for (const variant of ["rectangular", "cylinder"] as const) {
     const rules = chessRules({ variant, dimensions: { width: 10, height: 10 } });
     assert.equal(rules.resolved.fen, "prnbqkbnrp/1pppppppp1/10/10/10/10/10/10/1PPPPPPPP1/PRNBQKBNRP w - - 0 1");
-    assert.deepEqual(chessRules(rules.resolved).view(0), rules.view(0));
+    const restored = chessRules(rules.resolved);
+    assert.deepEqual(restored.view(restored.initial), rules.view(rules.initial));
   }
 });
 
 test("experimental rectangular chess uses board dimensions for FEN, movement, and promotion", () => {
   const dimensions = { width: 27, height: 8 };
   const ep = chessRules({ variant: "rectangular", dimensions, fen: "k26/27/27/25Pp/27/27/27/K26 w - aa6 0 1" });
-  assert.ok(ep.input.inspect(0, [parseSquare("z5", dimensions)!]).vertices.includes(parseSquare("aa6", dimensions)!));
+  assert.ok(ep.input(ep.initial).inspect([parseSquare("z5", dimensions)!]).vertices.includes(parseSquare("aa6", dimensions)!));
   const tall = { width: 8, height: 10 };
   const tree = new GameTree(chessRules({ variant: "rectangular", dimensions: tall, fen: "8/P7/4k3/8/8/8/8/8/8/4K3 w - - 0 1" }));
   const from = parseSquare("a9", tall)!;
@@ -338,7 +343,8 @@ test("Hexagonal Chess supports Gliński's opening and published short checkmate 
   const rules = chessRules({ variant: "hexagonal", size: 6, position });
   assert.equal(rules.resolved.variant, "hexagonal");
   assert.ok(!("dimensions" in rules.resolved));
-  assert.throws(() => prepareGame({ ...rules.resolved, dimensions: { width: 8, height: 8 } }), /dimensions/);
+  // @ts-expect-error Hexagonal layouts do not take rectangular dimensions.
+  assert.throws(() => openGame({ ...rules.resolved, dimensions: { width: 8, height: 8 } }), /dimensions/);
   const tree = new GameTree(rules);
   const squares = tree.info.board.vertices.map(vertex => vertex.label);
   const id = (label: string) => squares.indexOf(label);
@@ -352,6 +358,6 @@ test("Hexagonal Chess supports Gliński's opening and published short checkmate 
   const captured = tree.view(passant.reduce(advance, 0));
   assert.equal(captured.pieces[id("c5")], null);
   assert.equal(captured.pieces[id("c6")]?.kind, "pawn");
-  const replay = restoreGame({ ...gameRecordHeader(tree, rules.resolved, "Hexagonal", 0), tree: tree.record() });
+  const replay = restoreGame({ ...gameRecordHeader(tree, "Hexagonal", 0), tree: tree.record() });
   assert.deepEqual(replay.history(), tree.history());
 });

@@ -6,8 +6,6 @@ export interface HexGameConfig {
   readonly swap?: boolean;
 }
 
-export const hexDefaults = { size: 11, swap: true } as const;
-
-export function hexRules(size: number = hexDefaults.size, swap: boolean = hexDefaults.swap) {
+export function hexRules(size?: number, swap?: boolean) {
   return engineRules({ game: "hex", size, swap });
 }

@@ -1,4 +1,4 @@
-import { prepareGame, type GameConfig, type OpenGame } from "../games/catalog.js";
+import { openGame, type GameRequest, type OpenGame } from "../games/catalog.js";
 import { onlineRestriction } from "../match/game-modes.js";
 import { maxMatchTitleLength, type MatchSetup, type OnlineSetup } from "../match/protocol.js";
 import { BoardSurface } from "./board/surface.js";
@@ -39,15 +39,15 @@ export function installSetup(create: (request: SetupRequest, signal: AbortSignal
   let awaitingChange = false;
   let generation = 0;
   let timer: ReturnType<typeof setTimeout> | undefined;
-  let cached: { key: string; definition: ReturnType<typeof prepareGame> } | undefined;
+  let cached: { key: string; game: OpenGame } | undefined;
 
-  function open(config: GameConfig): ReturnType<typeof prepareGame> {
+  function open(config: GameRequest): OpenGame {
     const key = JSON.stringify(config);
-    if (cached?.key !== key) cached = { key, definition: prepareGame(config) };
-    return cached.definition;
+    if (cached?.key !== key) cached = { key, game: openGame(config) };
+    return cached.game;
   }
 
-  function showPreview(start: OpenGame, config: GameConfig, detail?: string): void {
+  function showPreview(start: OpenGame, detail?: string): void {
     const info = start.info;
     preview.setGame(info, boardPresenter(info.id));
     const seats = info.seats.length === 1 ? "1 seat" : `${info.seats.length} seats`;
@@ -57,7 +57,7 @@ export function installSetup(create: (request: SetupRequest, signal: AbortSignal
     previewBoard.setAttribute("aria-label", `${info.title} board preview with ${summary}`);
     preview.update(start.view(0), [], []);
     caption.textContent = summary;
-    assignments.render({ game: start, config }, !onlineFields.disabled ? { random: randomized.checked } : undefined);
+    assignments.render(start, !onlineFields.disabled ? { random: randomized.checked } : undefined);
   }
 
   function invalidate(): number {
@@ -81,9 +81,9 @@ export function installSetup(create: (request: SetupRequest, signal: AbortSignal
       const { config, title, previewDetail } = await setup.read();
       if (request !== generation) return;
       const start = open(config);
-      showPreview(start.game, start.config, previewDetail);
+      showPreview(start, previewDetail);
       error.textContent = "";
-      prepared = { config: start.config, title: title || start.game.info.title };
+      prepared = { config: start.config, title: title || start.info.title };
       submit.disabled = !!submission;
     } catch (failure) {
       if (request !== generation) return;

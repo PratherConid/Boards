@@ -1,20 +1,14 @@
 import { indexOfId, type Id64 } from "./id.js";
-import { recordKey } from "./record-key.js";
+import { freezeRecord, recordKey } from "./record.js";
 import { sampleOutcome, uniformIndex, type RandomIndex } from "./chance.js";
 import { selectByLabel } from "./commands.js";
 import { inactiveActions, type ActionId, type ActionIndex, type Move, type MoveChoice } from "./move.js";
-import { terminationKinds, type GameResult, type PositionView, type Rules } from "./rules.js";
+import { terminationKinds, type GameResult, type PositionStatus, type PositionSummary, type PositionView, type RuleEvent, type RulePosition, type Rules } from "./rules.js";
 
 export type NodeId = Id64;
 export type NodeIndex = number;
 
-export type RecordEvent =
-  | { readonly kind: "move"; readonly actor: number; readonly move: Move; readonly automatic?: boolean }
-  | { readonly kind: "resign"; readonly actor: number }
-  | { readonly kind: "timeout"; readonly actor: number }
-  | { readonly kind: "draw" }
-  | { readonly kind: "recorded-result"; readonly result: GameResult }
-  | { readonly kind: "chance"; readonly outcome: string };
+export type RecordEvent = RuleEvent | { readonly kind: "recorded-result"; readonly result: GameResult };
 
 export interface RecordedNode {
   readonly parent: NodeId;
@@ -34,11 +28,11 @@ interface Node<Position> {
   view?: PositionView;
 }
 
-export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
+export class GameTree<Position extends RulePosition, Definition = unknown> {
   private readonly nodes: Node<Position>[];
 
-  constructor(private readonly rules: Rules<Position, Choice>, record?: TreeRecord, private readonly random: RandomIndex = uniformIndex) {
-    this.nodes = [{ position: rules.initial(), parent: null, children: [], label: "Start" }];
+  constructor(private readonly rules: Rules<Position, Definition>, record?: TreeRecord, private readonly random: RandomIndex = uniformIndex) {
+    this.nodes = [{ position: rules.initial, parent: null, children: [], label: "Start" }];
     if (record) {
       this.atomic(() => {
         for (const { parent, event } of record.nodes) this.restore(indexOfId(parent), event);
@@ -46,9 +40,11 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
     }
   }
 
+  get config(): Definition { return this.rules.resolved; }
+
   get info() {
-    const { id, version, title, board, seats, colors, markers, settings, samplers, evaluators, agreeDraw } = this.rules;
-    return { id, version, title, board, seats, colors, markers, settings, samplers, evaluators, allowAgreedDraw: Boolean(agreeDraw) };
+    const { id, version, title, board, seats, colors, markers, settings, samplers, evaluators, allowAgreedDraw } = this.rules;
+    return { id, version, title, board, seats, colors, markers, settings, samplers, evaluators, allowAgreedDraw };
   }
 
   private at(id: NodeIndex): Node<Position> {
@@ -77,61 +73,65 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
     return false;
   }
 
+  summary(id: NodeIndex): PositionSummary {
+    const { ply, resigned } = this.at(id).position;
+    const status = this.status(id);
+    return {
+      ply, resigned, actor: "actor" in status ? status.actor : null,
+      result: status.kind === "terminal" ? status.result : null,
+    };
+  }
+
   view(id: NodeIndex): PositionView {
     const node = this.at(id);
-    if (node.view) return node.view;
-    const { position, event } = node;
-    const view = this.rules.view(position);
-    if (event?.kind === "recorded-result") {
-      return node.view = { ...view, actor: null, result: event.result, scores: undefined };
+    if (!node.view) {
+      const board = this.rules.view(node.position);
+      node.view = { ...board, ...this.summary(id),
+        ...(node.event?.kind === "recorded-result" && { scores: undefined }) };
     }
-    return node.view = view;
+    return node.view;
   }
 
   preview(id: NodeIndex, selections: readonly ActionId[]) {
     return this.rules.preview?.(this.at(id).position, selections);
   }
 
-  private automatic(position: Position): boolean {
-    return Boolean(this.rules.forcedMove?.(position) || this.rules.chance?.outcomes(position).length);
+  status(id: NodeIndex): PositionStatus {
+    const { position, event } = this.at(id);
+    return event?.kind === "recorded-result" ? { kind: "terminal", result: event.result } : position.status;
   }
 
   actor(id: NodeIndex): number | null {
-    const node = this.at(id);
-    if (node.event?.kind === "recorded-result") return null;
-    return node.view ? node.view.actor : this.rules.actor(node.position);
+    return this.summary(id).actor;
   }
 
   isDecision(id: NodeIndex): boolean {
-    return this.actor(id) !== null && !this.automatic(this.at(id).position);
+    return this.status(id).kind === "decision";
   }
 
   randomMove(id: NodeIndex): Move | null {
-    const { position, event } = this.at(id);
-    if (event?.kind === "recorded-result") return null;
-    return this.rules.randomMove(position, this.random(2 ** 32));
+    return this.isDecision(id) ? this.rules.randomMove(this.at(id).position, this.random(2 ** 32)) : null;
   }
 
   actions(id: NodeIndex, selections: readonly ActionId[] = []) {
     const { position } = this.at(id);
     return !this.isDecision(id)
       ? inactiveActions(this.finishId())
-      : this.rules.input.inspect(position, selections);
+      : this.rules.input(position).inspect(selections);
   }
 
   private decision(id: NodeIndex, input: Move | readonly ActionId[]) {
     const { position } = this.at(id);
-    const actor = this.actor(id);
-    if (actor === null) throw new Error("This game has ended.");
-    if (this.automatic(position)) throw new Error("That turn is resolved automatically.");
-    const choice = "fields" in input
-      ? this.rules.input.validate(position, input)
-      : this.rules.input.decode(position, input);
-    return { actor, choice };
+    const status = this.status(id);
+    if (status.kind === "terminal") throw new Error("This game has ended.");
+    if (status.kind !== "decision") throw new Error("That turn is resolved automatically.");
+    const moves = this.rules.input(position);
+    const choice = "fields" in input ? moves.validate(input) : moves.decode(input);
+    return { actor: status.actor, choice };
   }
 
   /** Resolve either input format without adding a branch or drawing an outcome. */
-  validate(id: NodeIndex, input: Move | readonly ActionId[]): Choice {
+  validate(id: NodeIndex, input: Move | readonly ActionId[]): MoveChoice {
     return this.decision(id, input).choice;
   }
 
@@ -170,7 +170,7 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
   branch(parent: NodeIndex, decision: Move | readonly ActionId[], { reuseContinuation = true } = {}): NodeIndex {
     const { actor, choice } = this.decision(parent, decision);
     const recorded = reuseContinuation ? this.recordedMove(parent, choice.move) : undefined;
-    return this.atomic(() => this.settle(recorded ?? this.play(parent, actor, choice)));
+    return this.atomic(() => this.settle(recorded ?? this.restore(parent, { kind: "move", actor, move: choice.move })));
   }
 
   private recordedMove(parent: NodeIndex, move: Move, automatic = false): NodeIndex | undefined {
@@ -240,65 +240,25 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
   }
 
   private restore(parent: NodeIndex, event: RecordEvent): NodeIndex {
-    const node = this.at(parent);
-    const position = node.position;
-    let next: Position;
-    let label: string;
-    if (node.event?.kind === "recorded-result") throw new Error("This game has ended.");
-    if (event.kind === "chance") {
-      const chance = this.rules.chance;
-      const outcomeId = event.outcome;
-      const outcome = chance?.outcomes(position).find(outcome => outcome.id === outcomeId);
-      if (!chance || !outcome) throw new Error("Unknown chance outcome.");
-      next = chance.resolve(position, outcome.id);
-      label = outcome.label;
-    } else if (event.kind === "resign") {
-      if (this.rules.chance?.outcomes(position).length) throw new Error("Settle the chance outcome before resigning.");
-      next = this.rules.resign(position, event.actor);
-      label = `${this.rules.seats[event.actor]} resigned`;
-    } else if (event.kind === "timeout") {
-      if (!Number.isInteger(event.actor) || this.rules.actor(position) !== event.actor) {
-        throw new Error("Only the running seat can time out.");
-      }
-      next = this.rules.timeout(position, event.actor);
-      label = `${this.rules.seats[event.actor]} ran out of time`;
-    } else if (event.kind === "recorded-result") {
-      const result = event.result;
-      const { kind, winners, reason, margin } = result ?? {};
-      if (!terminationKinds.includes(kind) || (margin !== undefined && (!Number.isFinite(margin) || margin < 0))
-        || !Array.isArray(winners) || new Set(winners).size !== winners.length
-        || winners.some(seat => !Number.isInteger(seat) || seat < 0 || seat >= this.rules.seats.length)
-        || typeof reason !== "string" || !reason.trim() || reason.length > 120 || this.automatic(position)) {
-        throw new Error("Invalid recorded game result.");
-      }
-      next = position;
-      label = reason;
-      event = { kind: "recorded-result", result: { kind, winners: [...winners], reason, ...(margin !== undefined && { margin }) } };
-    } else if (event.kind === "draw") {
-      if (!this.rules.agreeDraw || this.rules.actor(position) === null) throw new Error("A draw by agreement is unavailable.");
-      next = this.rules.agreeDraw(position);
-      label = "Draw by agreement";
-    } else if (event.kind === "move") {
-      if (this.rules.actor(position) !== event.actor) throw new Error("It is another player's turn.");
-      const forced = this.rules.forcedMove?.(position);
-      if (Boolean(forced) !== Boolean(event.automatic) || (forced && recordKey(event.move) !== recordKey(forced))) {
-        throw new Error("Invalid automatic move.");
-      }
-      const choice = this.rules.input.validate(position, event.move);
-      return this.play(parent, event.actor, choice, event.automatic);
-    } else {
-      throw new Error("Unknown game event.");
+    const { position, event: previous } = this.at(parent);
+    if (previous?.kind === "recorded-result") throw new Error("This game has ended.");
+    if (event.kind !== "recorded-result") {
+      const next = this.rules.apply(position, event);
+      return this.append(parent, next.position, next.label, next.event);
     }
-    return this.append(parent, next, label, event);
-  }
 
-  private play(parent: NodeIndex, actor: number, choice: Choice, automatic = false): NodeIndex {
-    const before = this.at(parent).position;
-    const next = this.rules.play(before, choice);
-    const label = automatic ? `${this.rules.seats[actor]} passes`
-      : this.rules.transitionLabel?.(before, next, choice) ?? choice.label;
-    const event = { kind: "move", actor, move: choice.move, ...(automatic && { automatic }) } as const;
-    return this.append(parent, next, label, event);
+    // Imported scores are a tree annotation. They can supersede the rules'
+    // terminal score without advancing or changing the underlying position.
+    const { kind, winners, reason, margin } = event.result ?? {};
+    if (!terminationKinds.includes(kind) || (margin !== undefined && (!Number.isFinite(margin) || margin < 0))
+      || !Array.isArray(winners) || new Set(winners).size !== winners.length
+      || winners.some(seat => !Number.isInteger(seat) || seat < 0 || seat >= this.rules.seats.length)
+      || typeof reason !== "string" || !reason.trim() || reason.length > 120
+      || position.status.kind === "chance" || position.status.kind === "forced") {
+      throw new Error("Invalid recorded game result.");
+    }
+    const result = { kind, winners: [...winners], reason, ...(margin !== undefined && { margin }) };
+    return this.append(parent, position, reason, freezeRecord({ kind: "recorded-result", result } as const));
   }
 
   private append(parent: NodeIndex, position: Position, label: string, event: RecordEvent): NodeIndex {
@@ -311,25 +271,27 @@ export class GameTree<Position, Choice extends MoveChoice = MoveChoice> {
   private settle(from: NodeIndex): NodeIndex {
     let head = from;
     while (true) {
-      const { position, children } = this.at(head);
-      const chance = this.rules.chance;
-      const outcomes = chance?.outcomes(position);
-      if (chance && outcomes?.length) {
-        // Sample from the rules on every play. Recorded children may cover only
-        // some outcomes, and a single move can require several successive draws.
-        const { id: outcome, label } = sampleOutcome(outcomes, this.random);
-        const recorded = children.find(id => {
-          const event = this.at(id).event;
-          return event?.kind === "chance" && event.outcome === outcome;
-        });
-        head = recorded ?? this.append(head, chance.resolve(position, outcome), label, { kind: "chance", outcome });
-        continue;
+      const status = this.status(head);
+      switch (status.kind) {
+        case "decision":
+        case "terminal":
+          return head;
+        case "chance": {
+          // Always sample from the full distribution. Several draws may follow one move.
+          const { id: outcome } = sampleOutcome(status.outcomes, this.random);
+          const recorded = this.at(head).children.find(id => {
+            const event = this.at(id).event;
+            return event?.kind === "chance" && event.outcome === outcome;
+          });
+          head = recorded ?? this.restore(head, { kind: "chance", outcome });
+          break;
+        }
+        case "forced": {
+          const { actor, choice: { move } } = status;
+          head = this.recordedMove(head, move, true) ?? this.restore(head, { kind: "move", actor, move, automatic: true });
+          break;
+        }
       }
-      const move = this.rules.forcedMove?.(position);
-      if (!move) return head;
-      const actor = this.rules.actor(position);
-      if (actor === null) return head;
-      head = this.recordedMove(head, move, true) ?? this.restore(head, { kind: "move", actor, move, automatic: true });
     }
   }
 

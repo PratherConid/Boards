@@ -28,7 +28,7 @@ impl GameOperation for Check<'_> {
 
     fn apply<G: Evaluate>(self, game: G) -> Result<()> {
         let setup = self.setup;
-        if game.resolved_setup(&setup.config) != self.record.config
+        if json!(game.definition()) != self.record.config
             || setup
                 .rules
                 .is_some_and(|revision| revision != game.info().version)

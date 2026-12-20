@@ -69,8 +69,14 @@ pub(crate) fn generated(mut setup: crate::generated::Generated) -> (Value, Value
 }
 
 impl Go {
-    pub fn new(raw: Value) -> Result<Self> {
-        let (config, info) = Config::parse(raw)?;
+    pub fn new(mut raw: Value) -> Result<Self> {
+        let board =
+            crate::graph::Graph::parse(raw.get_mut("board").ok_or("Go needs a board.")?.take())?;
+        Self::on_board(board, raw)
+    }
+    pub(crate) fn on_board(board: crate::graph::Graph, raw: Value) -> Result<Self> {
+        let config = Config::rules(raw, Some(board.len()))?;
+        let info = config.info(board);
         let history = HistoryManager::new(config.ko_rule);
         Ok(Self {
             config: std::rc::Rc::new(config),
@@ -170,11 +176,17 @@ impl Go {
 }
 impl Game for Go {
     type State = State;
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    fn resolved_setup(&self, _: &Value) -> Value {
-        let mut rules = json!(&*self.config);
-        rules["board"] = self.info.record_board();
-        json!({"game":"go","rules":rules})
+    fn setup(&self) -> impl serde::Serialize + '_ {
+        #[derive(serde::Serialize)]
+        struct Setup<'a> {
+            rules: crate::graph::OnBoard<'a, &'a Config>,
+        }
+        Setup {
+            rules: crate::graph::OnBoard {
+                board: self.info.board.definition(),
+                rules: &self.config,
+            },
+        }
     }
     fn info(&self) -> &Info {
         &self.info
@@ -190,14 +202,16 @@ impl Game for Go {
     fn after_rollback(&self, retained: &[Position<State>]) {
         self.retain_worlds(retained.iter().map(|p| &p.state.world))
     }
+    fn resigned<'p>(&self, p: &'p Position<State>) -> &'p [Id] {
+        &p.state.world.resigned
+    }
     fn view(&self, p: &Position<State>) -> Value {
         let world = &p.state.world;
-        let mut v = p.view(pieces(world.cells(), "stone"));
+        let mut v = board_view(pieces(world.cells(), "stone"));
         let (scores, territory) = self.score(world);
         v["scores"] = json!(scores);
         v["territory"] = json!(territory);
         v["captures"] = json!(world.captures);
-        v["resigned"] = json!(world.resigned);
         v
     }
     fn actions(&self, p: &Position<State>, m: &Move) -> Result<Vec<usize>> {
@@ -276,8 +290,12 @@ impl Game for Go {
         world.resign(actor)?;
         Ok(self.position(world, p.ply))
     }
-    fn forced(&self, p: &Position<State>) -> Option<Move> {
-        (p.result.is_none() && p.state.world.resigned.contains(&p.actor)).then(Move::default)
+    fn automatic(&self, p: &Position<State>) -> Option<Automatic> {
+        p.state
+            .world
+            .resigned
+            .contains(&p.actor)
+            .then(|| Automatic::Forced(Choice::pass()))
     }
     fn retained(&self, previous: &Position<State>, target: &Position<State>) -> Vec<Id> {
         previous

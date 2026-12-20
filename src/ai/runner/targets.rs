@@ -1,6 +1,6 @@
 //! Replay derives policy and value labels from measured search statistics.
 //! The archive doesn't depend on the learner's choice of loss.
-use super::record::{Decision, Event, Record};
+use super::record::{Decision, Record};
 use crate::{
     ai::{
         selfplay::{Evidence, Weights},
@@ -133,10 +133,7 @@ pub(super) fn temporal(
     ];
     let mut rows = record.examples.iter().rev().peekable();
     for (node, event) in record.events.iter().enumerate().rev() {
-        let Event::Move {
-            decision: Decision::Search { values, .. },
-            ..
-        } = event
+        let Some(Decision::Search { values, .. }) = event.trace.as_ref().map(|t| &t.decision)
         else {
             continue;
         };

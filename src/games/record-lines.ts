@@ -16,6 +16,6 @@ export function exchangeLines(game: OpenGame, head: number, include: (event: Rec
   };
   let leaf = 0;
   for (let next = children(leaf)[0]; next !== undefined; next = children(leaf)[0]) leaf = next;
-  const terminal = game.view(head).result ? head : leaf;
+  const terminal = game.summary(head).result ? head : leaf;
   return { children, event, terminal };
 }

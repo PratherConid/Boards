@@ -29,7 +29,8 @@ test("allowed sizes control completion, continuations and self-play as the board
 
 test("self-play samples groups even when the number of combinations exceeds floating-point range", () => {
   const board = compileClegBoard("rectB(40, 30);");
-  const move = quantumRules({ board, groupSizes: [600] }).randomMove(0, 42);
+  const rules = quantumRules({ board, groupSizes: [600] });
+  const move = rules.randomMove(rules.initial, 42);
   const sites = move?.fields.sites;
   assert.ok(sites?.kind === "vertices");
   assert.equal(new Set(sites.ids).size, 600);

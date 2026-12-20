@@ -1,8 +1,5 @@
 import { createRequire } from "node:module";
-
-interface Binding {
-  request(input: string): string;
-}
+import type { Binding } from "./transport.js";
 
 const addon = createRequire(import.meta.url)("../../engine/boards.node");
 export const Engine: new () => Binding = addon.Engine;

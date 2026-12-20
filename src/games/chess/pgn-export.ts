@@ -2,7 +2,7 @@ import { outcomeOf } from "../../core/rules.js";
 import type { OpenGame, SavedGame } from "../catalog.js";
 import { exchangeLines } from "../record-lines.js";
 import type { PgnResult } from "./pgn.js";
-import { chessDefaults, initialFen, orthodoxChess, type OrthodoxConfig } from "./rules.js";
+import { chessDefaults, orthodoxChess, type OrthodoxConfig } from "./rules.js";
 
 export function canExportPgn(config: SavedGame["config"]): config is OrthodoxConfig {
   return config.game === "chess" && orthodoxChess(config);
@@ -25,27 +25,27 @@ function wrap(tokens: readonly string[]): string {
 type Task = string | { node: number; first: boolean; siblings: boolean };
 
 export function exportPgn(
-  game: OpenGame, record: Pick<SavedGame, "config" | "title" | "head">, players?: readonly (string | null)[],
+  game: OpenGame, record: Pick<SavedGame, "title" | "head">, players?: readonly (string | null)[],
 ): string {
-  const { config, title, head } = record;
+  const { title, head } = record;
+  const { config } = game;
   if (!canExportPgn(config)) throw new Error("PGN export requires standard Chess or Chess960 with standard pieces, default movement rules and Check Attack on King enabled.");
   const chess960 = config.variant === "chess960";
-  const startFen = initialFen({ game: "chess" });
-  const fen = initialFen(config);
+  const { fen } = config;
   // The engine validates the FEN when it opens the game. PGN only needs the initial turn number.
   const [, side, , , , fullmove] = fen.split(/\s+/);
   const firstActor = side === "w" ? 0 : 1;
   const lines = exchangeLines(game, head, event => event.kind === "move" && !event.move.fields.command);
-  const finish = game.view(lines.terminal).result;
+  const finish = game.summary(lines.terminal).result;
   const result: PgnResult = !finish ? "*" : outcomeOf(finish) !== "win" ? "1/2-1/2" : finish.winners[0] === 0 ? "1-0" : "0-1";
   const tags = [
     ["Event", title || "?"], ["Site", "?"], ["Date", "????.??.??"], ["Round", "?"],
     ["White", players?.[0] ?? "?"], ["Black", players?.[1] ?? "?"], ["Result", result],
   ];
-  if (fen && (chess960 || fen.trim() !== startFen)) tags.push(["SetUp", "1"], ["FEN", fen.trim()]);
+  if (fen && (chess960 || fen.trim() !== chessDefaults().fen)) tags.push(["SetUp", "1"], ["FEN", fen.trim()]);
   if (chess960) tags.push(["Variant", "Chess960"]);
   const defaults = chessDefaults().drawLimits;
-  const { claim = defaults.claim, automatic = defaults.automatic } = config.drawLimits ?? {};
+  const { claim, automatic } = config.drawLimits;
   if (claim !== defaults.claim || automatic !== defaults.automatic) {
     tags.push(["BoardsDrawLimits", `${claim} ${automatic}`]);
   }
@@ -61,7 +61,7 @@ export function exportPgn(
     const entry = game.describe(node);
     const parent = entry.parent!;
     const alternatives = siblings ? lines.children(parent).filter(id => id !== node) : [];
-    const offset = firstActor + game.view(parent).ply;
+    const offset = firstActor + game.summary(parent).ply;
     if (first || offset % 2 === 0) tokens.push(`${Number(fullmove) + Math.floor(offset / 2)}${offset % 2 === 0 ? "." : "..."}`);
     tokens.push(entry.label);
     const next = lines.children(node)[0];

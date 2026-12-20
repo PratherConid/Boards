@@ -17,7 +17,7 @@ impl Quantum {
             if color != 0 {
                 continue;
             }
-            if self.touch_autocollapse
+            if self.rules.touch_autocollapse
                 && graph
                     .adjacent(site)
                     .any(|i| self.relevant_stone(p.actor, cells[i]))
@@ -59,7 +59,7 @@ impl Quantum {
 
     pub(super) fn choices(&self, p: &Position<State>, actions: &[usize]) -> Draft {
         if let Some(group) = p.state.active() {
-            if self.automatic(p) {
+            if self.random_resolution(p) {
                 return Draft::default();
             }
             return match actions {
@@ -185,7 +185,7 @@ impl Quantum {
         // Every placement can fail, even on a nonempty board. Include a voluntary
         // pass on retries so self-play can leave such a position.
         let retry = prefix.is_empty()
-            && self.failure_rule == FailedPlacement::Retry
+            && self.rules.failed_placement == FailedPlacement::Retry
             && p.state.failure.is_some();
         let singles = fixed.len() + usize::from(retry);
         let Some(size) = self.sample_size(regular.len(), prefix.len(), singles, rng) else {

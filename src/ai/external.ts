@@ -1,3 +1,7 @@
+import type { BoardGraph } from "../core/board.js";
+import type { MoveInput } from "../core/move.js";
+import type { RuleEvent } from "../core/rules.js";
+import type { GameDefinition } from "../games/definition.js";
 import type { UciEvaluation, UciResult } from "../games/chess/uci/analysis.js";
 import type { UciPosition } from "../games/chess/uci/position.js";
 import type { UciEngineInfo, UciSettings } from "../games/chess/uci/settings.js";
@@ -6,6 +10,14 @@ import type { GtpEvaluation, GtpResult } from "../games/go/gtp/analysis.js";
 import type { GtpPosition } from "../games/go/gtp/compatibility.js";
 import type { GtpEngineInfo, GtpSettings } from "../games/go/gtp/settings.js";
 import type { GtpTurn } from "../games/go/gtp/turn.js";
+
+/** External protocols see only the verified line and input at its tip. */
+export interface ExternalPosition {
+  readonly board: BoardGraph;
+  readonly config: GameDefinition;
+  readonly line: readonly RuleEvent[];
+  readonly input: MoveInput;
+}
 
 /** An absent model list means the program needs no model selection. An
  * empty one means a model is required but none was found. */

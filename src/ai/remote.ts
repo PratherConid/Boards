@@ -1,6 +1,6 @@
 import type { CheckpointInfo, EngineSettings, ExternalEngines } from "./types.js";
 import type { RecordEvent } from "../core/game-tree.js";
-import type { GameConfig } from "../games/catalog.js";
+import type { GameRequest } from "../games/catalog.js";
 import type { EngineReport, Evaluation, SearchRequest } from "./protocol.js";
 
 /** Public host capabilities. The server retains the files and launch details. */
@@ -13,7 +13,7 @@ export interface ServerInfo {
 /** An explicit projection prevents local weights, credentials, match IDs
  * and unrelated game branches from entering an analysis request. */
 export interface RemoteSearch {
-  config: GameConfig;
+  config: GameRequest;
   line: readonly RecordEvent[];
   actor: number;
   prefix: readonly number[];

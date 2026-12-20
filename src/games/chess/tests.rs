@@ -66,12 +66,9 @@ fn hex_openings_fit_and_reopen_without_the_seed() {
             } else {
                 assert!(initial.result.is_none(), "size {size}, seed {seed:?}");
             }
-            let config = game.info.resolved.as_ref().unwrap();
+            let config = json!(game.definition());
             assert!(config.get("seed").is_none());
-            assert_eq!(
-                Chess::new(config.clone()).unwrap().start.cells,
-                game.start.cells
-            );
+            assert_eq!(Chess::new(config).unwrap().start.cells, game.start.cells);
         }
     }
     for position in ["w Kg1 kg1", "b Ka1 kg12", "w Ka1 Kc3", "w Ka1 kg10 Pf11"] {

@@ -9,6 +9,7 @@ use super::{
 };
 use crate::{
     ai::{evaluation::utilities, Codec, Contract, Evaluate, Registry},
+    event::RuleEvent,
     game::Position,
     GameOperation, Id, Result,
 };
@@ -103,8 +104,7 @@ impl GameOperation for Replay<'_> {
                 }
             }
             if self.output == Output::Snapshot {
-                let automatic = matches!(event, Event::Move { .. }) && game.forced(&p).is_some();
-                nodes.push(super::branch::node(node, event, automatic));
+                nodes.push(super::branch::node(node, event));
             }
             p = next;
         }
@@ -156,6 +156,7 @@ fn check_header<G: Evaluate>(r: &Record, game: &G) -> Result<()> {
         || r.rules_version != game.info().version
         || r.action_version != 1
         || r.setup_digest != digest(&r.config)
+        || r.config != json!(game.definition())
     {
         return Err("Record, rules, targets or resolved setup changed.".into());
     }
@@ -203,41 +204,27 @@ fn advance<G: Evaluate>(
     node: usize,
     event: &Event,
 ) -> Result<Position<G::State>> {
-    if p.result.is_some() {
-        return Err("Events after game end.".into());
-    }
-    let seat = |id: Id| id.checked(game.info().seats.len()).ok_or("Invalid actor.");
-    let recorded = node < audit.record.branch_length;
-    match event {
-        Event::Chance { outcome } => {
-            if !game.outcomes(p).iter().any(|o| o.id == *outcome) {
-                return Err("Unavailable chance outcome.".into());
+    let applied = event.rule.apply(game, p, None)?;
+    match (&event.rule, &event.trace) {
+        (RuleEvent::Move { r#move, .. }, Some(trace)) => {
+            if trace.ply != p.ply {
+                return Err("Wrong rule ply.".into());
             }
-            game.resolve(p, outcome)
-        }
-        Event::Move {
-            actor,
-            ply,
-            r#move,
-            path,
-            decision,
-        } => {
-            if !game.outcomes(p).is_empty() || game.actor(p) != Some(*actor) || *ply != p.ply {
-                return Err("Wrong actor, event type or rule ply.".into());
-            }
-            let path =
-                Id::checked_offsets(path, game.info().finish() + 1).ok_or("Invalid action ID.")?;
+            let path = Id::checked_offsets(&trace.path, game.info().finish() + 1)
+                .ok_or("Invalid action ID.")?;
             let choice = game.decode(p, &path)?;
             if choice.r#move != *r#move {
                 return Err("Selection path and structured move disagree.".into());
             }
-            let labelled = audit.decision(game, p, node, decision, &choice, &path)?;
+            let labelled = audit.decision(game, p, node, &trace.decision, &choice, &path)?;
             audit.path(game, p, node, &path, labelled)?;
-            game.play(p, &game.validate(p, r#move)?)
         }
-        Event::Resign { actor } if recorded => game.resign(p, seat(*actor)?),
-        Event::Timeout { actor } if recorded => game.timeout(p, seat(*actor)?),
-        Event::Draw if recorded => game.draw(p),
-        _ => Err("Unexpected terminal event.".into()),
+        (RuleEvent::Move { .. }, None) | (_, Some(_)) => {
+            return Err("Missing or unexpected move trace.".into())
+        }
+        (RuleEvent::Chance { .. }, None) => {}
+        _ if node < audit.record.branch_length => {}
+        _ => return Err("Unexpected terminal event.".into()),
     }
+    Ok(applied.position)
 }

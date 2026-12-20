@@ -1,7 +1,7 @@
 import { pass, type Move } from "../../core/move.js";
 import { placeStone } from "./move.js";
 import type { GameResult } from "../../core/rules.js";
-import { gameRecordHeader, prepareGame, type SavedGame } from "../catalog.js";
+import { gameRecordHeader, openGame, type SavedGame } from "../catalog.js";
 import { goRectangle, rectangleSource, standardGoOptions } from "./config.js";
 import { readSgfTree, type SgfNode } from "./sgf-tree.js";
 
@@ -79,7 +79,7 @@ export function importSgf(source: string, fallbackTitle: string): SavedGame {
   const territory = /japanese|korean/i.test(rulesName);
   const suicide = /new zealand|tromp.taylor/i.test(rulesName);
   const base = { ...standardGoOptions(), board: goRectangle(width, height), cleg: { source: rectangleSource(width, height), seed: 0 } };
-  const { config, game } = prepareGame({ game: "go", rules: {
+  const game = openGame({ game: "go", rules: {
     ...base, setup: rootStones(root, width, height), turns: first === "W" ? [...base.turns].reverse() : base.turns,
     komi: [Math.max(0, -komi), Math.max(0, komi)], scoreRule: territory ? "territory" : "area",
     koRule: territory || rulesName === "Boards simple ko" ? "simple" : /chinese|tromp.taylor/i.test(rulesName) ? "positional" : "situational",
@@ -96,7 +96,7 @@ export function importSgf(source: string, fallbackTitle: string): SavedGame {
     const raw = black ?? white;
     if (raw === undefined) { imported.push(previous); continue; }
     const actor = black !== undefined ? 0 : 1;
-    if (game.view(previous).actor !== actor) throw new Error(`Unexpected SGF turn at ply ${game.view(previous).ply + 1}.`);
+    if (game.actor(previous) !== actor) throw new Error(`Unexpected SGF turn at ply ${game.summary(previous).ply + 1}.`);
     let move: Move;
     if (raw === "" || (raw === "tt" && width <= 19 && height <= 19)) {
       move = pass;
@@ -117,5 +117,5 @@ export function importSgf(source: string, fallbackTitle: string): SavedGame {
   const head = result ? game.recordResult(imported[main], result) : imported[main];
   const players = [single(root, "PB"), single(root, "PW")].filter(Boolean);
   const title = (single(root, "GN")?.trim() || players.join(" vs ") || fallbackTitle).slice(0, 80);
-  return { ...gameRecordHeader(game, config, title, head), tree: game.record() };
+  return { ...gameRecordHeader(game, title, head), tree: game.record() };
 }

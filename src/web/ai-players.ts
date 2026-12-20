@@ -29,7 +29,7 @@ export class AiPlayers {
     this.form.reset();
     this.editor.reset();
     this.error.textContent = "";
-    if (!match.online) this.editor.render(match.session, undefined, match.engines);
+    if (!match.online) this.editor.render(match.session.game, undefined, match.engines);
     this.describe(match);
   }
 

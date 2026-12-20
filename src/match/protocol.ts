@@ -1,6 +1,6 @@
 import type { EngineSettings, EngineStatus } from "../ai/types.js";
 import type { NodeIndex } from "../core/game-tree.js";
-import type { GameConfig } from "../games/catalog.js";
+import type { GameId, GameRequest } from "../games/catalog.js";
 import type { TimeControl } from "./clock.js";
 import type { Decision, MatchSnapshot } from "./session.js";
 
@@ -21,7 +21,7 @@ export interface SignInView {
 export type SeatPlan = "open" | "host" | { readonly invite: string } | { readonly engine: EngineSettings };
 
 export interface MatchSetup {
-  readonly config: GameConfig;
+  readonly config: GameRequest;
   readonly title: string;
   readonly clock?: TimeControl;
 }
@@ -68,7 +68,7 @@ export interface MatchStatus {
 
 export interface MatchListing extends MatchStatus {
   readonly title: string;
-  readonly game: GameConfig["game"];
+  readonly game: GameId;
   readonly seats: number;
 }
 

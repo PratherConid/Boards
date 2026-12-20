@@ -5,10 +5,17 @@ use movement::Options;
 use serde_json::{json, Value};
 use std::rc::Rc;
 
+#[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+enum Variant {
+    English,
+    International,
+}
+
 pub struct Checkers {
     info: Info,
     grid: Grid,
-    international: bool,
+    variant: Variant,
     setup: Vec<i8>,
     actor: crate::Id,
 }
@@ -22,16 +29,23 @@ pub struct State {
 }
 
 impl Checkers {
+    fn international(&self) -> bool {
+        self.variant == Variant::International
+    }
+
     pub fn new(mut config: Value) -> Result<Self> {
-        let international = match config["variant"].as_str() {
-            Some("english") => false,
-            Some("international") => true,
-            _ => return Err("Unknown checkers variant.".into()),
+        let variant = match config.get("variant") {
+            None => Variant::English,
+            Some(value) => {
+                serde_json::from_value(value.clone()).map_err(|_| "Unknown checkers variant.")?
+            }
         };
-        let grid: Grid = serde_json::from_value(config["dimensions"].take()).map_err(|_| {
-            "Choose a whole-number board width of at least 2 and height of at least 3."
-        })?;
-        let grid = grid.check(3)?;
+        let international = variant == Variant::International;
+        let grid = Grid::dimensions(
+            config.get("dimensions"),
+            if international { 10 } else { 8 },
+            3,
+        )?;
         let board = grid.graph()?.lowercase();
         let Grid { width, height } = grid;
         let playable = |i: usize| (i % width + i / width).is_multiple_of(2);
@@ -95,13 +109,13 @@ impl Checkers {
         Ok(Self {
             info,
             grid,
-            international,
+            variant,
             setup,
             actor: actor.into(),
         })
     }
     fn deadline(&self, cells: &[i8], ply: usize, earlier: Option<usize>) -> Option<usize> {
-        if !self.international {
+        if !self.international() {
             return None;
         }
         let white = cells.iter().filter(|&&n| n > 0).count();
@@ -140,11 +154,11 @@ impl Checkers {
             .map_or_else(Vec::new, |s| s.history.clone());
         let result = if options.starts.is_empty() {
             Some(Outcome::new("no-moves", vec![1 - actor], "No legal moves"))
-        } else if quiet >= if self.international { 50 } else { 80 } {
+        } else if quiet >= if self.international() { 50 } else { 80 } {
             Some(Outcome::new(
                 "move-limit",
                 vec![],
-                if self.international {
+                if self.international() {
                     "Twenty-five king moves per player without a capture"
                 } else {
                     "Forty moves per player without progress"
@@ -203,6 +217,21 @@ fn render(cells: &[i8], targets: &[usize]) -> Vec<Value> {
 }
 impl Game for Checkers {
     type State = State;
+    fn setup(&self) -> impl serde::Serialize + '_ {
+        #[derive(serde::Serialize)]
+        struct Setup<'a> {
+            variant: Variant,
+            dimensions: Grid,
+            setup: &'a [i8],
+            side: i8,
+        }
+        Setup {
+            variant: self.variant,
+            dimensions: self.grid,
+            setup: &self.setup,
+            side: if self.actor.index() == 0 { 1 } else { -1 },
+        }
+    }
     fn info(&self) -> &Info {
         &self.info
     }
@@ -210,7 +239,7 @@ impl Game for Checkers {
         Ok(self.position(self.setup.clone(), self.actor.index(), 0, None, true))
     }
     fn view(&self, p: &Position<State>) -> Value {
-        p.view(render(&p.state.cells, &[]))
+        board_view(render(&p.state.cells, &[]))
     }
     fn fields(&self) -> &[&str] {
         &["squares"]

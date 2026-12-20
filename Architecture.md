@@ -34,7 +34,9 @@ The [Rust Cleg compiler](src/core/cleg/mod.rs) implements the board language ada
 
 The [TypeScript adapter](src/core/cleg/index.ts) submits source and seed to a [board builder](src/engine/construction.rs) independent of live game sessions and returns the resolved graph or ordered face boundaries. When a program needs a font, the host reads the requested bundled file, passes the bytes directly to the builder and retries with the same seed. Rust [rasterizes the glyph outlines](src/core/cleg/fonts.rs) on both targets.
 
-The game catalog resolves defaults and freezes an owned copy of the match configuration. Chess, Go, Quantum Go and Dots and Boxes share the [Board Constructor](src/web/setup/cleg-constructor.ts). Graph configurations store the validated vertices and edges. Tiled chess configurations store the geometry and its dimensions. The engine rebuilds adjacency from the saved graph on replay. Boards JSON records include the record, rules, and action versions. A full snapshot must match the resolved definition and supported versions before it can update an existing session. [Game definitions](src/games/definition.ts) · [Match session](src/match/session.ts)
+The [catalog](src/games/catalog.ts) accepts a [game request](src/games/definition.ts) that can omit defaults. Each Rust game validates the request and returns its [complete definition](src/engine/game.rs) with the initial position. Preview, play, records and training use this same definition. It is a valid request in its own right, so replay needs no new random choices. The client freezes the engine’s copy and the match reads it from the tree.
+
+Chess, Amazons, Go, Quantum Go and Dots and Boxes share the [Board Constructor](src/web/setup/cleg-constructor.ts). Graph definitions save the resolved vertices and edges. The engine rebuilds adjacency on replay. Go also keeps the Cleg source and seed when supplied. Chess and Amazons save the concrete opening and either a graph or the tiled layout. A full snapshot must match the definition and supported record, rule and action versions before the [match](src/match/session.ts) can accept it.
 
 A ruleset validates its board requirements at setup. Go and Quantum Go share liberty, capture, scoring and history code. Quantum Go tracks independent groups of occupied sites and queues resolution decisions when opponents touch. Keep reusable mechanics close to the games that share them, and extract a shared contract when their semantics agree. [Goes configuration and gameplay](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/Readme.md)
 
@@ -111,7 +113,7 @@ Arrows point from a caller to the contract it uses. The application selects and 
 
 ## Repository layout and interfaces
 
-- **Keep all filesystem changes inside the Boards repository.** Boards code must never create, modify, or delete files or directories outside the repository root. This rule applies to the application, build scripts, tests, and training tools, including temporary files and cleanup. Paths supplied through arguments or environment variables must also stay within the repository for these operations.
+- **Keep all filesystem changes inside the Boards repository.** Boards code must never create, modify, or delete files or directories outside the repository root. This rule applies to the application, build scripts, tests, and training tools, including temporary files and cleanup. Paths supplied through arguments or environment variables must also stay within the repository for these operations. Node writers use [outputPath](src/project-paths.ts) before opening files or creating directories, including SQLite sidecars. The build checks existing output directories before invoking tools that choose their own filenames. Training uses [inside](training/runtime.py). Read-only inputs and in-memory databases need no output path.
 - **Give each game one directory.** Under `src/games/<game>/`, keep portable rules, configuration, and record formats alongside the adapters that game supplies. Go's directory includes browser setup and presentation in `web/`, online limits in `server/`, and command-line setup and import in `terminal/`. [Go](src/games/go/) · [Record format contract](src/games/record-format.ts)
 - **Keep dependencies directed toward shared contracts.** Rules depend on the portable core. Adapters depend on game rules and the contracts of their own host. Each host's registry selects its adapters. Shared rendering, HTTP, and terminal utilities live with the hosts that own them. [Browser setup registry](src/web/setup-registry.ts) · [Online validation registry](src/server/online-games.ts) · [Terminal registry](src/terminal/games.ts)
 - **Give state one owner.** Use typed values and explicit operations across module boundaries. Validate external inputs at their entry points. When changing an interface across layers, update its owner and callers together and test the handoff. [Pre-production policy](Readme.md#boards)
@@ -123,7 +125,7 @@ Arrows point from a caller to the contract it uses. The application selects and 
 
 ## Build and hosting
 
-The [Rust crate](src/engine/lib.rs) builds as a Node-API addon for the server and terminal, and as a WebAssembly module for browsers. The [host protocol](src/engine/runtime.rs) uses JSON requests and replies. Each engine instance holds the game definition and an append-only store of immutable positions. A TypeScript tree node holds a position handle scoped to that instance. A failed replay or automatic continuation rolls the store and tree back together. Records contain moves and chance outcomes, so a new instance can reconstruct the branches without sharing handles.
+The [Rust crate](src/engine/lib.rs) builds as a Node-API addon for the server and terminal, and as a WebAssembly module for browsers. The [host protocol](src/engine/runtime.rs) uses JSON requests and replies. Each engine instance holds the game definition and an append-only store of immutable positions. The [typed client](src/engine/transport.ts) pairs each operation with its request and reply types. It keeps each returned position handle and rollback checkpoint scoped to that instance. Only Rust interprets these identifiers. A failed replay or automatic continuation rolls the store and tree back together. Records contain events, so a new instance can reconstruct branches without sharing handles.
 
 The browser, server, game tree, record adapters and match sessions use TypeScript. The online server stores accounts, sessions, and immutable game definitions in SQLite. It appends game-tree nodes in the same transaction as the live position and request receipt. After the initial snapshot, clients can receive new nodes and updated match information.
 
@@ -160,72 +162,26 @@ Preserve behaviors such as turn-list-sensitive superko and permanent resignation
 
 ## Game and move input APIs
 
-Each game defines its structured move fields and the validated choice used by its rules. The tree calls `input.decode` for actions or `input.validate` for structured moves, including replay. Play and notation consume that same choice. Records store only the canonical move. The result kind drives scoring and export. Winners identify a sole winner, tied leaders, or a draw when empty. Display text can change independently of the kind and numeric margin.
+The [rules](src/engine/game.rs) report exactly one status for each position. The [tree](src/core/game-tree.ts), [search](src/ai/tree.rs) and [self-play](src/ai/runner/play.rs) use that status to decide what can happen next.
 
-The following signatures describe responsibilities. Concrete state, observation, and configuration types come from the selected game.
+| Status | Supplied by the rules | Host action |
+| --- | --- | --- |
+| Decision | Acting seat | Request a player move. |
+| Forced | Acting seat and complete choice | Apply its move with the automatic flag. |
+| Chance | Outcomes with IDs and weights | Sample one outcome or replay the recorded ID. |
+| Terminal | Result with kind, winners, reason and optional margin | Stop advancing this position. |
 
-```ts
-type Status =
-  | { kind: "decision"; actor: SeatId }
-  | { kind: "chance" }
-  | { kind: "terminal"; result: GameResult };
+The [host interface](src/core/rules.ts) exposes status, ply and resigned seats with each immutable position. `GameTree.summary` supplies those facts without rendering the board. `GameTree.view` adds the [board view](src/engine/adapter.ts) on demand. Winners identify a sole winner, tied leaders, or a draw when empty. Scoring and export use the result kind and numeric fields independently of display text.
 
-type Transition<Position> = {
-  position: Position;
-  events: readonly RuleEvent[];
-};
-
-type PlayResult<Position> =
-  | { kind: "applied"; transition: Transition<Position> }
-  | { kind: "rejected"; reason: RuleError };
-
-type PlayerDecision<Move> =
-  | { kind: "move"; move: Move }
-  | { kind: "control"; command: RuleCommand };
-
-type InputResult<Draft, Move> =
-  | { kind: "draft"; draft: Draft }
-  | { kind: "complete"; decision: PlayerDecision<Move> }
-  | { kind: "rejected"; reason: InputError };
-
-type ActionView = {
-  phase: PhaseId;
-  options: readonly { action: ActionId; option: OptionId }[];
-  enabled: readonly ActionId[];
-};
-
-interface GameRules<Config, Position, Choice extends MoveChoice, View, Outcome> {
-  initial(board: BoardDefinition, config: Config): Position;
-  status(position: Position): Status;
-  view(position: Position, viewer: Viewer): View;
-  randomMove(position: Position, seed: number): Choice["move"] | null;
-  play(position: Position, choice: Choice): Position;
-  control?(position: Position, command: RuleCommand): PlayResult<Position>;
-  chance?: {
-    sample(position: Position, random: RandomSource): Outcome;
-    resolve(position: Position, outcome: Outcome): Transition<Position>;
-  };
-}
-
-interface MoveInput<View, Draft, Move> {
-  begin(view: View): Draft;
-  inspect(view: View, draft: Draft): ActionView;
-  step(view: View, draft: Draft, action: ActionId): InputResult<Draft, Move>;
-  encode(view: View, decision: PlayerDecision<Move>): readonly ActionId[];
-}
-```
-
-- **Rules transitions.** A position carries all state and history needed for future transitions, including information such as superko, castling rights, or unresolved Quantum Go groups. Callers can branch from a position without changing it. A transition returns a new position and typed events. An invalid request leaves the position untouched. A permitted failed attempt, such as a Quantum Go attempt that counts as a pass, returns a transition. The rules supply the next actor explicitly and can also perform deterministic forced effects, such as advancing past resigned seats.
-- **Views and selections.** The rules project what each player or spectator can see. The move input module uses the actor's view and rule-supplied continuation queries, so it can generate choices on demand. When a query runs on the host, its result can reveal only information available to that actor. `ActionView` describes the current phase, palette and enabled action IDs. The private draft belongs to the acting player and is bound to the current match revision. Finish emits a complete decision for submission to the host. The inverse encoding takes a decision available through the input interface and returns its canonical sequence.
-- **Chance and results.** A ruleset that enters a chance state implements the chance API. Random game setup can start in a chance state. The match and search supply their own random sources. The rules define the distribution and apply a selected outcome deterministically. Games may expose weighted outcomes when practical for search. Game results identify each seat's outcome, including ties and any ruleset-specific score. Search selects a utility component by the acting seat.
-
-A game can expose rule-visible control transitions alongside `play`, such as a resignation that changes which seats can act. The match layer authenticates and authorizes the command and the rules define its game effect. This also leaves lobby membership, chat, and rewind voting in match coordination.
+- **Selections.** Bind [MoveInput](src/core/move.ts) to one position. `inspect(prefix)` returns enabled vertices, option IDs and Finish availability. `decode(actions)` checks a completed sequence. `validate(move)` checks a structured move. Both produce a choice with a canonical move, label and selections. Drafts belong to the acting player and match revision.
+- **Rule events.** [RuleEvent.apply](src/engine/event.rs) validates one move, chance outcome, resignation, timeout or agreed draw against its parent. The game supplies the new position and transition label. Loading, training openings and self-play verification use this operation too. The host authenticates players and controls clocks, rewind voting and randomness. The rules determine a command’s game effect.
+- **Branches.** Positions include the history required for future transitions, such as superko or castling rights. Rejected events leave the parent intact. A failed Quantum Go attempt that counts as a pass is a valid transition. The tree owns parent links and imported result annotations. An imported result can supersede a final score without changing the underlying rules position.
 
 ## Game tree and replay
 
 Store each game as a rooted tree. The root holds the initial game definition. Each child has a stable node ID, one parent, and the decision or rule transition that reached it, including any resolved chance outcome. A node can have multiple children. For example, the chess position after `1. e4` can have children for both `1…e5` and `1…c5`. Further decisions extend either child independently.
 
-- **Read and replay.** Each live node refers to a stored Rust position. Loading a record rebuilds the positions by playing each event from its recorded parent. `children(nodeId)` lists available continuations. Two nodes with the same board layout can have different superko history, repetition counts, or castling rights.
+- **Read and replay.** Each live node refers to a stored Rust position. Loading a record rebuilds the positions by playing each event from its recorded parent. `describe(nodeId).children` lists available continuations. Two nodes with the same board layout can have different superko history, repetition counts, or castling rights.
 - **Create a variation.** Repeating a move reuses its canonical move node. The [game tree](src/core/game-tree.ts) follows matching forced moves and samples each chance event afresh using the rules’ full outcome distribution. At each draw it follows the child with the sampled outcome ID or adds that child if missing. This shares the common prefix of multi-step resolutions. Loading a record applies the saved outcomes directly. If an imported record has several matching children, play follows the first in tree order.
 - **Play a live line.** A match points at one live node in the tree. A successful submission advances that pointer along an existing or new continuation. Reviewing or exploring a variation leaves the live pointer alone. Multiple live matches can continue from different nodes with their own seats, clocks, and revisions.
 
@@ -403,7 +359,7 @@ To add a new move-selection algorithm, define its options in [AlgorithmOptions](
 The [local controller](src/web/ai-controller.ts) reacts to position changes, navigation, player assignments and completed submissions. It owns pending searches, pause state and multi-move sequences. A navigation event suppresses automatic replies on recorded continuations while an unfinished variation can receive a reply. The [panel](src/web/ai-panel.ts) displays a snapshot and forwards commands. Rendering it repeatedly cannot launch or cancel a search.
 
 - **Request.** [SearchRequest](src/ai/protocol.ts) identifies the match, revision, selected node, actor and exact draft prefix. It carries the resolved configuration, the ordered events on that branch, a seed and the selected algorithm’s validated settings. For a live timed move, the host also sets a deadline. It allocates one thirtieth of the remaining time plus 80% of the increment, capped at half the time left. Worker startup and replay consume that allowance. MCTS checks elapsed time between complete simulations. The authoritative match clock still decides timeouts. Today's games have public positions. A hidden-information game would need a different observation contract before using this worker.
-- **Isolation.** Each [native worker](src/ai/native.ts) owns a private rules instance. It replays the common prefix only once, rolls back to the common ancestor on a branch change, and applies recorded chance outcomes without sampling them again. Search cannot mutate a saved record, reveal account information, or advance the live clock.
+- **Isolation.** Each [worker](src/ai/native.ts) has a private rules instance. Native search, samplers and external engines share its replayed line. On a branch change the client rolls back to the common prefix and applies the new suffix, including the recorded chance outcomes. A failed suffix leaves that prefix intact. External engines receive the verified events and position-bound input for checking their replies. Search cannot modify the live match.
 - **Hosts.** A [browser worker](src/web/ai-worker.ts) serves one active local match or review. The [server queue](src/server/agents.ts) runs one turn at a time on a Node worker outside SQLite transactions. Queued work holds only a match ID. An online seat stores validated settings separately from account identity. A restart finds outstanding engine turns in persisted rooms. Server MCTS seats take at most 512 visits per turn. Each room needs a human slot. Local games allow entirely automatic play.
 - **Commit.** Analysis never submits. The [worker client](src/ai/client.ts) discards late replies from cancelled workers. Before play, the host checks the root again and submits the structured move through the usual match methods. A server move additionally requires a live engine seat without a pending rewind. Clock expiration, legality, event storage and notifications follow the same path as human moves.
 
@@ -587,7 +543,7 @@ A [source](src/ai/runner/recipes.rs) supplies a fixed configuration, a [generate
 
 The [game adapters](src/engine/generated.rs) receive a generated board and a setup seed. Games own the opening, face selection and rule configuration. Shared code tracks the board program, seeds and assets. The [runner](src/ai/runner/lineup.rs) resolves each requested evaluator against the particular setup. One player may control every seat. Paired comparisons use two players and record both seat assignments.
 
-Each [`boards-selfplay-v5` record](src/ai/runner/record.rs) contains a single played path. Three identities keep recovery, sampling and validation independent.
+Each [`boards-selfplay-v6` record](src/ai/runner/record.rs) contains a single played path. Three identities keep recovery, sampling and validation independent.
 
 - `(run, split, index)` identifies one scheduled task. [Offline imports](training/retrain.py) count identical records for the same task once and reject conflicts.
 - The [source declaration](src/ai/runner/recipes.rs) supplies a stable family ID for sampling. The pool index controls scheduling. Reordering declarations or re-encoding a trajectory leaves its family intact.
@@ -596,7 +552,7 @@ Each [`boards-selfplay-v5` record](src/ai/runner/record.rs) contains a single pl
 | Unit | Stored information |
 | --- | --- |
 | Game | Run, split, index, seed, stream, rules and action versions, source index, recipe digest, family, saved-tree lineage when applicable, resolved configuration and SHA-256 digest, recorded starting length, learner encoder and options when applicable, seat assignments, players identified by their MCTS evaluator and policy or their sampling algorithm, search parameters, result, utilities and optional terminal labels. Generated boards also identify their program, seed and asset digests. |
-| Event | Structured move, ordered selections through Finish, actor, rule ply and decision type. Searches record budget type, new and inherited visits and the root mean in seat order. Self-play stores complete path counts before merging permutations. Chance events identify the outcome. |
+| Event | A `rule` event in the same format as the game tree. Only a move has a `trace` with rule ply, ordered selections through Finish and decision type. Searches record budget type, new and inherited visits and the root mean in seat order. Self-play stores complete path counts before merging permutations. Chance events identify the outcome. |
 | [Conditional policy example](src/ai/runner/targets.rs) | Parent event index, rule ply, actor, draft prefix, selected next action, every legal ID including unvisited choices, raw counts and prefix weight. For a genuine root choice, save the final exploration scale and the prior, mean and population variance for each visited action in mask order. |
 
 [Rust replay](src/ai/runner/replay.rs) starts from the resolved configuration without loading a teacher or generating a new board. Ordinary replay uses the recorded player modes. Collection additionally resolves the scheduled teacher and checks its identity, policy, encoder and weight digest. The optional [audit](src/ai/runner/regenerate.rs) regenerates the source separately to detect drift. The [verifier](src/ai/runner/verify.rs) checks the ordered path against the structured move, validates each example in its parent position, checks masks and visits against exact sampled paths, recomputes policy weights and verifies terminal supervision. A terminal start can yield zero examples. A runner event limit aborts the job without manufacturing a game result.

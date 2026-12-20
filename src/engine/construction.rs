@@ -46,7 +46,7 @@ impl BoardBuilder {
             Request::Grid { grid, layout } => json!(grid.build(layout)?),
             Request::Cleg { source, seed } => {
                 match cleg::compile(&source, seed, &mut self.fonts)? {
-                    Output::Graph(g) => json!({"vertices":g.vertices,"edges":g.edges}),
+                    Output::Graph(g) => json!(g.definition()),
                     Output::Font(name) => json!({"font":name}),
                 }
             }

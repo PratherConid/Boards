@@ -1,8 +1,7 @@
-import type { ExternalRunner } from "../../../ai/external.js";
+import type { ExternalPosition, ExternalRunner } from "../../../ai/external.js";
 import type { EngineReport, Evaluation, ReportProgress, SearchRequest } from "../../../ai/protocol.js";
 import { indexOfId } from "../../../core/id.js";
 import { pass } from "../../../core/move.js";
-import type { OpenGame } from "../../catalog.js";
 import { placeStone } from "../move.js";
 import type { GtpEvaluation } from "./analysis.js";
 import { gtpColor, inspectGtpGame, type GtpPosition } from "./compatibility.js";
@@ -19,12 +18,13 @@ export interface GtpTurn extends GtpPosition {
 
 /** Use the replayed branch's canonical events. No UI labels, Cleg source
  * or raw user input is ever interpolated into a protocol command. */
-export async function gtpMove({ game, node }: { game: OpenGame; node: number }, request: SearchRequest<"gtp">,
+export async function gtpMove({ config, board, line, input }: ExternalPosition,
+  request: Omit<SearchRequest<"gtp">, "config" | "line">,
   run: ExternalRunner<"gtp">, progress?: ReportProgress): Promise<EngineReport<"gtp">> {
-  const { config, line, root, settings, stopAt, operation, includeOwnership } = request;
+  const { root, settings, stopAt, operation, includeOwnership } = request;
   if (config.game !== "go") throw new Error("GTP is only available for Go.");
   if (root.prefix.length) throw new Error("Finish or cancel the current selection before requesting a GTP move.");
-  const setup = inspectGtpGame(config.rules, game.info.board);
+  const setup = inspectGtpGame(config.rules, board);
   if (setup.error) throw new Error(setup.error);
   const { points, ownershipIndex } = setup.grid;
   const moves = line.map(event => {
@@ -43,11 +43,11 @@ export async function gtpMove({ game, node }: { game: OpenGame; node: number }, 
   }
   function choice(point: string) {
     const index = site(point);
-    return game.validate(node, index === undefined ? pass : placeStone(index, root.actor + 1));
+    return input.validate(index === undefined ? pass : placeStone(index, root.actor + 1));
   }
   function label(point: string) {
     const index = site(point);
-    return index === undefined ? "Pass" : game.info.board.vertices[index].label;
+    return index === undefined ? "Pass" : board.vertices[index].label;
   }
   function translate({ candidates, ownership, ...stats }: GtpEvaluation): Evaluation {
     const control = ownership?.length ? ownershipIndex.map(index => {

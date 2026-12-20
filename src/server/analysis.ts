@@ -6,7 +6,7 @@ import { algorithms, engineCheckpointId, readEngine } from "../ai/settings.js";
 import type { ReportProgress, SearchRequest } from "../ai/protocol.js";
 import type { ServerInfo } from "../ai/remote.js";
 import { uniformIndex } from "../core/chance.js";
-import type { GameConfig } from "../games/catalog.js";
+import type { GameRequest } from "../games/catalog.js";
 import { spawnAgent } from "./engine-worker.js";
 import type { EngineRegistry } from "./external-engines/registry.js";
 import { SearchQueue } from "./search-queue.js";
@@ -25,7 +25,7 @@ function readRequest(body: Record<string, unknown>, models: ModelLibrary): Searc
   const settings = readEngine(body.settings, "server");
   return {
     root: { match: randomUUID(), revision: 0, actor, node: line.length, prefix },
-    config: config as unknown as GameConfig, settings, line, operation, seed: uniformIndex(2 ** 32), includeOwnership: true,
+    config: config as unknown as GameRequest, settings, line, operation, seed: uniformIndex(2 ** 32), includeOwnership: true,
     checkpoint: checkpointFor(models.get(config.game), engineCheckpointId(settings)),
     stopAt: ms === undefined ? undefined : Date.now() + ms,
   };
@@ -40,7 +40,7 @@ export class ServerAnalysis {
   readonly info: ServerInfo;
 
   constructor(engines: EngineRegistry, private readonly models: ModelLibrary = new Map()) {
-    this.agent = spawnAgent(engines, "review");
+    this.agent = spawnAgent(engines);
     const checkpoints = Object.fromEntries(Array.from(models, ([game, files]) =>
       [game, files.map(publicInfo)]));
     this.info = { version: randomUUID(), checkpoints, engines: engines.catalog };

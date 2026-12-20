@@ -7,6 +7,7 @@ import { BoardBuilder as WebBuilder, Engine as WebEngine, initSync } from "#wasm
 import { clegFontNames } from "../src/core/cleg/font-names.js";
 import { compileClegBoard } from "../src/core/cleg/index.js";
 import { GameTree } from "../src/core/game-tree.js";
+import { lineClient } from "../src/engine/transport.js";
 import { standardGo } from "../src/games/go/config.js";
 import { othelloRules } from "../src/games/othello/rules.js";
 import { MatchSession } from "../src/match/session.js";
@@ -54,30 +55,36 @@ test("native and WebAssembly bindings agree on every bundled Cleg preset", t => 
 test("native and WebAssembly bindings agree on Othello branches and invalid requests", t => {
   const query = bindings(t, new NativeEngine(), new WebEngine());
   const config = { game: "othello", dimensions: { width: 5, height: 9 } };
-  assert.equal(query({ op: "init", config }).Ok.board.vertices.length, 45);
-  const { finish, vertices } = query({ op: "inspect", actions: [] }).Ok;
+  const { root, board } = query({ op: "init", config }).Ok;
+  assert.equal(board.vertices.length, 45);
+  assert.ok(query({ op: "view" }).Err);
+  const position = root.handle;
+  const { finish, vertices } = query({ op: "inspect", position, actions: [] }).Ok;
+  const play = (move: object, parent = position) => query({ op: "apply", position: parent, event: { kind: "move", actor: 0, move } });
   // High bits must never alias a legal vertex or the root on wasm32.
   for (const id of [2 ** 32 + vertices[0], "18446744073709551615"]) {
-    assert.ok(query({ op: "decode", actions: [id, finish] }).Err);
-    assert.ok(query({ op: "play", move: { fields: { at: { kind: "vertex", id } } } }).Err);
+    assert.ok(query({ op: "decode", position, actions: [id, finish] }).Err);
+    assert.ok(play({ fields: { at: { kind: "vertex", id } } }).Err);
   }
   assert.ok(query({ op: "view", position: 2 ** 32 }).Err);
-  const sampled = query({ op: "randomMove", seed: 0xffffffff }).Ok;
+  assert.ok(query({ op: "apply", position, event: { kind: "timeout", actor: 1 } }).Err);
+  const sampled = query({ op: "randomMove", position, seed: 0xffffffff }).Ok;
   assert.ok(vertices.includes(sampled.fields.at.id));
   for (const site of vertices.slice(0, 2)) {
-    const { move } = query({ op: "decode", actions: [site, finish] }).Ok;
-    const position = query({ op: "play", move }).Ok;
-    assert.ok(query({ op: "play", position, move }).Err);
-    assert.deepEqual(query({ op: "view", position }).Ok.scores, [4, 1]);
+    const { move } = query({ op: "decode", position, actions: [site, finish] }).Ok;
+    const child = play(move).Ok.position;
+    assert.deepEqual(child.status, { kind: "decision", actor: 1 });
+    assert.ok(play(move, child.handle).Err);
+    assert.deepEqual(query({ op: "view", position: child.handle }).Ok.scores, [4, 1]);
   }
-  assert.deepEqual(query({ op: "view" }).Ok.scores, [2, 2]);
+  assert.deepEqual(query({ op: "view", position }).Ok.scores, [2, 2]);
 });
 
 test("native and WebAssembly agents honor a live clock and resume suspended neural searches", t => {
   const native = new NativeEngine(), web = new WebEngine();
   const query = bindings(t, native, web);
   const config = { game: "othello", dimensions: { width: 6, height: 8 } };
-  const { evaluators } = query({ op: "init", config }).Ok;
+  const { root, evaluators } = query({ op: "init", config }).Ok;
   assert.deepEqual(evaluators.map((e: { id: string }) => e.id), ["position-mobility", "mobility", "corners", "neural"]);
   assert.equal(evaluators[3].encoder, "othello-v1");
   const { spec } = testCheckpoint();
@@ -89,13 +96,63 @@ test("native and WebAssembly agents honor a live clock and resume suspended neur
   assert.equal(select("neural", spec).Ok, null);
   const prediction = { sites: Array(48).fill(0), extras: [0], values: [0.25] };
   for (const timeMs of [0, undefined]) {
-    let result = query({ op: "analyze", seed: 23, visits: 48, reset: true, timeMs }).Ok;
+    let result = query({ op: "analyze", position: root.handle, seed: 23, visits: 48, reset: true, timeMs }).Ok;
     while ("evaluation" in result) {
       assert.equal(result.evaluation.nodes.length, 48 * 16);
       result = query({ op: "resume", ticket: result.ticket, prediction }).Ok;
     }
     assert.equal(result.visits, timeMs === 0 ? 1 : 48);
   }
+});
+
+test("all games return the same replayable definition and initial status on both hosts", t => {
+  const query = bindings(t, new NativeEngine(), new WebEngine());
+  for (const config of [
+    { game: "chess", seed: 13 }, { game: "checkers", variant: "international" },
+    { game: "checkers", dimensions: { width: 2, height: 3 }, setup: [1, 0, 0, 0, -1, 0], side: -1 },
+    { game: "amazons", seed: 91 }, { game: "hex" }, { game: "dots" }, { game: "othello" },
+    { game: "gomoku", variant: "swap2" }, { game: "quantum-go", groupSizes: [95, 2, 2] },
+    { game: "go", rules: standardGo(5) },
+  ] as const) {
+    const { resolved, root } = query({ op: "init", config }, config.game).Ok;
+    assert.equal(resolved.game, config.game);
+    const session = new MatchSession(config, config.game);
+    assert.deepEqual(session.header().config, resolved);
+    assert.deepEqual(session.game.status(0), root.status);
+    assert.deepEqual(query({ op: "init", config: resolved }).Ok.resolved, resolved);
+    if (config.game === "go") assert.deepEqual(resolved.rules.cleg, config.rules!.cleg);
+    if (config.game === "quantum-go") assert.deepEqual(resolved.groupSizes, [2, 95]);
+    if ("setup" in config) assert.deepEqual(resolved.setup, config.setup);
+  }
+});
+
+test("worker replay uses returned handles and rolls a failed suffix back to its shared prefix", () => {
+  const ids = ["18446744073709551614", 70, 16, 43, 23];
+  const calls: unknown[] = [];
+  const line = lineClient({ game: "othello" }, {
+    request(input) {
+      const { op, position, checkpoint, event } = JSON.parse(input);
+      if (op === "rollback") {
+        calls.push(checkpoint);
+        return JSON.stringify({ Ok: null });
+      }
+      if (op === "apply") {
+        calls.push([position, event.actor]);
+        if (event.actor === 9) return JSON.stringify({ Err: "Invalid actor" });
+      }
+      const handle = ids.shift();
+      const point = { handle, checkpoint: 100 + ids.length, ply: 0, resigned: [], status: { kind: "decision", actor: 0 } };
+      return JSON.stringify({ Ok: op === "init" ? { root: point } : { position: point, event, label: "move" } });
+    },
+  });
+  const resign = (actor: number) => ({ kind: "resign", actor } as const);
+  const a = resign(0), b = resign(1), c = resign(2);
+  assert.equal(line.replay([a, b]).handle, 16);
+  assert.equal(line.replay([a, c]).handle, 43);
+  assert.throws(() => line.replay([a, b, resign(9)]), /Invalid actor/);
+  assert.equal(line.replay([a]).handle, 70);
+  assert.equal(line.replay([]).handle, "18446744073709551614");
+  assert.deepEqual(calls, [["18446744073709551614", 0], [70, 1], 103, [70, 2], 103, [70, 1], [23, 9], 103, 104]);
 });
 
 test("random decisions for every game replay as ordinary moves, including collapses and forced turns", () => {
@@ -106,7 +163,7 @@ test("random decisions for every game replay as ordinary moves, including collap
     { game: "quantum-go", board: compileClegBoard("torusB(3, 3);"), resolution: "owner" },
     { game: "go", rules: { ...standardGo(5), globalLimits: [1, 1],
       turns: [{ player: 0, stones: [1, 2] }, { player: 1, stones: [1, 2] }] } },
-  ]) {
+  ] as const) {
     const session = new MatchSession(config, config.game);
     const run = new RandomSelfPlay(session, session.head);
     for (let i = 0; i < 8; i++) {
@@ -155,6 +212,9 @@ test("a rejected replay rolls back the position store and the tree together", ()
   assert.ok(tree.synchronize({ nodes: [{ parent: 0, event: { kind: "move", actor: 0, move: reordered } }] }));
   const before = rules.checkpoint();
   const event = tree.record().nodes[0].event;
+  assert.ok(Object.isFrozen(event) && Object.isFrozen(tree.status(head)));
+  assert.ok(event.kind === "move" && Object.isFrozen(event.move.fields));
+  assert.throws(() => Object.assign(event, { actor: 1 }), TypeError);
   assert.throws(() => tree.synchronizeAfter(head, [{ parent: 0, event }, { parent: head, event }]));
   assert.equal(rules.checkpoint(), before);
   assert.equal(tree.size, 2);

@@ -1,6 +1,6 @@
 import type { RecordEvent } from "../core/game-tree.js";
 import type { MoveChoice } from "../core/move.js";
-import type { GameConfig } from "../games/catalog.js";
+import type { GameRequest } from "../games/catalog.js";
 import type { ExternalId } from "./external.js";
 import type { AlgorithmId, Checkpoint, EngineSettings } from "./types.js";
 
@@ -16,7 +16,7 @@ export type SearchOperation = "play" | "review" | "continuous";
 
 export interface SearchRequest<Id extends AlgorithmId = AlgorithmId> {
   readonly root: SearchRoot;
-  readonly config: GameConfig;
+  readonly config: GameRequest;
   readonly line: readonly RecordEvent[];
   readonly settings: EngineSettings<Id>;
   readonly seed: number;

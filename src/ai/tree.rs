@@ -1,6 +1,6 @@
 use super::{evaluation::utilities, scorer::Scorer, Evaluate};
 use crate::{
-    game::{Position, Sampler},
+    game::{Position, Sampler, Status},
     moves::Choice,
     sampling::ChanceTable,
     Result,
@@ -48,13 +48,13 @@ impl Node {
             visits: 0,
             values: vec![0.; seats],
         };
-        if let Some(result) = &position.result {
-            node.values = utilities(result, seats);
-            return Ok(node);
-        }
-        if draft.is_empty() {
-            if let Some(forced) = game.forced(position) {
-                node.branch = Branch::Automatic(game.validate(position, &forced)?);
+        let actor = match game.status(position) {
+            Status::Terminal { result } => {
+                node.values = utilities(result, seats);
+                return Ok(node);
+            }
+            Status::Forced { choice, .. } => {
+                node.branch = Branch::Automatic(choice);
                 node.edges.push(Edge {
                     action: 0,
                     prior: 1.,
@@ -62,8 +62,7 @@ impl Node {
                 });
                 return Ok(node);
             }
-            let outcomes = game.outcomes(position);
-            if !outcomes.is_empty() {
+            Status::Chance { outcomes } => {
                 let table = ChanceTable::new(outcomes)?;
                 // Chance uses the rules' exact weights, never PUCT priors.
                 node.edges = (0..table.ids().len())
@@ -76,9 +75,8 @@ impl Node {
                 node.branch = Branch::Chance(table);
                 return Ok(node);
             }
-        }
-
-        let actor = game.actor(position).ok_or("No acting seat.")?.index();
+            Status::Decision { actor } => actor.index(),
+        };
         let (actions, complete) = game.inspect(position, draft).into_actions(game.info());
         if actions.is_empty() {
             return Err("No legal continuation of this draft.".into());

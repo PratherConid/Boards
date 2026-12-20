@@ -17,8 +17,10 @@ const chessMove = (from: string, to: string) => ({ fields: { squares: vertices(s
 
 test("actions, structured moves and replay each validate a Chess move once", t => {
   const rules = chessRules();
-  const decode = t.mock.method(rules.input, "decode");
-  const validate = t.mock.method(rules.input, "validate");
+  const input = rules.input(rules.initial);
+  t.mock.method(rules, "input", () => input);
+  const decode = t.mock.method(input, "decode");
+  const validate = t.mock.method(input, "validate");
   const tree = new GameTree(rules);
   const head = tree.branch(0, [12, 28, tree.actions(0).finish]);
   assert.equal(tree.describe(head).label, "e4");
@@ -28,8 +30,10 @@ test("actions, structured moves and replay each validate a Chess move once", t =
   direct.branch(0, chessMove("e2", "e4"));
   assert.equal(validate.mock.callCount(), 1);
   assert.deepEqual(direct.record(), tree.record());
+  const apply = t.mock.method(rules, "apply");
   const restored = new GameTree(rules, tree.record());
-  assert.equal(validate.mock.callCount(), 2);
+  assert.equal(apply.mock.callCount(), 1);
+  assert.equal(validate.mock.callCount(), 1);
   assert.equal(decode.mock.callCount(), 1);
   assert.deepEqual(restored.history(), tree.history());
 });
@@ -82,6 +86,7 @@ test("full snapshots synchronize only against a matching resolved game definitio
   const snapshot = session.snapshot();
   assert.ok(session.synchronize(snapshot));
   assert.notEqual(new MatchSession(snapshot.config, snapshot.title).header().lineage, snapshot.lineage);
+  // @ts-expect-error A request without dimensions is invalid in a resolved snapshot.
   assert.equal(session.synchronize({ ...snapshot, config: { game: "othello" } }), false);
   assert.deepEqual(session.config, { game: "othello", dimensions: { width: 8, height: 8 } });
   assert.ok(Object.isFrozen(session.config));
@@ -306,6 +311,11 @@ test("Goes superko checks the turn slot and rewinding retains resignations", () 
   assert.deepEqual(tree.view(rewound).resigned, [0]);
   assert.equal(tree.view(rewound).actor, 1);
   assert.equal(tree.view(rewound).ply, 1, "the resigned seat passed automatically");
+  const forced = tree.describe(rewound).parent!;
+  assert.deepEqual(tree.status(forced), { kind: "forced", actor: 0, choice: { move: pass, label: "Pass", selections: [] } });
+  assert.throws(() => tree.timeout(forced, 0), /running seat/);
+  assert.throws(() => tree.synchronizeAfter(tree.size - 1,
+    [{ parent: forced, event: { kind: "move", actor: 0, move: pass } }]), /automatic/);
   assert.equal(tree.view(played).pieces[0]?.color, 0, "the original line is still available");
   const restored = new GameTree(goRules(multiplayer), JSON.parse(JSON.stringify(tree.record())));
   assert.deepEqual(restored.view(rewound), tree.view(rewound));

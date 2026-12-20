@@ -1,43 +1,25 @@
-use super::{castling::Castling, geometry::Hexagon, opening::Opening, *};
-use crate::graph::{Graph, Grid};
+use super::{
+    castling::Castling,
+    geometry::{BoardLayout, BoardRequest, RecordedBoard},
+    opening::{Generation, Opening},
+    *,
+};
+use crate::graph::Graph;
 use serde::{Deserialize, Serialize};
 
-/// The only place a preset chooses a combination of board, moves and rules.
-#[derive(Deserialize, Serialize)]
-#[serde(tag = "variant", rename_all = "lowercase", deny_unknown_fields)]
-enum Preset {
-    Standard {
-        fen: Option<String>,
-        seed: Option<u32>,
-    },
-    Chess960 {
-        number: Option<usize>,
-        fen: Option<String>,
-    },
-    Rectangular {
-        dimensions: Grid,
-        fen: Option<String>,
-        seed: Option<u32>,
-    },
-    Cylinder {
-        dimensions: Grid,
-        fen: Option<String>,
-        seed: Option<u32>,
-    },
-    Graph {
-        board: Value,
-        position: Option<String>,
-        seed: Option<u32>,
-    },
-    Hexagonal {
-        size: usize,
-        position: Option<String>,
-        seed: Option<u32>,
-    },
+#[derive(Deserialize)]
+struct Start {
+    #[serde(flatten)]
+    board: BoardRequest,
+    fen: Option<String>,
+    position: Option<String>,
+    number: Option<usize>,
+    seed: Option<u32>,
 }
 
 struct Setup {
     title: String,
+    layout: BoardLayout,
     geo: Geometry,
     graph: Graph,
     patterns: Patterns,
@@ -46,140 +28,132 @@ struct Setup {
     algebraic: bool,
 }
 
-impl Setup {
-    fn grid(
-        grid: Grid,
-        cylinder: bool,
-        title: String,
-        opening: impl FnOnce(&Graph) -> Result<Opening>,
-        algebraic: bool,
-    ) -> Result<Self> {
-        let (geo, graph) = Geometry::grid(grid, cylinder)?;
-        Ok(Self {
+impl Start {
+    fn build(self, pieces: &Pieces, xiangqi: bool) -> Result<Setup> {
+        let (layout, geo, graph) = self.board.build()?;
+        let generation = match (xiangqi, self.seed) {
+            (true, Some(_)) => return Err("The Xiangqi opening cannot be shuffled.".into()),
+            (true, None) => Generation::Xiangqi,
+            (false, seed) => Generation::Chess(seed),
+        };
+        if self.number.is_some() && !matches!(layout, BoardLayout::Chess960 {}) {
+            return Err("Only Chess960 takes a position number.".into());
+        }
+        let algebraic = matches!(layout, BoardLayout::Standard {} | BoardLayout::Chess960 {});
+        let (title, patterns, adjudication) = match &geo {
+            Geometry::Rectangle(grid) | Geometry::Cylinder(grid) => {
+                let cylinder = matches!(geo, Geometry::Cylinder(_));
+                let title = match layout {
+                    BoardLayout::Standard {} => "Chess".into(),
+                    BoardLayout::Chess960 {} => "Chess960".into(),
+                    _ => {
+                        let name = if cylinder { "Cylinder Chess" } else { "Chess" };
+                        format!("{name} · {}×{}", grid.width, grid.height)
+                    }
+                };
+                let rules = if cylinder {
+                    Adjudication::CYLINDER
+                } else {
+                    Adjudication::STANDARD
+                };
+                (title, Patterns::square(*grid), rules)
+            }
+            Geometry::Hexagon(hex) => (
+                format!("Hexagonal Chess · {}", hex.radius() + 1),
+                Patterns::glinski(hex),
+                Adjudication::GLINSKI,
+            ),
+            Geometry::Graph => (
+                "Graph Chess".into(),
+                Patterns::graph(graph.len()),
+                Adjudication::GRAPH,
+            ),
+        };
+        let opening = match geo {
+            Geometry::Rectangle(grid) | Geometry::Cylinder(grid) => {
+                if self.position.is_some() {
+                    return Err("Use FEN on a square grid.".into());
+                }
+                if matches!(layout, BoardLayout::Chess960 {}) {
+                    if xiangqi || self.seed.is_some() {
+                        return Err("Chess960 takes a position number or FEN.".into());
+                    }
+                    Opening::chess960(grid, self.fen, self.number, pieces)?
+                } else {
+                    let castling = if matches!(layout, BoardLayout::Standard {}) {
+                        Castling::Standard
+                    } else {
+                        Castling::Disabled
+                    };
+                    Opening::grid(grid, &graph, castling, self.fen, generation, pieces)?
+                }
+            }
+            _ => {
+                if self.fen.is_some() {
+                    return Err("Use a labeled position on this layout.".into());
+                }
+                Opening::labeled(&graph, &geo, self.position, generation, pieces)?
+            }
+        };
+        Ok(Setup {
             title,
+            layout,
             geo,
-            opening: opening(&graph)?,
             graph,
+            patterns,
+            opening,
+            adjudication,
             algebraic,
-            patterns: Patterns::square(grid),
-            adjudication: if cylinder {
-                Adjudication::CYLINDER
-            } else {
-                Adjudication::STANDARD
-            },
         })
     }
 }
 
-impl Preset {
-    fn build(self, pieces: &Pieces, xiangqi: bool) -> Result<Setup> {
-        let generation = |seed| match (xiangqi, seed) {
-            (true, Some(_)) => Err("The Xiangqi opening cannot be shuffled."),
-            (true, None) => Ok(opening::Generation::Xiangqi),
-            (false, seed) => Ok(opening::Generation::Chess(seed)),
-        };
-        let standard = Grid::square(8);
-        let cylinder = matches!(self, Self::Cylinder { .. });
-        match self {
-            Self::Standard { fen, seed } => Setup::grid(
-                standard,
-                false,
-                "Chess".into(),
-                |graph| {
-                    Opening::grid(
-                        standard,
-                        graph,
-                        Castling::Standard,
-                        fen,
-                        generation(seed)?,
-                        pieces,
-                    )
-                },
-                true,
-            ),
-            Self::Chess960 { .. } if xiangqi => {
-                Err("Chess960 cannot use a Xiangqi opening.".into())
-            }
-            Self::Chess960 { number, fen } => Setup::grid(
-                standard,
-                false,
-                "Chess960".into(),
-                |_| Opening::chess960(standard, fen, number, pieces),
-                true,
-            ),
-            Self::Rectangular {
-                dimensions,
-                fen,
-                seed,
-            }
-            | Self::Cylinder {
-                dimensions,
-                fen,
-                seed,
-            } => {
-                let grid = dimensions;
-                let name = if cylinder { "Cylinder Chess" } else { "Chess" };
-                let title = format!("{name} · {}×{}", grid.width, grid.height);
-                Setup::grid(
-                    grid,
-                    cylinder,
-                    title,
-                    |graph| {
-                        Opening::grid(
-                            grid,
-                            graph,
-                            Castling::Disabled,
-                            fen,
-                            generation(seed)?,
-                            pieces,
-                        )
-                    },
-                    false,
-                )
-            }
-            Self::Hexagonal {
-                size,
-                position,
-                seed,
-            } => {
-                let hex = Hexagon::from_size(size)?;
-                let patterns = Patterns::glinski(&hex);
-                let (geo, graph) = Geometry::hexagonal(hex)?;
-                let opening = Opening::labeled(&graph, &geo, position, generation(seed)?, pieces)?;
-                Ok(Setup {
-                    title: format!("Hexagonal Chess · {size}"),
-                    geo,
-                    graph,
-                    patterns,
-                    opening,
-                    adjudication: Adjudication::GLINSKI,
-                    algebraic: false,
-                })
-            }
-            Self::Graph {
-                board,
-                position,
-                seed,
-            } => {
-                let graph = Graph::parse(board)?;
-                let geo = Geometry::Graph;
-                let patterns = Patterns::graph(graph.len());
-                let opening = Opening::labeled(&graph, &geo, position, generation(seed)?, pieces)?;
-                Ok(Setup {
-                    title: "Graph Chess".into(),
-                    geo,
-                    graph,
-                    patterns,
-                    opening,
-                    adjudication: Adjudication::GRAPH,
-                    algebraic: false,
-                })
-            }
-        }
-    }
+pub(super) struct RecordedOpening {
+    layout: BoardLayout,
+    text: String,
+    palace_centers: Option<[String; 2]>,
+    extension: String,
 }
 
 impl Chess {
+    pub(super) fn record_setup(&self) -> impl Serialize + '_ {
+        #[derive(Serialize)]
+        #[serde(rename_all = "lowercase")]
+        enum Text<'a> {
+            Fen(&'a str),
+            Position(&'a str),
+        }
+
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Record<'a> {
+            #[serde(flatten)]
+            layout: RecordedBoard<'a>,
+            #[serde(flatten)]
+            start: Text<'a>,
+            #[serde(skip_serializing_if = "Option::is_none")]
+            palace_centers: &'a Option<[String; 2]>,
+            #[serde(skip_serializing_if = "str::is_empty")]
+            base_definitions: &'a str,
+            #[serde(skip_serializing_if = "<[_]>::is_empty")]
+            custom_pieces: &'a [pieces::CustomPiece],
+            draw_limits: &'a DrawLimits,
+            check_attack_on_king: bool,
+        }
+        Record {
+            layout: self.opening.layout.record(&self.info.board),
+            start: match self.geo {
+                Geometry::Rectangle(_) | Geometry::Cylinder(_) => Text::Fen(&self.opening.text),
+                _ => Text::Position(&self.opening.text),
+            },
+            palace_centers: &self.opening.palace_centers,
+            base_definitions: &self.opening.extension,
+            custom_pieces: &self.pieces.custom,
+            draw_limits: &self.draw_limits,
+            check_attack_on_king: self.check_attack_on_king,
+        }
+    }
+
     pub fn new(mut config: Value) -> Result<Self> {
         let input = config
             .as_object_mut()
@@ -205,34 +179,28 @@ impl Chess {
             _ => return Err("Check Attack on King must be a boolean.".into()),
         };
         input.entry("variant").or_insert(json!("standard"));
-        let preset: Preset = serde_json::from_value(config)
+        let start: Start = serde_json::from_value(config)
             .map_err(|e| format!("Invalid Chess configuration: {e}"))?;
-        let mut resolved = json!(preset);
         let Setup {
             title,
+            layout,
             geo,
             graph,
             mut patterns,
             mut opening,
             mut adjudication,
             algebraic,
-        } = preset.build(&pieces, xiangqi)?;
-        // Save the actual armies so replay never has to repeat a shuffle.
-        let record = resolved.as_object_mut().unwrap();
+        } = start.build(&pieces, xiangqi)?;
         let centers_were_set = centers.is_some();
         if let Some(centers) = centers {
             patterns.set_palaces(&graph, &centers)?;
         } else {
             patterns.palace_centers = opening.default_palaces(&graph)?;
         }
-        if let Some(centers) = patterns.palace_centers {
-            if centers_were_set || xiangqi {
-                record.insert(
-                    "palaceCenters".into(),
-                    json!(centers.map(|id| graph.name(id))),
-                );
-            }
-        }
+        let palace_centers = patterns
+            .palace_centers
+            .filter(|_| centers_were_set || xiangqi)
+            .map(|ids| ids.map(|id| graph.name(id).to_owned()));
         let base = program::BaseDefinitions::compile(
             &geo,
             &graph,
@@ -249,14 +217,6 @@ impl Chess {
         }
         base.validate_palaces(&graph, &opening.board, &pieces)?;
         let movement = Movement::compile(base, &opening.board, &programs, &pieces)?;
-        if !pieces.custom.is_empty() {
-            record.insert("customPieces".into(), json!(pieces.custom));
-        }
-        if !programs.extension.is_empty() {
-            record.insert("baseDefinitions".into(), json!(programs.extension));
-        }
-        record.insert("drawLimits".into(), json!(draw_limits));
-        record.insert("checkAttackOnKing".into(), json!(check_attack_on_king));
         if custom
             || opening
                 .board
@@ -265,20 +225,6 @@ impl Chess {
                 .any(|&piece| !pieces::orthodox(piece))
         {
             adjudication.custom_movement();
-        }
-        record.remove("number");
-        record.remove("seed");
-        record.insert("game".into(), json!("chess"));
-        let field = if matches!(geo, Geometry::Hexagon(_) | Geometry::Graph) {
-            "position"
-        } else {
-            "fen"
-        };
-        if matches!(geo, Geometry::Graph) {
-            record.insert(
-                "board".into(),
-                json!({"vertices":graph.vertices,"edges":graph.edges}),
-            );
         }
         let mut info = Info::new("chess", "Chess", graph);
         info.title = if custom {
@@ -300,7 +246,6 @@ impl Chess {
         info.features = Features {
             draw: true,
             notation: algebraic,
-            transition: algebraic,
             ..Features::default()
         };
         info.extra = json!({
@@ -322,6 +267,12 @@ impl Chess {
             pieces,
             info,
             start: opening.board,
+            opening: RecordedOpening {
+                layout,
+                text: String::new(),
+                palace_centers,
+                extension: programs.extension,
+            },
             castles: opening.castles,
             geo,
             patterns,
@@ -329,9 +280,7 @@ impl Chess {
             adjudication,
             draw_limits,
         };
-        let text = opening.source.resolve(&mut game)?;
-        record.insert(field.into(), Value::String(text));
-        game.info.resolved = Some(resolved);
+        game.opening.text = opening.source.resolve(&mut game)?;
         Ok(game)
     }
 }

@@ -1,10 +1,10 @@
 import { BoardBuilder } from "#engine";
-import { channel } from "../../engine/transport.js";
+import { boardChannel } from "../../engine/transport.js";
 import type { EmbeddedGraph, VertexIndex } from "../board.js";
 import { clegFontNames, type ClegFontName } from "./font-names.js";
 
 const builder = new BoardBuilder();
-const request = channel(builder);
+const request = boardChannel(builder);
 
 class FontRequired extends Error {
   constructor(readonly font: ClegFontName) { super(`Cleg needs the font '${font}'.`); }
@@ -16,7 +16,7 @@ export function compileClegBoard(source: string, seed: number | null = 0): Embed
   if (seed !== null && (!Number.isInteger(seed) || seed < 0 || seed >= 2 ** 32)) {
     throw new Error("A Cleg board seed must be an unsigned 32-bit integer.");
   }
-  const result = request<EmbeddedGraph | { font: string }>({ op: "cleg", source, seed });
+  const result = request("cleg", { source, seed });
   if ("font" in result) {
     const name = clegFontNames.find(font => font === result.font);
     if (!name) throw new Error(`Unknown Cleg font '${result.font}'. Choose ${clegFontNames.join(", ")}.`);
@@ -28,7 +28,7 @@ export function compileClegBoard(source: string, seed: number | null = 0): Embed
 export function selectClegFaces(
   board: EmbeddedGraph, source: string, seed: number,
 ): readonly (readonly VertexIndex[])[] {
-  return request({ op: "clegFaces", board: { vertices: board.vertices, edges: board.edges }, source, seed });
+  return request("clegFaces", { board: { vertices: board.vertices, edges: board.edges }, source, seed });
 }
 
 /** Retry the same program and seed once the host supplies the missing font. */

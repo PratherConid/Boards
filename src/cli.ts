@@ -2,6 +2,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { basename } from "node:path";
 import { createInterface } from "node:readline/promises";
 import { stdin, stdout } from "node:process";
+import { outputPath } from "./project-paths.js";
 import { TerminalAI } from "./terminal/ai.js";
 import { parseCommand } from "./core/commands.js";
 import { readMatchFile, writeMatchFile } from "./match/files.js";
@@ -185,7 +186,7 @@ for await (const input of reader) {
         break;
       }
       case "resign": {
-        const actor = game.view(viewed).actor;
+        const actor = game.actor(viewed);
         if (actor === null || viewed !== head) throw new Error("Resign from an active live position.");
         viewed = session.resign(session.revision, actor);
         draft = [];
@@ -199,7 +200,7 @@ for await (const input of reader) {
         display();
         break;
       case "save": {
-        await writeFile(command.path, writeMatchFile(basename(command.path), session));
+        await writeFile(outputPath(command.path), writeMatchFile(basename(command.path), session));
         console.log(`Saved ${command.path}`);
         break;
       }

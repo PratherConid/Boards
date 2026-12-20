@@ -1,5 +1,5 @@
 import { uniformIndex, type RandomIndex } from "../core/chance.js";
-import { recordKey } from "../core/record-key.js";
+import { recordKey } from "../core/record.js";
 import { isExternalEngine } from "./external-settings.js";
 import type { Analysis, EngineReport } from "./protocol.js";
 import type { EngineSettings } from "./types.js";

@@ -29,13 +29,28 @@ impl Grid {
             height: size,
         }
     }
-    pub fn square_from_size(value: &serde_json::Value) -> Result<Self> {
+    pub fn square_from_size(value: Option<&serde_json::Value>, default: usize) -> Result<Self> {
+        let Some(value) = value else {
+            return Ok(Self::square(default));
+        };
         let size = value
             .as_u64()
             .and_then(|n| usize::try_from(n).ok())
             .filter(|&n| n > 0)
             .ok_or("Board width must be a positive integer.")?;
         Ok(Self::square(size))
+    }
+    pub fn dimensions(
+        value: Option<&serde_json::Value>,
+        default: usize,
+        min_height: usize,
+    ) -> Result<Self> {
+        let grid = match value {
+            None => Self::square(default),
+            Some(input) => Self::deserialize(input)
+                .map_err(|_| "Choose a whole-number board width and height.")?,
+        };
+        grid.check(min_height)
     }
     pub fn check(self, min_height: usize) -> Result<Self> {
         if self.width < 2 || self.height < min_height {
@@ -133,6 +148,20 @@ pub struct Tiling {
 }
 
 #[derive(Serialize)]
+pub struct BoardDefinition<'a> {
+    vertices: &'a [Vertex],
+    edges: &'a [[Id; 2]],
+}
+
+/// A concrete graph plus the game's own rules. Adjacency is derived on load.
+#[derive(Serialize)]
+pub struct OnBoard<'a, Rules> {
+    pub board: BoardDefinition<'a>,
+    #[serde(flatten)]
+    pub rules: Rules,
+}
+
+#[derive(Serialize)]
 pub struct Graph {
     pub vertices: Vec<Vertex>,
     pub edges: Vec<[Id; 2]>,
@@ -141,6 +170,13 @@ pub struct Graph {
     pub tiling: Option<Tiling>,
 }
 impl Graph {
+    /// Adjacency and presentation are derived again on replay.
+    pub fn definition(&self) -> BoardDefinition<'_> {
+        BoardDefinition {
+            vertices: &self.vertices,
+            edges: &self.edges,
+        }
+    }
     pub fn lowercase(mut self) -> Self {
         for v in &mut self.vertices {
             v.label.make_ascii_lowercase()

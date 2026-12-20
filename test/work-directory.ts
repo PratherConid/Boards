@@ -1,10 +1,10 @@
 import { mkdtemp, realpath, rm } from "node:fs/promises";
 import { join } from "node:path";
+import { outputPath } from "../src/project-paths.js";
 
 /** Keep disposable profiles, databases and test checkpoints under dist/test. */
 export async function workDirectory(kind: "browser" | "online" | "models" | "engines") {
-  const parent = await realpath(import.meta.dirname);
-  const path = await mkdtemp(join(parent, `boards-${kind}-`));
+  const path = await mkdtemp(outputPath(join(import.meta.dirname, `boards-${kind}-`)));
   return {
     path,
     async remove() {

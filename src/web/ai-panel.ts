@@ -77,7 +77,7 @@ export class AiPanel {
     let form = this.forms.get(match);
     if (form) form.refreshBrowserModels();
     else {
-      form = engineFields("ai", match.session);
+      form = engineFields("ai", match.session.game);
       this.forms.set(match, form);
       form.fields.onchange = form.fields.oninput = () => {
         if (match === this.match) this.controller.settingsChanged();

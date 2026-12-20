@@ -3,7 +3,7 @@ import test from "node:test";
 import { compileClegBoard } from "../src/core/cleg/index.js";
 import { GameTree } from "../src/core/game-tree.js";
 import { amazonsRules } from "../src/games/amazons/rules.js";
-import { gameRecordHeader, prepareGame, restoreGame } from "../src/games/catalog.js";
+import { gameRecordHeader, openGame, restoreGame } from "../src/games/catalog.js";
 import { chessLayout } from "../src/games/chess/board.js";
 import { boardPresenter } from "../src/web/board-presenters.js";
 
@@ -43,7 +43,8 @@ test("randomized hexagons and spatial boards store the actual queens and use the
   for (const source of ["trihexB(3);", "cublatB(3,3,3);"]) {
     const layout = chessLayout(compileClegBoard(source));
     assert.throws(() => amazonsRules(layout), /Ordinary/);
-    const { game, config } = prepareGame({ game: "amazons", ...layout, seed: 43 });
+    const game = openGame({ game: "amazons", ...layout, seed: 43 });
+    const { config } = game;
     assert.ok(config.game === "amazons" && config.position && !("seed" in config));
     const position = game.view(0);
     for (const color of [0, 1]) assert.equal(position.pieces.filter(p => p?.color === color).length, 4);
@@ -61,7 +62,7 @@ test("randomized hexagons and spatial boards store the actual queens and use the
       assert.equal(game.info.board.tiling?.shape, "hexagon");
       assert.ok(instances.some(i => i.mesh === "hexFlat" && i.overlay));
     }
-    assert.deepEqual(prepareGame(config).game.view(0), position);
+    assert.deepEqual(openGame(config).view(0), position);
   }
   assert.throws(() => amazonsRules({ ...chessLayout(compileClegBoard("lineB(7);")), seed: 1 }), /8 cells/);
 });
@@ -72,12 +73,13 @@ test("edited Amazons programs filter dead ends, shoot after relocation and repla
     base_definitions: "stepTo(A,T) :- link(A,T), different(A,0).",
     queen: "pseudoLegalMove(A,T) :- source(A), stepTo(A,T).",
   };
-  const { game, config } = prepareGame({ game: "amazons", ...layout, position: "b qV2 QV7 XV4", programs });
+  const game = openGame({ game: "amazons", ...layout, position: "b qV2 QV7 XV4", programs });
+  const { config } = game;
   assert.equal(game.view(0).actor, 1);
   assert.deepEqual(game.actions(0, [1]).vertices, [2], "V1 would leave no legal shot");
   assert.deepEqual(game.actions(0, [1, 2]).vertices, [1], "only the vacated cell is empty");
   const head = game.branch(0, [1, 2, 1, game.actions(0).finish]);
-  const saved = { ...gameRecordHeader(game, config, "Path", head), tree: game.record() };
+  const saved = { ...gameRecordHeader(game, "Path", head), tree: game.record() };
   const restored = restoreGame(JSON.parse(JSON.stringify(saved)));
   assert.deepEqual(restored.view(head), game.view(head));
   assert.deepEqual(restored.actions(0, [1]).vertices, [2]);

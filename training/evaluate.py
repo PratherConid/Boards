@@ -26,8 +26,8 @@ class Game:
             raise ValueError(f"Match {game['index']} used a different model from the pinned matchup")
         opening, counts = [], [0, 0]
         for event in game["events"]:
-            if event["kind"] == "move" and event["decision"]["mode"] in ("search", "sample"):
-                counts[players[event["actor"]]] += 1
+            if "trace" in event and event["trace"]["decision"]["mode"] in ("search", "sample"):
+                counts[players[event["rule"]["actor"]]] += 1
             elif not any(counts):
                 opening.append(event)
         winners = game["result"]["winners"]

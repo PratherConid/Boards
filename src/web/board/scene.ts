@@ -1,10 +1,10 @@
 import type { BoardGraph, VertexId, VertexIndex } from "../../core/board.js";
-import type { PieceView, PositionView, Rules } from "../../core/rules.js";
+import type { GameInfo, PieceView, PositionView } from "../../core/rules.js";
 import type { Vec3 } from "./geometry.js";
 import type { BoardLayout, ProjectionMatrix } from "./layout.js";
 import type { BoardMesh } from "./meshes.js";
 
-export type BoardInfo = Pick<Rules<unknown>, "title" | "board" | "seats" | "colors" | "markers">;
+export type BoardInfo = Pick<GameInfo, "title" | "board" | "seats" | "colors" | "markers">;
 
 export interface BoardBitmap {
   readonly size: number;

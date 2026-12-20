@@ -15,7 +15,7 @@ export class ServerAgents {
   private readonly unsubscribe: () => void;
 
   constructor(private readonly matches: Matches, engines = new EngineRegistry()) {
-    this.client = spawnAgent(engines, "live");
+    this.client = spawnAgent(engines);
     this.queue = new Set(matches.engineTurns());
     this.unsubscribe = matches.onCommit(room => {
       if (this.active?.match === room.id) {

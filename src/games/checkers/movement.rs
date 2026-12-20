@@ -29,7 +29,7 @@ struct Path<'a> {
 impl Path<'_> {
     fn jumps(&self, at: usize) -> Vec<Jump> {
         let piece = self.cells[self.start];
-        let international = self.game.international;
+        let international = self.game.international();
         if !international
             && !self.held.is_empty()
             && piece.abs() == 1
@@ -87,7 +87,7 @@ impl Path<'_> {
     }
     fn legal(&mut self, at: usize, length: usize) -> Vec<Jump> {
         let mut jumps = self.jumps(at);
-        if self.game.international {
+        if self.game.international() {
             jumps.retain(|j| {
                 self.held.insert(j.captured);
                 let ok = self.held.len() + self.longest(j.to) == length;
@@ -112,7 +112,7 @@ impl Checkers {
             let mut cursor = at;
             while let Some(j) = self.grid.step(cursor, d).filter(|&i| cells[i] == 0) {
                 moves.push(j);
-                if !self.international || piece.abs() == 1 {
+                if !self.international() || piece.abs() == 1 {
                     break;
                 }
                 cursor = j;
@@ -143,7 +143,7 @@ impl Checkers {
                 }
                 continue;
             }
-            let length = if self.international {
+            let length = if self.international() {
                 path.longest(i)
             } else {
                 1
@@ -187,7 +187,7 @@ impl Checkers {
                 trail.next.push(jump.to);
                 trail.targets.push(jump.captured)
             }
-            if !self.international || trail.next.is_empty() {
+            if !self.international() || trail.next.is_empty() {
                 for i in path.held {
                     trail.cells[i] = 0
                 }

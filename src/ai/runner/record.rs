@@ -7,14 +7,14 @@ use super::{
 };
 use crate::{
     ai::{evaluation::utilities, model::EncoderOptions, Evaluate},
+    event::RuleEvent,
     game::Position,
-    moves::{Choice, Move},
     Id, Result,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v5";
+pub const FORMAT: &str = "boards-selfplay-v6";
 pub const TARGETS: &str = "search-targets-v2";
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
@@ -36,41 +36,28 @@ pub enum Decision {
     },
 }
 
+/// The rule event is exactly what the interactive game tree stores.
 #[derive(Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
-pub enum Event {
-    Move {
-        actor: Id,
-        ply: usize,
-        r#move: Move,
-        path: Vec<Id>,
-        decision: Decision,
-    },
-    Chance {
-        outcome: String,
-    },
-    Resign {
-        actor: Id,
-    },
-    Timeout {
-        actor: Id,
-    },
-    Draw,
+#[serde(deny_unknown_fields)]
+pub struct Event {
+    pub rule: RuleEvent,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub trace: Option<MoveTrace>,
 }
 
-impl Event {
-    pub fn played<S>(
-        position: &Position<S>,
-        choice: Choice,
-        finish: usize,
-        decision: Decision,
-    ) -> Self {
-        let mut path = choice.selections;
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct MoveTrace {
+    pub ply: usize,
+    pub path: Vec<Id>,
+    pub decision: Decision,
+}
+
+impl MoveTrace {
+    pub fn new(ply: usize, mut path: Vec<Id>, finish: usize, decision: Decision) -> Self {
         path.push(finish.into());
-        Self::Move {
-            actor: position.actor,
-            ply: position.ply,
-            r#move: choice.r#move,
+        Self {
+            ply,
             path,
             decision,
         }
@@ -165,7 +152,7 @@ impl Record {
         {
             return Err("Recorded rules version does not match the game.".into());
         }
-        let config = game.resolved_setup(&setup.config);
+        let config = json!(game.definition());
         let count = teachers.len();
         let seat_players = super::lineup::assignment(index, game.info().seats.len(), count)?;
         Ok(Self {

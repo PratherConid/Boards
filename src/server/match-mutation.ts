@@ -23,8 +23,8 @@ export function applyMatchMutation(room: Room, actor: User, revision: number, in
     return vote(room, actor, session.revision, mutation.accept, now);
   }
   if (room.rewind) throw new HttpError(409, "A rewind vote is pending.");
-  const position = session.game.view(session.head);
-  const active = seats.filter(seat => !position.resigned?.includes(seat));
+  const position = session.game.summary(session.head);
+  const active = seats.filter(seat => !position.resigned.includes(seat));
   if (!active.length) throw new HttpError(403, "All your seats have resigned.");
 
   switch (mutation.kind) {
@@ -82,7 +82,7 @@ function ruleAction<T>(action: () => T): T {
 function requestRewind(room: Room, actor: User, revision: number, target: number, now: number): number | undefined {
   const { session } = room;
   if (!session.game.canRewind(session.head, target)) throw new HttpError(400, "Choose an earlier playable position on the live line.");
-  const resigned = session.game.view(session.head).resigned ?? [];
+  const resigned = session.game.summary(session.head).resigned;
   const voters = new Map<string, User>();
   for (const [seat, { user }] of room.slots.entries()) {
     if (user && user.key !== actor.key && !resigned.includes(seat)) voters.set(user.key, user);
