@@ -1,0 +1,36 @@
+.go-stone { display: inline-block; white-space: nowrap; }
+.go-stone > span { font-family: "Segoe UI Symbol", sans-serif; -webkit-text-stroke: .7px #0007; }
+.go-stones > .go-stone { margin-right: .4em; }
+.go-status {
+  font-size: .85rem;
+  font-variant-numeric: tabular-nums;
+  line-height: 1.5;
+  overflow-wrap: anywhere;
+}
+.go-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 0 .65em;
+}
+.go-schedule {
+  margin: 0;
+  padding: 0 0 6px;
+  list-style-position: inside;
+}
+.go-schedule li {
+  border-left: 3px solid transparent;
+  border-radius: 4px;
+  padding: 4px 7px;
+}
+.go-schedule li::marker { color: var(--muted); }
+.go-schedule li > :first-child { display: inline; }
+.go-schedule strong { margin-right: .65em; white-space: nowrap; }
+.go-schedule li[aria-current] {
+  background: var(--accent-soft);
+  border-left-color: var(--accent);
+}
+.go-color { padding: 6px 0; }
+.go-color + .go-color { border-top: 1px solid var(--divider); }
+.go-color > :first-child { font-weight: 600; }
+.go-color dl { margin-top: 3px; }

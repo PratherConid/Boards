@@ -16,7 +16,7 @@ impl Go {
     /// Score from the configured ownership mapping. Reduce the influence of
     /// unsettled territory early, when one stone can surround a whole board.
     pub(crate) fn estimate(&self, world: &World) -> Vec<f32> {
-        let (scores, _) = self.score(world);
+        let scores = self.score(world).seats;
         let size = world.cells().len() as f64;
         let density = world.board.occupied() as f64 / size;
         let scale = size.sqrt().max(1.);

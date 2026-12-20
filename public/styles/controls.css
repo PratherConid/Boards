@@ -176,12 +176,9 @@ textarea { resize: vertical; }
 }
 .move-tree button[aria-current="step"] { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); }
 .move-tree button:focus-visible { outline-offset: -4px; }
-.tree-marker { white-space: nowrap; }
-.tree-color { font-family: "Segoe UI Symbol", sans-serif; -webkit-text-stroke: .7px #0007; }
 .tree-indicator { color: var(--accent); font-size: .7rem; font-weight: 650; }
 .panel-stat { overflow-wrap: anywhere; padding: 6px 0; border-bottom: 1px solid var(--divider); font-size: .85rem; }
-.projection-editor { min-width: 0; padding-bottom: 8px; border-bottom: 1px solid var(--divider); }
-.projection-editor summary { cursor: pointer; padding: 6px 0; font-size: .85rem; font-weight: 650; }
+.projection-editor[open] { padding-bottom: 8px; }
 .projection-scroll { overflow-x: auto; padding: 3px; margin: 0 -3px 5px; }
 .projection-editor table { border-spacing: 4px; }
 .projection-editor th { font-size: .78rem; color: var(--muted); }

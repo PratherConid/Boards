@@ -1,3 +1,4 @@
+import type { Games } from "../games/definition.js";
 import type { BoardGraph, VertexIndex } from "./board.js";
 import type { ChanceOutcome } from "./chance.js";
 import type { ActionId, Move, MoveChoice, MoveInput, MoveOption } from "./move.js";
@@ -30,11 +31,6 @@ export function outcomeOf({ winners }: GameResult): "win" | "tie" | "draw" {
   return winners.length === 1 ? "win" : winners.length ? "tie" : "draw";
 }
 
-export interface BoardDecoration {
-  readonly edgeColors: readonly (number | null)[];
-  readonly faces: readonly { readonly vertices: readonly VertexIndex[]; readonly color: number }[];
-}
-
 export interface PositionSummary {
   readonly actor: number | null;
   readonly result: GameResult | null;
@@ -42,17 +38,14 @@ export interface PositionSummary {
   readonly resigned: readonly number[];
 }
 
-export interface BoardView {
+/** Shared display fields plus the branch registered for this game. */
+export type BoardView = Games["view"] & {
   readonly pieces: readonly (PieceView | null)[];
   readonly scores?: readonly number[];
-  readonly captures?: readonly number[];
-  readonly territory?: readonly number[];
   readonly seatColors?: readonly number[];
   readonly notice?: string;
-  readonly details?: readonly string[];
   readonly highlighted?: readonly VertexIndex[];
-  readonly decoration?: BoardDecoration;
-}
+};
 
 export type PositionView = PositionSummary & BoardView;
 

@@ -28,6 +28,9 @@ export async function ai(page) {
   const idle = 'document.getElementById("ai-stop").hidden';
   const status = 'document.getElementById("ai-status").textContent';
   await click("#ai-tab-button");
+  const analysis = "#ai-analysis > summary";
+  assert.equal(await evaluate('document.getElementById("ai-analyze").checkVisibility()'), false);
+  await page.activate(analysis);
   const algorithm = id => evaluate(`(() => {
     const field = document.getElementById("${id}-algorithm");
     const options = document.getElementById(field.getAttribute("aria-controls"));
@@ -46,6 +49,10 @@ export async function ai(page) {
   await click("#ai-analyze");
   await waitFor(`${status}.includes("8 visits")`);
   assert.equal(await evaluate(viewedNode), "0");
+  await page.activate(analysis);
+  assert.equal(await evaluate('document.getElementById("ai-result").checkVisibility()'), false);
+  await page.activate(analysis);
+  assert.equal(await evaluate('document.getElementById("ai-visits").value'), "8");
   assert.ok(await evaluate('document.getElementById("ai-result").clientHeight > 0'));
   assert.equal(await evaluate('document.querySelector("#ai-result tbody tr td").textContent.includes("e")'), true);
   await click("#ai-play");
@@ -123,6 +130,7 @@ export async function ai(page) {
   await submitSetup();
   await waitFor('document.querySelector("#ai-players").textContent.includes("Random no-eye-fill")');
   await click("#ai-local summary");
+  assert.ok(await evaluate('document.getElementById("ai-analyze").checkVisibility()'));
   assert.deepEqual(await algorithm("ai-seat-1"), noEyes);
   await setupFields({ "ai-seat-1-algorithm": "mcts" });
   assert.deepEqual(await algorithm("ai-seat-1"), goMcts);
@@ -231,10 +239,12 @@ export async function ai(page) {
   await click("#live-node");
   assert.equal(await evaluate(viewedNode), live);
   await setupFields({ "ai-host": "browser", "ai-visits": 96 });
+  await click(analysis);
   await phone();
   await click("#control-toggle");
   await click("#ai-tab-button");
-  await click("#ai-analyze");
+  await page.activate(analysis, true);
+  await page.activate("#ai-analyze", true);
   await waitFor('document.querySelector("#ai-result tbody")');
   await click("#ai-result details:last-child summary");
   assert.equal(await evaluate('document.querySelector("#ai-result details[open] summary").textContent'), "Suggested line");

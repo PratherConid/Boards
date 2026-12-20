@@ -5,6 +5,7 @@ export async function uci(page) {
   const { click, evaluate, waitFor, setupFields, submitSetup, viewedNode } = page;
   await openLocal(page);
   await click("#ai-tab-button");
+  await click("#ai-analysis > summary");
   assert.equal(await evaluate('document.querySelector("#ai-algorithm option[value=uci]") === null'), true);
   await setupFields({ "ai-host": "server", "ai-algorithm": "uci" });
   await waitFor('document.getElementById("ai-engine")?.value === "example"');

@@ -2,6 +2,18 @@ use super::{config::Scoring, Go, World};
 use crate::Id;
 use std::collections::BTreeSet;
 
+#[derive(Clone, Default, serde::Serialize)]
+pub(super) struct ColorCount {
+    pub stones: usize,
+    pub territory: usize,
+}
+
+pub(crate) struct Score {
+    pub seats: Vec<f64>,
+    pub territory: Vec<u64>,
+    pub(super) counts: Vec<ColorCount>,
+}
+
 pub struct Region {
     pub color: u64,
     pub members: Vec<Id>,
@@ -54,26 +66,34 @@ impl Go {
             })
     }
 
-    pub fn score(&self, world: &World) -> (Vec<f64>, Vec<u64>) {
+    /// Measure both quantities regardless of the scoring rule. In particular,
+    /// changing which seats score for a color does not change its territory.
+    pub(crate) fn score(&self, world: &World) -> Score {
         let cells = world.cells();
         let mut territory = vec![0; cells.len()];
-        let mut points = vec![0; self.config.stones.len()];
-        let rule = self.config.score_rule;
-        if matches!(rule, Scoring::Stone | Scoring::Area) {
-            for group in world.board.groups() {
-                points[Id::new(group.color - 1).index()] += group.members.len();
-            }
+        let mut counts = vec![ColorCount::default(); self.config.stones.len()];
+        for group in world.board.groups() {
+            counts[Id::new(group.color - 1).index()].stones += group.members.len();
         }
         for (owner, members) in self.territory(cells) {
-            if rule != Scoring::Stone {
-                points[Id::new(owner - 1).index()] += members.len()
-            }
+            counts[Id::new(owner - 1).index()].territory += members.len();
             for i in members {
                 territory[i.index()] = owner
             }
         }
-        let scores = self.seat_scores(world, points.into_iter().map(|n| n as f64));
-        (scores, territory)
+        let points = counts.iter().map(|count| {
+            let points = match self.config.score_rule {
+                Scoring::Stone => count.stones,
+                Scoring::Territoryonly | Scoring::Territory => count.territory,
+                Scoring::Area => count.stones + count.territory,
+            };
+            points as f64
+        });
+        Score {
+            seats: self.seat_scores(world, points),
+            territory,
+            counts,
+        }
     }
 
     /// Apply the same ownership, komi and prisoner rules to exact or estimated

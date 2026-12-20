@@ -181,9 +181,11 @@ test("Dots and Boxes can claim two faces with one edge and grants the same playe
   assert.deepEqual(tree.record().nodes.at(-1)?.event, {
     kind: "move", actor: 0, move: { fields: { edge: { kind: "vertices", ids: [1, 5] } } },
   });
-  assert.equal(tree.view(shared).actor, 0);
-  assert.deepEqual(tree.view(shared).scores, [2, 0]);
-  assert.equal(tree.view(shared).decoration?.faces.length, 2);
+  const position = tree.view(shared);
+  assert.equal(position.game, "dots");
+  assert.equal(position.actor, 0);
+  assert.deepEqual(position.scores, [2, 0]);
+  assert.equal(position.decoration.faces.length, 2);
   assert.deepEqual(tree.view(before).scores, [0, 0]);
   const end = [[2, 3], [3, 7], [6, 7]].reduce(apply, shared);
   assert.deepEqual(tree.view(end).result, { kind: "score", winners: [0], reason: "All edges claimed" });
@@ -222,7 +224,8 @@ test("Dots and Boxes awards only the faces chosen by a Cleg selector", () => {
   const restored = restoreGame({ ...gameRecordHeader(tree, "Triangle game", head), tree: tree.record() });
   const end = restored.view(head);
   assert.equal(end.scores?.reduce((total, score) => total + score, 0), 1);
-  assert.deepEqual(end.decoration?.faces.map(face => face.vertices), faces);
+  assert.equal(end.game, "dots");
+  assert.deepEqual(end.decoration.faces.map(face => face.vertices), faces);
 });
 
 test("a Goes twisted-square preset and its recorded moves import", () => {

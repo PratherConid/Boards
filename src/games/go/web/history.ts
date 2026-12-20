@@ -3,6 +3,7 @@ import type { Move } from "../../../core/move.js";
 import type { OpenGame } from "../../catalog.js";
 import { label } from "../../../web/dom.js";
 import { stoneId } from "../move.js";
+import { stoneMarker } from "./stone.js";
 
 export function goMoveLabel({ board, colors }: OpenGame["info"], move: Move): HTMLElement | undefined {
   const { at, stone } = move.fields;
@@ -11,12 +12,8 @@ export function goMoveLabel({ board, colors }: OpenGame["info"], move: Move): HT
   const index = colors.findIndex((_, i) => stoneId(i + 1) === stone.id);
   if (index < 0) return;
 
-  const circle = label("span", "⬤", "tree-color");
-  circle.style.color = colors[index];
-  const marker = label("span", "", "tree-marker");
-  marker.setAttribute("role", "img");
-  marker.setAttribute("aria-label", `Color ${index + 1}`);
-  marker.append(circle, `(${index + 1})`);
+  const marker = stoneMarker(colors, index + 1);
+  marker.classList.add("tree-marker");
   const text = label("span", "");
   text.append(marker, ` · ${board.vertices[indexOfId(at.id)].label}`);
   return text;

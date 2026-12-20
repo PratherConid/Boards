@@ -27,7 +27,8 @@ export interface BoardInstance {
   readonly billboardDepth?: number;
 }
 
-export interface BoardView {
+/** The viewed position plus the current interaction state for a presenter. */
+export interface BoardFrameInput {
   readonly position: PositionView;
   readonly enabled: readonly VertexIndex[];
   readonly selected: readonly VertexIndex[];
@@ -51,7 +52,7 @@ export interface BoardBase {
 export interface PreparedBoard extends BoardBase {
   readonly backgroundColor?: string;
   readonly graphics?: readonly BoardGraphic[];
-  frame(view: BoardView, now: number): BoardFrame;
+  frame(view: BoardFrameInput, now: number): BoardFrame;
   positionChanged?(previous: PositionView | undefined, current: PositionView, now: number): void;
   describePiece?(piece: PieceView): string | undefined;
 }

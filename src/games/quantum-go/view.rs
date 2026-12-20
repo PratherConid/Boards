@@ -18,9 +18,9 @@ impl Quantum {
         let mut view = board_view(stones);
         view["captures"] = json!(state.world.captures);
         if p.result.as_ref().is_some_and(|r| r.kind == "passes") {
-            let (scores, territory) = self.go.score(&state.world);
-            view["scores"] = json!(scores);
-            view["territory"] = json!(territory);
+            let score = self.go.score(&state.world);
+            view["scores"] = json!(score.seats);
+            view["territory"] = json!(score.territory);
         } else if p.result.is_none() {
             if let Some(group) = state.active() {
                 view["highlighted"] = json!(group.sites);

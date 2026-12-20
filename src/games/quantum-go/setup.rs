@@ -95,6 +95,7 @@ impl Quantum {
         go.info.version = 3;
         go.info.palette.clear();
         let mut settings = go.settings();
+        settings.push(json!({"label":"Turns per cycle","value":turns.len().to_string()}));
         settings.push(json!({
             "label":"Allowed group sizes","value":rules.group_sizes.iter().map(u64::to_string).collect::<Vec<_>>().join(", ")
         }));

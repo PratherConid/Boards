@@ -15,16 +15,15 @@
 /* The panel owns vertical scrolling. A wide results table can scroll
  * horizontally without shrinking its grid row to zero height. */
 #ai-tab { grid-auto-rows: max-content; gap: 10px; }
-#ai-tab h3 { margin: 2px 0; }
 #ai-tab .choice { display: flex; align-items: center; gap: 5px; font-size: .9rem; }
 #ai-samples { margin-top: 5px; }
 #ai-result:empty { display: none; }
 #ai-players { overflow-wrap: anywhere; }
 #ai-players:empty { display: none; }
-#ai-local { font-size: .9rem; border-bottom: 1px solid var(--divider); padding-bottom: 10px; }
-#ai-local summary { cursor: pointer; font-weight: 600; }
-#ai-local-form, #ai-seats { display: grid; min-width: 0; gap: 10px; }
-#ai-local-form { margin: 10px 0 0; }
+#ai-tab > details { min-width: 0; font-size: .9rem; border-bottom: 1px solid var(--divider); padding-bottom: 10px; }
+#ai-tab > details > summary { cursor: pointer; font-weight: 600; }
+.ai-section-body, #ai-seats { display: grid; min-width: 0; gap: 10px; }
+.ai-section-body { grid-template-columns: minmax(0, 1fr); margin: 10px 0 0; }
 #ai-local .seat-row { grid-template-columns: minmax(0, 1fr) 6.5rem; }
 #ai-local .seat-row > select { width: 100%; }
 #ai-import-status:empty { display: none; }

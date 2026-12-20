@@ -113,7 +113,6 @@
   #game-title { font-size: 1.35rem; }
 }
 .seat-count { white-space: nowrap; }
-.seat-roster { display: grid; gap: 4px; padding: 8px 0; }
 .seat-dot { width: 9px; height: 9px; border: 1px solid #757a6e; background: var(--seat-color); border-radius: 50%; flex: none; }
 .seat-clock { font-weight: 650; }
 .seat-clock.low { color: #a0222b; }

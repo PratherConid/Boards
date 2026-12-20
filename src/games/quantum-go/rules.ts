@@ -19,6 +19,12 @@ export interface QuantumGoGameConfig {
 
 export type QuantumDefinition = Required<Omit<QuantumGoGameConfig, "board">> & { readonly board: EmbeddedGraph };
 
+export interface QuantumGoView {
+  readonly captures: readonly number[];
+  /** Only scored after a full round of passes. */
+  readonly territory?: readonly number[];
+}
+
 export function parseGroupSizes(input: string): number[] {
   const sizes = input.split(",").map(value => value.trim());
   if (sizes.some(size => !/^\d+$/.test(size) || !Number.isSafeInteger(Number(size)))) {

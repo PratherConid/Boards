@@ -66,7 +66,7 @@ fn pass(game: &Go, p: &Position<State>) -> f32 {
     let world = &p.state.world;
     if world.passes + 1 >= game.config.turns.len() {
         // A final pass skips cleanup. Its outcome can be read directly.
-        let (scores, _) = game.score(world);
+        let scores = game.score(world).seats;
         if scores.iter().enumerate().all(|(i, &s)| {
             i == p.actor.index()
                 || world.resigned.contains(&i.into())

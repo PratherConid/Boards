@@ -184,18 +184,20 @@
           <div id="request-actions" class="inline-actions"></div>
           <p id="request-error" class="error" role="alert"></p>
         </section>
-        <div id="game-summary"></div>
-        <details id="board-projection" class="projection-editor" hidden>
-          <summary>Projection matrix</summary>
-          <div class="projection-scroll">
-            <table aria-label="Board projection coefficients">
-              <thead><tr id="projection-columns"></tr></thead>
-              <tbody id="projection-rows"></tbody>
-            </table>
-          </div>
-          <button type="button" id="reset-projection" class="quiet">Reset matrix</button>
-          <p id="projection-error" class="error" role="status" hidden></p>
-        </details>
+        <div class="game-overview">
+          <div id="game-summary"></div>
+          <details id="board-projection" class="projection-editor" hidden>
+            <summary>Projection matrix</summary>
+            <div class="projection-scroll">
+              <table aria-label="Board projection coefficients">
+                <thead><tr id="projection-columns"></tr></thead>
+                <tbody id="projection-rows"></tbody>
+              </table>
+            </div>
+            <button type="button" id="reset-projection" class="quiet">Reset matrix</button>
+            <p id="projection-error" class="error" role="status" hidden></p>
+          </details>
+        </div>
         <div id="match-actions"></div>
         <p id="match-feedback" class="panel-note" role="status"></p>
       </section>
@@ -203,31 +205,35 @@
         <div id="ai-players"></div>
         <details id="ai-local">
           <summary>Local AI settings</summary>
-          <form id="ai-local-form">
+          <form id="ai-local-form" class="ai-section-body">
             <div id="ai-seats"></div>
             <p id="ai-error" class="error" role="alert"></p>
             <button type="submit" id="ai-apply">Apply settings</button>
           </form>
         </details>
-        <h3>Position analysis</h3>
-        <div id="ai-settings"></div>
-        <label class="ai-count">Moves to play
-          <input id="ai-count" type="number" min="1" step="1" value="1" required>
-        </label>
-        <label class="choice" id="ai-live-option" hidden>
-          <input id="ai-live" type="checkbox"> Live analysis updates
-        </label>
-        <div class="ai-actions">
-          <button type="button" id="ai-analyze" class="primary">Analyze</button>
-          <button type="button" id="ai-play">Play AI move</button>
-          <button type="button" id="ai-stop" hidden>Stop</button>
-        </div>
-        <p id="ai-status" class="panel-note" role="status"></p>
-        <div id="ai-overlay" hidden>
-          <label class="choice"><input id="ai-control" type="checkbox"> Show estimated ownership</label>
-          <p id="ai-samples" class="panel-note"></p>
-        </div>
-        <div id="ai-result"></div>
+        <details id="ai-analysis">
+          <summary>Position analysis</summary>
+          <div class="ai-section-body">
+            <div id="ai-settings"></div>
+            <label class="ai-count">Moves to play
+              <input id="ai-count" type="number" min="1" step="1" value="1" required>
+            </label>
+            <label class="choice" id="ai-live-option" hidden>
+              <input id="ai-live" type="checkbox"> Live analysis updates
+            </label>
+            <div class="ai-actions">
+              <button type="button" id="ai-analyze" class="primary">Analyze</button>
+              <button type="button" id="ai-play">Play AI move</button>
+              <button type="button" id="ai-stop" hidden>Stop</button>
+            </div>
+            <p id="ai-status" class="panel-note" role="status"></p>
+            <div id="ai-overlay" hidden>
+              <label class="choice"><input id="ai-control" type="checkbox"> Show estimated ownership</label>
+              <p id="ai-samples" class="panel-note"></p>
+            </div>
+            <div id="ai-result"></div>
+          </div>
+        </details>
       </section>
       <section id="chat-tab" class="panel-content chat-content" role="tabpanel" aria-labelledby="chat-tab-button" hidden>
         <p id="chat-status" class="panel-note"></p>
@@ -346,7 +352,7 @@
         <dt>play e2 e4, play Nf3</dt><dd>Select chess squares or enter a move in algebraic notation.</dd>
         <dt>play D4</dt><dd>Select a Go vertex. Add a stone name when offered a choice.</dd>
         <dt>moves</dt><dd>List the selections available for the current draft.</dd>
-        <dt>analyze [visits]</dt><dd>Evaluate the viewed position or the rest of your selection. See the AI tab for candidates.</dd>
+        <dt>analyze [visits]</dt><dd>Evaluate the viewed position or the rest of your selection. See AI → Position analysis for candidates.</dd>
         <dt>ai [visits] [moves]</dt><dd>Play one or more AI moves. Escape or cancel stops the run.</dd>
         <dt>em [moves]</dt><dd>Play AI moves using the current visit budget.</dd>
         <dt>temp value</dt><dd>Set move temperature. Zero plays the top move. One samples by visits.</dd>

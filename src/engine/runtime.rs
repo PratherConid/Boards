@@ -167,7 +167,11 @@ impl<G: Evaluate> Runtime for Store<G> {
             | Request::Rollback { .. }
             | Request::Evaluator { .. } => unreachable!(),
             Request::Preview { actions: ids } => Ok(json!(game.preview(p, &actions(&ids)?))),
-            Request::View => Ok(game.view(p)),
+            Request::View => {
+                let mut view = game.view(p);
+                view["game"] = json!(game.info().id);
+                Ok(view)
+            }
             Request::Retained { target } => Ok(json!(game.retained(p, position(target)?))),
             Request::Notation { text } => Ok(json!(game.notation(p, &text)?)),
             Request::Inspect { actions: ids } => {

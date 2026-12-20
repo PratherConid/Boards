@@ -1,4 +1,11 @@
-import type { EmbeddedGraph, GraphDefinition } from "../../core/board.js";
+import type { EmbeddedGraph, GraphDefinition, VertexIndex } from "../../core/board.js";
+
+export interface DotsView {
+  readonly decoration: {
+    readonly edgeColors: readonly (number | null)[];
+    readonly faces: readonly { readonly vertices: readonly VertexIndex[]; readonly color: number }[];
+  };
+}
 
 export interface DotsConfig {
   readonly board: GraphDefinition;

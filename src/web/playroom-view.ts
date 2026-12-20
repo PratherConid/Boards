@@ -1,14 +1,14 @@
 import type { ActionView } from "../core/move.js";
-import type { PositionView } from "../core/rules.js";
 import type { OpenGame } from "../games/catalog.js";
 import { matchExportFormats } from "../match/files.js";
 import { ProjectionEditor } from "./board/projection-editor.js";
 import type { BoardViewport } from "./board/camera.js";
-import type { BoardInfo, BoardPresenter, BoardView } from "./board/scene.js";
+import type { BoardFrameInput, BoardInfo, BoardPresenter } from "./board/scene.js";
 import type { BoardSurface } from "./board/surface.js";
 import { updateClocks } from "./clock.js";
 import { button, element, label } from "./dom.js";
 import { boardPresenter } from "./board-presenters.js";
+import { GameSummary, seatName } from "./game-summary.js";
 import { HistoryPanel } from "./history.js";
 import type { MatchAccess } from "./match-access.js";
 import type { playControls } from "./play-controls.js";
@@ -23,7 +23,7 @@ interface PlayroomViewState {
   readonly playing: boolean;
   readonly draft: readonly number[];
   readonly actions: ActionView;
-  readonly control?: BoardView["control"];
+  readonly control?: BoardFrameInput["control"];
 }
 
 function updateMode({ online, session: { game, head } }: MatchAccess, viewed: number) {
@@ -33,30 +33,20 @@ function updateMode({ online, session: { game, head } }: MatchAccess, viewed: nu
   element<HTMLButtonElement>("live-node").disabled = live;
 }
 
-function updateSeat(chip: HTMLElement, index: number, position: PositionView, colors: readonly string[]) {
-  const winners = position.result?.winners ?? [];
-  chip.classList.toggle("active", position.actor === index);
-  chip.classList.toggle("featured", index === (position.actor ?? winners[0] ?? 0));
-  chip.classList.toggle("winner", winners.includes(index));
-  const color = position.seatColors?.[index] ?? index % colors.length;
-  chip.querySelector<HTMLElement>(".seat-dot")!.style.setProperty("--seat-color", colors[color] ?? "transparent");
-  const score = chip.querySelector<HTMLElement>(".seat-score");
-  if (score && position.scores) {
-    score.textContent = String(position.scores[index]);
-    score.title = position.result ? "Final score" : "Current score";
-    score.setAttribute("aria-label", `${score.title} ${score.textContent}`);
-  }
-}
-
-function showTurn(message: string) {
+function showTurn(message: string, preview?: HTMLElement) {
   const turn = element("turn-status");
-  if (message === turn.textContent) return;
-  turn.textContent = turn.title = message;
+  const content = label("span", message);
+  if (preview) content.append(" · ", preview);
+  // Preserve scroll and avoid reannouncing the same colors on unrelated updates.
+  if (turn.firstElementChild?.isEqualNode(content)) return;
+  turn.replaceChildren(content);
+  turn.title = turn.textContent;
   turn.scrollTop = 0;
 }
 
 export class PlayroomView {
   private readonly history: HistoryPanel;
+  private readonly summary = new GameSummary();
   private exportedGame?: OpenGame;
   private renderedBoard?: { game: OpenGame; node: number };
   private readonly projectionEditor: ProjectionEditor;
@@ -80,36 +70,29 @@ export class PlayroomView {
 
   renderProgress(match: MatchAccess, viewed: number): void {
     const { game } = match.session;
-    const { seats, colors } = game.info;
     const position = game.view(viewed);
     this.board.update(position, [], []);
     this.renderedBoard = { game, node: viewed };
     updateMode(match, viewed);
     element("ply-number").textContent = `Ply ${position.ply}`;
-    showTurn(`Self-play · ${seats[position.actor!]} to move`);
-    element("seats").querySelectorAll<HTMLElement>(".seat-chip")
-      .forEach((chip, index) => updateSeat(chip, index, position, colors));
+    const preview = this.summary.render(match, viewed, position, this.board.pointName);
+    showTurn(`Self-play · ${seatName(match, position.actor!)} to move`, preview);
   }
 
   render({ match, viewed, path, busy, draft, actions, playing, control, viewport, controls }: PlayroomViewState): void {
-    const { session, online, names } = match;
+    const { session, online } = match;
     const { game, head, title } = session;
     const info = game.info;
     const position = game.view(viewed);
     const node = game.describe(viewed);
     const live = viewed === head;
     const winners = position.result?.winners ?? [];
-    const seatName = (seat: number) => {
-      const name = names?.[seat];
-      if (!name) return info.seats[seat];
-      return names.indexOf(name) === names.lastIndexOf(name) ? name : `${name} · ${info.seats[seat]}`;
-    };
-    const outcome = winners.length === 1 ? `${seatName(winners[0])} wins`
+    const outcome = winners.length === 1 ? `${seatName(match, winners[0])} wins`
       : winners.length ? `${winners.length} tied for first` : info.seats.length === 1 ? "No winner" : "Draw";
     const status = position.result
       ? `${position.result.reason} · ${outcome}`
       : position.actor === null ? position.notice ?? "Resolving position"
-        : `${seatName(position.actor)} to move${position.notice ? " · " + position.notice : ""}`;
+        : `${seatName(match, position.actor)} to move${position.notice ? " · " + position.notice : ""}`;
     const presenter = boardPresenter(info.id);
     const dimensions = presenter.editableProjection?.(info.board) ? info.board.vertices[0].position.length : undefined;
     this.activeBoard = { info, presenter, viewport };
@@ -128,28 +111,12 @@ export class PlayroomView {
     titleElement.textContent = title;
     titleElement.title = title;
     element("turn-status").setAttribute("aria-live", playing ? "off" : "polite");
-    const message = playing ? `Self-play · ${status}` : busy ? "Submitting…" : live && match.notice ? match.notice
-      : [status, actions.hint].filter(Boolean).join(" · ");
-    showTurn(message);
+    const turnPreview = this.summary.render(match, viewed, position, this.board.pointName);
+    if (playing) showTurn(`Self-play · ${status}`, turnPreview);
+    else if (busy) showTurn("Submitting…");
+    else if (live && match.notice) showTurn(match.notice);
+    else showTurn([status, actions.hint].filter(Boolean).join(" · "), draft.length ? undefined : turnPreview);
     element("ply-number").textContent = `Ply ${position.ply}`;
-    const players = info.seats.map((_, index) => {
-      const chip = label("div", "", "seat-chip");
-      const occupant = label("span", seatName(index), "seat-name");
-      occupant.title = occupant.textContent;
-      chip.append(label("span", "", "seat-dot"), occupant);
-      if (position.scores) chip.append(label("span", "", "seat-score small-meta"));
-      updateSeat(chip, index, position, info.colors);
-      if (live && session.clock) {
-        const clock = label("span", "", "seat-clock");
-        clock.dataset.clockSeat = String(index);
-        chip.append(clock);
-      }
-      return chip;
-    });
-    const seats = element("seats");
-    const manySeats = players.length > 4;
-    seats.classList.toggle("many-seats", manySeats);
-    seats.replaceChildren(...players, ...(manySeats ? [label("span", `${players.length} seats`, "seat-count small-meta")] : []));
     element("move-options").replaceChildren(...actions.options.map(option => button(option.label, () => this.select(option.action))));
     const finish = element<HTMLButtonElement>("finish-move");
     finish.hidden = !actions.canFinish;
@@ -191,24 +158,6 @@ export class PlayroomView {
     this.history.render({ game, path, viewed, head });
     element("history-count").hidden = playing;
     element("history-paused").hidden = !playing;
-    element("game-summary").replaceChildren(
-      label("p", `Rules · ${info.title}`, "panel-stat"),
-      label("p", `Board · ${info.board.vertices.length} ${this.board.pointName}`, "panel-stat"),
-      label("p", `Viewing position ${viewed} · Live position ${head}`, "panel-stat"),
-      label("p", title, "panel-stat"),
-      this.seatRoster(players),
-      ...(info.settings ?? []).map(setting => label("p", `${setting.label} · ${setting.value}`, "panel-stat")),
-      ...(position.captures ? [label("p", `Captures · ${position.captures.join(" / ")}`, "panel-stat")] : []),
-      ...(position.details ?? []).map(detail => label("p", detail, "panel-stat")),
-    );
     updateClocks(match, element("workspace"));
-  }
-
-  private seatRoster(seats: readonly HTMLElement[]): HTMLElement {
-    const roster = label("div", "", "seat-roster");
-    roster.setAttribute("role", "group");
-    roster.setAttribute("aria-label", "All seats");
-    roster.append(...seats.map(seat => seat.cloneNode(true)));
-    return roster;
   }
 }

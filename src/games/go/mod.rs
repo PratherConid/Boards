@@ -113,7 +113,7 @@ impl Go {
         if !world.resigned.is_empty() && remaining.len() <= 1 {
             Some(Outcome::new("resignation", remaining, "Resignation"))
         } else if limited || world.passes >= cfg.turns.len() {
-            let (scores, _) = self.score(world);
+            let scores = self.score(world).seats;
             let best = remaining
                 .iter()
                 .map(|&i| scores[i])
@@ -208,9 +208,17 @@ impl Game for Go {
     fn view(&self, p: &Position<State>) -> Value {
         let world = &p.state.world;
         let mut v = board_view(pieces(world.cells(), "stone"));
-        let (scores, territory) = self.score(world);
-        v["scores"] = json!(scores);
-        v["territory"] = json!(territory);
+        let score = self.score(world);
+        let mut playable = vec![false; score.counts.len()];
+        for placement in &p.state.legal.placements {
+            playable[placement.color_index()] = true;
+        }
+        v["counts"] = json!(score.counts);
+        v["placements"] = json!(world.placements);
+        v["totals"] = json!(world.totals);
+        v["playable"] = json!(playable);
+        v["scores"] = json!(score.seats);
+        v["territory"] = json!(score.territory);
         v["captures"] = json!(world.captures);
         v
     }

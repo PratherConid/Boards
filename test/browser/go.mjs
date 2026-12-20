@@ -77,7 +77,7 @@ export async function touch(page) {
     seat.dispatchEvent(new Event("change"));
   })()`);
   await submitSetup();
-  await waitFor('!document.getElementById("setup-dialog").open && document.querySelectorAll(".seat-roster .seat-chip").length === 12');
+  await waitFor('!document.getElementById("setup-dialog").open && document.querySelectorAll(".seat-roster tbody tr").length === 12');
   assert.match(await evaluate('document.getElementById("turn-status").textContent'), /Seat 12 to move/);
   await viewport(480, 320, true);
   await waitFor("window.innerWidth === 480");
@@ -111,6 +111,44 @@ export async function localHistory(page) {
   await waitFor('document.getElementById("game-mode").textContent.endsWith("Variation")');
   await click("#live-node");
   await waitFor(`${viewedNode} === "2" && document.getElementById("turn-status").textContent.includes("Seat 2 to move")`);
+
+  const rules = {
+    seatCount: 2, stones: ["#113366", "#eecc99"], stoneOwners: [[0, 1], []],
+    turns: [{ player: 0, stones: [1, 2], protected: [1], friendly: [2] },
+      { player: 0, stones: [1, 2] }, { player: 1, stones: [1] }],
+    playerLimits: [[1, null], [null, null]], globalLimits: [2, null],
+  };
+  const program = "rectB(5,\n  5);";
+  await startGame("go", { "go-cleg-source": program, "setup-rules": JSON.stringify(rules), "setup-title": "Review test" });
+  await click("#game-tab-button");
+  assert.equal(await evaluate('document.querySelector("#game-summary h3").textContent'), "Game · Go");
+  assert.equal(await evaluate('document.querySelector("#game-title").textContent'), "Review test");
+  assert.doesNotMatch(await evaluate('document.querySelector("#game-summary").textContent'), /Review test/);
+  const openSections = 'document.querySelectorAll("#game-summary details[open]").length';
+  assert.equal(await evaluate(openSections), 0);
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#game-summary summary"), el => el.textContent)'),
+    ["Board · 25 vertices", "Turn cycle", "Stone colors"]);
+  await click(".game-setup summary");
+  assert.equal(await evaluate('document.querySelector(".board-program").textContent'), program);
+  await click(".go-status details:first-child summary");
+  await click(".go-status details:last-child summary");
+  const choices = 'Array.from(document.querySelectorAll("#turn-status .go-stone"), item => item.ariaLabel)';
+  const active = 'document.querySelector(".go-schedule [aria-current=step]")';
+  const counts = 'Array.from(document.querySelectorAll(".go-color:first-of-type dd"), item => item.textContent)';
+  assert.deepEqual(await evaluate(choices), ["Color 1", "Color 2"]);
+  assert.match(await evaluate(`${active}.textContent`), /Protected⬤\(1\)Friendly⬤\(2\)/);
+  assert.match(await evaluate('document.querySelector(".go-color").textContent'), /Scores for Seat 1, Seat 2/);
+  await square("A1");
+  await click("#move-options button");
+  await waitFor(`${viewedNode} === "1"`);
+  assert.equal(await evaluate(openSections), 3, "playing preserves the expanded sections");
+  assert.ok(await evaluate(`${active}.matches("li:nth-child(2)")`), "same player, next turn");
+  assert.deepEqual(await evaluate(choices), ["Color 2"]);
+  assert.deepEqual(await evaluate(counts), ["1", "24", "1 / 2", "1 / 1", "0 / ∞"]);
+  await click("#first-node");
+  assert.equal(await evaluate(openSections), 3, "review preserves the expanded sections");
+  assert.deepEqual(await evaluate(choices), ["Color 1", "Color 2"]);
+  assert.deepEqual(await evaluate(counts), ["0", "0", "0 / 2", "0 / 1", "0 / ∞"]);
 }
 
 export async function projection(page) {

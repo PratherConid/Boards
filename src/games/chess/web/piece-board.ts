@@ -3,14 +3,14 @@ import { flatRing, selectionMarks, tileMoveMarks } from "../../../web/board/high
 import type { BoardLayout } from "../../../web/board/layout.js";
 import { billboardDisc, disc, prismPiece, type PrismPiece } from "../../../web/board/pieces.js";
 import { shape } from "../../../web/board/primitives.js";
-import type { BoardGraphic, BoardInstance, BoardPresenter, BoardView, PrepareBoard, PreparedBoard } from "../../../web/board/scene.js";
+import type { BoardFrameInput, BoardGraphic, BoardInstance, BoardPresenter, PrepareBoard, PreparedBoard } from "../../../web/board/scene.js";
 import { graphEdges, hexTiles, squareSelection, squareTiles } from "../../../web/board/surfaces.js";
 import { intersectionScene, vertexScene } from "../../../web/board/vertex-scene.js";
 
 interface PieceStyle {
   readonly graphics: readonly BoardGraphic[];
   model(piece: PieceView): PrismPiece | { glyph: string; ink: string };
-  selection(view: BoardView): readonly number[];
+  selection(view: BoardFrameInput): readonly number[];
   positionHighlight?(layout: BoardLayout, surface: "square" | "hexagon" | { billboardDepth: number }): (id: number) => BoardInstance;
   describePiece?: PreparedBoard["describePiece"];
 }

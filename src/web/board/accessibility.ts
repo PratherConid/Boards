@@ -1,6 +1,6 @@
 import type { PieceView } from "../../core/rules.js";
 import type { Vec3 } from "./geometry.js";
-import type { BoardInfo, BoardView, PreparedBoard } from "./scene.js";
+import type { BoardFrameInput, BoardInfo, PreparedBoard } from "./scene.js";
 
 // Keep button coordinates in board space. Using several CSS pixels per board
 // unit preserves subpixel precision when the browser lays out the buttons.
@@ -29,7 +29,7 @@ function describePiece(piece: PieceView | null, seats: readonly string[], custom
   return custom?.(piece) ?? `${color} ${piece.kind}`;
 }
 
-function annotations(info: BoardInfo, position: BoardView["position"]): ReadonlyMap<number, string[]> {
+function annotations(info: BoardInfo, position: BoardFrameInput["position"]): ReadonlyMap<number, string[]> {
   const labels = new Map<number, string[]>();
   const attach = (vertex: number, label: string) => {
     const entries = labels.get(vertex);
@@ -39,7 +39,8 @@ function annotations(info: BoardInfo, position: BoardView["position"]): Readonly
   for (const mark of info.markers ?? []) {
     for (const id of mark.vertices) attach(id, mark.label);
   }
-  for (const [id, color] of (position.decoration?.edgeColors ?? []).entries()) {
+  const edges = "decoration" in position ? position.decoration.edgeColors : [];
+  for (const [id, color] of edges.entries()) {
     if (color === null) continue;
     const [first, second] = info.board.edges[id];
     attach(first, `${info.seats[color]} line to ${info.board.vertices[second].label}`);
@@ -50,7 +51,7 @@ function annotations(info: BoardInfo, position: BoardView["position"]): Readonly
 }
 
 export function describeBoard(
-  info: BoardInfo, nodes: readonly HTMLButtonElement[], { position, enabled, selected }: BoardView,
+  info: BoardInfo, nodes: readonly HTMLButtonElement[], { position, enabled, selected }: BoardFrameInput,
   custom?: PreparedBoard["describePiece"],
 ): void {
   const available = new Set(enabled), draft = new Set(selected), labels = annotations(info, position);

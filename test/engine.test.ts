@@ -174,7 +174,9 @@ test("random decisions for every game replay as ordinary moves, including collap
     }
     const snapshot = session.snapshot();
     const restored = MatchSession.restore(snapshot);
-    assert.deepEqual(restored.game.view(restored.head), session.game.view(session.head), config.game);
+    const position = restored.game.view(restored.head);
+    assert.equal(position.game, config.game);
+    assert.deepEqual(position, session.game.view(session.head), config.game);
     if (config.game === "go") {
       // Spend both stone allowances before passing twice.
       assert.equal(session.revision, 4);

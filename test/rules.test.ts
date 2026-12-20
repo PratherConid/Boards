@@ -223,6 +223,32 @@ test("Go supports multiple offered colors, placement caps, forced pass, and scor
   assert.deepEqual(alternate.actions(0, [0]).options.map(option => option.label), ["1", "2"]);
 });
 
+test("Go counts territory separately from scoring and retains placements on the reviewed line", () => {
+  const tree = new GameTree(goRules({
+    ...standardGo(3, gridBoard(3, 1)), scoreRule: "stone", komi: [0, 0],
+    globalLimits: [1, null], playerLimits: [[1, null], [null, 2]],
+  }));
+  const first = tree.branch(0, placeStone(0, 1));
+  const capture = tree.branch(first, placeStone(1, 2));
+  const separate = tree.branch(first, placeStone(2, 2));
+  const taken = tree.view(capture);
+  assert.equal(taken.game, "go");
+  const setupFields = new Set(["rules", "settings", ...Object.keys(tree.config.rules)]);
+  assert.deepEqual(Object.keys(taken).filter(key => setupFields.has(key)), [], "the view keeps setup data on the game");
+  assert.deepEqual(taken.scores, [0, 1]);
+  assert.deepEqual(taken.captures, [0, 1]);
+  assert.deepEqual(taken.counts, [{ stones: 0, territory: 0 }, { stones: 1, territory: 2 }]);
+  assert.deepEqual(taken.placements, [[1, 0], [0, 1]]);
+  assert.deepEqual(taken.playable, [false, false]);
+  const other = tree.view(separate);
+  assert.equal(other.game, "go");
+  assert.deepEqual(other.counts, [{ stones: 1, territory: 0 }, { stones: 1, territory: 0 }]);
+  const before = tree.view(first);
+  assert.equal(before.game, "go");
+  assert.deepEqual(before.totals, [1, 0]);
+  assert.deepEqual(before.playable, [false, true]);
+});
+
 test("Three-player Protected Go lets two seats fill the eyes of a third seat's group", () => {
   const setup = Array<number>(15).fill(3);
   setup[6] = setup[8] = 0;

@@ -3,7 +3,7 @@ import { BoardViewport, project } from "./camera.js";
 import type { Point, Vec3 } from "./geometry.js";
 import { boardGestures } from "./gestures.js";
 import type { ProjectionMatrix } from "./layout.js";
-import type { BoardInfo, BoardPresenter, BoardView, PreparedBoard } from "./scene.js";
+import type { BoardFrameInput, BoardInfo, BoardPresenter, PreparedBoard } from "./scene.js";
 import { WebGLBoard } from "./webgl.js";
 
 const directions: Record<string, Point> = { ArrowLeft: [-1, 0], ArrowRight: [1, 0], ArrowUp: [0, -1], ArrowDown: [0, 1] };
@@ -22,7 +22,7 @@ export class BoardSurface {
   private presenter?: BoardPresenter;
   private prepared?: PreparedBoard;
   private appliedProjection?: ProjectionMatrix;
-  private view?: BoardView;
+  private view?: BoardFrameInput;
   private anchors: readonly Vec3[] = [];
   private matrix: Float32Array = new Float32Array(16);
   private pointerFocus = false;
@@ -133,8 +133,8 @@ export class BoardSurface {
     this.frame.setAttribute("aria-disabled", String(pending));
   }
 
-  update(position: BoardView["position"], enabled: readonly number[], selected: readonly number[],
-    control?: BoardView["control"]): void {
+  update(position: BoardFrameInput["position"], enabled: readonly number[], selected: readonly number[],
+    control?: BoardFrameInput["control"]): void {
     if (!this.info || !this.prepared) return;
     // A pointer pressed on one position cannot select a move on another.
     if (this.view?.position !== position) this.cancelGesture?.();

@@ -199,7 +199,6 @@ impl Config {
                 .collect::<Vec<_>>()
                 .join(", "),
         );
-        add("Turns per cycle", self.turns.len().to_string());
         if self.forced_pass_only {
             add("Passing", "Only when forced".into())
         }

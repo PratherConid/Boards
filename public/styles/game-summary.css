@@ -1,0 +1,68 @@
+.game-overview {
+  /* Leave room for overlay scrollbars on touch screens. */
+  min-width: 0;
+  padding-inline-end: 6px;
+}
+#game-summary {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: .85rem;
+  font-variant-numeric: tabular-nums;
+}
+#game-summary h3 { font-size: .96rem; }
+#game-summary details, .projection-editor {
+  min-width: 0;
+  border-bottom: 1px solid var(--divider);
+}
+#game-summary summary, .projection-editor summary {
+  cursor: pointer;
+  padding: 10px 0;
+  font-size: .85rem;
+  line-height: 1.35;
+  font-weight: 650;
+}
+#game-summary summary::marker, .projection-editor summary::marker { color: var(--accent); }
+#game-summary summary:hover, .projection-editor summary:hover { color: var(--accent); }
+#game-summary summary:focus-visible, .projection-editor summary:focus-visible { outline-offset: -2px; }
+
+.game-setup { border-bottom: 1px solid var(--divider); }
+.game-setup > p { padding: 10px 0; }
+#game-summary dl {
+  display: grid;
+  grid-template-columns: fit-content(50%) minmax(0, 1fr);
+  column-gap: 12px;
+}
+.game-setup dl { row-gap: 6px; padding: 10px 0; }
+#game-summary dt { color: var(--muted); }
+#game-summary dd { margin: 0; text-align: right; }
+.board-program {
+  margin: 0 0 10px;
+  padding: 8px;
+  max-height: 16em;
+  overflow: auto;
+  tab-size: 2;
+  white-space: pre-wrap;
+  font: .84rem / 1.45 ui-monospace, Consolas, monospace;
+  background: var(--paper);
+  border-radius: 6px;
+}
+
+.position-summary { container-type: inline-size; padding-top: 13px; }
+.seat-roster {
+  width: 100%;
+  margin: 6px 0;
+  border-spacing: 0 2px;
+  font-size: .83rem;
+  text-align: right;
+}
+.seat-roster th, .seat-roster td { padding: 6px; font-weight: 400; }
+.seat-roster th:first-child { text-align: left; }
+.seat-roster thead th { color: var(--muted); padding-block: 2px; }
+.seat-roster thead th, .seat-roster .seat-clock { white-space: nowrap; }
+.seat-roster tbody tr { background: var(--paper); }
+.seat-roster tbody .active, .seat-roster tbody .winner { background: var(--accent-soft); color: var(--strong); }
+.seat-roster tbody :is(.active, .winner) > * { font-weight: 650; }
+.seat-roster .seat-dot { display: inline-block; margin-right: 5px; }
+@container (width < 15rem) {
+  .seat-roster th, .seat-roster td { padding-inline: 3px; }
+}

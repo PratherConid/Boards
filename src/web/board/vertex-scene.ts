@@ -4,7 +4,7 @@ import type { VertexHighlight } from "./highlights.js";
 import type { BoardLayout } from "./layout.js";
 import { intersectionTarget } from "./pieces.js";
 import { lift, shape } from "./primitives.js";
-import type { BoardFrame, BoardInstance, BoardView } from "./scene.js";
+import type { BoardFrame, BoardFrameInput, BoardInstance } from "./scene.js";
 
 type DrawVertex = (at: Vec3, id: number, piece: PieceView | null) => readonly BoardInstance[];
 
@@ -20,7 +20,7 @@ interface VertexMarks {
 }
 
 export function intersectionScene(
-  layout: BoardLayout, view: BoardView, marks: VertexMarks, drawVertex?: DrawVertex,
+  layout: BoardLayout, view: BoardFrameInput, marks: VertexMarks, drawVertex?: DrawVertex,
 ): BoardFrame {
   return vertexScene(layout, view, (at, id, piece) => {
     const geometry = drawVertex?.(at, id, piece) ?? [];
@@ -31,7 +31,7 @@ export function intersectionScene(
 }
 
 export function vertexScene(
-  { points, spacing: s }: BoardLayout, { position, enabled, focus }: BoardView,
+  { points, spacing: s }: BoardLayout, { position, enabled, focus }: BoardFrameInput,
   drawVertex: DrawVertex, marks: VertexMarks,
 ): BoardFrame {
   const { selection, showLegal = true, dotRadius = .074, legalColor = "#4a7962", occupiedMarker } = marks;

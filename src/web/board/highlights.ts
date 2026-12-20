@@ -1,6 +1,6 @@
 import type { BoardLayout } from "./layout.js";
 import { lift, shape } from "./primitives.js";
-import type { BoardInstance, BoardView } from "./scene.js";
+import type { BoardFrameInput, BoardInstance } from "./scene.js";
 
 export type VertexHighlight = (id: number, color: string) => BoardInstance;
 
@@ -21,7 +21,7 @@ export function flatRing(
   };
 }
 
-export function selectionMarks({ selected, focus }: BoardView, highlight: VertexHighlight) {
+export function selectionMarks({ selected, focus }: BoardFrameInput, highlight: VertexHighlight) {
   const ids = new Set(selected);
   if (focus !== undefined) ids.delete(focus);
   return { highlight, selection: [...ids].map(id => highlight(id, "#1c775d")) };
