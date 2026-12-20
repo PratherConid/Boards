@@ -1,6 +1,6 @@
 use super::*;
-use crate::{game::Game, graph::Grid, moves::Choice};
-use serde_json::Value;
+use crate::{ai::ModelSpec, game::Game, graph::Grid, moves::Choice};
+use serde_json::{json, Value};
 
 fn config(size: usize) -> Value {
     json!({
@@ -11,83 +11,22 @@ fn config(size: usize) -> Value {
     })
 }
 
-#[test]
-fn keys_include_semantic_rules_but_ignore_paint_comments_seed_and_drawn_graph() {
-    let key = |settings| Go::new(settings).unwrap().encoder().key;
-    let baseline = key(config(3));
-    let mut changed = config(5);
-    changed["cleg"]["source"] = json!("// generate\nrectB( randInt((3), 6.0), randInt(3, 6) );");
-    changed["stones"][1] = json!("#abcdef");
-    changed["setup"] = json!(vec![0; 25]);
-    changed["setup"][7] = json!(2);
-    changed["maxPlies"] = json!(200);
-    changed["turns"][0]["stones"] = json!([2, 1]);
-    assert_eq!(baseline, key(changed.clone()));
-    for (field, value) in [
-        ("cleg", Value::Null),
-        ("forcedPassOnly", json!(true)),
-        ("allowSuicide", json!(true)),
-        ("scoreRule", json!("stone")),
-        ("koRule", json!("positional")),
-        ("globalLimits", json!([null, 5])),
-        ("komi", json!([0, 1])),
-        ("stoneOwners", json!([[1], [0]])),
-    ] {
-        let mut variant = changed.clone();
-        variant[field] = value;
-        assert_ne!(baseline, key(variant));
-    }
-    changed["cleg"]["source"] = json!("rectB(5,5);");
-    assert_ne!(baseline, key(changed));
+fn single_color_matcher() -> Value {
+    let mut m = serde_json::from_str::<Value>(include_str!("../../../../training/go-run.json"))
+        .unwrap()["gameConfigMatcher"]
+        .take();
+    m["cleg"] = json!(["rectB(randInt(3,6), randInt(3,6));"]);
+    m["komi"][1] = json!({"kind":"range","min":0,"max":0.5});
+    m
 }
 
-#[test]
-fn matching_compares_limit_presence_and_uses_the_models_saved_widths() {
-    let mut cfg = config(4);
-    cfg["turns"][0]["stones"] = json!([1]);
-    cfg["playerLimits"] = json!([[4, null], [null, 0]]);
-    cfg["globalLimits"] = json!([2, null]);
-    let source = Go::new(cfg.clone()).unwrap();
-    let mut model = source
-        .encoder()
-        .configure(&source, &options(0), None)
-        .unwrap()
-        .contract;
-    assert_eq!(
-        model.encoder_options["playerStoneBudget"],
-        json!([[3, 0], [0, 0]])
-    );
-    assert_eq!(model.encoder_options["globalStoneBudget"], json!([2, 0]));
-    assert_eq!(model.layout.vertex.len(), 11);
-    assert_eq!(model.layout.global.len(), 2 + 3 + 3 + 2);
-    cfg["maxPlies"] = json!(7);
-    cfg["playerLimits"][0][0] = json!(2);
-    cfg["globalLimits"][0] = json!(1);
-    let game = Go::new(cfg.clone()).unwrap();
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    {
-        use crate::ai::Evaluate;
-        assert_ne!(
-            source.opening_rules(&Value::Null),
-            game.opening_rules(&Value::Null)
-        );
-    }
-    let codec = game.encoder().bind(&game, &model).unwrap();
-    let start = game.initial().unwrap();
-    let placed = super::super::tests::play(&game, &start, &[0]);
-    assert_eq!(
-        codec.features(&game, &start, &[]).unwrap().context[5..],
-        [0., 0., 0.5, 0., 0.5]
-    );
-    assert_eq!(
-        codec.features(&game, &placed, &[]).unwrap().context[5..],
-        [0., 0.5, 0.75, 1., 1.]
-    );
-    cfg["playerLimits"][1][1] = Value::Null;
-    assert_ne!(game.encoder().key, Go::new(cfg).unwrap().encoder().key);
-    model.encoder_options.remove("globalStoneBudget");
-    assert!(game.encoder().bind(&game, &model).is_err());
+fn matcher() -> Value {
+    let mut m = single_color_matcher();
+    m["turns"][0]["values"] = json!([{"player":0,"stones":[1]}, {"player":0,"stones":[1,2]}]);
+    m
 }
+
+mod matching;
 
 fn options(depth: usize) -> serde_json::Map<String, Value> {
     if depth == 0 {
@@ -153,13 +92,14 @@ fn liberty_ramps_count_distinct_friendly_sites_for_the_current_turn() {
 #[test]
 fn the_model_fixes_group_scale_and_liberty_width_across_cleg_draws() {
     let game = Go::new(config(5)).unwrap();
-    let mut model = game
+    let contract = game
         .encoder()
         .configure(&game, &options(0), None)
         .unwrap()
         .contract;
-    assert_eq!(model.encoder_options["nBound"], 25);
-    let size = channel(&model.layout.vertex, "groupSize");
+    let mut model = ModelSpec::new(contract, matcher()).unwrap();
+    assert_eq!(model.contract.encoder_options["nBound"], 25);
+    let size = channel(&model.contract.layout.vertex, "groupSize");
     assert_eq!(size, 5 + 5);
     for side in [3, 5] {
         let draw = Go::new(config(side)).unwrap();
@@ -170,10 +110,13 @@ fn the_model_fixes_group_scale_and_liberty_width_across_cleg_draws() {
         assert_eq!(&x.nodes[5..size], [0., 0., 0.5, 0.75, 0.875]);
     }
     // 24 and 25 have the same width but a 25-vertex draw cannot fit 24.
-    model.encoder_options.insert("nBound".into(), json!(24));
-    assert_eq!(model.keys(), [game.encoder().key]);
+    model
+        .contract
+        .encoder_options
+        .insert("nBound".into(), json!(24));
+    assert!(game.encoder().matches(model.target()));
     assert!(game.encoder().bind(&game, &model).is_err());
-    model.encoder_options.remove("nBound");
+    model.contract.encoder_options.remove("nBound");
     assert!(game.encoder().bind(&game, &model).is_err());
 }
 
@@ -221,10 +164,12 @@ fn past_occupancy_uses_complete_plies_and_repeats_the_opening() {
         assert_eq!(draft.context, expected.context);
         expected.nodes[3 * layout.vertex.len() + selected] = 1.;
         assert_eq!(draft.nodes, expected.nodes);
-        let mut model = codec.contract;
-        assert_eq!(model.keys(), std::slice::from_ref(&encoder.key));
+        let mut m = matcher();
+        m["globalLimits"][0] = json!({"kind":"any"});
+        let mut model = ModelSpec::new(codec.contract, m).unwrap();
+        assert!(encoder.matches(model.target()));
         encoder.bind(&game, &model).unwrap();
-        model.layout.vertex.swap(0, 1);
+        model.contract.layout.vertex.swap(0, 1);
         assert!(encoder.bind(&game, &model).is_err());
     }
 }
@@ -281,7 +226,7 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
             .unwrap();
         let stride = codec.contract.layout.vertex.len();
         let past = channel(&codec.contract.layout.vertex, "pastOccupancy.1.1");
-        let mut model = json!(codec.contract);
+        let mut model = json!(ModelSpec::new(codec.contract, single_color_matcher()).unwrap());
         model["network"] = json!({"kind":"residual-graph-v1"});
         analysis
             .select(&game, "neural", Some(model.clone()))

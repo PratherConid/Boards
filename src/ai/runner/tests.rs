@@ -240,6 +240,10 @@ fn model_description_does_not_execute_a_resampled_program() {
         serde_json::from_str(include_str!("../../../training/go.json")).unwrap();
     // Syntactically valid, but no execution can produce a board.
     recipe["board"]["source"] = json!("rectB(0, randInt(1, 3));");
+    let mut matcher = serde_json::from_str::<Value>(include_str!("../../../training/go-run.json"))
+        .unwrap()["gameConfigMatcher"]
+        .take();
+    matcher["cleg"] = json!([recipe["board"]["source"]]);
     let mut pool = schedule::Pool::default();
     pool.push(recipe).unwrap();
     let Command::Describe { inputs, .. } =
@@ -247,7 +251,7 @@ fn model_description_does_not_execute_a_resampled_program() {
     else {
         unreachable!()
     };
-    let (spec, _) = describe(&pool, &inputs.encoder, None).unwrap();
-    assert_eq!(spec.encoder_options["nBound"], 25);
+    let (spec, _) = describe_model(&pool, &inputs.encoder, None, matcher).unwrap();
+    assert_eq!(spec.contract.encoder_options["nBound"], 25);
     assert!(pool.items[0].resolve(0, [0, 0], None).is_err());
 }

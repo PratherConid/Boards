@@ -16,7 +16,7 @@ use super::{
     store::{Store, Writer},
     Result,
 };
-use crate::ai::Contract;
+use crate::ai::{Contract, ModelSpec};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{
@@ -24,7 +24,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const FORMAT: &str = "boards-run-v7";
+const FORMAT: &str = "boards-run-v8";
 
 #[derive(Serialize, Deserialize)]
 pub struct SourceFile {
@@ -53,10 +53,7 @@ pub struct Run {
 }
 
 fn inputs(cfg: &Settings) -> Result<Vec<(&'static str, Value)>> {
-    let mut files = vec![
-        ("recipes.json", json!({"sources":cfg.sources})),
-        ("model-configs.json", json!({"sources":cfg.model_sources()})),
-    ];
+    let mut files = vec![("recipes.json", json!({"sources":cfg.sources}))];
     if let Some(gate) = &cfg.evaluation {
         files.push((
             "evaluation.json",
@@ -69,7 +66,7 @@ fn inputs(cfg: &Settings) -> Result<Vec<(&'static str, Value)>> {
 pub struct Opened<'a> {
     pub writer: Writer<'a>,
     pub run: Run,
-    pub contract: Contract,
+    pub model: ModelSpec,
     pub learner: Learner,
 }
 
@@ -78,7 +75,7 @@ pub fn open<'a>(store: &'a Store, args: &Args) -> Result<Opened<'a>> {
     // A new run becomes lockable when its complete initial state is published.
     // On resume acquire the lock before reading any mutable state.
     let writer;
-    let (run, contract, learner) = if args.resume {
+    let (run, model, learner) = if args.resume {
         writer = store.writer()?;
         Run::resume(store, args, session)?
     } else {
@@ -89,7 +86,7 @@ pub fn open<'a>(store: &'a Store, args: &Args) -> Result<Opened<'a>> {
     Ok(Opened {
         writer,
         run,
-        contract,
+        model,
         learner,
     })
 }
@@ -110,7 +107,7 @@ impl Run {
         store: &Store,
         args: &Args,
         mut session: Session,
-    ) -> Result<(Self, Contract, Learner)> {
+    ) -> Result<(Self, ModelSpec, Learner)> {
         let run = Self::read(store)?;
         args.check_offline(!run.retrain.is_empty())?;
         let saved = json!(run.settings);
@@ -137,9 +134,9 @@ impl Run {
         versions["commit"] = run.versions["commit"].clone();
         compare(&run.versions, &versions, "versions")?;
         compare(&run.optimizer, &session.optimizer, "optimizer")?;
-        let contract = Contract::read(run.spec.clone())?;
-        let learner = create(session, &run.spec, &contract, &run.settings)?;
-        Ok((run, contract, learner))
+        let model = ModelSpec::read(run.spec.clone())?;
+        let learner = create(session, &run.spec, &model.contract, &run.settings)?;
+        Ok((run, model, learner))
     }
 }
 
@@ -179,7 +176,7 @@ fn initialize(
     store: &Store,
     args: &Args,
     mut session: Session,
-) -> Result<(Run, Contract, Learner)> {
+) -> Result<(Run, ModelSpec, Learner)> {
     if store.root.try_exists()? && fs::read_dir(&store.root)?.next().is_some() {
         return Err("Choose an empty run directory or use --resume.".into());
     }
@@ -195,13 +192,14 @@ fn initialize(
             digest: files::hash(path)?,
         });
     }
-    let pool = runner::schedule::Pool::new(cfg.model_sources())?;
-    let (contract, mut sources) = runner::describe(&pool, &cfg.encoder(), cfg.grid.as_ref())?;
-    let alternatives = sources.split_off(cfg.sources.len());
-    let catalog = Catalog {
-        sources,
-        alternatives,
-    };
+    let pool = runner::schedule::Pool::new(cfg.sources.clone())?;
+    let (model, sources) = runner::describe_model(
+        &pool,
+        &cfg.encoder(),
+        cfg.grid.as_ref(),
+        cfg.game_config_matcher.clone(),
+    )?;
+    let catalog = Catalog { sources };
     // Imported families may supply weights absent from the declared sources.
     let empty = Default::default();
     catalog.families(
@@ -213,11 +211,11 @@ fn initialize(
         },
     )?;
     let opponent_bindings = identity::opponents(&cfg)?;
-    let mut spec = json!(contract);
+    let mut spec = json!(model);
     spec["network"] = cfg.network.clone();
     let versions = identity::versions(&session)?;
     let optimizer = session.optimizer.clone();
-    let mut learner = create(session, &spec, &contract, &cfg)?;
+    let mut learner = create(session, &spec, &model.contract, &cfg)?;
     let parent = store.root.parent().ok_or("Missing run parent.")?;
     let stage = tempfile::Builder::new()
         .prefix("")
@@ -284,5 +282,5 @@ fn initialize(
     }
     fs::rename(stage.path(), &store.root)?;
     let _ = stage.keep();
-    Ok((run, contract, learner))
+    Ok((run, model, learner))
 }

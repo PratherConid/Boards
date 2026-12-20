@@ -56,13 +56,13 @@ pub(super) fn train(args: Args) -> Result<()> {
     let store = Store { root };
     let Opened {
         run,
-        contract,
+        model,
         mut learner,
         mut writer,
     } = run::open(&store, &args)?;
     let cfg = &run.settings;
     let data = store.data();
-    let records = Records::new(&data, &contract, &cfg.training);
+    let records = Records::new(&data, &model, &cfg.training);
     let (mut progress, mut trainer, mut buffer) = if let Some(commit) = writer.latest(&run.id)? {
         let work = store.iteration(commit.progress.iteration);
         let snapshot: Snapshot = files::read(&work.folder.join("dataset.json"))?;

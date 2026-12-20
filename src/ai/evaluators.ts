@@ -1,17 +1,18 @@
-import type { EvaluatorInfo } from "../core/rules.js";
+import type { OpenGame } from "../games/catalog.js";
 import type { AvailableEvaluator, Checkpoint, CheckpointInfo } from "./types.js";
 
-export function publicInfo({ id, name, encoder, game, keys }: CheckpointInfo): CheckpointInfo {
-  return { id, name, encoder, game, keys };
+export function publicInfo({ id, name, target }: CheckpointInfo): CheckpointInfo {
+  return { id, name, target };
 }
 
-/** Discovery only sees the registered keys and the installed model metadata.
- * Every seed of the same board program has the same choices. */
-export function availableEvaluators(entries: readonly EvaluatorInfo[], files: readonly CheckpointInfo[] = []): AvailableEvaluator[] {
-  return entries.map(entry => ({
-    ...entry,
-    checkpoints: files.filter(file => entry.key && entry.encoder === file.encoder && file.keys.includes(entry.key)).map(publicInfo),
-  }));
+/** Send only public metadata. Rust uses the same game-specific matcher when
+ * opening a model for analysis or a player. */
+export function availableEvaluators(game: OpenGame, files: readonly CheckpointInfo[] = []): AvailableEvaluator[] {
+  return game.info.evaluators.map(entry => {
+    if (!entry.encoder || !files.length) return { ...entry, checkpoints: [] };
+    const matches = game.matchModels(entry.id, files.map(file => file.target));
+    return { ...entry, checkpoints: files.filter((_, i) => matches[i]).map(publicInfo) };
+  });
 }
 
 export function checkpointFor(files: readonly Checkpoint[] | undefined, id: string | undefined) {

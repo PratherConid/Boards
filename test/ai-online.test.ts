@@ -65,9 +65,10 @@ test("server analysis replays a private line without accepting checkpoints or co
   session.submit(0, data.report.candidates[0].move);
   const next = body();
   assert.equal(next.settings.algorithm, "mcts");
-  const { data: reply } = await request<{ report: Analysis }>("/ai", next);
+  const { data: reply } = await request<{ report: Analysis; serverVersion: string }>("/ai", next);
   session.submit(1, reply.report.candidates[0].move);
-  assert.ok(!JSON.stringify(reply).includes("gameConfigs"));
+  assert.equal(reply.serverVersion, info.version);
+  assert.deepEqual(Object.keys(reply).sort(), ["report", "serverVersion"]);
   for (const bad of [{ checkpoint: testCheckpoint() }, { actor: 0 }, { settings: { ...settings, visits: 513 } },
     { settings: { ...settings, algorithm: "unknown" } },
     { settings: { ...settings, algorithm: "constructor" } },

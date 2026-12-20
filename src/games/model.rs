@@ -1,0 +1,22 @@
+//! The enclosing ONNX header identifies the game. Always ask that game to
+//! parse its own matcher. No trial deserialization or board generation.
+use crate::{game::GameId, go, othello, Result};
+use serde_json::Value;
+
+#[derive(Clone, serde::Serialize)]
+#[serde(untagged)]
+pub enum GameConfigMatcher {
+    Go(Box<go::ModelMatcher>),
+    Othello(othello::ModelMatcher),
+}
+
+impl GameConfigMatcher {
+    pub fn read(game: &str, value: Value) -> Result<Self> {
+        let result = match game.parse::<GameId>() {
+            Ok(GameId::Go) => go::ModelMatcher::read(value).map(|m| Self::Go(Box::new(m))),
+            Ok(GameId::Othello) => othello::ModelMatcher::read(value).map(Self::Othello),
+            _ => return Err(format!("No network matcher registered for {game}.")),
+        };
+        result.map_err(|e| format!("Invalid {game} gameConfigMatcher: {e}"))
+    }
+}

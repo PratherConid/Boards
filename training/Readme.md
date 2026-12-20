@@ -62,10 +62,10 @@ The two Go starters use alternating seats, one color each, optional pass, area s
 
 ### Go vertex bound
 
-Choose one positive `nBound` large enough for every supported board, including alternatives. As in Goes, the [Go encoder](../Architecture.md#go-observations-and-history) uses its bit length for the number of liberty channels and divides group sizes by the bound. The run and each exported model store the resolved value. Smaller boards use the same channels and scale. Boards checks each actual draw against the bound.
+Choose one positive `nBound` large enough for every board covered by the matcher. As in Goes, the [Go encoder](../Architecture.md#go-observations-and-history) uses its bit length for the number of liberty channels and divides group sizes by the bound. The run and each exported model store the resolved value. Smaller boards use the same channels and scale. Boards checks each actual draw against the bound.
 
 - A CNN defaults to the product of its grid side lengths. A 9×9 grid gives `nBound = 81` and seven liberty channels.
-- A fixed graph defaults to its vertex count. For a graph model with multiple sizes or per-game board sampling, set a shared bound explicitly. The [graph starter](go-run.json) uses 81 for both random rectangles and fixed 9×9. To include 19×19, set `--n-bound 361` and include that program among the sources or alternatives.
+- A fixed graph defaults to its vertex count. For a graph model with multiple sizes or per-game board sampling, set a shared bound explicitly. The [graph starter](go-run.json) uses 81 for both random rectangles and fixed 9×9. To include 19×19, set `--n-bound 361` and add `rectB(19, 19);` to `gameConfigMatcher.cleg`. Add a corresponding source to train on it.
 
 Each game checks the selected model when preparing its inputs. An oversized board stops that task and reports the task index, run seed and Cleg seed. Training never resamples a board to make it fit. Changing the bound changes group-size inputs even when the channel count stays the same. Start a new run for a new bound. You can [replay raw games](#continue-initialize-or-reuse-data) with the new encoder.
 
@@ -124,6 +124,7 @@ $cfg = Get-Content training/go-cnn-run.json -Raw | ConvertFrom-Json
 $game = Get-Content training/go.json -Raw | ConvertFrom-Json
 $game.board.source = "cublatB(3, 4, 2);"
 $cfg.sources = @(@{ recipe = $game })
+$cfg.gameConfigMatcher.cleg = @($game.board.source)
 $cfg.grid = @{ sideLens = @(5, 7, 3); embedScale = 2; connPx = 2 }
 $path = Join-Path $PWD 'checkpoints/cube.json'
 [IO.File]::WriteAllText($path, ($cfg | ConvertTo-Json -Depth 20), [Text.UTF8Encoding]::new($false))
@@ -134,13 +135,13 @@ To compare architectures on identical data, use `--retrain` with a dataset snaps
 
 ## Run files and recovery
 
-Run artifacts stay under the repository root in ignored directories. Each run has its own ID even when the recipe and seed are identical. The current formats are `boards-run-v7`, `boards-dataset-v5` and `boards-selfplay-v7`. Each event has a `rule` shared with Boards game records. Only moves carry a `trace` with the rule ply, ordered action path through Finish and decision details. Start a new run with this format. Older self-play records cannot be mixed into it. The ONNX model format remains `boards-model-v1`. The directory names below follow the first example.
+Run artifacts stay under the repository root in ignored directories. Each run has its own ID even when the recipe and seed are identical. The current formats are `boards-run-v8`, `boards-dataset-v6` and `boards-selfplay-v7`. Each event has a `rule` shared with Boards game records. Only moves carry a `trace` with the rule ply, ordered action path through Finish and decision details. Start a new run with this format. Older self-play records cannot be mixed into it. The ONNX model format is `boards-model-v2`. The directory names below follow the first example.
 
 | Under `checkpoints/go/trial/` | Purpose |
 | --- | --- |
 | `run.json` | Expanded settings, source and model catalog, seeds, run ID, pinned opponents, optimizer settings, dependency and stream versions, and any warm-start or offline inputs. |
 | `initial.pt` | Learner's starting weights and input specification. The `initialWeights` digest in `run.json` identifies the exact file. Only a warm start uses this file for self-play. |
-| `recipes.json`, `model-configs.json` | Scheduled training sources and the full set of supported sources including alternatives, respectively. |
+| `recipes.json` | Scheduled training sources. The saved model specification in `run.json` records the resolved matcher. |
 | `evaluation.json` | When evaluation is enabled, the source quotas for a complete paired comparison. |
 | `data/games/`, `data/features/` | Raw JSONL trajectories and [finalized training records](../src/ai/runner/game_record.rs) in MessagePack. Each file is addressed by its content digest. |
 | `data/splits/` | Immutable additions to the [split history](../src/ai/runner/training/data/splits.rs). Each file identifies its parent by digest. |
@@ -185,14 +186,59 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 | `seed` | Unsigned 64-bit seed. Task index, split and stream name determine each random stream independently of scheduling. |
 | `modelSeed` | Unsigned 64-bit seed for initializing weights. Defaults to `seed`. Vary it to compare initializations on the same scheduled tasks. |
 | `sources` | Each entry has a `recipe` object or filename and optional `weight` (positive integer), `family` and `lineage` fields. Weights define a repeating schedule. Weights 2 and 1 give the first source two games and the second one game per cycle. |
-| `alternatives` | Additional recipe objects or filenames explicitly accepted by the model. These supply no training games. |
-| `encoder` | Registered Rust encoder. Go graph networks and CNNs use `go-graph-v3`, which encodes observations in vertex order. Othello uses `othello-v1`. All sources and alternatives must have compatible ordered channel layouts. |
-| `encoderOptions` | Go accepts [`nBound`](#go-vertex-bound) and [`pastOccu`](#go-occupancy-history). Othello takes no options. |
+| `gameConfigMatcher` | Required [game-specific predicates](#game-configuration-matchers) for accepting a setup. |
+| `encoder` | Registered Rust encoder. Go graph networks and CNNs use `go-graph-v4`, which encodes observations in vertex order. Othello uses `othello-v1`. All sources must have compatible ordered channel layouts. |
+| `encoderOptions` | Go accepts [`nBound`](#go-vertex-bound), [`pastOccu`](#go-occupancy-history) and [placement budget inputs](#go-placement-budget-inputs). Othello takes no options. |
 | `network` | `residual-graph-v1` takes `width` and `layers`. `residual-cnn-v1` defaults to `width` 64, `layers` equal to the longest side and `kernelSize` 3 (odd and at least 3). `pointwise-v1` takes `width` and requires a single value and a single extra action. Graph and CNN models can keep `auxiliary: true` when `training.ownership` is zero. This preserves the ownership head for transfer and leaves its weights unchanged during fitting. By default the head exists only for positive ownership loss. |
 | `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
 | `search` | Set `games` per iteration, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. Choose [`initialGames` and `teacherPolicy`](#choose-the-self-play-teacher) for self-play. See [exploration settings](#self-play-exploration). |
 | `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. `windowGames` bounds the training games in the replay window. `samplesPerFresh` limits optimizer rows per new training row in that window. Choose [policy and value targets](#how-training-examples-are-formed). |
 | `evaluation` | Set `pairs`, `visits`, optional `ms` for a second comparison, `opening`, a map of `opponents` to thresholds and the `incumbent` threshold. Set the entire section to `null` for training without automatic promotion, including multiplayer Go. |
+
+### Game configuration matchers
+
+Every training JSON must declare `gameConfigMatcher`. The [Go](go-run.json) and [Othello](othello-run.json) starters are complete examples. All fields must match together. Each declared source must pass before training begins. Adding a program or value to the matcher alone schedules no games. Retraining also checks each imported game against the new learner.
+
+| Predicate | Example | Meaning |
+| --- | --- | --- |
+| Any | `{"kind":"any"}` | Every valid value for this field, including `null` where the game permits it |
+| One of | `{"kind":"oneOf","values":[7.5]}` | Exactly one of the listed values. Use a nonempty list. |
+| Range | `{"kind":"range","min":5.5,"max":8.5}` | Numeric fields only, inclusive, with at least one endpoint. Excludes `null`. |
+
+**Othello** has a predicate for each dimension. For example, this accepts widths 6 and 8 with any valid height up to 10. It includes 6×10 even if that size never occurs in training.
+
+```json
+{
+  "gameConfigMatcher": {
+    "width": { "kind": "oneOf", "values": [6, 8] },
+    "height": { "kind": "range", "max": 10 }
+  }
+}
+```
+
+**Go** uses a list of programs and field predicates. Missing game settings take their usual defaults before matching. Supply every matcher field shown in [go-run.json](go-run.json), including the ones set to `any`.
+
+- `cleg` lists source strings. The [parser](../src/core/cleg/syntax/print.rs) normalizes spelling without running a program or drawing a seed. For boards without a program, the optional `graphs` list accepts exact adjacency lists in vertex order with each neighbor list sorted. Supply at least one program or graph.
+- `turns` has one predicate per turn in order. A listed turn includes `player`, `stones` and optional `friendly` and `protected` sets. Seat IDs start at 0 and stone IDs at 1. `stoneOwners` has one predicate per color on its set of scoring seats. `stones` matches the whole display palette. `setup` matches initial occupancy in vertex order. Use `{"kind":"oneOf","values":[[]]}` for an empty board of any size.
+- `komi` has one numeric predicate per seat. `koRule`, `scoreRule`, `allowSuicide` and `forcedPassOnly` accept `any` or `oneOf`. Broadening the accepted komi or rules does not add inputs telling the network which value is in use.
+- `playerLimits[color][seat]`, `globalLimits[color]` and `maxPlies` each accept a separate predicate. Array indices start at 0. `{"kind":"oneOf","values":[null,0,10]}` accepts unlimited, zero or ten. Use `[null]` in the list for unlimited alone, `{"kind":"range","min":0}` for every finite limit, or `{"kind":"any"}` for both.
+- Array lengths fix seat, color and turn counts across the model. When any accepted turn can offer several colors, the encoder saves `includeSelection: true` so that all sources use the same pending-site channel.
+
+### Go placement budget inputs
+
+Set `encoderOptions.playerStoneBudget` and `encoderOptions.globalStoneBudget` independently of matching. Omit either array to omit that entire group of inputs. Within an array, `null` omits a block. A width from 0 through 53 adds one bit for a finite limit and that many [remaining-count channels](../Architecture.md#go-observations-and-history). Width 0 retains just the bit. Unlimited play gives all zeros. A finite limit with zero remaining gives all ones.
+
+For example, this two-color, two-seat encoder tracks the first seat’s allowance for the first color, and whether there is a global limit for the second color. It uses five extra global channels.
+
+```json
+{
+  "encoderOptions": {
+    "nBound": 81,
+    "playerStoneBudget": [[3, null], [null, null]],
+    "globalStoneBudget": [null, 0]
+  }
+}
+```
 
 ### Choose the self-play teacher
 
@@ -288,9 +334,9 @@ Each pair reverses seats on the same setup and opening. A game with no player de
 
 ### Model metadata
 
-ONNX stores the model specification under `boards`. Its `gameConfigs` field lists the primary program and any compatible programs from the sources or `alternatives`. [Go matching](../Architecture.md#model-discovery-and-the-ui) compares the parsed program and rule fields. It never runs the program. The model’s `encoderOptions` also store the widths for any finite placement budgets, calculated once from the primary limits. Actual budgets can differ while their presence must match.
+ONNX stores the model specification under `boards`, including the resolved [`gameConfigMatcher`](#game-configuration-matchers). The [same Rust code](../Architecture.md#model-discovery-and-the-ui) checks the predicate for the dropdown and the selected network. Input widths, vertex bounds and CNN grid geometry belong to the encoder. The selected network checks the actual board when used.
 
-Training exports include a separate `boards.training` field with families, recipe digests, keys, alternatives and cumulative sampled decisions in `drawsThisRun`. Warm-start weights can include earlier experience. Only `boards` affects matching. To read an exported file with the training environment, run
+Training exports include a separate `boards.training` field with families, recipe digests and cumulative sampled decisions in `drawsThisRun`. Warm-start weights can include earlier experience. Only `boards` affects matching. To read an exported file with the training environment, run
 
 ```powershell
 & $python -B -c "import json,onnx,sys; m=onnx.load(sys.argv[1],load_external_data=False); print(json.dumps({p.key:json.loads(p.value) for p in m.metadata_props if p.key in ('boards','boards.training')},indent=2))" "$run\i-000001\candidate.onnx"
@@ -309,6 +355,7 @@ $cfg.sources = @(foreach ($name in $presets) {
   $game.board.source = [IO.File]::ReadAllText((Join-Path $PWD "public/board_presets/$name.cleg")).Trim()
   @{ recipe = $game }
 })
+$cfg.gameConfigMatcher.cleg = @(foreach ($source in $cfg.sources) { $source.recipe.board.source })
 $cfg.search.games = 90
 $cfg.encoderOptions.nBound = 2 * 13 * 13
 $cfg.training.splitBy = 'topology'
@@ -317,14 +364,14 @@ $path = Join-Path $PWD 'checkpoints/graphs.json'
 & $runner train --python $python --config $path --run checkpoints/graphs
 ```
 
-This model will accept new seeds of those programs. To also accept a particular fixed board, include its recipe in `alternatives`. For example, a random rectangle can generate a 9×9 result, but a fixed 9×9 constructor is a different program.
+This model accepts new seeds of those programs. To accept a fixed 9×9 rectangle as well, append `"rectB(9, 9);"` to `gameConfigMatcher.cleg`. A random rectangle that produces a 9×9 board has a different program identity.
 
 ## Run the native tools directly
 
 ```powershell
 $lab = ".\checkpoints\manual"
 New-Item -ItemType Directory -Force -Path $lab | Out-Null
-& $runner describe --config training/go.json --encoder go-graph-v3 --n-bound 81 --past-occu 8
+& $runner describe --config training/go.json --encoder go-graph-v4 --n-bound 81 --past-occu 8
 & $runner selfplay --config training/go.json --model uniform --n-bound 81 --past-occu 8 --games 8 --visits 48 --seed 431 --output "$lab\games.jsonl"
 & $runner replay --input "$lab\games.jsonl"
 & $runner replay --input "$lab\games.jsonl" --audit training/go.json
@@ -339,7 +386,7 @@ Standalone `selfplay` defaults to `--model uniform`. Use `--model default` to re
 
 `describe`, `selfplay` and `replay` accept `--encoder-options JSON` or the Go flags `--past-occu N` and `--n-bound N`. Use either flag alone or both together. An individual flag overrides just its field, so changing history depth during replay keeps the recorded bound. These flags configure the learner. A teacher always uses its own saved inputs. With no encoder flags, standalone self-play inherits a neural teacher’s settings or uses the game's defaults for a built-in teacher. Paired matches have no learner.
 
-`describe` prints the input specification and each declared source’s identity and configuration keys. A per-game Cleg program is parsed without being evaluated. Use a declared grid or vertex bound for that program. A fixed primary graph can provide its size if the bound is omitted. The runner resolves each player against the actual game when the task starts.
+`describe` prints the input specification and each declared source’s identity. Pass `--game-config-matcher <JSON>` to validate all sources and include the resolved predicate. Without this option the standalone command describes tensors only. A per-game Cleg program is parsed without being evaluated. Use a declared grid or vertex bound for that program. A fixed primary graph can provide its size if the bound is omitted. The runner resolves each player against the actual game when the task starts.
 
 Runner outputs are created exclusively. Choose new names when repeating a command. Use `--run` and `--start-index` or sorted `--indices` to give independently recorded self-play tasks unique IDs. The default split names are `train` and `match`. For equal-time matches replace `--visits` with `--ms`. The runner gives each worker one timed game and still batches across workers. Match game counts and starting indices must be even. Use `--opening 0` to let players act from the start. `rawOutcomes` includes every terminal game. Run `boards-ai evaluate MATCHES.jsonl` to score eligible pairs.
 

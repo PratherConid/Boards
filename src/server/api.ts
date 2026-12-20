@@ -24,7 +24,7 @@ async function serveAnalysis(body: Body<"analysis">, response: ServerResponse, a
     });
     if (response.destroyed) return;
     if (!report) throw new HttpError(503, "Server analysis stopped.");
-    const result = { report, info: analysis.info };
+    const result = { report, serverVersion: analysis.info.version };
     if (body.operation !== "continuous") return json(response, result);
     send(result);
   } catch (error) {

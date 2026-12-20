@@ -10,6 +10,7 @@ export function engineRules<K extends GameId>(config: GameRequest<K>):
     initial: info.root,
     allowAgreedDraw: features.draw,
     input, apply, checkpoint, rollback,
+    matchModels: (id, targets) => query("matchModels", { id, targets }),
     randomMove: ({ handle }, seed) => query("randomMove", { position: handle, seed }),
     view: ({ handle }) => query("view", { position: handle }),
     readNotation: features.notation ? ({ handle }, text) => query("notation", { position: handle, text }) : undefined,

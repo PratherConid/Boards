@@ -34,7 +34,6 @@ pub struct Description {
     pub recipe: String,
     pub family: String,
     pub lineage: Option<String>,
-    pub keys: Vec<String>,
 }
 
 pub struct Setup {
@@ -156,6 +155,16 @@ impl Declaration {
 }
 
 impl Source {
+    fn config(&self) -> &Value {
+        self.input.get("config").unwrap_or(&self.input)
+    }
+
+    pub(super) fn game(&self) -> Result<&str> {
+        self.config()["game"]
+            .as_str()
+            .ok_or_else(|| "Missing source game.".into())
+    }
+
     /// The catalog describes declared setups. It needs neither a branch
     /// selection nor the random streams used to instantiate a game.
     pub fn describe(
@@ -166,13 +175,12 @@ impl Source {
         let contract = if self.saved.is_none() && input["kind"] == "generated" {
             generated::describe(input, request)?
         } else {
-            crate::with_game(input.get("config").unwrap_or(input).clone(), request)?
+            crate::with_game(self.config().clone(), request)?
         };
         let entry = Description {
             recipe: self.recipe.clone(),
             family: self.family.clone(),
             lineage: self.saved.as_ref().map(|s| s.lineage.clone()),
-            keys: contract.keys(),
         };
         Ok((contract, entry))
     }
@@ -195,12 +203,7 @@ impl Source {
             let (resolved, provenance) = generated::resolve(input, seeds[0], seeds[1])?;
             (resolved, None, vec![], Some(provenance))
         } else {
-            (
-                input.get("config").unwrap_or(input).clone(),
-                None,
-                vec![],
-                None,
-            )
+            (self.config().clone(), None, vec![], None)
         };
         let origin = Origin {
             source,

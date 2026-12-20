@@ -42,7 +42,7 @@ impl VertexLayout {
         names.push("groupSize".into());
         // Boards asks for a site, then a color only when a turn offers
         // several. Ordinary Go never needs a draft channel.
-        let selected = c.turns.iter().any(|t| t.stones.len() > 1).then(|| {
+        let selected = input.include_selection.then(|| {
             names.push("selected".into());
             names.len() - 1
         });

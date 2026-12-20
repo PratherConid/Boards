@@ -9,7 +9,7 @@ use super::{
     },
     Locator,
 };
-use crate::ai::Contract;
+use crate::ai::ModelSpec;
 use hashlink::LruCache;
 use std::{path::Path, rc::Rc};
 
@@ -20,7 +20,7 @@ struct Entry {
 
 pub struct Records<'a> {
     pub(super) data: &'a Path,
-    pub contract: &'a Contract,
+    pub model: &'a ModelSpec,
     pub(super) training: &'a Training,
     capacity: usize,
     used: usize,
@@ -28,10 +28,10 @@ pub struct Records<'a> {
 }
 
 impl<'a> Records<'a> {
-    pub fn new(data: &'a Path, contract: &'a Contract, training: &'a Training) -> Self {
+    pub fn new(data: &'a Path, model: &'a ModelSpec, training: &'a Training) -> Self {
         Self {
             data,
-            contract,
+            model,
             training,
             capacity: training.cache_mib << 20,
             used: 0,
@@ -74,7 +74,7 @@ impl<'a> Records<'a> {
             let raw: Record = serde_json::from_slice(&Blob::Game.read(self.data, &loc.raw)?)?;
             let decoded = replay::decode(
                 &raw,
-                self.contract,
+                self.model,
                 None,
                 self.training.policy_target,
                 |_, _| {},

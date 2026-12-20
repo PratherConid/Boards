@@ -22,7 +22,7 @@ export interface RemoteSearch {
   timeMs?: number;
 }
 
-export interface RemoteResult { report: EngineReport; info: ServerInfo }
+export interface RemoteResult { report: EngineReport; serverVersion: string }
 export type RemoteUpdate = { progress: Evaluation } | RemoteResult | { error: string };
 
 export function remoteSearch(request: SearchRequest): RemoteSearch {

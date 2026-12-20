@@ -66,7 +66,7 @@ impl Schedule<'_> {
         raw: &[u8],
     ) -> Result<usize> {
         let cfg = &self.run.settings;
-        let contract = records.contract;
+        let contract = &records.model.contract;
         if r.run != self.run.id
             || r.split != "train"
             || !self.tasks.contains(&r.index)
@@ -156,7 +156,7 @@ pub fn collect(
     runtime: &Runtime,
 ) -> Result<Collection> {
     let cfg = &run.settings;
-    let contract = records.contract;
+    let contract = &records.model.contract;
     let search = &cfg.search;
     let offline = !run.retrain.is_empty();
     let teacher = if offline {

@@ -28,6 +28,7 @@ def small_go(*, cnn=False):
     cfg = load(ROOT / "training" / ("go-cnn-run.json" if cnn else "go-run.json"))
     recipe = load(ROOT / "training/go.json")
     recipe["board"]["source"] = "rectB(4, 4);"
+    cfg["gameConfigMatcher"]["cleg"] = [recipe["board"]["source"]]
     recipe["rules"]["maxPlies"] = 3
     cfg.update(sources=[{"recipe": recipe}], evaluation=None)
     cfg["network"].update(width=8, layers=1)

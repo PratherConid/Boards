@@ -6,7 +6,7 @@ use super::{
     search::Rollouts,
     task::{Request, Step, Task},
     tensors::Batch,
-    Budget, Contract, Evaluate, Prediction, Registry, Search,
+    Budget, Evaluate, ModelSpec, Prediction, Registry, Search,
 };
 use crate::{
     game::{Position, Sampler},
@@ -60,8 +60,8 @@ impl<G: Evaluate> Analysis<G> {
 
     pub fn select(&mut self, game: &G, id: &str, spec: Option<Value>) -> Result<()> {
         let entry = self.registry.get(id)?;
-        let contract = spec.map(Contract::read).transpose()?;
-        self.binding = entry.prepare(game, contract.as_ref())?;
+        let model = spec.map(ModelSpec::read).transpose()?;
+        self.binding = entry.prepare(game, model.as_ref())?;
         self.cache = Cache::new(16 << 20);
         self.tree.clear();
         Ok(())

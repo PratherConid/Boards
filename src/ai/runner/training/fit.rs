@@ -175,15 +175,9 @@ impl Trainer {
             .catalog
             .sources
             .iter()
-            .map(|s| json!({"family":s.family,"recipe":s.recipe,"keys":s.keys}))
+            .map(|s| json!({"family":s.family,"recipe":s.recipe}))
             .collect::<Vec<_>>();
-        let alternatives = run
-            .catalog
-            .alternatives
-            .iter()
-            .map(|s| &s.keys)
-            .collect::<Vec<_>>();
-        let provenance = json!({"sources":sources,"alternatives":alternatives,"drawsThisRun":self.state.sampler.exposure,
+        let provenance = json!({"sources":sources,"drawsThisRun":self.state.sampler.exposure,
         "offline":!run.retrain.is_empty(),"warmStart":run.warm.is_some()});
         files::stage(&work.folder.join("candidate.pt"), |path| {
             Ok(self.learner.save_weights(

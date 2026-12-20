@@ -1,6 +1,6 @@
 //! Only the public interface of ONNX ModelProto is needed for discovery.
 //! Protobuf skips the parameter payloads. ONNX Runtime loads and runs the graph.
-use super::Contract;
+use super::ModelSpec;
 use crate::Result;
 use prost::Message;
 use serde_json::{json, Value};
@@ -120,14 +120,13 @@ pub fn read(bytes: &[u8]) -> Result<Value> {
     }
     let spec: Value =
         serde_json::from_str(&header.value).map_err(|_| "Invalid Boards metadata.")?;
-    let contract = Contract::read(spec.clone())?;
-    let ports = super::ports::Ports::new(&contract)?;
+    let model = ModelSpec::read(spec.clone())?;
+    let ports = super::ports::Ports::new(&model.contract)?;
     check(&graph.inputs, &ports.inputs)?;
     check(&graph.outputs, &ports.outputs)?;
     let info = json!({
         "inputs": ports.inputs.iter().filter(|port|graph.inputs.iter().any(|p|p.name==port.name)).collect::<Vec<_>>(),
-        "id":format!("{:x}",Sha256::digest(bytes)), "game":contract.game,
-        "keys":contract.keys(), "encoder":contract.encoder, "spec":spec,
+        "id":format!("{:x}",Sha256::digest(bytes)), "target":model.target(), "spec":spec,
     });
     Ok(info)
 }

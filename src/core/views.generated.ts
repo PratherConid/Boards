@@ -74,7 +74,6 @@ export type EvaluatorInfo = {
     readonly id: string;
     readonly label: string;
     readonly encoder?: string;
-    readonly key?: string;
 };
 export type Features = {
     readonly preview: boolean;
@@ -139,6 +138,12 @@ export type Initialization<Resolved> = {
     readonly features: Features;
     readonly markers: ReadonlyArray<VertexMarker>;
     readonly settings: ReadonlyArray<Setting>;
+};
+export type ModelTarget = {
+    readonly game: string;
+    readonly rulesRevision: number;
+    readonly encoder: string;
+    readonly gameConfigMatcher: object;
 };
 export type MoveChoice = {
     readonly move: Move;

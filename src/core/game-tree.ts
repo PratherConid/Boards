@@ -3,7 +3,7 @@ import { freezeRecord, recordKey } from "./record.js";
 import { sampleOutcome, uniformIndex, type RandomIndex } from "./chance.js";
 import { selectByLabel } from "./commands.js";
 import { inactiveActions, type ActionId, type ActionIndex, type Move, type MoveChoice } from "./move.js";
-import { terminationKinds, type GameResult, type PositionStatus, type PositionSummary, type PositionView, type RuleEvent, type RulePosition, type Rules } from "./rules.js";
+import { terminationKinds, type GameResult, type ModelTarget, type PositionStatus, type PositionSummary, type PositionView, type RuleEvent, type RulePosition, type Rules } from "./rules.js";
 
 export type NodeId = Id64;
 export type NodeIndex = number;
@@ -41,6 +41,10 @@ export class GameTree<Position extends RulePosition, Definition = unknown> {
   }
 
   get config(): Definition { return this.rules.resolved; }
+
+  matchModels(id: string, targets: readonly ModelTarget[]) {
+    return this.rules.matchModels(id, targets);
+  }
 
   get info() {
     const { id, version, title, board, seats, colors, markers, settings, samplers, evaluators, allowAgreedDraw } = this.rules;

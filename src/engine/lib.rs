@@ -18,6 +18,8 @@ mod datalog;
 mod dots;
 mod event;
 mod game;
+#[path = "../games/model.rs"]
+mod game_model;
 #[path = "../games/views.rs"]
 mod game_views;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]

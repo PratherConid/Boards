@@ -28,10 +28,8 @@ pub struct Origin {
     pub seed: Option<u32>,
 }
 
-impl Origin {
-    pub fn identity(&self) -> Result<String> {
-        syntax::identity(&self.source)
-    }
+pub fn program_identity(source: &str) -> Result<String> {
+    syntax::identity(source)
 }
 
 pub enum Output {

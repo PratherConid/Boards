@@ -10,7 +10,7 @@ use super::{
 };
 use crate::ai::{selfplay::Weights, tensors::StaticInputs};
 use crate::{
-    ai::{evaluation::utilities, Codec, Contract, Evaluate, Registry},
+    ai::{evaluation::utilities, Codec, Contract, Evaluate, ModelSpec, Registry},
     GameOperation, Result,
 };
 use serde_json::json;
@@ -30,7 +30,7 @@ pub(super) struct Replay<'a> {
     /// Diagnostics can consume the original weights before normalization.
     pub observe: &'a mut dyn FnMut(&targets::Example, Weights),
     pub encoder: &'a EncoderArgs,
-    pub learner: Option<&'a Contract>,
+    pub learner: Option<&'a ModelSpec>,
     pub teacher: Option<&'a super::lineup::Selection>,
 }
 
@@ -40,7 +40,7 @@ impl Replay<'_> {
     fn codec<G: Evaluate>(&self, game: &G, registry: &Registry<G>) -> Result<Option<Codec<G>>> {
         if let Some(spec) = self.learner {
             let encoder = registry
-                .training_encoder(Some(&spec.encoder))?
+                .training_encoder(Some(&spec.contract.encoder))?
                 .ok_or("No encoder for this learner.")?;
             let codec = encoder.bind(game, spec)?;
             if self.policy.is_none() {
@@ -69,7 +69,7 @@ impl Replay<'_> {
 
 pub(super) fn decode(
     record: &Record,
-    learner: &Contract,
+    learner: &ModelSpec,
     teacher: Option<&super::lineup::Selection>,
     target: PolicyTarget,
     mut observe: impl FnMut(&targets::Example, Weights),

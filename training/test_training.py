@@ -77,6 +77,7 @@ class Training(RunnerCase):
     def test_cnn_replays_real_3d_geometry_and_exports(self):
         cfg = small_go(cnn=True)
         cfg["sources"][0]["recipe"]["board"]["source"] = "cublatB(3, 2, 2);"
+        cfg["gameConfigMatcher"]["cleg"] = ["cublatB(3, 2, 2);"]
         cfg["grid"] = dict(sideLens=[5, 3, 3], connPx=2, embedScale=2)
         run = self.train("cube", cfg, "--past-occu", 8)
         spec = load(run / "run.json")["spec"]
@@ -123,6 +124,12 @@ class Training(RunnerCase):
         cfg = small_go()
         second = copy.deepcopy(cfg["sources"][0])
         second["recipe"]["board"]["source"] = "rectB(4, 5);"
+        second["recipe"]["rules"]["turns"][0]["stones"] = [1, 2]
+        second["recipe"]["rules"]["globalLimits"] = [3, None]
+        cfg["gameConfigMatcher"]["cleg"].append("rectB(4, 5);")
+        cfg["gameConfigMatcher"]["turns"][0] = {"kind": "any"}
+        cfg["gameConfigMatcher"]["globalLimits"][0] = {"kind": "oneOf", "values": [None, 3]}
+        cfg["encoderOptions"]["globalStoneBudget"] = [2, None]
         cfg["sources"].append(second)
         run = self.train("resident", cfg, "--past-occu", 3, "--initial-games", 6)
         self.train("resident", None, "--past-occu", 2, error="encoderOptions.pastOccu")
@@ -150,7 +157,8 @@ class Training(RunnerCase):
         for game in load(second / "dataset.json")["fresh"]:
             raw = run / "data/games" / (game["raw"] + ".jsonl")
             record = load(raw)
-            self.assertEqual(record["encoderOptions"], {"nBound": 81, "pastOccu": 3})
+            self.assertEqual(record["encoderOptions"], {"nBound": 81, "pastOccu": 3,
+                                                        "includeSelection": True, "globalStoneBudget": [2, None]})
             teacher, = record["teachers"]
             self.assertTrue(teacher["policy"]["adaptive"])
             self.assertEqual(teacher["model"], service["model"])
@@ -165,9 +173,11 @@ class Training(RunnerCase):
         game["rules"].update(seatCount=3, stones=["#112233", "#334455", "#667788"], komi=[0, 0, 0],
                              turns=[{"player": i, "stones": [i + 1]} for i in range(3)])
         game["board"]["source"] = "rectB(4, 5);"
-        alternative = copy.deepcopy(game)
-        alternative["board"]["source"] = "rectB(randInt(4, 8), 5);"
-        cfg.update(alternatives=[alternative], grid={"sideLens": [4, 5]})
+        cfg["grid"] = {"sideLens": [4, 5]}
+        slots = [{"kind": "any"} for _ in range(3)]
+        cfg["gameConfigMatcher"].update(cleg=["rectB(4, 5);", "rectB(randInt(4, 8), 5);"],
+                                        turns=slots, stoneOwners=slots, komi=slots,
+                                        playerLimits=[slots] * 3, globalLimits=slots)
         cfg["training"]["windowGames"] = 1
         run = self.train("multi", cfg, "--initial-games", 3, "--iterations", 2)
         first = load(run / "i-000001/manifest.json")

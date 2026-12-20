@@ -44,6 +44,10 @@ pub enum Request {
         id: String,
         checkpoint: Option<Value>,
     },
+    MatchModels {
+        id: String,
+        targets: Vec<crate::ai::ModelTarget>,
+    },
     Analyze {
         #[serde(flatten)]
         settings: Settings,
@@ -132,6 +136,18 @@ impl<G: Evaluate> Runtime for Store<G> {
     fn request(&mut self, id: Option<Id>, request: Request, sequence: Id) -> Result<Value> {
         let game = &*self.game;
         match request {
+            Request::MatchModels { id, targets } => {
+                let encoder = self
+                    .analysis
+                    .registry
+                    .get(&id)?
+                    .encoder()
+                    .ok_or("This evaluator takes no network.")?;
+                return Ok(json!(targets
+                    .into_iter()
+                    .map(|t| encoder.matches(t))
+                    .collect::<Vec<_>>()));
+            }
             Request::Resume { ticket, prediction } => {
                 return self.analysis.resume(ticket, prediction, sequence);
             }
@@ -173,6 +189,7 @@ impl<G: Evaluate> Runtime for Store<G> {
         };
         match request {
             Request::Init { .. }
+            | Request::MatchModels { .. }
             | Request::Resume { .. }
             | Request::Cancel
             | Request::Rollback { .. }

@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
 import test from "node:test";
 import { testCheckpoint } from "./ai-fixture.js";
 import { engineOptions } from "../src/ai/options.js";
@@ -25,14 +26,35 @@ test("checkpoint choices depend on the declared Cleg program across different bo
     return new MatchSession({ game: "go", rules }, "Rectangle");
   };
   const small = start(0), large = start(1);
-  const { key, encoder } = small.game.info.evaluators.find(e => e.id === "neural")!;
-  const graph = { name: "Graph", id: "graph", game: "go", encoder: encoder!, keys: [key!] };
+  const { encoder, gameConfigMatcher } = JSON.parse(readFileSync("training/go-run.json", "utf8"));
+  const target = { game: "go", rulesRevision: small.game.info.version, encoder,
+    gameConfigMatcher: { ...gameConfigMatcher, cleg: [source] } };
+  const graph = { name: "Graph", id: "graph", target };
   const cnn = { ...graph, name: "CNN", id: "cnn" };
-  const files = [graph, cnn, { ...graph, id: "other", keys: ["other-rules"] }];
+  const files = [graph, cnn, { ...graph, id: "other", target: { ...target, gameConfigMatcher } }];
   assert.deepEqual([small, large].map(s => s.game.info.board.vertices.length), [12, 16]);
   const a = engineOptions(small.game, files), b = engineOptions(large.game, files);
   assert.deepEqual(a.evaluators, b.evaluators);
   assert.deepEqual(a.evaluators.find(e => e.id === "neural")!.checkpoints.map(c => c.id), ["graph", "cnn"]);
+});
+
+test("Othello checks both axes of the ONNX matcher in discovery and when loading the network", async () => {
+  const width = { kind: "oneOf", values: [6, 10] };
+  const height = { kind: "range", min: 4, max: 8 };
+  const checkpoint = testCheckpoint(0.1, "rectangles", 16, { width, height });
+  const agent = new NativeMcts(new WorkerGame());
+  for (const [w, h, matches] of [[6, 4, true], [10, 8, true], [8, 6, false], [6, 10, false]] as const) {
+    const session = new MatchSession({ game: "othello", dimensions: { width: w, height: h } }, "Othello");
+    const entry = engineOptions(session.game, [checkpoint]).evaluators.find(e => e.id === "neural")!;
+    assert.equal(entry.checkpoints.length, Number(matches));
+    const task = request(session, 2);
+    const result = agent.search({ ...task, checkpoint,
+      settings: { ...task.settings, evaluator: entry.id, checkpointId: checkpoint.id } });
+    if (matches) await result;
+    else await assert.rejects(result, /does not match/);
+  }
+  assert.throws(() => testCheckpoint(0, "incomplete", 16, { width }), /gameConfigMatcher/);
+  assert.throws(() => testCheckpoint(0, "reversed", 16, { width, height: { ...height, min: 10 } }), /height/);
 });
 
 test("search stays outside the recorded tree and returns complete legal moves in all games", async () => {

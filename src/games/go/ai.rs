@@ -54,43 +54,6 @@ fn relative_values(world: &World, scores: &[f64], value: impl Fn(f64) -> f32) ->
         .collect()
 }
 
-fn sorted(ids: &[u64]) -> Vec<u64> {
-    let mut ids = ids.to_vec();
-    ids.sort_unstable();
-    ids
-}
-
-impl Config {
-    pub(super) fn common_rule_fields(&self) -> Value {
-        let c = self;
-        // Each turn's three color lists represent sets in Goes. Only the
-        // order of turns, seats and stone IDs carries meaning here.
-        let turns: Vec<_> = c
-            .turns
-            .iter()
-            .map(|t| {
-                json!({
-                    "player":t.player,
-                    "stones":sorted(&t.stones),
-                    "protected":sorted(&t.protected),
-                    "friendly":sorted(&t.friendly),
-                })
-            })
-            .collect();
-        json!({
-            "seatCount":c.seat_count,
-            "stoneCount":c.stones.len(),
-            "turns":turns,
-            "stoneOwners":c.stone_owners.iter().map(|row| sorted(row)).collect::<Vec<_>>(),
-            "forcedPassOnly":c.forced_pass_only,
-            "allowSuicide":c.allow_suicide,
-            "scoreRule":c.score_rule,
-            "komi":c.komi,
-            "koRule":c.ko_rule,
-        })
-    }
-}
-
 impl Evaluate for Go {
     fn evaluators(&self) -> Vec<Registration<Self>> {
         vec![
@@ -116,12 +79,23 @@ impl Evaluate for Go {
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     fn opening_rules(&self, _: &Value) -> Value {
-        let mut rules = self.config.common_rule_fields();
-        rules["playerLimits"] = json!(self.config.player_limits);
-        rules["globalLimits"] = json!(self.config.global_limits);
-        rules["maxPlies"] = json!(self.config.max_plies);
-        rules["setup"] = json!(self.config.setup);
-        rules
+        let c = &self.config;
+        let mut turns = c.turns.clone();
+        for turn in &mut turns {
+            turn.sort_sets();
+        }
+        let mut owners = c.stone_owners.clone();
+        for row in &mut owners {
+            row.sort_unstable();
+        }
+        json!({
+            "seatCount":c.seat_count, "stoneCount":c.stones.len(),
+            "turns":turns, "stoneOwners":owners,
+            "forcedPassOnly":c.forced_pass_only, "allowSuicide":c.allow_suicide,
+            "scoreRule":c.score_rule, "komi":c.komi, "koRule":c.ko_rule,
+            "playerLimits":c.player_limits, "globalLimits":c.global_limits,
+            "maxPlies":c.max_plies, "setup":c.setup,
+        })
     }
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]

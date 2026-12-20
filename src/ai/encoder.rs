@@ -1,9 +1,10 @@
-//! Discovery depends only on a game's declared rules and board program.
+//! Discovery compares a model's declared predicate with the game's setup.
 //! A selected model binds its own input layout to the concrete game.
 use super::{
     grid::GridSpec,
-    model::{setup_key, Contract, EncoderOptions, Layout, ModelConfig},
+    model::{Contract, EncoderOptions, Layout, ModelSpec, ModelTarget},
     scorer::Codec,
+    GameConfigMatcher,
 };
 use crate::{game::Game, Result};
 
@@ -11,10 +12,9 @@ type BuildCodec<G> = dyn Fn(Encoding<'_>) -> Result<Codec<G>>;
 
 pub struct Encoder<G: Game> {
     pub id: &'static str,
-    pub key: String,
     game: &'static str,
     revision: usize,
-    config: ModelConfig,
+    accepts: Box<dyn Fn(&GameConfigMatcher) -> bool>,
     build: Box<BuildCodec<G>>,
 }
 
@@ -24,11 +24,11 @@ pub struct Encoding<'a> {
     pub options: EncoderOptions,
     pub grid: Option<&'a GridSpec>,
     pub vertices: Option<usize>,
+    pub matcher: Option<&'a GameConfigMatcher>,
     pub expected_layout: Option<&'a Layout>,
     game: &'static str,
     revision: usize,
     id: &'static str,
-    config: &'a ModelConfig,
 }
 
 /// New model settings can be applied directly to a set of rules. Only a
@@ -36,6 +36,7 @@ pub struct Encoding<'a> {
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 pub struct ModelRequest<'a> {
     pub encoder: Option<&'a str>,
+    pub matcher: Option<&'a GameConfigMatcher>,
     pub options: &'a EncoderOptions,
     pub grid: Option<&'a GridSpec>,
 }
@@ -49,7 +50,6 @@ impl Encoding<'_> {
             encoder: self.id.into(),
             encoder_options: self.options,
             layout,
-            game_configs: vec![self.config.clone()],
             grid: self.grid.cloned(),
         }
     }
@@ -60,15 +60,14 @@ impl<G: Game> Encoder<G> {
         game: &'static str,
         revision: usize,
         id: &'static str,
-        config: ModelConfig,
+        accepts: impl Fn(&GameConfigMatcher) -> bool + 'static,
         build: impl Fn(Encoding<'_>) -> Result<Codec<G>> + 'static,
     ) -> Self {
         Self {
             game,
             revision,
             id,
-            key: setup_key(game, revision, id, &config),
-            config,
+            accepts: Box::new(accepts),
             build: Box::new(build),
         }
     }
@@ -78,22 +77,53 @@ impl<G: Game> Encoder<G> {
         options: &EncoderOptions,
         grid: Option<&GridSpec>,
         vertices: Option<usize>,
+        matcher: Option<&GameConfigMatcher>,
         expected_layout: Option<&Layout>,
     ) -> Result<Codec<G>> {
         (self.build)(Encoding {
             options: options.clone(),
             grid,
             vertices,
+            matcher,
             expected_layout,
             game: self.game,
             revision: self.revision,
             id: self.id,
-            config: &self.config,
         })
     }
 
-    pub fn bind(&self, game: &G, model: &Contract) -> Result<Codec<G>> {
-        if !model.keys().contains(&self.key) {
+    fn compatible(
+        &self,
+        game: &str,
+        revision: usize,
+        encoder: &str,
+        matcher: &GameConfigMatcher,
+    ) -> bool {
+        self.game == game
+            && self.revision == revision
+            && self.id == encoder
+            && (self.accepts)(matcher)
+    }
+
+    pub fn matches(&self, target: ModelTarget) -> bool {
+        GameConfigMatcher::read(&target.game, target.game_config_matcher).is_ok_and(|matcher| {
+            self.compatible(
+                &target.game,
+                target.rules_revision,
+                &target.encoder,
+                &matcher,
+            )
+        })
+    }
+
+    pub fn bind(&self, game: &G, network: &ModelSpec) -> Result<Codec<G>> {
+        let model = &network.contract;
+        if !self.compatible(
+            &model.game,
+            model.rules_revision,
+            &model.encoder,
+            &network.game_config_matcher,
+        ) {
             return Err(format!(
                 "The model does not match this {} setup and encoder.",
                 self.game
@@ -103,6 +133,7 @@ impl<G: Game> Encoder<G> {
             &model.encoder_options,
             model.grid.as_ref(),
             Some(game.info().board.len()),
+            Some(&network.game_config_matcher),
             Some(&model.layout),
         )?;
         if codec.contract.layout != model.layout
@@ -118,8 +149,17 @@ impl<G: Game> Encoder<G> {
         if let Some(id) = request.encoder.filter(|&id| id != self.id) {
             return Err(format!("Unknown training encoder '{id}'."));
         }
+        if request.matcher.is_some_and(|m| !(self.accepts)(m)) {
+            return Err("The declared source is outside gameConfigMatcher.".into());
+        }
         Ok(self
-            .codec(request.options, request.grid, vertices, None)?
+            .codec(
+                request.options,
+                request.grid,
+                vertices,
+                request.matcher,
+                None,
+            )?
             .contract)
     }
 
@@ -130,6 +170,6 @@ impl<G: Game> Encoder<G> {
         options: &EncoderOptions,
         grid: Option<&GridSpec>,
     ) -> Result<Codec<G>> {
-        self.codec(options, grid, Some(game.info().board.len()), None)
+        self.codec(options, grid, Some(game.info().board.len()), None, None)
     }
 }

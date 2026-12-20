@@ -11,7 +11,37 @@
       "recipe": "go-9x9.json"
     }
   ],
-  "encoder": "go-graph-v3",
+  "gameConfigMatcher": {
+    "cleg": ["rectB(randInt(5, 7), randInt(5, 7));", "rectB(9, 9);"],
+    "stones": { "kind": "any" },
+    "turns": [
+      { "kind": "oneOf", "values": [{ "player": 0, "stones": [1] }] },
+      { "kind": "oneOf", "values": [{ "player": 1, "stones": [2] }] }
+    ],
+    "stoneOwners": [
+      { "kind": "oneOf", "values": [[0]] },
+      { "kind": "oneOf", "values": [[1]] }
+    ],
+    "komi": [
+      { "kind": "oneOf", "values": [0] },
+      { "kind": "oneOf", "values": [7.5] }
+    ],
+    "playerLimits": [
+      [{ "kind": "oneOf", "values": [null] }, { "kind": "oneOf", "values": [null] }],
+      [{ "kind": "oneOf", "values": [null] }, { "kind": "oneOf", "values": [null] }]
+    ],
+    "globalLimits": [
+      { "kind": "oneOf", "values": [null] },
+      { "kind": "oneOf", "values": [null] }
+    ],
+    "koRule": { "kind": "oneOf", "values": ["situational"] },
+    "scoreRule": { "kind": "oneOf", "values": ["area"] },
+    "forcedPassOnly": { "kind": "oneOf", "values": [false] },
+    "allowSuicide": { "kind": "oneOf", "values": [false] },
+    "maxPlies": { "kind": "any" },
+    "setup": { "kind": "any" }
+  },
+  "encoder": "go-graph-v4",
   "grid": {
     "sideLens": [
       9,

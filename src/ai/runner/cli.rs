@@ -44,6 +44,9 @@ pub(super) enum Command {
         sources: play::Sources,
         #[command(flatten)]
         inputs: play::Inputs,
+        /// Validate all sources against this game-specific matcher and include it in the spec.
+        #[arg(long, value_name = "JSON", value_parser = parse_json::<Value>)]
+        game_config_matcher: Option<Value>,
     },
     /// Measure the grid needed for a particular Cleg board.
     Grid(grid::Args),
@@ -70,9 +73,20 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
         Command::Selfplay(args) => println!("{}", generate(args.options()?)?),
         Command::Match(args) => println!("{}", generate(args.options()?)?),
         Command::Replay(args) => replay_cli::run(args)?,
-        Command::Describe { sources, inputs } => {
-            let (spec, sources) =
-                describe(&sources.pool()?, &inputs.encoder, inputs.grid.as_ref())?;
+        Command::Describe {
+            sources,
+            inputs,
+            game_config_matcher,
+        } => {
+            let pool = sources.pool()?;
+            let grid = inputs.grid.as_ref();
+            let (spec, sources) = if let Some(raw) = game_config_matcher {
+                let (model, sources) = super::describe_model(&pool, &inputs.encoder, grid, raw)?;
+                (json!(model), sources)
+            } else {
+                let (contract, sources) = describe(&pool, &inputs.encoder, grid, None)?;
+                (json!(contract), sources)
+            };
             println!("{}", json!({"spec":spec,"sources":sources}));
         }
         Command::Grid(args) => grid::run(args)?,

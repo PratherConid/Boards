@@ -3,7 +3,9 @@ mod algo;
 mod config;
 mod history;
 mod id_set;
+mod matcher;
 mod movement;
+pub(crate) use matcher::ModelMatcher;
 mod neural;
 mod regions;
 #[cfg(test)]
@@ -14,7 +16,9 @@ use algo::GoAlgoState;
 use config::Config;
 use history::{History, HistoryManager};
 use movement::{Legal, Placement};
-use serde_json::{json, Value};
+#[cfg(any(test, all(feature = "training", not(target_arch = "wasm32"))))]
+use serde_json::json;
+use serde_json::Value;
 
 pub struct Go {
     pub info: Info,

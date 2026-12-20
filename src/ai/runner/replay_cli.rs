@@ -5,7 +5,6 @@ use super::{
     lineup::Selection,
     record::Record,
     replay::{Decoded, Replay},
-    Contract,
 };
 use crate::{
     ai::{ports::horizons, selfplay::Weights},
@@ -52,7 +51,7 @@ pub fn run(args: Args) -> Result<()> {
     let learner = if let Some(path) = &args.learner {
         let data = std::fs::read(path).map_err(|e| format!("Cannot open {path}: {e}"))?;
         let mut run: Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
-        Some(Contract::read(run["spec"].take())?)
+        Some(crate::ai::ModelSpec::read(run["spec"].take())?)
     } else {
         None
     };
@@ -129,7 +128,6 @@ fn summary(r: &Record, decoded: Option<Decoded>, policies: Vec<Weights>) -> Valu
         summary["contract"] = json!(decoded.contract);
         summary["start"] = json!(decoded.start);
         summary["trajectory"] = json!(decoded.trajectory);
-        summary["keys"] = json!(decoded.contract.keys());
         summary["lineage"] = json!(r.lineage());
         let mut values = vec![];
         let mut features = vec![];

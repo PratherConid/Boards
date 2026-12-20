@@ -1,10 +1,12 @@
 mod ai;
+mod matcher;
 use crate::{
     game::*,
     graph::{compass, Grid},
     moves::*,
     Result,
 };
+pub(crate) use matcher::ModelMatcher;
 use serde_json::Value;
 
 pub struct Othello {

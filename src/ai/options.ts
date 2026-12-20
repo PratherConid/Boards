@@ -8,6 +8,6 @@ import type { CheckpointInfo, EngineOptions, ExternalEngines } from "./types.js"
 export function engineOptions(game: OpenGame, files?: readonly CheckpointInfo[],
   external?: ExternalEngines): EngineOptions {
   const { config, info } = game;
-  const evaluators = availableEvaluators(info.evaluators, files);
+  const evaluators = availableEvaluators(game, files);
   return external ? { evaluators, ...externalOptions(config, info.board, external) } : { evaluators };
 }

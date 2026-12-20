@@ -73,7 +73,7 @@ impl Service {
         let selection = Selection {
             id: id.clone(),
             model: Some(model.digest.clone()),
-            encoder: Some(model.contract.encoder.clone()),
+            encoder: Some(model.spec.contract.encoder.clone()),
         };
         let capacity = o.slots * o.workers;
         let limits = batch::Limits {

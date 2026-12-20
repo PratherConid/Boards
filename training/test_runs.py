@@ -8,6 +8,16 @@ from test_support import RunnerCase, load, save, small_go
 
 
 class Runs(RunnerCase):
+    def test_training_requires_an_explicit_match_for_every_source(self):
+        cfg = small_go()
+        matcher = cfg.pop("gameConfigMatcher")
+        self.train("missing", cfg, error="gameConfigMatcher")
+        cfg["gameConfigMatcher"] = matcher
+        second = copy.deepcopy(cfg["sources"][0])
+        second["recipe"]["rules"]["komi"] = [0, 3.5]
+        cfg["sources"].append(second)
+        self.train("outside", cfg, error="Source 1: The declared source is outside gameConfigMatcher")
+
     def test_empty_collections_keep_teacher_and_advance_schedule(self):
         cfg = small_go()
         short = copy.deepcopy(cfg["sources"][0])
@@ -56,6 +66,9 @@ class Runs(RunnerCase):
         rules = cfg["sources"][0]["recipe"]["rules"]
         rules.update(forcedPassOnly=True, maxPlies=2)
         rules["turns"][0]["stones"] = [1, 2]
+        matcher = cfg["gameConfigMatcher"]
+        matcher["forcedPassOnly"]["values"] = [True]
+        matcher["turns"][0]["values"] = [rules["turns"][0]]
         cfg["search"]["games"] = 1
         cfg["training"].update(validation=0, windowGames=1, samplesPerFresh=0.5)
         run = self.train("deferred", cfg)
@@ -83,6 +96,8 @@ class Runs(RunnerCase):
         self.assertEqual(metrics["initialCalibration"]["before"]["16"]["games"], 1)
         import onnx
         metadata = onnx.load(second / "candidate.onnx").metadata_props
+        model = json.loads(next(p.value for p in metadata if p.key == "boards"))
+        self.assertEqual(model["gameConfigMatcher"], load(run / "run.json")["spec"]["gameConfigMatcher"])
         provenance = json.loads(next(p.value for p in metadata if p.key == "boards.training"))
         self.assertEqual(provenance["drawsThisRun"][0]["decisions"], 2)
 
@@ -95,12 +110,12 @@ class Runs(RunnerCase):
             recipe["board"]["source"] = f"rectB({width}, 4);"
             return recipe
 
-        cfg["alternatives"] = [rectangle(6)]
+        cfg["gameConfigMatcher"]["cleg"] = [rectangle(n)["board"]["source"] for n in (4, 5, 6)]
         cfg["sources"] = [dict(family=str(n), recipe=rectangle(n)) for n in (4, 5)]
         cfg["training"].update(splitBy="topology", familyWeights={"4": 2, "5": 5}, sampleBy="decision")
         first = self.train("coverage", cfg) / "i-000001"
         coverage = load(first / "dataset.json")["coverage"]
-        self.assertEqual(len(coverage["alternatives"]), 1)
+        self.assertEqual(len(load(first.parent / "run.json")["spec"]["gameConfigMatcher"]["cleg"]), 3)
         self.assertCountEqual([s["status"] for s in coverage["sources"]], ["trainable", "held-out"])
         report = load(first / "metrics.json")
         valid = report["validation"]
@@ -139,6 +154,11 @@ class Runs(RunnerCase):
         self.assertEqual(saved["summary"]["starts"], 1)
         self.assertGreater(saved["summary"]["setupDigests"], 1)
         raw = list((parent / "data/games").glob("*.jsonl"))
+        restricted = copy.deepcopy(cfg)
+        restricted["gameConfigMatcher"]["maxPlies"] = {"kind": "oneOf", "values": [7]}
+        for item in restricted["sources"]:
+            item["recipe"]["rules"]["maxPlies"] = 7
+        self.train("outside-import", restricted, "--retrain", raw[0], error="does not match this go setup")
         cfg["sources"].reverse()
         cfg["sources"].append(dict(source, family="absent"))
         cfg["training"]["familyWeights"]["absent"] = 9

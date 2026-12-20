@@ -13,9 +13,9 @@ export class ModelIndex {
   add(model: Checkpoint): boolean {
     if (this.ids.has(model.id)) return false;
     this.ids.add(model.id);
-    const files = this.games.get(model.game);
+    const files = this.games.get(model.target.game);
     if (files) files.push(model);
-    else this.games.set(model.game, [model]);
+    else this.games.set(model.target.game, [model]);
     return true;
   }
 }

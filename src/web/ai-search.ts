@@ -50,12 +50,10 @@ export class AiSearch {
     const task = requestSearch(match.id, match.session, node, settings, draft, operation, live ? match.clockTime() : undefined);
     const id = engineCheckpointId(settings);
     const checkpoint = host === "browser" ? checkpointFor(browserModels.get(match.session.game.info.id), id) : undefined;
-    const result = this.inference.search(host, { ...task, checkpoint, includeOwnership: true }, progress).then(report => {
-      if (match.session.game !== target.game) return;
-      if (report) {
-        if (host === "server") target.serverVersion = serverInfo()?.version;
-        this.cache.put(target, report);
-      }
+    const result = this.inference.search(host, { ...task, checkpoint, includeOwnership: true }, progress).then(reply => {
+      if (!reply || match.session.game !== target.game) return;
+      const { report, serverVersion } = reply;
+      this.cache.put({ ...target, serverVersion }, report);
       return report;
     });
     return { root: task.root, result, cached: false };

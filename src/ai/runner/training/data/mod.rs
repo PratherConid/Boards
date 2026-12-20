@@ -22,7 +22,7 @@ use crate::Id;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const FORMAT: &str = "boards-dataset-v5";
+pub const FORMAT: &str = "boards-dataset-v6";
 pub type TaskKey = (String, String, usize);
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -31,7 +31,6 @@ pub struct Locator {
     pub features: Option<String>,
     pub family: String,
     pub recipe: String,
-    pub keys: Vec<String>,
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -85,12 +84,12 @@ impl Records<'_> {
         let replay::Decoded {
             game,
             topology_group,
-            contract,
             start,
             trajectory,
+            ..
         } = replay::decode(
             &r,
-            self.contract,
+            self.model,
             teacher,
             self.training.policy_target,
             |row, weights| {
@@ -114,7 +113,6 @@ impl Records<'_> {
             features,
             family: r.origin.family,
             recipe: r.origin.recipe,
-            keys: contract.keys(),
         };
         Ok(Game {
             key: (r.run, r.split, r.index),

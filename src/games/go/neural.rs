@@ -1,5 +1,4 @@
-//! Go's model key is the same comparison as Goes' weak_equal. The input
-//! descriptor belongs to the model. It never changes which programs match.
+//! The model chooses its applicability predicate and input descriptor independently.
 mod descriptor;
 #[cfg(test)]
 mod tests;
@@ -10,11 +9,12 @@ use super::{
     Go, State,
 };
 use crate::{
-    ai::{Codec, Encoder, Encoding, Layout, ModelConfig, ValueHead},
+    ai::{Codec, Encoder, Encoding, GameConfigMatcher, Layout, ValueHead},
     Result,
 };
 use descriptor::{Context, Descriptor};
-use serde_json::{json, Value};
+#[cfg(any(test, all(feature = "training", not(target_arch = "wasm32"))))]
+use serde_json::Value;
 use std::rc::Rc;
 use vertex::VertexLayout;
 
@@ -38,11 +38,12 @@ fn clamp_scale(value: u64, width: usize) -> impl Iterator<Item = f32> {
 
 impl Go {
     pub(super) fn encoder(&self) -> Encoder<Self> {
-        let board = match &self.config.program {
-            Some(program) => json!({"cleg":program}),
-            None => json!({"neighbors":self.info.board.neighbors}),
-        };
-        self.config.encoder(board)
+        let graph = self
+            .config
+            .program
+            .is_none()
+            .then(|| self.info.board.neighbors.clone());
+        self.config.encoder(graph)
     }
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
@@ -51,8 +52,9 @@ impl Go {
         program: crate::cleg::Origin,
         request: crate::ai::ModelRequest<'_>,
     ) -> Result<crate::ai::Contract> {
-        let rules = Rc::new(Config::rules(rules, None)?);
-        let encoder = rules.encoder(json!({"cleg":program.identity()?}));
+        let mut rules = Config::rules(rules, None)?;
+        rules.program = Some(crate::cleg::program_identity(&program.source)?);
+        let encoder = Rc::new(rules).encoder(None);
         // A fixed graph can supply the primary model's default bound. No
         // sampling or execution of additional programs is needed.
         let vertices = if program.seed.is_some()
@@ -68,27 +70,16 @@ impl Go {
 }
 
 impl Config {
-    pub(super) fn encoder(self: &Rc<Self>, board: Value) -> Encoder<Go> {
-        let config = ModelConfig {
-            board,
-            rules: self.model_rules(),
-        };
+    fn encoder(self: &Rc<Self>, graph: Option<Vec<Vec<crate::Id>>>) -> Encoder<Go> {
+        let setup = Rc::clone(self);
         let rules = Rc::clone(self);
-        Encoder::new("go", REVISION, "go-graph-v3", config, move |input| {
-            rules.codec(input)
-        })
-    }
-
-    fn model_rules(&self) -> Value {
-        let limited = |row: &[Option<u64>]| row.iter().map(Option::is_some).collect::<Vec<_>>();
-        let mut rules = self.common_rule_fields();
-        rules["playerLimits"] = json!(self
-            .player_limits
-            .iter()
-            .map(|row| limited(row))
-            .collect::<Vec<_>>());
-        rules["globalLimits"] = json!(limited(&self.global_limits));
-        rules
+        Encoder::new(
+            "go",
+            REVISION,
+            "go-graph-v4",
+            move |m| matches!(m, GameConfigMatcher::Go(filter) if filter.matches(&setup, graph.as_ref())),
+            move |input| rules.codec(input),
+        )
     }
 
     fn codec(&self, mut encoding: Encoding<'_>) -> Result<Codec<Go>> {

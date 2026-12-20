@@ -100,7 +100,7 @@ impl Run<'_> {
                 continue;
             }
             let (entry, identity) = player.selection.resolve_mcts(&registry)?;
-            let binding = entry.prepare(&game, player.model.as_ref().map(|m| &m.contract))?;
+            let binding = entry.prepare(&game, player.model.as_ref().map(|m| &m.spec))?;
             strategies.push(Strategy::Mcts {
                 evaluator: binding.scorer(&game, port.clone(), k),
                 tree: Box::default(),
@@ -108,7 +108,7 @@ impl Run<'_> {
             teachers.push(identity);
         }
         let (encoder, options) = if training {
-            let teacher = players[0].model.as_ref().map(|m| &m.contract);
+            let teacher = players[0].model.as_ref().map(|m| &m.spec.contract);
             o.encoder
                 .for_selfplay(&game, &registry, teacher, o.grid.as_ref())?
         } else {

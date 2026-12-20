@@ -1,25 +1,13 @@
 //! The model contract is shared by the offline runner and interactive hosts.
 //! A game supplies its normalized configuration and ordered feature names.
-use super::grid::GridSpec;
+use super::{grid::GridSpec, GameConfigMatcher};
 use crate::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 
-pub(super) const FORMAT: &str = "boards-model-v1";
+pub(super) const FORMAT: &str = "boards-model-v2";
 
 pub type EncoderOptions = serde_json::Map<String, Value>;
-
-/// A game supplies exactly the fields it compares when matching a model.
-/// Extra board descriptions must use the same rules as the primary one.
-#[derive(Serialize, Deserialize, Clone, Default, PartialEq)]
-#[serde(deny_unknown_fields)]
-pub struct ModelConfig {
-    #[serde(default, skip_serializing_if = "Value::is_null")]
-    pub board: Value,
-    #[serde(default, skip_serializing_if = "Value::is_null")]
-    pub rules: Value,
-}
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
@@ -31,7 +19,9 @@ pub struct Layout {
     pub ownership: Vec<String>,
 }
 
-#[derive(Serialize, Deserialize, Clone)]
+/// An encoder can describe the tensors for a game without claiming that a
+/// particular network supports it. Only a full model specification can serve a player.
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Contract {
     pub(super) format: String,
@@ -41,25 +31,50 @@ pub struct Contract {
     #[serde(default, skip_serializing_if = "EncoderOptions::is_empty")]
     pub encoder_options: EncoderOptions,
     pub layout: Layout,
-    pub game_configs: Vec<ModelConfig>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub grid: Option<GridSpec>,
 }
 
-impl Contract {
+/// Public matching information. The UI passes the game-owned predicate back
+/// to the rules engine without needing weights or the tensor description.
+#[derive(Serialize, Deserialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub struct ModelTarget {
+    pub game: String,
+    pub rules_revision: usize,
+    pub encoder: String,
+    #[cfg_attr(feature = "view-types", ts(type = "object"))]
+    pub game_config_matcher: Value,
+}
+
+#[derive(Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+pub struct ModelSpec {
+    #[serde(flatten)]
+    pub contract: Contract,
+    pub game_config_matcher: GameConfigMatcher,
+}
+
+impl ModelSpec {
     pub fn read(mut spec: Value) -> Result<Self> {
-        let network = spec.as_object_mut().and_then(|s| s.remove("network"));
-        network
-            .as_ref()
-            .and_then(|n| n["kind"].as_str())
-            .filter(|s| !s.is_empty())
+        let fields = spec
+            .as_object_mut()
+            .ok_or("Expected a model specification.")?;
+        let network = fields
+            .remove("network")
             .ok_or("Missing network description.")?;
-        let contract: Self = serde_json::from_value(spec)
+        if network["kind"].as_str().is_none_or(str::is_empty) {
+            return Err("Missing network kind.".into());
+        }
+        let matcher = fields
+            .remove("gameConfigMatcher")
+            .ok_or("Missing gameConfigMatcher.")?;
+        let contract: Contract = serde_json::from_value(spec)
             .map_err(|e| format!("Invalid model specification: {e}"))?;
         if contract.format != FORMAT
             || contract.game.is_empty()
             || contract.encoder.is_empty()
-            || contract.game_configs.is_empty()
             || contract.layout.vertex.is_empty()
             || contract.layout.extras.last().map(String::as_str) != Some("finish")
             || contract.layout.values.is_empty()
@@ -69,53 +84,23 @@ impl Contract {
         if let Some(grid) = &contract.grid {
             grid.shape()?;
         }
-        contract.check_rules()?;
-        Ok(contract)
+        Self::new(contract, matcher)
     }
 
-    pub fn check_rules(&self) -> Result<()> {
-        if self
-            .game_configs
-            .iter()
-            .any(|c| c.rules != self.game_configs[0].rules)
-        {
-            return Err("The model's board programs must share the same rules.".into());
+    pub fn new(contract: Contract, matcher: Value) -> Result<Self> {
+        let game_config_matcher = GameConfigMatcher::read(&contract.game, matcher)?;
+        Ok(Self {
+            contract,
+            game_config_matcher,
+        })
+    }
+
+    pub fn target(&self) -> ModelTarget {
+        ModelTarget {
+            game: self.contract.game.clone(),
+            rules_revision: self.contract.rules_revision,
+            encoder: self.contract.encoder.clone(),
+            game_config_matcher: json!(self.game_config_matcher),
         }
-        Ok(())
-    }
-
-    /// Discovery answers whether a setup is supported. The encoder separately
-    /// validates the model's options and exact channel layout when binding.
-    pub fn keys(&self) -> Vec<String> {
-        self.game_configs
-            .iter()
-            .map(|config| setup_key(&self.game, self.rules_revision, &self.encoder, config))
-            .collect()
-    }
-}
-
-pub(super) fn setup_key(
-    game: &str,
-    revision: usize,
-    encoder: &str,
-    config: &ModelConfig,
-) -> String {
-    let mut key = json!([FORMAT, game, revision, encoder, config]);
-    normalize_numbers(&mut key);
-    format!("{:x}", Sha256::digest(key.to_string().as_bytes()))
-}
-
-// JavaScript serializes 7.0 as 7. Hash those representations identically.
-fn normalize_numbers(value: &mut Value) {
-    match value {
-        Value::Array(list) => list.iter_mut().for_each(normalize_numbers),
-        Value::Object(fields) => fields.values_mut().for_each(normalize_numbers),
-        Value::Number(n) if n.is_f64() => {
-            let x = n.as_f64().unwrap();
-            if x.fract() == 0. && x.abs() < 9007199254740992. {
-                *value = json!(x as i64);
-            }
-        }
-        _ => (),
     }
 }

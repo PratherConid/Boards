@@ -22,7 +22,6 @@ pub struct Draw {
 pub struct Exposure {
     family: String,
     recipe: String,
-    keys: Vec<String>,
     decisions: usize,
 }
 
@@ -47,9 +46,9 @@ impl State {
     }
 
     fn observe(&mut self, loc: &Locator) {
-        let index = self.exposure.binary_search_by(|x| {
-            (&x.family, &x.recipe, &x.keys).cmp(&(&loc.family, &loc.recipe, &loc.keys))
-        });
+        let index = self
+            .exposure
+            .binary_search_by(|x| (&x.family, &x.recipe).cmp(&(&loc.family, &loc.recipe)));
         match index {
             Ok(i) => self.exposure[i].decisions += 1,
             Err(i) => self.exposure.insert(
@@ -57,7 +56,6 @@ impl State {
                 Exposure {
                     family: loc.family.clone(),
                     recipe: loc.recipe.clone(),
-                    keys: loc.keys.clone(),
                     decisions: 1,
                 },
             ),

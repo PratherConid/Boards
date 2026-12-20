@@ -35,7 +35,7 @@ export class TerminalAI {
   }
 
   private options(session: MatchSession) {
-    return availableEvaluators(session.game.info.evaluators, this.models.get(session.config.game));
+    return availableEvaluators(session.game, this.models.get(session.config.game));
   }
 
   list(session: MatchSession) {
@@ -58,7 +58,7 @@ export class TerminalAI {
     if (name === "default") this.choice = undefined;
     else if (name.toLowerCase().endsWith(".onnx")) {
       const file = readCheckpoint(await readFile(name), basename(name));
-      const entry = availableEvaluators(session.game.info.evaluators, [file]).find(e => e.checkpoints.length);
+      const entry = availableEvaluators(session.game, [file]).find(e => e.checkpoints.length);
       if (!entry) throw new Error("This model does not match the current game and rules.");
       this.choice = { selection: { evaluator: entry.id, checkpointId: file.id }, model: file };
     } else {

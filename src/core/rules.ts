@@ -1,8 +1,8 @@
 import type { ActionId, Move, MoveChoice, MoveInput } from "./move.js";
-import type { BoardView, GameResult, Initialization, StoredPosition } from "./views.generated.js";
+import type { BoardView, GameResult, Initialization, ModelTarget, StoredPosition } from "./views.generated.js";
 
 export {
-  terminationKinds, type BoardView, type EvaluatorInfo, type GameResult, type PieceView, type PositionStatus,
+  terminationKinds, type BoardView, type EvaluatorInfo, type GameResult, type ModelTarget, type PieceView, type PositionStatus,
 } from "./views.generated.js";
 
 export type RulePosition = Pick<StoredPosition, "ply" | "resigned" | "status">;
@@ -40,6 +40,7 @@ export type Rules<Position extends RulePosition, Definition = unknown> = GameInf
 export interface RuleOperations<Position extends RulePosition> {
   readonly initial: Position;
   readonly allowAgreedDraw: boolean;
+  matchModels(id: string, targets: readonly ModelTarget[]): readonly boolean[];
   /** Undo speculative positions if replay or an automatic continuation fails. */
   checkpoint(): Position;
   rollback(checkpoint: Position): void;

@@ -1,13 +1,11 @@
-import type { EvaluatorInfo } from "../core/rules.js";
+import type { EvaluatorInfo, ModelTarget } from "../core/rules.js";
 import type { ExternalOptions, ExternalSettings } from "./external.js";
 export type { ExternalEngines } from "./external.js";
 
 export interface CheckpointInfo {
   readonly id: string;
   readonly name: string;
-  readonly encoder: string;
-  readonly game: string;
-  readonly keys: readonly string[];
+  readonly target: ModelTarget;
 }
 
 export interface Checkpoint extends CheckpointInfo {

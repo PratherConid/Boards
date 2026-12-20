@@ -1,5 +1,5 @@
 use super::*;
-use crate::ai::{Codec, Encoder, Encoding, Features, Layout, ValueHead};
+use crate::ai::{Codec, Encoder, Encoding, Features, GameConfigMatcher, Layout, ValueHead};
 
 // A single declaration fixes both the encoded order and the public names.
 macro_rules! channels {
@@ -29,11 +29,12 @@ channels! {
 
 impl Othello {
     pub(super) fn encoder(&self) -> Encoder<Self> {
+        let grid = self.grid;
         Encoder::new(
             self.info.id.into(),
             self.info.version,
             "othello-v1",
-            Default::default(),
+            move |m| matches!(m, GameConfigMatcher::Othello(filter) if filter.matches(grid)),
             Self::codec,
         )
     }

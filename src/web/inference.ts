@@ -1,5 +1,5 @@
 import { AgentClient } from "../ai/client.js";
-import type { ReportProgress, SearchRequest } from "../ai/protocol.js";
+import type { EngineReport, ReportProgress, SearchRequest } from "../ai/protocol.js";
 import type { EngineChoice } from "../ai/types.js";
 import { remoteSearch, type ServerInfo } from "../ai/remote.js";
 import { OnlineClient } from "./online-client.js";
@@ -33,8 +33,13 @@ export class Inference {
   });
   private remote?: AbortController;
 
-  async search(host: EngineChoice["host"], request: SearchRequest, progress?: ReportProgress) {
-    if (host === "browser") return this.browser.search(request, progress);
+  async search(host: EngineChoice["host"], request: SearchRequest, progress?: ReportProgress):
+    Promise<{ report: EngineReport; serverVersion?: string } | undefined> {
+    if (host === "browser") {
+      const report = await this.browser.search(request, progress);
+      if (report) return { report };
+      return;
+    }
     const controller = this.remote = new AbortController();
     try {
       const client = OnlineClient.restore();
@@ -43,8 +48,11 @@ export class Inference {
         if ("error" in update) throw new Error(update.error);
         if ("progress" in update) progress?.(update.progress);
         else {
-          info = update.info;
-          return update.report;
+          if (info?.version !== update.serverVersion) {
+            info = undefined;
+            void discoverServer();
+          }
+          return update;
         }
       }
       throw new Error("The server stopped sending analysis.");

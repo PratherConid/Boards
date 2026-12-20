@@ -29,7 +29,7 @@ mod training;
 mod verify;
 mod worker;
 
-use super::{Contract, Evaluate, Registry};
+use super::{Contract, Evaluate, GameConfigMatcher, ModelSpec, Registry};
 use crate::{GameOperation, Result};
 pub use cli::run;
 use options::Options;
@@ -55,10 +55,29 @@ impl GameOperation for crate::ai::ModelRequest<'_> {
     }
 }
 
+fn describe_model(
+    pool: &schedule::Pool,
+    encoder: &encoding::EncoderArgs,
+    grid: Option<&super::grid::GridSpec>,
+    raw: Value,
+) -> Result<(ModelSpec, Vec<recipes::Description>)> {
+    let source = pool.items.first().ok_or("No model sources.")?;
+    let game_config_matcher = GameConfigMatcher::read(source.game()?, raw)?;
+    let (contract, sources) = describe(pool, encoder, grid, Some(&game_config_matcher))?;
+    Ok((
+        ModelSpec {
+            contract,
+            game_config_matcher,
+        },
+        sources,
+    ))
+}
+
 fn describe(
     pool: &schedule::Pool,
     encoder: &encoding::EncoderArgs,
     grid: Option<&super::grid::GridSpec>,
+    matcher: Option<&GameConfigMatcher>,
 ) -> Result<(Contract, Vec<recipes::Description>)> {
     if let Some(grid) = grid {
         grid.shape()?;
@@ -69,6 +88,7 @@ fn describe(
     for (source, input) in pool.items.iter().enumerate() {
         let request = crate::ai::ModelRequest {
             encoder: encoder.id.as_deref(),
+            matcher,
             options: contract
                 .as_ref()
                 .map_or(&options, |model| &model.encoder_options),
@@ -78,26 +98,15 @@ fn describe(
             .describe(request)
             .map_err(|e| format!("Source {source}: {e}"))?;
         sources.push(entry);
-        if let Some(current) = &mut contract {
-            if current.game != next.game
-                || current.rules_revision != next.rules_revision
-                || current.encoder != next.encoder
-                || current.encoder_options != next.encoder_options
-                || current.layout != next.layout
-            {
+        if let Some(current) = &contract {
+            if current != &next {
                 return Err("Sources need a common neural contract.".into());
-            }
-            for config in next.game_configs {
-                if !current.game_configs.contains(&config) {
-                    current.game_configs.push(config);
-                }
             }
         } else {
             contract = Some(next);
         }
     }
     let contract = contract.ok_or("No model sources.")?;
-    contract.check_rules()?;
     Ok((contract, sources))
 }
 

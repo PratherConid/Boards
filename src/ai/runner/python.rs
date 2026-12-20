@@ -9,7 +9,7 @@ mod process;
 use crate::{
     ai::{
         tensors::{Input, Prediction},
-        Contract,
+        ModelSpec,
     },
     Result,
 };
@@ -30,7 +30,7 @@ struct Hello {
 }
 
 pub struct Model {
-    pub contract: Contract,
+    pub spec: ModelSpec,
     ports: crate::ai::ports::Ports,
     pub digest: String,
     pub runtime: String,
@@ -55,13 +55,13 @@ impl Predictor {
         if hello.protocol != "boards-batch-v2" || hello.device != device {
             return Err("Incompatible inference worker.".into());
         }
-        let contract = Contract::read(hello.spec)?;
-        let ports = crate::ai::ports::Ports::new(&contract)?;
+        let spec = ModelSpec::read(hello.spec)?;
+        let ports = crate::ai::ports::Ports::new(&spec.contract)?;
         if hello.ports != serde_json::json!(ports) {
             return Err("Inference worker and runner disagree on tensor layout.".into());
         }
         let model = Model {
-            contract,
+            spec,
             ports,
             digest: hello.digest,
             runtime: hello.runtime,
@@ -82,7 +82,7 @@ impl Predictor {
             self.0.buffer.extend((length as u64).to_le_bytes());
         }
         batch.inputs(&mut self.0.buffer, &model.ports)?;
-        let layout = &model.contract.layout;
+        let layout = &model.spec.contract.layout;
         let extras = layout.extras.len();
         let values = layout.values.len();
         let expected = (n + b * (extras + values)) * 4;

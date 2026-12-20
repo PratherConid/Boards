@@ -47,6 +47,7 @@ pub fn view_types() -> String {
     declarations.visit::<Initialization<'static, ()>>();
     declarations.visit::<BoardView<'static>>();
     declarations.visit::<ActionView<'static>>();
+    declarations.visit::<crate::ai::ModelTarget>();
     let names = serde_json::to_string(&crate::chess::NAMES[1..]).unwrap();
     let base = crate::chess::program::BASE_DEFINITIONS;
     let body = declarations

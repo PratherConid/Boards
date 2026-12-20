@@ -26,8 +26,7 @@ pub struct Settings {
     pub seed: u64,
     pub model_seed: u64,
     pub sources: Vec<Declaration>,
-    #[serde(default)]
-    pub alternatives: Vec<Value>,
+    pub game_config_matcher: Value,
     pub encoder: String,
     #[serde(default)]
     pub encoder_options: EncoderOptions,
@@ -163,12 +162,7 @@ impl Settings {
         let mut cfg: Self =
             serde_json::from_value(data).map_err(|e| format!("Invalid run settings: {e}"))?;
         let base = path.parent().unwrap();
-        for recipe in cfg
-            .sources
-            .iter_mut()
-            .map(|s| &mut s.recipe)
-            .chain(&mut cfg.alternatives)
-        {
+        for recipe in cfg.sources.iter_mut().map(|s| &mut s.recipe) {
             if let Some(file) = recipe.as_str() {
                 *recipe = files::read(&base.join(file))?;
             }
@@ -234,15 +228,5 @@ impl Settings {
 
     pub fn encoder(&self) -> EncoderArgs {
         EncoderArgs::new(self.encoder.clone(), self.encoder_options.clone())
-    }
-
-    /// Matching accepts explicit alternatives, but the training scheduler
-    /// samples only the declared sources.
-    pub fn model_sources(&self) -> Vec<Declaration> {
-        self.sources
-            .iter()
-            .cloned()
-            .chain(self.alternatives.iter().cloned().map(Declaration::single))
-            .collect()
     }
 }

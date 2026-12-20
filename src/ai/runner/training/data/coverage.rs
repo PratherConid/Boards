@@ -12,7 +12,6 @@ use std::collections::{BTreeMap, BTreeSet};
 #[derive(Serialize, Deserialize)]
 pub struct Catalog {
     pub sources: Vec<Description>,
-    pub alternatives: Vec<Description>,
 }
 
 impl Catalog {
@@ -116,10 +115,7 @@ pub fn index(
         let loc = &g.loc;
         if !offline {
             let expected = catalog.sources.get(g.source).ok_or("Unknown source.")?;
-            if expected.family != loc.family
-                || expected.recipe != loc.recipe
-                || expected.keys != loc.keys
-            {
+            if expected.family != loc.family || expected.recipe != loc.recipe {
                 return Err(format!("Game {:?} disagrees with its source.", g.key).into());
             }
         }
@@ -206,15 +202,9 @@ pub fn index(
             println!("Source {} ({})   {}", row.source, row.family, row.status);
         }
     }
-    if !catalog.alternatives.is_empty() {
-        println!(
-            "Alternatives declared for compatibility only   {}",
-            catalog.alternatives.len()
-        );
-    }
     Ok((
         json!({"sources":sources.into_values().collect::<Vec<_>>(),"families":families,
-        "alternatives":catalog.alternatives,"sampleBy":train.sample_by}),
+        "sampleBy":train.sample_by}),
         pool,
     ))
 }

@@ -8,7 +8,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::HashSet;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize, Deserialize, Clone, PartialEq)]
+#[serde(deny_unknown_fields)]
 pub struct Turn {
     pub player: Id,
     pub stones: Vec<u64>,
@@ -61,7 +62,36 @@ pub struct Config {
     pub max_plies: Option<u64>,
 }
 
-fn check_ids(ids: &mut Vec<u64>, low: u64, high: u64, label: &str) -> Result<()> {
+impl Turn {
+    pub(super) fn validate(&mut self, n: usize, m: usize) -> Result<()> {
+        if self.player >= Id::from(n) {
+            return Err("Invalid turn seat.".into());
+        }
+        check_ids(&mut self.stones, 1, m as u64 + 1, "offered stones")?;
+        check_ids(&mut self.protected, 1, m as u64 + 1, "protected stones")?;
+        check_ids(&mut self.friendly, 1, m as u64 + 1, "friendly stones")?;
+        Ok(())
+    }
+
+    pub(super) fn sort_sets(&mut self) {
+        self.stones.sort_unstable();
+        self.protected.sort_unstable();
+        self.friendly.sort_unstable();
+    }
+}
+
+pub(super) fn check_colors(stones: &[String]) -> Result<()> {
+    if stones.iter().any(|color| {
+        color.len() != 7
+            || !color.starts_with('#')
+            || !color[1..].bytes().all(|b| b.is_ascii_hexdigit())
+    }) {
+        return Err("Go stone colors must use six-digit hex values such as #282929.".into());
+    }
+    Ok(())
+}
+
+pub(super) fn check_ids(ids: &mut Vec<u64>, low: u64, high: u64, label: &str) -> Result<()> {
     if ids.iter().any(|&id| id < low || id >= high) {
         return Err(format!("Invalid {label}."));
     }
@@ -122,25 +152,14 @@ impl Config {
         c.program = c
             .cleg
             .as_ref()
-            .map(crate::cleg::Origin::identity)
+            .map(|origin| crate::cleg::program_identity(&origin.source))
             .transpose()?;
-        if c.stones.iter().any(|color| {
-            color.len() != 7
-                || !color.starts_with('#')
-                || !color[1..].bytes().all(|b| b.is_ascii_hexdigit())
-        }) {
-            return Err("Go stone colors must use six-digit hex values such as #282929.".into());
-        }
+        check_colors(&c.stones)?;
         if c.turns.is_empty() {
             return Err("Set up at least one turn.".into());
         }
         for t in &mut c.turns {
-            if t.player >= Id::from(n) {
-                return Err("Invalid turn seat.".into());
-            }
-            check_ids(&mut t.stones, 1, m as u64 + 1, "offered stones")?;
-            check_ids(&mut t.protected, 1, m as u64 + 1, "protected stones")?;
-            check_ids(&mut t.friendly, 1, m as u64 + 1, "friendly stones")?;
+            t.validate(n, m)?;
         }
         for row in &mut c.stone_owners {
             check_ids(row, 0, n as u64, "stone owner")?

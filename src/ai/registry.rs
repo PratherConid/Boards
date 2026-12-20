@@ -1,7 +1,7 @@
 //! The game supplies the evaluator list. Resolve names once, outside MCTS.
 use super::{
     encoder::Encoder,
-    model::Contract,
+    model::ModelSpec,
     policy::Policy,
     scorer::{Binding, Build},
     Evaluate, Evaluation, Evaluator,
@@ -28,8 +28,6 @@ pub struct Descriptor {
     pub label: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub encoder: Option<String>,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub key: Option<String>,
 }
 
 pub struct Registration<G: Game> {
@@ -71,7 +69,6 @@ impl<G: Evaluate> Registration<G> {
                 id,
                 label,
                 encoder: None,
-                key: None,
             },
             policy: Policy::default(),
             factory: Factory::Builtin(Rc::new(build)),
@@ -99,14 +96,12 @@ impl<G: Evaluate> Registration<G> {
                 id,
                 label,
                 encoder: Some(encoder.id.into()),
-                key: Some(encoder.key.clone()),
             },
             policy: Policy::adaptive(),
             factory: Factory::Network(encoder),
         }
     }
 
-    #[cfg(any(test, all(feature = "training", not(target_arch = "wasm32"))))]
     pub fn encoder(&self) -> Option<&Encoder<G>> {
         match &self.factory {
             Factory::Network(encoder) => Some(encoder),
@@ -114,7 +109,7 @@ impl<G: Evaluate> Registration<G> {
         }
     }
 
-    pub(super) fn prepare(&self, game: &G, model: Option<&Contract>) -> Result<Binding<G>> {
+    pub(super) fn prepare(&self, game: &G, model: Option<&ModelSpec>) -> Result<Binding<G>> {
         let policy = self.policy;
         match (&self.factory, model) {
             (Factory::Network(encoder), Some(model)) => {

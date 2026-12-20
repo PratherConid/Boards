@@ -19,7 +19,8 @@ const model = protobuf.parse(`
 `).root.lookupType("Model");
 
 const spec = {
-  format: "boards-model-v1", game: "othello", rulesRevision: 1, encoder: "othello-v1", gameConfigs: [{}],
+  format: "boards-model-v2", game: "othello", rulesRevision: 1, encoder: "othello-v1",
+  gameConfigMatcher: { width: { kind: "any" }, height: { kind: "any" } },
   network: { kind: "pointwise-v1", width: 1 },
   layout: {
     vertex: ["own", "opponent", "empty", "legal", "reply", "corner", "edge", "exposed", "exposedDiagonal",
@@ -33,7 +34,7 @@ function port(name: string, dtype: number, variable: string, width?: number) {
   return { name, type: { tensor: { dtype, shape: { dim } } } };
 }
 
-export function testCheckpoint(bias = 0.3, name = "test", channels = 16) {
+export function testCheckpoint(bias = 0.3, name = "test", channels = 16, gameConfigMatcher: object = spec.gameConfigMatcher) {
   const graph = {
     name: "fixture",
     // The exporter is free to discard unused context and adjacency tensors.
@@ -51,7 +52,7 @@ export function testCheckpoint(bias = 0.3, name = "test", channels = 16) {
       { op: "Add", input: ["extras", "bias"], output: ["values"] },
     ],
   };
-  const metadata = [{ key: "boards", value: JSON.stringify(spec) }];
+  const metadata = [{ key: "boards", value: JSON.stringify({ ...spec, gameConfigMatcher }) }];
   const bytes = model.encode({ ir: 8, opset: [{ version: 17 }], graph, metadata }).finish();
   return readCheckpoint(bytes, name + ".onnx");
 }

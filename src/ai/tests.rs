@@ -44,6 +44,7 @@ fn interactive_predictions_are_single_use_and_reusable_by_input() {
     let options = Default::default();
     let codec = encoder.configure(&game, &options, None).unwrap();
     let mut spec = json!(codec.contract);
+    spec["gameConfigMatcher"] = json!({"width":{"kind":"any"},"height":{"kind":"any"}});
     spec["network"] = json!({"kind":"pointwise-v1","width":4});
     let mut session = crate::Session::default();
     let mut send = |x: serde_json::Value| session.execute(&x.to_string());
