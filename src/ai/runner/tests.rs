@@ -1,6 +1,36 @@
 use super::*;
 use crate::graph::Grid;
+use clap::Parser;
+use cli::Command;
 use serde_json::Value;
+
+fn game_options(command: &str) -> Options {
+    match Command::try_parse_from(command.split_whitespace()).unwrap() {
+        Command::Selfplay(args) => args.options().unwrap(),
+        Command::Match(args) => args.options().unwrap(),
+        _ => panic!("Expected a game command"),
+    }
+}
+
+#[test]
+fn resume_overrides_only_explicit_settings_in_each_group() {
+    let args =
+        "train --run saved --resume --past-occu 2 --root-noise-weight 0 --value-targets blend";
+    let Command::Train(train) = Command::try_parse_from(args.split_whitespace()).unwrap() else {
+        unreachable!()
+    };
+    let mut settings = json!({
+        "encoderOptions":{"pastOccu":4,"nBound":81},
+        "search":{"visits":32,"exploration":{"rootNoiseWeight":0.25,"forcedPlayouts":2}},
+        "training":{"policyTarget":"raw","valueTargets":"terminal"}
+    });
+    let mut expected = settings.clone();
+    expected["encoderOptions"]["pastOccu"] = json!(2);
+    expected["search"]["exploration"]["rootNoiseWeight"] = json!(0.);
+    expected["training"]["valueTargets"] = json!("blend");
+    train.apply(&mut settings).unwrap();
+    assert_eq!(settings, expected);
+}
 
 #[test]
 fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
@@ -50,13 +80,7 @@ fn othello_rejects_go_only_sampler() {
 
 #[test]
 fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
-    let mut options = Options::parse(
-        Mode::Selfplay,
-        ["--output", "unused", "--visits", "16", "--seed", "1072"]
-            .map(String::from)
-            .into_iter(),
-    )
-    .unwrap();
+    let mut options = game_options("selfplay --output unused --visits 16 --seed 1072");
     assert_eq!(options.model, service::PlayerSpec::Named("uniform".into()));
     let config = json!({
         "game":"quantum-go", "players":2, "board":Grid::square(4).graph().unwrap(),
@@ -153,20 +177,7 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
 
 #[test]
 fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
-    let mut o = Options::parse(
-        Mode::Match,
-        [
-            "--against",
-            "random-no-eye-fill",
-            "--games",
-            "4",
-            "--start-index",
-            "2",
-        ]
-        .map(String::from)
-        .into_iter(),
-    )
-    .unwrap();
+    let mut o = game_options("match --against random-no-eye-fill --games 4 --start-index 2");
     o.pool = schedule::Pool::default();
     o.pool
         .load(serde_json::from_str(include_str!("../../../training/go.json")).unwrap())
@@ -183,10 +194,7 @@ fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
 
 #[test]
 fn archived_teachers_are_optional_but_sampled_paths_are_evidence() {
-    let args =
-        "--output unused --sizes 6 --seed 1 --visits 6 --model default --cheap-probability 0";
-    let options =
-        Options::parse(Mode::Selfplay, args.split_whitespace().map(String::from)).unwrap();
+    let options = game_options("selfplay --output unused --sizes 6 --seed 1 --visits 6 --model default --cheap-probability 0");
     let service = Service::new(&options.model, &options.runtime).unwrap();
     let players = [service.player.clone()];
     let mut r = play::play(
@@ -232,10 +240,14 @@ fn model_description_does_not_execute_a_resampled_program() {
         serde_json::from_str(include_str!("../../../training/go.json")).unwrap();
     // Syntactically valid, but no execution can produce a board.
     recipe["board"]["source"] = json!("rectB(0, randInt(1, 3));");
-    let source = recipes::Declaration::single(recipe).prepare().unwrap();
-    let mut args = encoding::EncoderArgs::default();
-    args.set("--n-bound", "25".into()).unwrap();
-    let (spec, _) = source.describe(args.request(None, None)).unwrap();
+    let mut pool = schedule::Pool::default();
+    pool.push(recipe).unwrap();
+    let Command::Describe { inputs, .. } =
+        Command::try_parse_from(["describe", "--n-bound", "25"]).unwrap()
+    else {
+        unreachable!()
+    };
+    let (spec, _) = describe(&pool, &inputs.encoder, None).unwrap();
     assert_eq!(spec.encoder_options["nBound"], 25);
-    assert!(source.resolve(0, [0, 0], None).is_err());
+    assert!(pool.items[0].resolve(0, [0, 0], None).is_err());
 }

@@ -10,14 +10,10 @@ use super::{
     Locator,
 };
 use crate::ai::Contract;
-use std::{
-    collections::{BTreeMap, HashMap},
-    path::Path,
-    rc::Rc,
-};
+use hashlink::LruCache;
+use std::{path::Path, rc::Rc};
 
 struct Entry {
-    last: u64,
     bytes: usize,
     game: Rc<GameRecord>,
 }
@@ -28,9 +24,7 @@ pub struct Records<'a> {
     pub(super) training: &'a Training,
     capacity: usize,
     used: usize,
-    clock: u64,
-    entries: HashMap<Rc<str>, Entry>,
-    order: BTreeMap<u64, Rc<str>>,
+    entries: LruCache<String, Entry>,
 }
 
 impl<'a> Records<'a> {
@@ -41,9 +35,8 @@ impl<'a> Records<'a> {
             training,
             capacity: training.cache_mib << 20,
             used: 0,
-            clock: 0,
-            entries: HashMap::new(),
-            order: BTreeMap::new(),
+            // Evict by resident bytes. Record sizes vary with the game.
+            entries: LruCache::new_unbounded(),
         }
     }
 
@@ -71,11 +64,7 @@ impl<'a> Records<'a> {
             .features
             .as_deref()
             .ok_or("Missing training examples.")?;
-        if let Some(entry) = self.entries.get_mut(key) {
-            let id = self.order.remove(&entry.last).unwrap();
-            self.clock += 1;
-            entry.last = self.clock;
-            self.order.insert(self.clock, id);
+        if let Some(entry) = self.entries.get(key) {
             return Ok(Rc::clone(&entry.game));
         }
         let path = Blob::Features.path(self.data, key)?;
@@ -101,17 +90,13 @@ impl<'a> Records<'a> {
         let game = Rc::new(game);
         if bytes <= self.capacity && !self.entries.contains_key(key) {
             while self.capacity - self.used < bytes {
-                let (_, oldest) = self.order.pop_first().unwrap();
-                self.used -= self.entries.remove(&oldest).unwrap().bytes;
+                let (_, oldest) = self.entries.remove_lru().unwrap();
+                self.used -= oldest.bytes;
             }
             self.used += bytes;
-            self.clock += 1;
-            let id: Rc<str> = key.into();
-            self.order.insert(self.clock, id.clone());
             self.entries.insert(
-                id,
+                key.to_owned(),
                 Entry {
-                    last: self.clock,
                     bytes,
                     game: Rc::clone(&game),
                 },

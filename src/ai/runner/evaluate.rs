@@ -5,6 +5,7 @@ use super::{
     record::{Decision, Record, Teacher},
 };
 use crate::{event::RuleEvent, Result};
+use average::{Estimate, Variance};
 use serde::Serialize;
 use serde_json::json;
 use std::{
@@ -120,7 +121,7 @@ struct Totals {
     wins: usize,
     losses: usize,
     points: [f64; 2],
-    observations: Vec<f64>,
+    observations: Variance,
 }
 
 impl Totals {
@@ -143,22 +144,15 @@ impl Totals {
             self.wins += usize::from(g.point == 1.);
             self.losses += usize::from(g.point == 0.);
         }
-        self.observations.push((first.point + second.point) / 2.);
+        self.observations.add((first.point + second.point) / 2.);
     }
 
     fn summary(self) -> Summary {
-        let pairs = self.observations.len();
+        let pairs = self.observations.len() as usize;
         let n = pairs as f64;
         let mean = |sum| (pairs > 0).then(|| sum / n);
         let score = mean(self.points.iter().sum::<f64>() / 2.);
-        let paired_se = (pairs > 1).then(|| {
-            let deviations = self
-                .observations
-                .iter()
-                .map(|v| (v - score.unwrap()).powi(2))
-                .sum::<f64>();
-            (deviations / (n * (n - 1.))).sqrt()
-        });
+        let paired_se = (pairs > 1).then(|| self.observations.error());
         Summary {
             scheduled_pairs: self.scheduled,
             pairs,

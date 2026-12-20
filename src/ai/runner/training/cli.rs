@@ -1,142 +1,98 @@
-//! CLI options are applied before resolving a new run. On resume the saved
-//! settings are authoritative, including when only individual flags are given.
+//! A command-line override changes only its own field. Omitted options keep
+//! the run's settings, including during a resume without the original config.
 use super::{
     runner::{
-        encoding,
-        options::{exploration_field, number},
+        cli::{fields, ExplorationArgs},
+        encoding::GoInputs,
+        game_record::PolicyTarget,
+        python::ValueTargets,
         runtime::Runtime,
     },
     Result,
 };
-use serde_json::Value;
-use std::path::{Path, PathBuf};
+use serde_json::{json, Value};
+use std::path::PathBuf;
 
-pub const HELP: &str = "boards-ai train --run DIR (--config FILE | --resume) [--iterations N]
-    [--warm-start WEIGHTS.pt] [--retrain FILE.jsonl|dataset.json ...]
-    [--python PATH] [--device cpu|cuda] [--workers N] [--games-per-worker N]
-    [--batch-size N] [--wait-us N] [--cache-mib N] [--batch-mib N] [--inference-timeout-ms N]
-    [--past-occu N] [--n-bound N] [--initial-games N] [--games-per-iteration N]
-    [--full-visits N] [--cheap-visits N] [--cheap-probability P]
-    [--root-noise-weight W] [--root-noise-concentration A] [--forced-playouts C]
-    [--root-temperature-early T] [--root-temperature T] [--move-temperature-early T] [--move-temperature T]
-    [--policy-target raw|pruned|lcb] [--value-targets terminal|blend|separate]
-Iterations count total committed collections, including resumed work. Retraining uses one frozen dataset.
---batch-size limits inference batches. Set training.batch in the run file for optimizer batches.
-Use --resume without --config to continue the saved settings.";
-
+#[derive(clap::Args)]
+#[command(
+    mut_arg("slots", |a| a.default_value("3")),
+    mut_arg("batch_size", |a| a.default_value("16"))
+)]
 pub struct Args {
+    /// Run directory inside Boards.
+    #[arg(long, value_name = "DIR")]
     pub run: PathBuf,
+    /// Run JSON, required for a new run.
+    #[arg(long, value_name = "FILE", required_unless_present = "resume")]
     pub config: Option<PathBuf>,
+    /// Continue with the saved settings and optimizer.
+    #[arg(long, conflicts_with_all = ["warm_start", "retrain"])]
     pub resume: bool,
+    /// Initialize the learner and first teacher from supplied weights.
+    #[arg(long, value_name = "WEIGHTS.pt")]
     pub warm_start: Option<PathBuf>,
+    /// Train once on a frozen dataset of JSONL files or dataset snapshots.
+    #[arg(long, num_args = 1.., value_name = "DATA")]
     pub retrain: Vec<PathBuf>,
-    pub iterations: usize,
+    /// Total iterations to complete, including any previously committed.
+    #[arg(long, default_value = "1", value_name = "N")]
+    pub iterations: std::num::NonZeroUsize,
+    #[command(flatten)]
     pub runtime: Runtime,
-    overrides: Vec<(&'static str, &'static str, Value)>,
+    #[command(flatten, next_help_heading = "Learner inputs")]
+    inputs: Option<GoInputs>,
+    #[command(flatten)]
+    search: Option<SearchArgs>,
+    #[command(flatten)]
+    exploration: Option<ExplorationArgs>,
+    #[command(flatten)]
+    targets: Option<TargetArgs>,
+}
+
+#[derive(clap::Args, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[command(next_help_heading = "Training targets")]
+struct TargetArgs {
+    /// Policy supervision for full searches.
+    #[arg(long, value_enum)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    policy_target: Option<PolicyTarget>,
+    /// Value supervision for the learner.
+    #[arg(long, value_enum)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    value_targets: Option<ValueTargets>,
+}
+
+#[derive(clap::Args, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[command(next_help_heading = "Self-play")]
+struct SearchArgs {
+    /// Games before the first update. Defaults to the normal iteration size.
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    initial_games: Option<usize>,
+    /// Games per subsequent self-play iteration.
+    #[arg(long = "games-per-iteration", value_name = "N")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    games: Option<usize>,
+    /// Visits for a full search.
+    #[arg(long = "full-visits", value_name = "N")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    visits: Option<u32>,
+    /// Visits for a cheap search.
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cheap_visits: Option<u32>,
+    /// Probability of a cheap search without a training row.
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    cheap_probability: Option<f64>,
 }
 
 impl Args {
-    pub fn parse(args: impl Iterator<Item = String>) -> Result<Self> {
-        let mut args = args.peekable();
-        let mut out = Self {
-            run: PathBuf::new(),
-            config: None,
-            resume: false,
-            warm_start: None,
-            retrain: vec![],
-            iterations: 1,
-            overrides: vec![],
-            runtime: Runtime {
-                slots: 3,
-                batch_size: 16,
-                ..Runtime::default()
-            },
-        };
-        while let Some(arg) = args.next() {
-            if arg == "--resume" {
-                out.resume = true;
-                continue;
-            }
-            let (key, value) = match arg.split_once('=') {
-                Some((key, value)) => (key, value.to_owned()),
-                None => (
-                    arg.as_str(),
-                    args.next()
-                        .filter(|s| !s.starts_with("--"))
-                        .ok_or_else(|| format!("Missing value for {arg}."))?,
-                ),
-            };
-            if value.is_empty() {
-                return Err(format!("Missing value for {key}.").into());
-            }
-            let entry = match key {
-                "--run" => {
-                    out.run = value.into();
-                    continue;
-                }
-                "--config" => {
-                    out.config = Some(value.into());
-                    continue;
-                }
-                "--iterations" => {
-                    out.iterations = number(&value)?;
-                    continue;
-                }
-                "--warm-start" => {
-                    out.warm_start = Some(value.into());
-                    continue;
-                }
-                "--retrain" => {
-                    out.retrain.push(value.into());
-                    while args.peek().is_some_and(|s| !s.starts_with("--")) {
-                        out.retrain.push(args.next().unwrap().into());
-                    }
-                    continue;
-                }
-                "--past-occu" | "--n-bound" => {
-                    let (name, option) = encoding::override_field(key, &value)?;
-                    ("encoderOptions", name, option)
-                }
-                "--initial-games" => ("search", "initialGames", number::<u64>(&value)?.into()),
-                "--games-per-iteration" => ("search", "games", number::<u64>(&value)?.into()),
-                "--full-visits" => ("search", "visits", number::<u64>(&value)?.into()),
-                "--cheap-visits" => ("search", "cheapVisits", number::<u64>(&value)?.into()),
-                "--cheap-probability" => {
-                    ("search", "cheapProbability", number::<f64>(&value)?.into())
-                }
-                "--policy-target" => ("training", "policyTarget", value.into()),
-                "--value-targets" => ("training", "valueTargets", value.into()),
-                _ => match exploration_field(key) {
-                    Some(field) => ("exploration", field, number::<f64>(&value)?.into()),
-                    None => {
-                        out.runtime.set(key, value)?;
-                        continue;
-                    }
-                },
-            };
-            out.overrides.push(entry);
-        }
-        if out.run == Path::new("") || out.iterations == 0 {
-            return Err("Specify --run DIR and a positive iteration count.".into());
-        }
-        if out.resume && (!out.retrain.is_empty() || out.warm_start.is_some()) {
-            return Err("Resume restores the committed data and optimizer.".into());
-        }
-        if !out.resume && out.config.is_none() {
-            return Err("Specify --config for a new run.".into());
-        }
-        out.runtime.validate()?;
-        out.check_offline(!out.retrain.is_empty())?;
-        Ok(out)
-    }
-
     pub fn check_offline(&self, offline: bool) -> Result<()> {
         if offline
-            && (self.iterations != 1
-                || self
-                    .overrides
-                    .iter()
-                    .any(|(key, _, _)| matches!(*key, "search" | "exploration")))
+            && (self.iterations.get() != 1 || self.search.is_some() || self.exploration.is_some())
         {
             return Err(
                 "Retraining uses one frozen dataset and does not accept self-play settings.".into(),
@@ -146,22 +102,26 @@ impl Args {
     }
 
     pub fn apply(&self, settings: &mut Value) -> Result<()> {
-        for &(section, field, ref value) in &self.overrides {
-            let parent = if section == "exploration" {
-                &mut settings["search"]
-            } else {
-                &mut *settings
-            };
-            let fields = parent
-                .as_object_mut()
-                .ok_or("Expected a settings object.")?
-                .entry(section)
-                .or_insert_with(|| Value::Object(Default::default()));
-            fields
-                .as_object_mut()
-                .ok_or_else(|| format!("Expected an object for {section}."))?
-                .insert(field.into(), value.clone());
+        fn apply_group(
+            parent: &mut Value,
+            key: &str,
+            group: &Option<impl serde::Serialize>,
+        ) -> Result<()> {
+            if let Some(flags) = group {
+                parent
+                    .as_object_mut()
+                    .ok_or("Expected a settings object.")?
+                    .entry(key)
+                    .or_insert_with(|| json!({}))
+                    .as_object_mut()
+                    .ok_or_else(|| format!("Expected an object for {key}."))?
+                    .extend(fields(flags));
+            }
+            Ok(())
         }
-        Ok(())
+        apply_group(settings, "encoderOptions", &self.inputs)?;
+        apply_group(settings, "search", &self.search)?;
+        apply_group(&mut settings["search"], "exploration", &self.exploration)?;
+        apply_group(settings, "training", &self.targets)
     }
 }

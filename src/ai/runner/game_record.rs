@@ -15,7 +15,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use std::rc::Rc;
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum PolicyTarget {
     Raw,

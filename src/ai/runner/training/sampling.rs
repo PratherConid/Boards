@@ -5,6 +5,7 @@ use super::{
     Result,
 };
 use crate::game::Sampler;
+use bigdecimal::{BigDecimal, ToPrimitive};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
@@ -67,21 +68,14 @@ impl State {
 /// Compute cumulative decimal credit before taking its integer part. For
 /// example 100 rows at 0.29 earn exactly 29, independent of iteration cuts.
 fn credit(fresh: usize, rate: f64) -> Result<(usize, f64)> {
-    let text = rate.to_string();
-    let (whole, fraction) = text.split_once('.').unwrap_or((&text, ""));
-    let digits = format!("{whole}{fraction}").parse::<u128>()?;
-    let amount = digits
-        .checked_mul(fresh as u128)
+    let amount = rate.to_string().parse::<BigDecimal>()? * fresh as u64;
+    let rows = amount
+        .to_usize()
         .ok_or("Training row allowance overflow.")?;
-    let Some(unit) = 10u128.checked_pow(fraction.len() as u32) else {
-        // A finite f64 contributes at most 17 significant decimal digits.
-        // Even usize::MAX such rows cannot earn one whole unit at this scale.
-        return Ok((0, fresh as f64 * rate));
-    };
-    Ok((
-        (amount / unit).try_into()?,
-        (amount % unit) as f64 / unit as f64,
-    ))
+    let fraction = (amount - rows as u64)
+        .to_f64()
+        .ok_or("Invalid fractional credit.")?;
+    Ok((rows, fraction))
 }
 
 impl Window<'_, '_> {
@@ -203,5 +197,7 @@ fn decimal_credit_counts_whole_rows_at_the_boundary() -> Result<()> {
     assert_eq!(credit(99, 0.29)?, (28, 0.71));
     assert_eq!(credit(100, 0.29)?, (29, 0.));
     assert_eq!(credit(101, 0.29)?, (29, 0.29));
+    assert_eq!(credit(1, 1e-40)?, (0, 1e-40));
+    assert!(credit(usize::MAX, 2.).is_err());
     Ok(())
 }

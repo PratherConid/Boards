@@ -2,6 +2,7 @@
 use super::super::runner::record::{Decision, Record};
 use super::{Game, Partition};
 use crate::ai::runner::targets::Example;
+use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -82,12 +83,7 @@ pub fn event_counts(game: &Record) -> BTreeMap<String, usize> {
 
 pub fn summarize(games: &[&Game]) -> Value {
     let mut by_prefix = BTreeMap::<usize, Prefix>::new();
-    let (mut events, mut encoders, mut endings, mut splits) = (
-        BTreeMap::new(),
-        BTreeMap::new(),
-        BTreeMap::new(),
-        BTreeMap::new(),
-    );
+    let mut events = BTreeMap::new();
     for g in games {
         for (event, n) in &g.events {
             *events.entry(event).or_insert(0usize) += n;
@@ -95,17 +91,14 @@ pub fn summarize(games: &[&Game]) -> Value {
         for (&depth, counts) in &g.prefixes {
             by_prefix.entry(depth).or_default().add(counts);
         }
-        if let Some(encoder) = &g.encoder {
-            *encoders.entry(encoder).or_insert(0usize) += 1;
-        }
-        *endings.entry(&g.ending).or_insert(0usize) += 1;
-        let key = match g.partition {
-            Some(Partition::Train) => "train",
-            Some(Partition::Valid) => "valid",
-            _ => "empty",
-        };
-        *splits.entry(key).or_insert(0usize) += 1;
     }
+    let encoders = games.iter().filter_map(|g| g.encoder.as_ref()).counts();
+    let endings = games.iter().map(|g| &g.ending).counts();
+    let splits = games.iter().counts_by(|g| match g.partition {
+        Some(Partition::Train) => "train",
+        Some(Partition::Valid) => "valid",
+        _ => "empty",
+    });
     let mut prefixes = json!({});
     for (depth, p) in by_prefix {
         let mut value = json!(p);
@@ -114,12 +107,11 @@ pub fn summarize(games: &[&Game]) -> Value {
         value["prunedFraction"] = json!(p.pruned_visits as f64 / p.visits as f64);
         prefixes[depth.to_string()] = value;
     }
-    let distinct =
-        |f: fn(&Game) -> &String| games.iter().map(|g| f(g)).collect::<HashSet<_>>().len();
+    let distinct = |f: fn(&Game) -> &String| games.iter().map(|g| f(g)).unique().count();
     let total = |f: fn(&Game) -> usize| games.iter().map(|g| f(g)).sum::<usize>();
     json!({
         "games":games.len(),"setupDigests":distinct(|g|&g.setup),
-        "boardSeeds":games.iter().filter_map(|g|g.board_seed).collect::<HashSet<_>>().len(),
+        "boardSeeds":games.iter().filter_map(|g|g.board_seed).unique().count(),
         "groups":distinct(|g|&g.group),"encoders":encoders,"starts":distinct(|g|&g.start),
         "trajectories":distinct(|g|&g.trajectory),"topologies":distinct(|g|&g.topology),
         "prefixes":prefixes,"events":events,"endings":endings,"splits":splits,

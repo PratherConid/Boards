@@ -1,54 +1,40 @@
 //! Execution limits are independent of a recorded game or a training run's identity.
-use super::options::number;
 use crate::Result;
 
-#[derive(Clone)]
+#[derive(Clone, clap::Args)]
+#[command(next_help_heading = "Execution")]
 pub struct Runtime {
+    /// Number of concurrent search workers.
+    #[arg(long, default_value_t = 2)]
     pub workers: usize,
+    /// Interpreter for PyTorch and ONNX workers.
+    #[arg(long, default_value = "python", value_name = "PATH",
+          value_parser = clap::builder::NonEmptyStringValueParser::new())]
     pub python: String,
+    /// Device for neural networks.
+    #[arg(long, default_value = "cpu", value_parser = ["cpu", "cuda"])]
     pub device: String,
+    /// Concurrent games per worker. Timed matches always use one.
+    #[arg(long = "games-per-worker", default_value_t = 1, value_name = "N")]
     pub slots: usize,
+    /// Maximum inference batch size. The optimizer uses training.batch.
+    #[arg(long, default_value_t = 32)]
     pub batch_size: usize,
+    /// Maximum time to gather an inference batch in microseconds.
+    #[arg(long, default_value_t = 0)]
     pub wait_us: u64,
+    /// Prediction cache per inference service in MiB. Set to zero to disable.
+    #[arg(long, default_value_t = 64)]
     pub cache_mib: usize,
+    /// Maximum size of one packed inference batch in MiB.
+    #[arg(long, default_value_t = 32)]
     pub batch_mib: usize,
+    /// Deadline for a model load or inference batch in milliseconds.
+    #[arg(long)]
     pub inference_timeout_ms: Option<std::num::NonZeroU64>,
 }
 
-impl Default for Runtime {
-    fn default() -> Self {
-        Self {
-            workers: 2,
-            python: "python".into(),
-            device: "cpu".into(),
-            slots: 1,
-            batch_size: 32,
-            wait_us: 0,
-            cache_mib: 64,
-            batch_mib: 32,
-            inference_timeout_ms: None,
-        }
-    }
-}
-
 impl Runtime {
-    pub fn set(&mut self, key: &str, value: String) -> Result<()> {
-        match key {
-            "--workers" => self.workers = number(&value)?,
-            "--python" => self.python = value,
-            "--device" if matches!(value.as_str(), "cpu" | "cuda") => self.device = value,
-            "--device" => return Err("Choose --device cpu or cuda.".into()),
-            "--games-per-worker" => self.slots = number(&value)?,
-            "--batch-size" => self.batch_size = number(&value)?,
-            "--wait-us" => self.wait_us = number(&value)?,
-            "--cache-mib" => self.cache_mib = number(&value)?,
-            "--batch-mib" => self.batch_mib = number(&value)?,
-            "--inference-timeout-ms" => self.inference_timeout_ms = Some(number(&value)?),
-            _ => return Err(format!("Unknown option {key}.")),
-        }
-        Ok(())
-    }
-
     pub fn validate(&self) -> Result<()> {
         if self.workers == 0
             || self.slots == 0

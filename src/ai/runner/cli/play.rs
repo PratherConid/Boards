@@ -1,0 +1,246 @@
+//! Standalone play and match commands share the scheduler and execution
+//! settings. Only self-play accepts learner inputs and exploration flags.
+use super::super::{
+    encoding::EncoderArgs,
+    lineup::UNIFORM,
+    options::Tasks,
+    plan::{Limit, SearchPlan, SelfPlay},
+    runtime::Runtime,
+    schedule::Pool,
+    service::PlayerSpec,
+    Options,
+};
+use crate::{
+    ai::{grid::GridSpec, selfplay::Exploration},
+    Result,
+};
+use clap::Args;
+use std::path::PathBuf;
+
+#[derive(Args)]
+pub struct Sources {
+    /// Game config, recipe pool or saved game.
+    #[arg(long, value_name = "FILE", conflicts_with = "sizes")]
+    config: Option<String>,
+    /// Comma-separated Othello sizes, e.g. 6,8,6x8.
+    #[arg(long, value_delimiter = ',', default_value = "8", action = clap::ArgAction::Set)]
+    sizes: Vec<String>,
+}
+
+impl Sources {
+    pub fn pool(self) -> Result<Pool> {
+        if let Some(path) = self.config {
+            return Pool::read(&path);
+        }
+        let mut pool = Pool::default();
+        for size in self.sizes {
+            pool.push(crate::othello::recipe(&size)?)?;
+        }
+        Ok(pool)
+    }
+}
+
+#[derive(Args, Default)]
+#[command(next_help_heading = "Learner inputs")]
+pub struct Inputs {
+    #[command(flatten)]
+    pub encoder: EncoderArgs,
+    /// CNN grid specification.
+    #[arg(long, value_name = "JSON", value_parser = super::parse_json::<GridSpec>)]
+    pub grid: Option<GridSpec>,
+}
+
+#[derive(Args, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[command(next_help_heading = "Self-play exploration")]
+pub struct ExplorationArgs {
+    /// Portion of the root prior replaced by noise. Zero disables noise.
+    #[arg(long, value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    root_noise_weight: Option<f64>,
+    /// Total Dirichlet concentration over legal root actions.
+    #[arg(long, value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    root_noise_concentration: Option<f64>,
+    /// Forced visit coefficient. Zero disables forcing.
+    #[arg(long, value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    forced_playouts: Option<f64>,
+    /// Opening policy temperature before root noise.
+    #[arg(long, value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    root_temperature_early: Option<f64>,
+    /// Late-game policy temperature before root noise.
+    #[arg(long, value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    root_temperature: Option<f64>,
+    /// Opening move sampling temperature.
+    #[arg(long, value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    move_temperature_early: Option<f64>,
+    /// Late-game move sampling temperature.
+    #[arg(long, value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    move_temperature: Option<f64>,
+}
+
+#[derive(Args)]
+struct Games {
+    #[command(flatten)]
+    sources: Sources,
+    /// Number of games. Matches require complete pairs.
+    #[arg(long, default_value_t = 16)]
+    games: usize,
+    /// Index of the first task.
+    #[arg(long, default_value_t = 0)]
+    start_index: usize,
+    /// Run identifier recorded with each game.
+    #[arg(long, default_value = "standalone")]
+    run: String,
+    /// Saved game node from which to start.
+    #[arg(long)]
+    branch: Option<usize>,
+    /// Maximum number of rule events in each game.
+    #[arg(long, default_value_t = 10_000)]
+    max_events: usize,
+    /// Run seed for reproducible setup and search streams.
+    #[arg(long, default_value_t = 1)]
+    seed: u64,
+    /// Full search visit budget per decision.
+    #[arg(long, default_value_t = 64)]
+    visits: u32,
+    /// Evaluator name, .pt or .onnx file, or ID=PATH.
+    #[arg(long, default_value = UNIFORM)]
+    model: String,
+    /// Name of the recorded data split.
+    #[arg(long, default_value = "train")]
+    split: String,
+    #[command(flatten)]
+    runtime: Runtime,
+}
+
+impl Games {
+    fn options(
+        self,
+        plan: SearchPlan,
+        output: Option<PathBuf>,
+        against: Option<String>,
+        inputs: Inputs,
+        indices: Option<Vec<usize>>,
+    ) -> Result<Options> {
+        let tasks = match indices {
+            Some(selected) => Tasks::Selected(selected),
+            None => Tasks::Range(
+                self.start_index
+                    ..self
+                        .start_index
+                        .checked_add(self.games)
+                        .ok_or("Task index overflow.")?,
+            ),
+        };
+        Ok(Options {
+            runtime: self.runtime,
+            pool: self.sources.pool()?,
+            run: self.run,
+            split: self.split,
+            branch: self.branch,
+            tasks,
+            max_events: self.max_events,
+            plan,
+            seed: self.seed,
+            model: PlayerSpec::parse(&self.model),
+            against: against.as_deref().map(PlayerSpec::parse),
+            output,
+            encoder: inputs.encoder,
+            grid: inputs.grid,
+        })
+    }
+}
+
+#[derive(Args)]
+pub struct Selfplay {
+    /// New JSONL file for completed games.
+    #[arg(long, value_name = "FILE")]
+    output: PathBuf,
+    /// Sorted, unique task indices, e.g. 0,2,4.
+    #[arg(long, value_delimiter = ',', conflicts_with_all = ["games", "start_index"], action = clap::ArgAction::Set)]
+    indices: Option<Vec<usize>>,
+    /// Random opening plies before search.
+    #[arg(long, default_value_t = 0)]
+    opening: usize,
+    /// Visits for a cheap search, defaulting to one sixth of full visits (at least one).
+    #[arg(long)]
+    cheap_visits: Option<u32>,
+    /// Probability of a cheap search without a training row.
+    #[arg(long, default_value_t = 0.)]
+    cheap_probability: f64,
+    #[command(flatten)]
+    common: Games,
+    #[command(flatten)]
+    inputs: Inputs,
+    #[command(flatten)]
+    exploration: Option<ExplorationArgs>,
+}
+
+impl Selfplay {
+    pub fn options(self) -> Result<Options> {
+        let visits = self.common.visits;
+        let exploration = if let Some(flags) = self.exploration {
+            let mut settings = super::fields(&Exploration::default());
+            settings.extend(super::fields(&flags));
+            serde_json::from_value(settings.into()).map_err(|e| e.to_string())?
+        } else {
+            Exploration::default()
+        };
+        let plan = SearchPlan::SelfPlay(SelfPlay {
+            visits,
+            cheap_visits: self.cheap_visits.unwrap_or_else(|| (visits / 6).max(1)),
+            cheap_probability: self.cheap_probability,
+            opening: self.opening,
+            exploration,
+        });
+        self.common
+            .options(plan, Some(self.output), None, self.inputs, self.indices)
+    }
+}
+
+#[derive(Args)]
+#[command(
+    mut_arg("model", |a| a.default_value("default")),
+    mut_arg("split", |a| a.default_value("match"))
+)]
+pub struct Match {
+    /// Opposing evaluator, model or registered move sampler.
+    #[arg(long)]
+    against: String,
+    /// New JSONL file for completed pairs.
+    #[arg(long, value_name = "FILE")]
+    output: Option<PathBuf>,
+    /// Random opening plies shared by both games of a pair.
+    #[arg(long, default_value_t = 4)]
+    opening: usize,
+    /// Time budget in milliseconds per move in place of a visit budget.
+    #[arg(long, conflicts_with = "visits")]
+    ms: Option<u64>,
+    #[command(flatten)]
+    common: Games,
+}
+
+impl Match {
+    pub fn options(self) -> Result<Options> {
+        let plan = SearchPlan::PairedMatch {
+            opening: self.opening,
+            budget: self
+                .ms
+                .map(Limit::TimeMs)
+                .unwrap_or(Limit::Visits(self.common.visits)),
+        };
+        self.common.options(
+            plan,
+            self.output,
+            Some(self.against),
+            Inputs::default(),
+            None,
+        )
+    }
+}

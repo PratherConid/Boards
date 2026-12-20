@@ -29,7 +29,9 @@ An **iteration** collects its scheduled games and commits the result. An optimiz
 
 ### Command-line options
 
-Run `& $runner train --help` for the [trainer options](../src/ai/runner/training/cli.rs) or `& $runner --help` for the [standalone tools](#run-the-native-tools-directly). `--python` selects the interpreter for the learner and any prediction workers. It defaults to `python` on PATH. The trainer reads [the run JSON](#configure-a-run) and applies explicit experiment flags before saving `run.json`. Resume uses the saved settings and rejects conflicting overrides. Offline `--retrain` accepts encoder and target options and rejects self-play overrides. The trainer and standalone runner both accept `--wait-us`, `--cache-mib`, `--batch-mib` and `--inference-timeout-ms` for neural inference. See [batching and timing](#run-the-native-tools-directly).
+Run `& $runner --help` to list the [native commands](#run-the-native-tools-directly). Each command accepts `--help`, including `& $runner train --help` and `& $runner replay --help`. The [command definitions](../src/ai/runner/cli.rs) supply the help text and defaults.
+
+`--python` selects the interpreter for the learner and any prediction workers. It defaults to `python` on PATH. The trainer reads [the run JSON](#configure-a-run) and applies explicit experiment flags before saving `run.json`. Resume uses the saved settings and rejects conflicting overrides. Offline `--retrain` accepts encoder and target options and rejects self-play overrides. The trainer and standalone runner both accept `--wait-us`, `--cache-mib`, `--batch-mib` and `--inference-timeout-ms` for neural inference. See [batching and timing](#run-the-native-tools-directly).
 
 If you use [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L101-L169), pay particular attention to the two batch sizes and the unit used for the first collection.
 

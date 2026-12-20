@@ -2,6 +2,7 @@
 use super::{
     encoding::EncoderArgs,
     game_record::PolicyTarget,
+    lineup::Selection,
     record::Record,
     replay::{Decoded, Replay},
     Contract,
@@ -16,62 +17,58 @@ use std::{
     io::{self, BufRead, Write},
 };
 
-pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
-    let mut features = false;
-    let mut encoder = EncoderArgs::default();
-    let mut recipes = None;
-    let mut learner = None;
-    let mut teacher = None;
-    let mut extract = None;
-    let mut input: Box<dyn BufRead> = Box::new(io::stdin().lock());
-    while let Some(key) = args.next() {
-        match key.as_str() {
-            "--teacher" => {
-                let request = args.next().ok_or("Missing expected teacher.")?;
-                teacher = Some(
-                    serde_json::from_str(&request).map_err(|e| format!("Invalid teacher: {e}"))?,
-                );
-            }
-            "--features" => features = true,
-            "--learner" => {
-                let path = args.next().ok_or("Missing run manifest.")?;
-                let data = std::fs::read(&path).map_err(|e| format!("Cannot open {path}: {e}"))?;
-                let mut run: Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
-                learner = Some(Contract::read(run["spec"].take())?);
-            }
-            "--input" => {
-                let path = args.next().ok_or("Missing dataset file.")?;
-                let file =
-                    std::fs::File::open(&path).map_err(|e| format!("Cannot open {path}: {e}"))?;
-                input = Box::new(io::BufReader::new(file));
-            }
-            "--extract" => {
-                let id = args
-                    .next()
-                    .ok_or("Missing game index.")?
-                    .parse::<usize>()
-                    .map_err(|_| "Invalid game index.")?;
-                extract = Some((id, args.next().ok_or("Missing destination file.")?));
-            }
-            "--audit" => {
-                let path = args.next().ok_or("Missing audit recipe.")?;
-                recipes = Some(super::schedule::Pool::read(&path)?);
-            }
-            "--encoder" | "--encoder-options" | "--past-occu" | "--n-bound" => {
-                let value = args
-                    .next()
-                    .ok_or_else(|| format!("Missing value for {key}."))?;
-                encoder.set(&key, value)?;
-            }
-            _ => return Err(format!("Unknown replay argument {key}.")),
+#[derive(clap::Args)]
+pub struct Args {
+    /// JSONL game records. Reads standard input when omitted.
+    #[arg(long, value_name = "FILE")]
+    input: Option<String>,
+    /// Include observations, policy labels and value targets.
+    #[arg(long, conflicts_with = "extract")]
+    features: bool,
+    /// Write one game as a Boards save file.
+    #[arg(long, value_names = ["INDEX", "FILE"], num_args = 2, action = clap::ArgAction::Set)]
+    extract: Vec<String>,
+    /// Independently regenerate the starting position using this recipe.
+    #[arg(long, value_name = "FILE")]
+    audit: Option<String>,
+    /// Verify that the recorded teacher matches this player selection.
+    #[arg(long, value_name = "JSON", value_parser = super::cli::parse_json::<Selection>)]
+    teacher: Option<Selection>,
+    /// Use the learner specification from a saved run.json.
+    #[arg(long, value_name = "FILE", conflicts_with_all = ["id", "options", "GoInputs"])]
+    learner: Option<String>,
+    #[command(flatten, next_help_heading = "Learner inputs")]
+    encoder: EncoderArgs,
+}
+
+pub fn run(args: Args) -> Result<()> {
+    let extract = match args.extract.as_slice() {
+        [index, file] => Some((
+            index.parse::<usize>().map_err(|_| "Invalid game index.")?,
+            file,
+        )),
+        _ => None,
+    };
+    let learner = if let Some(path) = &args.learner {
+        let data = std::fs::read(path).map_err(|e| format!("Cannot open {path}: {e}"))?;
+        let mut run: Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
+        Some(Contract::read(run["spec"].take())?)
+    } else {
+        None
+    };
+    let recipes = args
+        .audit
+        .as_deref()
+        .map(super::schedule::Pool::read)
+        .transpose()?;
+    let input: Box<dyn BufRead> = match args.input {
+        Some(path) => {
+            let file =
+                std::fs::File::open(&path).map_err(|e| format!("Cannot open {path}: {e}"))?;
+            Box::new(io::BufReader::new(file))
         }
-    }
-    if features && extract.is_some() {
-        return Err("Choose --features or --extract.".into());
-    }
-    if learner.is_some() && encoder.specified() {
-        return Err("Choose --learner or explicit encoder settings.".into());
-    }
+        None => Box::new(io::stdin().lock()),
+    };
     let mut snapshot = None;
     let mut seen = HashSet::new();
     let mut writer = io::BufWriter::new(io::stdout().lock());
@@ -96,11 +93,11 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         let mut policies = vec![];
         let decoded = Replay {
             record: &game,
-            policy: features.then_some(PolicyTarget::Lcb),
+            policy: args.features.then_some(PolicyTarget::Lcb),
             observe: &mut |_, weights| policies.push(weights),
             learner: learner.as_ref(),
-            teacher: teacher.as_ref(),
-            encoder: &encoder,
+            teacher: args.teacher.as_ref(),
+            encoder: &args.encoder,
         }
         .execute()?;
         if extract.is_some() {

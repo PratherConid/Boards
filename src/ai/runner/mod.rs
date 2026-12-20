@@ -1,6 +1,7 @@
 //! Self-play and paired evaluation. Each worker owns its rules,
 //! sampler and trees. The queue carries encoded vertices only.
 mod branch;
+mod cli;
 mod decision;
 mod encoding;
 mod evaluate;
@@ -30,7 +31,8 @@ mod worker;
 
 use super::{Contract, Evaluate, Registry};
 use crate::{GameOperation, Result};
-use options::{Mode, Options, HELP};
+pub use cli::run;
+use options::Options;
 use serde_json::{json, Value};
 use service::{Player, Service};
 use std::{
@@ -61,10 +63,17 @@ fn describe(
     if let Some(grid) = grid {
         grid.shape()?;
     }
+    let options = encoder.options(None);
     let mut contract: Option<Contract> = None;
     let mut sources = Vec::new();
     for (source, input) in pool.items.iter().enumerate() {
-        let request = encoder.request(contract.as_ref(), grid);
+        let request = crate::ai::ModelRequest {
+            encoder: encoder.id.as_deref(),
+            options: contract
+                .as_ref()
+                .map_or(&options, |model| &model.encoder_options),
+            grid,
+        };
         let (next, entry) = input
             .describe(request)
             .map_err(|e| format!("Source {source}: {e}"))?;
@@ -232,44 +241,4 @@ fn generate_into(
         "visitsPerSecond":stats.visits.iter().sum::<u64>() as f64 / seconds,
         "inference":metrics,"playingSeconds":playing, "gamesPerWorker":o.runtime.slots,"rawOutcomes":outcomes,"latencyUs":latency,
     }))
-}
-
-pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
-    match args.next().as_deref() {
-        None | Some("--help" | "-h") => {
-            println!("{HELP}");
-            Ok(())
-        }
-        Some("train") => training::train(args).map_err(|e| e.to_string()),
-        Some(cmd @ ("archive" | "evaluate")) => {
-            let path = args.next().ok_or(HELP)?;
-            if args.next().is_some() {
-                return Err(HELP.into());
-            }
-            if cmd == "archive" {
-                return training::audit(path.into()).map_err(|e| e.to_string());
-            }
-            let report = evaluate::report(path.as_ref(), None)?;
-            println!("{}", json!(report));
-            Ok(())
-        }
-        Some("grid") => grid::run(args),
-        Some("replay") => replay_cli::run(args),
-        Some("describe") => {
-            let o = Options::parse(Mode::Describe, args)?;
-            let (spec, sources) = describe(&o.pool, &o.encoder, o.grid.as_ref())?;
-            println!("{}", json!({"spec":spec,"sources":sources}));
-            Ok(())
-        }
-        Some(command @ ("selfplay" | "match")) => {
-            let mode = if command == "match" {
-                Mode::Match
-            } else {
-                Mode::Selfplay
-            };
-            println!("{}", generate(Options::parse(mode, args)?)?);
-            Ok(())
-        }
-        _ => Err(HELP.into()),
-    }
 }

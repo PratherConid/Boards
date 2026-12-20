@@ -35,7 +35,7 @@ pub struct Diagnostics {
     pub measurements: serde_json::Map<String, Value>,
 }
 
-#[derive(Clone, Copy, Serialize, Deserialize, PartialEq)]
+#[derive(Clone, Copy, Serialize, Deserialize, PartialEq, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum ValueTargets {
     Terminal,

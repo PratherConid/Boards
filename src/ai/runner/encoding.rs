@@ -3,24 +3,32 @@ use crate::{
     ai::{grid::GridSpec, model::EncoderOptions, Codec, Contract, Encoder, Evaluate, Registry},
     Result,
 };
+use std::num::NonZeroU64;
 
-#[derive(Default)]
-pub(super) struct EncoderArgs {
-    id: Option<String>,
-    options: Option<EncoderOptions>,
-    overrides: EncoderOptions,
+#[derive(clap::Args, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct GoInputs {
+    /// Number of previous Go boards to include, newest first.
+    #[arg(long, value_name = "N")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    past_occu: Option<NonZeroU64>,
+    /// Go vertex bound for liberty and group size features.
+    #[arg(long, value_name = "N")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    n_bound: Option<NonZeroU64>,
 }
 
-pub(super) fn override_field(flag: &str, value: &str) -> Result<(&'static str, serde_json::Value)> {
-    let key = match flag {
-        "--past-occu" => "pastOccu",
-        "--n-bound" => "nBound",
-        _ => return Err(format!("Unknown encoder argument {flag}.")),
-    };
-    let number = value
-        .parse::<std::num::NonZeroU64>()
-        .map_err(|_| format!("Go {flag} requires a positive integer."))?;
-    Ok((key, number.get().into()))
+#[derive(clap::Args, Default)]
+pub(super) struct EncoderArgs {
+    /// Learner encoder ID.
+    #[arg(long = "encoder", value_name = "ID")]
+    pub id: Option<String>,
+    /// Replace the complete encoder settings.
+    #[arg(long = "encoder-options", value_name = "JSON", conflicts_with = "GoInputs",
+          value_parser = super::cli::parse_json::<EncoderOptions>)]
+    options: Option<EncoderOptions>,
+    #[command(flatten)]
+    overrides: Option<GoInputs>,
 }
 
 impl EncoderArgs {
@@ -28,41 +36,29 @@ impl EncoderArgs {
         Self {
             id: Some(id),
             options: Some(options),
-            overrides: EncoderOptions::new(),
+            ..Self::default()
         }
     }
 
     pub fn specified(&self) -> bool {
-        self.id.is_some() || self.options.is_some() || !self.overrides.is_empty()
+        self.id.is_some() || self.options.is_some() || self.overrides.is_some()
     }
 
-    pub fn set(&mut self, flag: &str, value: String) -> Result<()> {
-        match flag {
-            "--encoder" if self.id.is_none() => self.id = Some(value),
-            "--encoder" => return Err("Specify --encoder once.".into()),
-            _ if self.options.is_some()
-                || (flag == "--encoder-options" && !self.overrides.is_empty()) =>
-            {
-                return Err("Choose either --encoder-options or individual encoder flags.".into())
-            }
-            "--encoder-options" => {
-                self.options = Some(
-                    serde_json::from_str(&value)
-                        .map_err(|e| format!("Invalid encoder options: {e}"))?,
-                );
-            }
-            _ => {
-                let (name, option) = override_field(flag, &value)?;
-                if self.overrides.insert(name.into(), option).is_some() {
-                    return Err(format!("Specify {flag} once."));
-                }
-            }
+    // Individual flags keep any other recorded settings. An explicit encoder
+    // or a complete JSON object starts fresh.
+    pub fn options(&self, inherited: Option<&EncoderOptions>) -> EncoderOptions {
+        let mut options = self
+            .options
+            .as_ref()
+            .or(inherited)
+            .cloned()
+            .unwrap_or_default();
+        if let Some(flags) = &self.overrides {
+            options.extend(super::cli::fields(flags));
         }
-        Ok(())
+        options
     }
 
-    // A single flag changes just that field (e.g. history depth keeps the
-    // recorded bound). An explicit encoder or JSON object starts fresh.
     fn select<'a, G: Evaluate>(
         &self,
         registry: &'a Registry<G>,
@@ -70,32 +66,12 @@ impl EncoderArgs {
     ) -> Result<(Option<&'a Encoder<G>>, EncoderOptions)> {
         let inherited = fallback.filter(|_| self.id.is_none());
         let id = self.id.as_deref().or_else(|| inherited.map(|(id, _)| id));
-        let options = self
-            .options
-            .as_ref()
-            .or_else(|| inherited.map(|(_, opts)| opts));
         let encoder = registry.training_encoder(id)?;
-        if encoder.is_none() && (options.is_some() || !self.overrides.is_empty()) {
+        let options = self.options(inherited.map(|(_, opts)| opts));
+        if encoder.is_none() && (self.options.is_some() || !options.is_empty()) {
             return Err("Encoder options require a neural encoder.".into());
         }
-        let mut resolved = options.cloned().unwrap_or_default();
-        resolved.extend(self.overrides.clone());
-        Ok((encoder, resolved))
-    }
-
-    pub fn request<'a>(
-        &'a self,
-        primary: Option<&'a Contract>,
-        grid: Option<&'a GridSpec>,
-    ) -> crate::ai::ModelRequest<'a> {
-        crate::ai::ModelRequest {
-            encoder: self.id.as_deref(),
-            options: match primary {
-                Some(model) => &model.encoder_options,
-                None => self.options.as_ref().unwrap_or(&self.overrides),
-            },
-            grid,
-        }
+        Ok((encoder, options))
     }
 
     pub fn configure<G: Evaluate>(

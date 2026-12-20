@@ -1,0 +1,81 @@
+//! One command tree owns parsing, argument relationships and help. The
+//! training loop constructs Options directly without going through clap.
+mod play;
+
+use super::{describe, evaluate, generate, grid, replay_cli, training};
+use crate::Result;
+use clap::{error::ErrorKind, Parser};
+use serde_json::{json, Map, Value};
+use std::path::PathBuf;
+
+pub(super) use play::ExplorationArgs;
+
+pub(super) fn parse_json<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
+    serde_json::from_str(text)
+}
+
+/// Override groups omit absent flags and use the run configuration's field names.
+pub(super) fn fields(group: &impl serde::Serialize) -> Map<String, Value> {
+    let Value::Object(fields) = json!(group) else {
+        unreachable!("CLI setting groups are structs")
+    };
+    fields
+}
+
+/// Generate, verify and train on Boards games.
+#[derive(Parser)]
+#[command(bin_name = "boards-ai", no_binary_name = true)]
+pub(super) enum Command {
+    /// Train from self-play or saved games, or continue an existing run.
+    Train(training::Args),
+    /// Verify committed files and data for a training run.
+    Archive { run: PathBuf },
+    /// Score a JSONL file of paired matches.
+    Evaluate { matches: PathBuf },
+    /// Generate training games using MCTS.
+    Selfplay(play::Selfplay),
+    /// Play paired games with reversed seats and identical openings.
+    Match(play::Match),
+    /// Verify JSONL trajectories, inspect training features or extract a game.
+    Replay(replay_cli::Args),
+    /// Describe the neural input contract for the selected sources.
+    Describe {
+        #[command(flatten)]
+        sources: play::Sources,
+        #[command(flatten)]
+        inputs: play::Inputs,
+    },
+    /// Measure the grid needed for a particular Cleg board.
+    Grid(grid::Args),
+}
+
+pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
+    let command = match Command::try_parse_from(args) {
+        Ok(command) => command,
+        Err(e)
+            if matches!(
+                e.kind(),
+                ErrorKind::DisplayHelp | ErrorKind::DisplayHelpOnMissingArgumentOrSubcommand
+            ) =>
+        {
+            print!("{e}");
+            return Ok(());
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    match command {
+        Command::Train(args) => training::train(args).map_err(|e| e.to_string())?,
+        Command::Archive { run } => training::audit(run).map_err(|e| e.to_string())?,
+        Command::Evaluate { matches } => println!("{}", json!(evaluate::report(&matches, None)?)),
+        Command::Selfplay(args) => println!("{}", generate(args.options()?)?),
+        Command::Match(args) => println!("{}", generate(args.options()?)?),
+        Command::Replay(args) => replay_cli::run(args)?,
+        Command::Describe { sources, inputs } => {
+            let (spec, sources) =
+                describe(&sources.pool()?, &inputs.encoder, inputs.grid.as_ref())?;
+            println!("{}", json!({"spec":spec,"sources":sources}));
+        }
+        Command::Grid(args) => grid::run(args)?,
+    }
+    Ok(())
+}
