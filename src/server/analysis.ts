@@ -4,30 +4,21 @@ import type { ModelLibrary } from "../ai/model-library.js";
 import { randomUUID } from "node:crypto";
 import { algorithms, engineCheckpointId, readEngine } from "../ai/settings.js";
 import type { ReportProgress, SearchRequest } from "../ai/protocol.js";
-import type { ServerInfo } from "../ai/remote.js";
+import type { RemoteSearch, ServerInfo } from "../ai/remote.js";
 import { uniformIndex } from "../core/chance.js";
-import type { GameRequest } from "../games/catalog.js";
 import { spawnAgent } from "./engine-worker.js";
 import type { EngineRegistry } from "./external-engines/registry.js";
 import { SearchQueue } from "./search-queue.js";
-import { asObject, HttpError, nonnegativeInteger } from "./errors.js";
+import { HttpError } from "./errors.js";
 
-function readRequest(body: Record<string, unknown>, models: ModelLibrary): SearchRequest {
-  const config = asObject(body.config);
-  const { line, prefix, operation = "review" } = body;
-  if (typeof config.game !== "string" || !Array.isArray(line) || !Array.isArray(prefix)
-    || (operation !== "play" && operation !== "review" && operation !== "continuous")
-    || prefix.some(i => !Number.isSafeInteger(i) || i < 0) || "checkpoint" in body) {
-    throw new HttpError(400, "Invalid analysis request.");
-  }
-  const actor = nonnegativeInteger(body.actor, "acting seat");
-  const ms = body.timeMs === undefined ? undefined : nonnegativeInteger(body.timeMs, "time allowance");
-  const settings = readEngine(body.settings, "server");
+function serverRequest({ config, actor, line, operation, prefix, settings: input, timeMs }: RemoteSearch,
+  models: ModelLibrary): SearchRequest {
+  const settings = readEngine(input, "server");
   return {
     root: { match: randomUUID(), revision: 0, actor, node: line.length, prefix },
-    config: config as unknown as GameRequest, settings, line, operation, seed: uniformIndex(2 ** 32), includeOwnership: true,
+    config, settings, line, operation, seed: uniformIndex(2 ** 32), includeOwnership: true,
     checkpoint: checkpointFor(models.get(config.game), engineCheckpointId(settings)),
-    stopAt: ms === undefined ? undefined : Date.now() + ms,
+    stopAt: timeMs === undefined ? undefined : Date.now() + timeMs,
   };
 }
 
@@ -46,10 +37,10 @@ export class ServerAnalysis {
     this.info = { version: randomUUID(), checkpoints, engines: engines.catalog };
   }
 
-  async search(body: Record<string, unknown>, signal: AbortSignal, progress?: ReportProgress) {
+  async search(body: RemoteSearch, signal: AbortSignal, progress?: ReportProgress) {
     if (this.queue.size >= 8) throw new HttpError(429, "Server analysis is busy. Try again shortly.");
     try {
-      const request = readRequest(body, this.models);
+      const request = serverRequest(body, this.models);
       if (request.operation === "continuous") {
         const { settings } = request;
         const engineId = isExternalEngine(settings) ? settings.engineId : undefined;

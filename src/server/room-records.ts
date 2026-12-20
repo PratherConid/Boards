@@ -1,7 +1,7 @@
 import type { DatabaseSync } from "node:sqlite";
 import type { ChatMessage } from "../match/protocol.js";
 import type { User } from "./accounts.js";
-import { HttpError, requiredString } from "./errors.js";
+import { HttpError } from "./errors.js";
 
 const pageSize = 50;
 
@@ -40,8 +40,7 @@ export class RoomRecords {
     `).all(this.id, Math.max(after, through - pageSize), through) as unknown as ChatMessage[];
   }
 
-  append(user: User, value: unknown, now: number): void {
-    const text = requiredString(value, 600, "message").trim();
+  append(user: User, text: string, now: number): void {
     const recent = this.db.prepare(`
       SELECT count(*) AS count FROM match_messages WHERE match_id = ? AND author = ? AND time > ?
     `).get(this.id, user.name, now - 10_000) as { count: number };

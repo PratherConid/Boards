@@ -1,6 +1,6 @@
 import type { EngineChoice } from "../../ai/types.js";
 import type { OpenGame } from "../../games/catalog.js";
-import type { SeatPlan } from "../../match/protocol.js";
+import { accountNameLength, type SeatPlan } from "../../match/protocol.js";
 import { onBrowserModelsChanged } from "../browser-models.js";
 import type { LocalEngines } from "../match-access.js";
 import { engineFields } from "../engine-fields.js";
@@ -23,8 +23,8 @@ function seatRow(id: string, index: number, game: OpenGame, online: boolean, ini
   name.spellcheck = false;
   name.placeholder = "Username";
   name.required = true;
-  name.maxLength = 24;
-  name.minLength = 3;
+  name.maxLength = accountNameLength.max;
+  name.minLength = accountNameLength.min;
   const update = () => {
     name.hidden = name.disabled = choice.value !== "invite";
     engine.show(choice.value === "ai");

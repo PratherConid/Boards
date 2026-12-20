@@ -1,6 +1,7 @@
 import type { NodeIndex } from "../core/game-tree.js";
 import { randomToken } from "../core/id.js";
-import { mergeChat, patchOverview, type ActivityChange, type ActivityUpdate, type ChatMessage, type MatchMutation, type MatchOverview, type MatchUpdate, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
+import type { MatchMutation } from "../match/mutation.js";
+import { mergeChat, patchOverview, type ActivityUpdate, type ChatMessage, type MatchOverview, type OnlineMatchPatch, type OnlineMatchView } from "../match/protocol.js";
 import { MatchSession, type Decision } from "../match/session.js";
 import type { OnlineMatchAccess } from "./match-access.js";
 import { OnlineRequestError, type OnlineClient } from "./online-client.js";
@@ -64,7 +65,7 @@ export class RemoteMatch implements OnlineMatchAccess {
   async loadEarlier(): Promise<void> {
     const through = this.earlierMessages;
     if (!through) return;
-    const page = await this.client.request<ChatMessage[]>(this.path("chat") + "?through=" + through);
+    const page = await this.client.request("messages", { id: this.id, query: { through } });
     if (this.earlierMessages !== through) return;
     this.state = { ...this.state, chat: [...page, ...this.messages] };
     this.changed("chat");
@@ -97,19 +98,15 @@ export class RemoteMatch implements OnlineMatchAccess {
     window.addEventListener("offline", this.networkDown);
     window.addEventListener("online", this.networkUp);
     if (!navigator.onLine) { this.markDisconnected(); return; }
-    const stream = this.client.events(this.path("events", !fullSnapshot), update => {
-      if (this.updates === stream) this.receiveActivity(update);
+    const stream = this.client.events("events", { id: this.id, query: fullSnapshot ? undefined : this.cursor }, {
+      activity: update => { if (this.updates === stream) this.receiveActivity(update); },
+      message: view => { if (this.updates === stream) this.update(view); },
+    }, () => {
+      if (this.updates !== stream) return;
+      this.markDisconnected();
+      this.watch(true);
     });
     this.updates = stream;
-    stream.onmessage = event => {
-      if (this.updates !== stream) return;
-      try {
-        this.update(JSON.parse(event.data) as OnlineMatchView | OnlineMatchPatch);
-      } catch {
-        this.markDisconnected();
-        this.watch(true);
-      }
-    };
     stream.onerror = () => {
       if (this.updates !== stream) return;
       // EventSource retries interrupted streams. An HTTP error can close it permanently.
@@ -123,7 +120,7 @@ export class RemoteMatch implements OnlineMatchAccess {
     // revoked offline, in which case retrying this stream would never succeed.
     if (!this.state.listed) {
       try {
-        await this.client.request<OnlineMatchView>("/matches/" + this.id);
+        await this.client.request("view", { id: this.id });
       } catch (error) {
         if (this.updates === stream && error instanceof OnlineRequestError && error.status === 404) {
           this.activity({ id: this.id, match: null });
@@ -149,22 +146,23 @@ export class RemoteMatch implements OnlineMatchAccess {
     window.removeEventListener("online", this.networkUp);
   }
 
-  private path(action: string, patch = false): string {
-    const path = `/matches/${this.id}/${action}`;
-    if (!patch) return path;
-    const query = new URLSearchParams({ after: String(this.model.game.size - 1), chat: String(this.state.chatVersion) });
-    return `${path}?${query}`;
+  private get cursor() {
+    return { after: this.model.game.size - 1, chat: this.state.chatVersion };
   }
 
-  private async updateRoom(action: string, body: unknown, patch = false): Promise<void> {
-    this.update(await this.client.request<OnlineMatchView | OnlineMatchPatch>(this.path(action, patch), body));
+  private async updateRoom(pending: Promise<OnlineMatchView | OnlineMatchPatch>): Promise<void> {
+    this.update(await pending);
   }
 
-  join(seat: number): Promise<void> { return this.updateRoom("join", { seat }); }
-  invite(seat: number, name: string): Promise<void> { return this.updateRoom("invite", { seat, name }); }
-  release(seat: number): Promise<void> { return this.updateRoom("uninvite", { seat }); }
-  cancelWaiting(): Promise<void> { return this.updateRoom("cancel", {}); }
-  sendChat(text: string): Promise<void> { return this.updateRoom("chat", { text }, true); }
+  join(seat: number) { return this.updateRoom(this.client.request("join", { id: this.id, body: { seat } })); }
+  invite(seat: number, name: string) {
+    return this.updateRoom(this.client.request("invite", { id: this.id, body: { seat, name } }));
+  }
+  release(seat: number) { return this.updateRoom(this.client.request("uninvite", { id: this.id, body: { seat } })); }
+  cancelWaiting() { return this.updateRoom(this.client.request("cancel", { id: this.id })); }
+  sendChat(text: string) {
+    return this.updateRoom(this.client.request("chat", { id: this.id, body: { text }, query: this.cursor }));
+  }
 
   private receiveActivity(update: ActivityUpdate): void {
     if ("id" in update && update.id === this.id) {
@@ -178,27 +176,29 @@ export class RemoteMatch implements OnlineMatchAccess {
   }
 
   async follow(following: boolean): Promise<void> {
-    this.receiveActivity(await this.client.request<ActivityChange>(this.path("follow"), { following }));
+    this.receiveActivity(await this.client.request("follow", { id: this.id, body: { following } }));
   }
 
-  accept(): Promise<void> { return this.updateRoom("accept", { revision: this.state.revision }); }
+  accept() {
+    return this.updateRoom(this.client.request("accept", { id: this.id, body: { revision: this.state.revision } }));
+  }
+
   async leave(action: "leave" | "decline"): Promise<boolean> {
-    const view = await this.client.request<OnlineMatchView | { left: true }>(this.path(action), { revision: this.state.revision });
+    const view = action === "leave"
+      ? await this.client.request("leave", { id: this.id })
+      : await this.client.request("decline", { id: this.id, body: { revision: this.state.revision } });
     if ("left" in view) return false;
     this.update(view);
     return true;
   }
 
   private async mutate(revision: number, action: MatchMutation): Promise<NodeIndex | undefined> {
-    type Reply = MatchUpdate<OnlineMatchView | OnlineMatchPatch>;
     const body = { revision, requestId: randomToken(), action };
-    const path = this.path("action", true);
-    let result: Reply;
-    try { result = await this.client.request<Reply>(path, body); }
-    catch (error) {
+    const input = { id: this.id, body, query: this.cursor };
+    const result = await this.client.request("action", input).catch(error => {
       if (!(error instanceof TypeError)) throw error;
-      result = await this.client.request<Reply>(path, body);
-    }
+      return this.client.request("action", input);
+    });
     this.update(result.match);
     return result.node;
   }

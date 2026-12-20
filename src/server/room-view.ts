@@ -52,10 +52,10 @@ export function roomView(room: Room, user: User | undefined, cursor?: MatchCurso
 export function roomView(room: Room, user?: User, cursor?: MatchCursor): OnlineMatchView | OnlineMatchPatch {
   const { session, records } = room;
   const header = roomHeader(room, user);
-  if (!cursor || cursor.after >= session.game.size || (cursor.chatVersion ?? 0) > header.chatVersion) {
+  if (!cursor || cursor.after >= session.game.size || (cursor.chat ?? 0) > header.chatVersion) {
     return { ...header, game: session.snapshot(), chat: records.messages(header.chatVersion) };
   }
-  const { after, chatVersion } = cursor;
+  const { after, chat: chatVersion } = cursor;
   const { title: _title, config: _config, ...record } = session.header();
   return { ...header, kind: "tree-patch", game: { ...record, start: after, nodes: session.game.eventsAfter(after) },
     ...(header.chatVersion !== chatVersion && { chat: records.messages(header.chatVersion, chatVersion) }) };

@@ -1,5 +1,6 @@
 import type { IncomingMessage, ServerResponse } from "node:http";
-import { asObject, HttpError } from "./errors.js";
+import { asObject } from "../match/input.js";
+import { HttpError } from "./errors.js";
 
 const maxBody = 2 * 1024 * 1024;
 

@@ -1,3 +1,4 @@
+import { maxChatLength } from "../match/protocol.js";
 import { element, label } from "./dom.js";
 import type { MatchChat } from "./match-access.js";
 
@@ -20,6 +21,7 @@ export class ChatPanel {
   private rendered?: { match: MatchChat; first: number; end: number };
 
   constructor(private readonly report: (message: string) => void) {
+    this.field.maxLength = maxChatLength;
     this.form.addEventListener("submit", event => {
       event.preventDefault();
       void this.send();

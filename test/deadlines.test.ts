@@ -33,7 +33,7 @@ test("a late engine fallback records only the timeout, even after restoring a fu
   context.after(() => db.close());
   let now = 100;
   const host = { name: "One", key: "one" };
-  const engine = { algorithm: "random" };
+  const engine = { algorithm: "random" } as const;
   const room = new Matches(db, () => now).create(host, {
     config: { game: "chess" }, title: "Deadline", listed: false,
     seats: [{ engine }, "host"], clock: { initialMs: 1_000, incrementMs: 0 },

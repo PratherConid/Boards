@@ -2,7 +2,7 @@ import type { EngineSettings, EngineStatus } from "../ai/types.js";
 import type { NodeIndex } from "../core/game-tree.js";
 import type { GameId, GameRequest } from "../games/catalog.js";
 import type { TimeControl } from "./clock.js";
-import type { Decision, MatchSnapshot } from "./session.js";
+import type { MatchSnapshot } from "./session.js";
 
 export interface AccountView {
   readonly name: string;
@@ -12,6 +12,9 @@ export const sessionParameter = "session";
 export const matchIdBytes = 8;
 export const validMatchId = new RegExp(`^[a-f0-9]{${2 * matchIdBytes}}$`);
 export const maxMatchTitleLength = 80;
+export const maxChatLength = 600;
+export const accountNameLength = { min: 3, max: 24 } as const;
+export const maxPasswordLength = 256;
 
 export interface SignInView {
   readonly user: AccountView;
@@ -28,7 +31,7 @@ export interface MatchSetup {
 
 export interface OnlineSetup extends MatchSetup {
   readonly seats: readonly SeatPlan[];
-  readonly randomizeSeats: boolean;
+  readonly randomizeSeats?: boolean;
   readonly listed: boolean;
 }
 
@@ -140,7 +143,7 @@ export type MatchOverview = Omit<OnlineMatchView, "game">;
 
 export interface MatchCursor {
   readonly after: number;
-  readonly chatVersion?: number;
+  readonly chat?: number;
 }
 
 export function patchOverview(previous: MatchOverview, patch: OnlineMatchPatch): MatchOverview {
@@ -172,16 +175,6 @@ export function applyMatchPatch(previous: OnlineMatchView, patch: OnlineMatchPat
     ...patchOverview(previous, patch), game: { ...previous.game, ...record, tree: { nodes: [...earlier.slice(0, start), ...nodes] } },
   };
 }
-
-export type MatchMutation =
-  | { readonly kind: "play"; readonly decision: Decision }
-  | { readonly kind: "resign"; readonly seat: number }
-  | { readonly kind: "rewind"; readonly target?: NodeIndex }
-  | { readonly kind: "vote"; readonly accept: boolean; readonly proposal: number }
-  | { readonly kind: "offer-draw" }
-  | { readonly kind: "cancel-draw"; readonly proposal: number }
-  | { readonly kind: "answer-draw"; readonly proposal: number; readonly accept: boolean }
-  | { readonly kind: "variation"; readonly parent: NodeIndex; readonly decision: Decision };
 
 export interface MatchUpdate<View extends OnlineMatchView | OnlineMatchPatch = OnlineMatchView> {
   readonly match: View;

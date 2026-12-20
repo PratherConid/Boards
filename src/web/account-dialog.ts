@@ -1,4 +1,4 @@
-import type { AccountView } from "../match/protocol.js";
+import { accountNameLength, maxPasswordLength, type AccountView } from "../match/protocol.js";
 import { element } from "./dom.js";
 
 interface AccountActions {
@@ -21,6 +21,8 @@ export class AccountDialog {
   private pending?: AbortController;
 
   constructor(private readonly actions: AccountActions) {
+    this.name.maxLength = accountNameLength.max;
+    this.password.maxLength = maxPasswordLength;
     element("connect").addEventListener("click", () => this.show());
     this.change.addEventListener("click", () => {
       this.switching = !this.switching;

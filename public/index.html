@@ -249,7 +249,7 @@
         <div id="chat-log" role="log" class="chat-log"></div>
         <form id="chat-form" class="chat-form" hidden>
           <label for="chat-text">Message</label>
-          <textarea id="chat-text" rows="2" maxlength="600" required></textarea>
+          <textarea id="chat-text" rows="2" required></textarea>
           <button type="submit" class="primary">Send</button>
         </form>
       </section>
@@ -326,8 +326,8 @@
         </button>
       </div>
       <form id="account-form" class="dialog-grid">
-        <label>Username<input id="account-name" required maxlength="24" autocomplete="username"></label>
-        <label>Password<input id="account-password" type="password" required maxlength="256" autocomplete="current-password"></label>
+        <label>Username<input id="account-name" required autocomplete="username"></label>
+        <label>Password<input id="account-password" type="password" required autocomplete="current-password"></label>
         <div class="inline-actions">
           <button id="account-login" class="primary" type="submit" value="login">Log in</button>
           <button id="account-register" type="submit" value="register">Register</button>
@@ -405,7 +405,7 @@
         </button>
       </div>
       <p id="invite-seat"></p>
-      <label>Username<input id="invite-name" required maxlength="24" autocomplete="off"></label>
+      <label>Username<input id="invite-name" required autocomplete="off"></label>
       <p id="invite-error" class="error" role="alert"></p>
       <button class="primary dialog-submit" type="submit">Send invitation</button>
     </form>

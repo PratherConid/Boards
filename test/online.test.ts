@@ -81,6 +81,19 @@ test("two signed-in accounts in one browser keep separate session selections", {
   assert.equal(await who({ ...guest, cookie: cookies }), "Morgan");
 });
 
+test("match routes reject wrong methods and malformed inputs before editing the room", async t => {
+  const { match, host, request, send, first, joined } = await timedChess(t);
+  await request(match + "/action", undefined, host, 405);
+  await request(match + "/action", {}, undefined, 401);
+  await request(match + "/unknown", {}, host, 404);
+  await request(match + "/chat", undefined, host, 400);
+  await request(match + "/chat?after=1.2", { text: "Invalid cursor" }, host, 400);
+  await request(match + "/follow", { following: "false" }, host, 400);
+  await send(host, "move", joined.revision, { kind: "play", decision: [Number.MAX_SAFE_INTEGER + 1] }, 400);
+  assert.equal((await request<OnlineMatchView>(match, undefined, host)).data.sequence, joined.sequence);
+  assert.equal((await send(host, "move", joined.revision, first)).data.node, 1);
+});
+
 test("competing Chess moves commit once and replay the winning request", { timeout: 15_000 }, async t => {
   const { host, guest, send, joined, first, advance } = await timedChess(t);
   advance(1_500);
@@ -244,6 +257,7 @@ test("a draw offer leaves the current revision playable until an opponent accept
     revision: opponents.revision, requestId: id, action,
   }, session, status);
   const { data: pending } = await offer(host, "propose", { kind: "offer-draw" });
+  assert.deepEqual((await offer(host, "propose", { kind: "offer-draw" })).data, pending);
   assert.equal(pending.match.draw?.offeredBy, "Robin");
   assert.equal(pending.match.actions.withdrawDraw, true);
   assert.equal(pending.match.actions.offerDraw, false);

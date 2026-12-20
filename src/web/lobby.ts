@@ -1,4 +1,4 @@
-import { validMatchId, type AccountView, type MatchDirectory, type OnlineMatchView, type OnlineSetup, type SignInView } from "../match/protocol.js";
+import { validMatchId, type AccountView, type OnlineMatchView, type OnlineSetup } from "../match/protocol.js";
 import { AccountDialog } from "./account-dialog.js";
 import { GameDirectory } from "./game-directory.js";
 import type { WorkspaceLayout } from "./layout.js";
@@ -14,7 +14,7 @@ export class OnlineLobby {
   private activity?: EventSource;
   private readonly directory = new GameDirectory(
     id => this.open(id),
-    offset => this.client.request("/archive?offset=" + offset),
+    offset => this.client.request("archive", { query: { offset } }),
   );
   private refreshing?: { account: AccountView; promise: Promise<void> };
   private readonly dialog: AccountDialog;
@@ -26,7 +26,7 @@ export class OnlineLobby {
     this.dialog = new AccountDialog({
       onShow: () => layout.cancelOpen(),
       signIn: async (mode, name, password, signal) => {
-        const { user, sessionId } = await this.client.request<SignInView>("/" + mode, { name, password }, signal);
+        const { user, sessionId } = await this.client.request(mode, { body: { name, password } }, signal);
         if (signal.aborted) return;
         const target = this.pendingLink ?? this.match?.id;
         this.useAccount(user, sessionId);
@@ -40,7 +40,7 @@ export class OnlineLobby {
       },
       signOut: async () => {
         const client = this.client;
-        await client.request("/logout", {});
+        await client.request("logout", {});
         if (this.client === client) this.useAccount(null);
       },
       openAddress: (text, signal) => this.openAddress(text, signal),
@@ -56,7 +56,7 @@ export class OnlineLobby {
     const current = this.layout.beginOpen();
     let client = this.client;
     try {
-      const { user } = await this.client.request<{ user: AccountView | null }>("/me");
+      const { user } = await this.client.request("me", {});
       if (this.client !== client) return;
       if (!user && client.signedIn) client = this.client = OnlineClient.select();
       this.account = user;
@@ -96,8 +96,8 @@ export class OnlineLobby {
 
   private watchActivity(): void {
     if (!this.account || this.match || this.activity) return;
-    const stream = this.client.events("/activity", update => {
-      if (this.activity === stream) this.directory.receive(update);
+    const stream = this.client.events("activity", {}, {
+      activity: update => { if (this.activity === stream) this.directory.receive(update); },
     });
     this.activity = stream;
     stream.onerror = () => {
@@ -154,7 +154,7 @@ export class OnlineLobby {
       return;
     }
     try {
-      const view = await this.client.request<OnlineMatchView>(`/matches/${id}`, undefined, signal);
+      const view = await this.client.request("view", { id }, signal);
       if (!signal?.aborted && current()) this.install(view);
     } catch (error) {
       if (!signal?.aborted && current()) throw error;
@@ -188,7 +188,7 @@ export class OnlineLobby {
   async create(input: OnlineSetup, signal: AbortSignal): Promise<void> {
     if (!this.account) throw new Error("Log in to start an online match.");
     const current = this.layout.beginOpen();
-    const view = await this.client.request<OnlineMatchView>("/matches", input, signal);
+    const view = await this.client.request("create", { body: input }, signal);
     if (!signal.aborted && current()) this.install(view);
     void this.refresh().catch(() => {});
   }
@@ -198,7 +198,7 @@ export class OnlineLobby {
     if (!account) return Promise.resolve();
     if (this.refreshing?.account === account) return this.refreshing.promise;
     const apply = this.directory.beginRefresh();
-    const pending = this.client.request<MatchDirectory>("/matches").then(async ({ matches, user }) => {
+    const pending = this.client.request("directory", {}).then(async ({ matches, user }) => {
       if (this.account !== account) return;
       if (!user) {
         const id = this.match?.id;

@@ -14,6 +14,14 @@ export function id64(value: bigint): Id64 {
   return value <= Number.MAX_SAFE_INTEGER ? Number(value) : `${value}`;
 }
 
+/** Accept the same canonical wire representations as the Rust decoder. */
+export function isId64(value: unknown): value is Id64 {
+  if (typeof value === "number") return Number.isSafeInteger(value) && value >= 0;
+  if (typeof value !== "string" || !/^[1-9]\d{15,19}$/.test(value)) return false;
+  const id = BigInt(value);
+  return id > Number.MAX_SAFE_INTEGER && id <= maxId;
+}
+
 /** A dense JS array can only contain entries in the safe numeric range. */
 export function indexOfId(id: Id64): number {
   if (typeof id !== "number" || !Number.isSafeInteger(id) || id < 0) {

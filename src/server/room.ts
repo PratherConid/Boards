@@ -130,7 +130,7 @@ export class Room {
     this.assign([seat], { user: null, invitation: target });
   }
 
-  chat(user: User, value: unknown): void {
+  chat(user: User, value: string): void {
     if (!this.access(user).actions().chat) throw new HttpError(404, "Match not found.");
     this.records.append(user, value, this.now());
   }

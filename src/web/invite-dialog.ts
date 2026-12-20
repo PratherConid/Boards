@@ -1,3 +1,4 @@
+import { accountNameLength } from "../match/protocol.js";
 import { element } from "./dom.js";
 import type { RemoteMatch } from "./network.js";
 
@@ -15,6 +16,7 @@ export class InviteDialog {
   private selection?: Invitation;
 
   constructor() {
+    this.name.maxLength = accountNameLength.max;
     this.dialog.addEventListener("close", () => {
       if (!this.dialog.open) this.selection = undefined;
     });

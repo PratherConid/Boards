@@ -1,5 +1,6 @@
 import type { ServerResponse } from "node:http";
-import type { ActivityChange, ActivityUpdate, MatchCursor, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
+import type { LiveEvents } from "../match/operations.js";
+import type { ActivityChange, MatchCursor } from "../match/protocol.js";
 import type { Accounts } from "./accounts.js";
 import { HttpError } from "./errors.js";
 import { activityCard } from "./match-directory.js";
@@ -61,7 +62,7 @@ export class MatchEvents {
       this.deliver(subscriber);
     });
     if (view) this.writeView(subscriber, view);
-    if (user) this.activity(subscriber, { active: this.matches.directory.active(user) });
+    if (user) this.emit(subscriber, "activity", { active: this.matches.directory.active(user) });
   }
 
   private publish(room: Room, audience: ReadonlySet<string>): void {
@@ -86,7 +87,7 @@ export class MatchEvents {
       for (const [id, change] of sub.pending) {
         if (sub.blocked) return;
         sub.pending.delete(id);
-        this.activity(sub, change);
+        this.emit(sub, "activity", change);
       }
       if (sub.needsView && sub.id && !sub.blocked) {
         sub.needsView = false;
@@ -98,19 +99,20 @@ export class MatchEvents {
     }
   }
 
-  private activity(sub: Subscriber, update: ActivityUpdate): void {
-    this.write(sub, `event: activity\ndata: ${JSON.stringify(update)}\n\n`);
+  private emit<K extends keyof LiveEvents>(sub: Subscriber, event: K, payload: LiveEvents[K]): void {
+    const label = event === "message" ? "" : `event: ${event}\n`;
+    this.write(sub, `${label}data: ${JSON.stringify(payload)}\n\n`);
   }
 
   private write(sub: Subscriber, payload: string): void {
     sub.blocked = !sub.response.write(payload);
   }
 
-  private writeView(sub: Subscriber, view: OnlineMatchView | OnlineMatchPatch): void {
-    this.write(sub, `data: ${JSON.stringify(view)}\n\n`);
+  private writeView(sub: Subscriber, view: LiveEvents["message"]): void {
+    this.emit(sub, "message", view);
     sub.cursor = {
       after: "kind" in view ? view.game.start + view.game.nodes.length : view.game.tree.nodes.length,
-      chatVersion: view.chatVersion,
+      chat: view.chatVersion,
     };
   }
 

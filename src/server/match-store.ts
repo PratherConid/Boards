@@ -1,13 +1,20 @@
 import type { DatabaseSync } from "node:sqlite";
-import type { RecordEvent, RecordedNode } from "../core/game-tree.js";
+import type { NodeIndex, RecordEvent, RecordedNode } from "../core/game-tree.js";
+import { recordKey } from "../core/record.js";
 import type { GameDefinition } from "../games/catalog.js";
+import type { MutationRequest } from "../match/mutation.js";
 import { MatchSession, type MatchHeader } from "../match/session.js";
+import { transaction } from "./database.js";
 import { HttpError } from "./errors.js";
 import type { Room } from "./room.js";
-import type { RoomSummary } from "./room-state.js";
+import type { RoomData, RoomSummary } from "./room-state.js";
 
 interface MatchRow { id: string; data: string }
 interface NodeRow { node_id: number; parent: number; event: string }
+
+export type MatchRequest = MutationRequest & { readonly actor: string };
+
+type RestoreRoom = (id: string, session: MatchSession, data: RoomData) => Room;
 
 export type StoredRoom = RoomSummary & {
   readonly snapshot: Omit<MatchHeader, "config">;
@@ -15,17 +22,15 @@ export type StoredRoom = RoomSummary & {
 };
 
 export class MatchStore {
-  private readonly cache = new Map<string, { source: string; session: MatchSession; nodeCount: number }>();
+  private readonly cache = new Map<string, { source: string; session: MatchSession }>();
 
-  constructor(private readonly db: DatabaseSync, private readonly now: () => number) {}
+  constructor(private readonly db: DatabaseSync, private readonly now: () => number, private readonly restore: RestoreRoom) {}
 
-  private remember(id: string, source: string, session: MatchSession, nodeCount: number): void {
+  private remember({ id, session }: Room, source: string): void {
     this.cache.delete(id);
-    this.cache.set(id, { source, session, nodeCount });
+    this.cache.set(id, { source, session });
     if (this.cache.size > 64) this.cache.delete(this.cache.keys().next().value!);
   }
-
-  invalidate(id: string): void { this.cache.delete(id); }
 
   private readNodes(id: string, expected: number): readonly RecordedNode[] {
     const rows = this.db.prepare("SELECT node_id, parent, event FROM match_nodes WHERE match_id = ? AND node_id <= ? ORDER BY node_id")
@@ -42,7 +47,7 @@ export class MatchStore {
     return JSON.parse(row.config) as GameDefinition;
   }
 
-  load(id: string) {
+  private read(id: string) {
     const row = this.db.prepare("SELECT id, data FROM matches WHERE id = ?").get(id) as MatchRow | undefined;
     if (!row) throw new HttpError(404, "Match not found.");
     const data = JSON.parse(row.data) as StoredRoom;
@@ -51,35 +56,79 @@ export class MatchStore {
     const cached = this.cache.get(id);
     const session = cached?.source === row.data ? cached.session
       : new MatchSession(this.readConfig(id), snapshot.title, { ...snapshot, tree: { nodes: this.readNodes(id, nodeCount) } });
-    this.remember(id, row.data, session, nodeCount);
-    return { session, data };
+    return { room: this.restore(id, session, data), source: row.data, nodeCount };
   }
 
-  save(room: Room, insert = false): void {
+  load(id: string): Room {
+    const { room, source } = this.read(id);
+    this.remember(room, source);
+    return room;
+  }
+
+  create(room: Room): void {
+    const source = transaction(this.db, () => this.write(room, null));
+    this.remember(room, source);
+  }
+
+  /** A retry reads the original result and the current room without an edit.
+   * The append boundary always comes from the row read under the write lock. */
+  edit(id: string, apply: (room: Room) => NodeIndex | void, request?: MatchRequest) {
+    const { source, ...commit } = transaction(this.db, () => {
+      const { room, nodeCount, source } = this.read(id);
+      const key = request && {
+        actor: request.actor, id: request.requestId, fingerprint: recordKey([request.revision, request.action]),
+      };
+      if (key) {
+        const receipt = this.db.prepare(`
+          SELECT fingerprint, node FROM match_requests WHERE match_id = ? AND actor = ? AND id = ?
+        `).get(id, key.actor, key.id) as { fingerprint: string; node: NodeIndex | null } | undefined;
+        if (receipt) {
+          if (receipt.fingerprint !== key.fingerprint) throw new HttpError(409, "That request ID was used with different data.");
+          return { room, source, node: receipt.node ?? undefined, applied: false as const };
+        }
+      }
+
+      // The session is mutable. Detach it before any changes so a rollback,
+      // including a failed COMMIT, leaves no speculative state in the cache.
+      this.cache.delete(id);
+      const previousParticipants = room.participants();
+      room.sequence++;
+      const node = apply(room) ?? undefined;
+      const saved = this.write(room, nodeCount);
+      if (key) {
+        this.db.prepare("INSERT INTO match_requests VALUES (?, ?, ?, ?, ?)")
+          .run(id, key.actor, key.id, key.fingerprint, node ?? null);
+      }
+      return { room, source: saved, node, applied: true as const, previousParticipants };
+    });
+    this.remember(commit.room, source);
+    return commit;
+  }
+
+  private write(room: Room, persisted: number | null): string {
     const nodeCount = room.session.game.size - 1;
-    const persisted = insert ? 0 : this.cache.get(room.id)?.nodeCount;
-    if (persisted === undefined) throw new Error("Load a match before saving changes.");
     const { config, ...snapshot } = room.session.header();
     const record: StoredRoom = { ...room.summary(), snapshot, nodeCount };
     const data = JSON.stringify(record);
     const date = this.now();
-    if (insert) {
+    if (persisted === null) {
       this.db.prepare("INSERT INTO matches (data, updated, id) VALUES (?, ?, ?)").run(data, date, room.id);
       this.db.prepare("INSERT INTO match_definitions VALUES (?, ?, ?)").run(room.id, config.game, JSON.stringify(config));
     } else {
       this.db.prepare("UPDATE matches SET data = ?, updated = ? WHERE id = ?").run(data, date, room.id);
     }
-    const pending = room.session.game.eventsAfter(persisted);
+    const start = persisted ?? 0;
+    const pending = room.session.game.eventsAfter(start);
     if (pending.length) {
       const insertNode = this.db.prepare("INSERT INTO match_nodes VALUES (?, ?, ?, ?)");
       for (const [index, node] of pending.entries()) {
-        insertNode.run(room.id, persisted + index + 1, node.parent, JSON.stringify(node.event));
+        insertNode.run(room.id, start + index + 1, node.parent, JSON.stringify(node.event));
       }
     }
     const due = room.session.deadline;
     if (due !== null) this.db.prepare("INSERT OR REPLACE INTO match_deadlines VALUES (?, ?)").run(room.id, due);
     else this.db.prepare("DELETE FROM match_deadlines WHERE match_id = ?").run(room.id);
-    this.remember(room.id, data, room.session, nodeCount);
+    return data;
   }
 
   /** Recover unfinished searches without replaying every stored game. */
