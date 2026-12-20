@@ -2,17 +2,18 @@ import type { DatabaseSync } from "node:sqlite";
 import type { ArchivePage, MatchListing } from "../match/protocol.js";
 import type { User } from "./accounts.js";
 import type { StoredRoom } from "./match-store.js";
-import { matchStatus, type Room, type RoomSummary } from "./room.js";
+import type { Room } from "./room.js";
+import { RoomAccess } from "./room-access.js";
 
-function describe(id: string, title: string, game: MatchListing["game"], data: RoomSummary,
-  user: User | undefined, following: boolean): MatchListing {
-  return { ...matchStatus(id, data, user, following), title, game, seats: data.slots.length };
+function describe(id: string, title: string, game: MatchListing["game"], viewer: RoomAccess,
+  following: boolean): MatchListing {
+  return { ...viewer.status(id, following), title, game, seats: viewer.room.slots.length };
 }
 
 export function activityCard(room: Room, user: User): MatchListing | null {
-  const following = room.records.follows(user);
-  if (!room.mayView(user)) return null;
-  const card = describe(room.id, room.session.title, room.session.config.game, room.serialize(), user, following);
+  const viewer = room.access(user);
+  if (!viewer.visible) return null;
+  const card = describe(room.id, room.session.title, room.session.config.game, viewer, room.records.follows(user));
   return card.tracked ? card : null;
 }
 
@@ -53,7 +54,7 @@ export class Directory {
       $offset: offset }) as unknown as Row[];
     return rows.map(({ id, game, data, following }) => {
       const room = JSON.parse(data) as StoredRoom;
-      return describe(id, room.snapshot.title, game, room, user, Boolean(following));
+      return describe(id, room.snapshot.title, game, new RoomAccess(room, user), Boolean(following));
     });
   }
 }

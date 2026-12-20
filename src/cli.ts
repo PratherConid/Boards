@@ -71,7 +71,7 @@ function commit() {
 }
 
 function submit(selection: Decision, variation = viewed !== session.head) {
-  viewed = variation ? session.variation(viewed, selection) : session.submit(session.revision, selection);
+  viewed = variation ? session.variation(viewed, selection) : session.submit(session.revision, selection).node;
   draft = [];
 }
 

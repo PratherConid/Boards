@@ -18,5 +18,5 @@ export function playControls(match: MatchAccess, node: number, blocked: boolean)
 export function canDecide(match: MatchAccess, node: number, blocked: boolean): boolean {
   if (blocked || !match.session.game.isDecision(node)) return false;
   if (node !== match.session.head) return match.canVary();
-  return match.canPlay(match.session.game.actor(node)!);
+  return match.canPlay();
 }

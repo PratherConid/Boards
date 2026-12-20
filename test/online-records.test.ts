@@ -21,11 +21,17 @@ test("reservations, moves and resignations belong to seats, rewind votes belong 
   assert.deepEqual(publicView.seats.filter(slot => slot.reserved).map(slot => slot.invited), [null, null]);
   await request(path + "/join", { seat: 1 }, other, 409);
   const original = { revision: waiting.revision };
-  await request(path + "/decline", original, guest);
+  const { data: open } = await request<OnlineMatchView>(path + "/decline", original, guest);
+  assert.deepEqual(open.actions.join, [1, 3]);
   await request(path + "/accept", original, guest, 409);
   for (const seat of [1, 3]) await request(path + "/invite", { name: "Morgan", seat }, host);
   await request(path + "/accept", original, guest, 409);
+  // A delayed click to join one open seat cannot accept a later group of invitations.
+  await request(path + "/join", { seat: 1 }, guest, 409);
   const { data: invitation } = await request<OnlineMatchView>(path, undefined, guest);
+  assert.deepEqual(invitation.actions.join, []);
+  assert.deepEqual(invitation.actions.invitation, [1, 3]);
+  assert.equal(invitation.request, "invitation");
   const { data: ready } = await request<OnlineMatchView>(path + "/accept", { revision: invitation.revision }, guest);
   assert.deepEqual(ready.viewerSeats, [0, 2]);
   assert.deepEqual(ready.seats.map(slot => slot.user), ["Morgan", "Robin", "Morgan", "Robin"]);
@@ -50,6 +56,8 @@ test("reservations, moves and resignations belong to seats, rewind votes belong 
   await submit(host, "wrong-seat", branch.match.revision, { kind: "resign", seat: 0 }, 403);
   await submit(host, "ambiguous", branch.match.revision, { kind: "resign" }, 400);
   const { data: resigned } = await submit(host, "resign", branch.match.revision, { kind: "resign", seat: 1 });
+  assert.deepEqual(resigned.match.actions.resign, [3]);
+  assert.equal(resigned.match.yourTurn, true);
   await submit(host, "continue", resigned.match.revision, play(6));
 });
 

@@ -190,7 +190,7 @@ test("review self-play reuses the live continuation without taking over the matc
   const session = new MatchSession({ game: "go", rules: standardGo(1) }, "Passes", undefined,
     { initialMs: 60_000, incrementMs: 1000 });
   session.startClock();
-  const head = session.submit(0, [session.game.actions(0).finish]);
+  const head = session.submit(0, [session.game.actions(0).finish]).node;
   const clock = session.clock;
   const run = new RandomSelfPlay(session, 0, seat => seat === 0);
   assert.equal(run.advance(), "ai");

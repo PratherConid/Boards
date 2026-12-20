@@ -9,6 +9,7 @@ export interface MatchChat {
   readonly id: string;
   readonly messages: readonly ChatMessage[];
   readonly canChat: boolean;
+  readonly connected: boolean;
   readonly earlierMessages: number;
   sendChat(text: string): Promise<void>;
   loadEarlier?(): Promise<void>;
@@ -21,7 +22,7 @@ interface SharedMatchAccess extends MatchChat {
   readonly names?: readonly (string | null)[];
   readonly notice?: string;
   clockTime(): number;
-  canPlay(seat: number): boolean;
+  canPlay(): boolean;
   readonly resignableSeats: readonly number[];
   canVary(): boolean;
   submit(revision: number, decision: Decision): Promise<void>;
@@ -66,6 +67,7 @@ export class LocalMatch implements LocalMatchAccess {
   readonly messages: ChatMessage[] = [];
   readonly earlierMessages = 0;
   readonly canChat = true;
+  readonly connected = true;
   async sendChat(text: string): Promise<void> {
     this.messages.push({ by: "Local", text, time: Date.now() });
   }

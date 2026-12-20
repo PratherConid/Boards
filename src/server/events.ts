@@ -5,6 +5,7 @@ import { HttpError } from "./errors.js";
 import { activityCard } from "./match-directory.js";
 import type { Matches } from "./matches.js";
 import type { Room } from "./room.js";
+import { roomView } from "./room-view.js";
 
 interface Subscriber {
   readonly token?: string;
@@ -89,7 +90,7 @@ export class MatchEvents {
       }
       if (sub.needsView && sub.id && !sub.blocked) {
         sub.needsView = false;
-        const view = room?.id === sub.id ? room.stream(user, sub.cursor) : this.matches.stream(sub.id, user, sub.cursor);
+        const view = room?.id === sub.id ? roomView(room, user, sub.cursor) : this.matches.stream(sub.id, user, sub.cursor);
         this.writeView(sub, view);
       }
     } catch {

@@ -50,10 +50,10 @@ test("repeat play samples again and branches only at the first different chance 
     return values.fill(draw);
   });
   const finish = session.game.actions(0).finish;
-  const first = session.submit(0, [0, 8, finish]);
-  const measured = session.submit(session.revision, [1, 3, finish]);
+  const first = session.submit(0, [0, 8, finish]).node;
+  const measured = session.submit(session.revision, [1, 3, finish]).node;
   assert.equal(session.game.record().nodes.at(-1)?.event.kind, "chance");
-  const live = session.submit(session.revision, [finish]);
+  const live = session.submit(session.revision, [finish]).node;
   const snapshot = session.snapshot();
 
   const pending = session.game.describe(measured).parent!;
@@ -73,7 +73,7 @@ test("repeat play samples again and branches only at the first different chance 
   assert.equal(session.head, live);
 
   session.rewind(session.revision, first);
-  assert.equal(session.submit(session.revision, [3, 1, finish]), measured);
+  assert.equal(session.submit(session.revision, [3, 1, finish]).node, measured);
   assert.deepEqual(session.game.record(), both.tree);
   assert.deepEqual(draws, []);
   assert.deepEqual(MatchSession.restore(both).snapshot(), both);
@@ -102,7 +102,8 @@ test("full snapshots synchronize only against a matching resolved game definitio
 test("rewinding a finished timed game resumes the restored turn with its remaining time", () => {
   const session = new MatchSession({ game: "chess" }, "Timed Chess", undefined, { initialMs: 10_000, incrementMs: 1_000 });
   session.startClock(1_000);
-  const e4 = session.submit(session.revision, chessMove("e2", "e4"), 2_500);
+  const { kind, node: e4 } = session.submit(session.revision, chessMove("e2", "e4"), 2_500);
+  assert.equal(kind, "move");
   session.agreeDraw(session.revision, 3_000);
   assert.equal(session.deadline, null);
   session.rewind(session.revision, e4, 50_000);
@@ -120,7 +121,8 @@ test("a submission at the deadline records a timeout and a bare-king draw", () =
   );
   session.startClock(100);
   const finish = session.game.actions(0).finish;
-  const node = session.submit(0, [8, 16, finish], 2_100);
+  const { kind, node } = session.submit(0, [8, 16, finish], 2_100);
+  assert.equal(kind, "timeout");
   assert.deepEqual(session.game.view(node).result, { kind: "timeout", winners: [], reason: "Time expired against a bare king" });
   assert.equal(session.game.view(node).ply, 0);
   assert.deepEqual(session.clock?.remainingMs, [0, 2_000]);

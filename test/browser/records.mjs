@@ -42,6 +42,10 @@ export async function records(page) {
   await click(card);
   await waitFor(`${current} === "${id}" && document.getElementById("accept-request").checkVisibility({visibilityProperty:true})`);
   assert.match(await evaluate('document.getElementById("match-request").textContent'), /remote-player\s*Play as Black/);
+  await evaluate('window.dispatchEvent(new Event("offline"))');
+  await waitFor('document.getElementById("accept-request").disabled && document.getElementById("decline-request").disabled');
+  await evaluate('window.dispatchEvent(new Event("online"))');
+  await waitFor('!document.getElementById("accept-request").disabled');
   await click("#accept-request");
   await waitFor('document.getElementById("turn-status").textContent.includes("remote-player")');
   await waitFor(`document.getElementById("match-request").hidden && ${account} === "reviewer"`);

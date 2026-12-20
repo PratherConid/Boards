@@ -6,6 +6,12 @@ import { clockDeadline, initialClock, readClock, switchClock, type ClockSnapshot
 
 export type Decision = Move | readonly ActionId[];
 
+/** The clock can end a turn before the submitted move reaches the rules. */
+export interface Submission {
+  readonly kind: "move" | "timeout";
+  readonly node: NodeIndex;
+}
+
 export interface MatchSnapshot extends SavedGame {
   readonly revision: number;
   readonly clock?: ClockSnapshot;
@@ -110,14 +116,14 @@ export class MatchSession {
     if (this.timing?.running) this.timing = switchClock(this.timing, this.game.actor(this.head), now, increment);
   }
 
-  submit(expected: number, decision: Decision, now = Date.now()): NodeIndex {
+  submit(expected: number, decision: Decision, now = Date.now()): Submission {
     this.check(expected);
-    if (this.expireClock(now)) return this.head;
+    if (this.expireClock(now)) return { kind: "timeout", node: this.head };
     const actor = this.timing?.running?.seat;
     this.position = this.game.branch(this.position, decision);
     this.advanceClock(now, actor);
     this.version++;
-    return this.position;
+    return { kind: "move", node: this.position };
   }
 
   resign(expected: number, actor: number, now = Date.now()): NodeIndex {

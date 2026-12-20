@@ -2,11 +2,11 @@ import { checkpointFor } from "../ai/evaluators.js";
 import { isExternalEngine } from "../ai/external-settings.js";
 import { engineOptions } from "../ai/options.js";
 import type { ServerInfo } from "../ai/remote.js";
-import { engineCheckpointId, externalFallback, sameEngine } from "../ai/settings.js";
+import { engineCheckpointId, externalFallback } from "../ai/settings.js";
 import type { ModelLibrary } from "../ai/model-library.js";
 import { randomBytes } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
-import { currentRoot, requestSearch } from "../match/engine.js";
+import { requestSearch } from "../match/engine.js";
 import type { SearchRequest } from "../ai/protocol.js";
 import type { Move } from "../core/move.js";
 import { uniformIndex, type RandomIndex } from "../core/chance.js";
@@ -17,13 +17,15 @@ import { MatchSession } from "../match/session.js";
 import { findAccount, type User } from "./accounts.js";
 import { activityCard, Directory } from "./match-directory.js";
 import { RoomRecords } from "./room-records.js";
-import { inviteSeat, joinSeat, leaveSeats, planSeats } from "./seating.js";
+import { planSeats } from "./seating.js";
 import { transaction } from "./database.js";
 import { asObject, HttpError, nonnegativeInteger, requiredString } from "./errors.js";
 import { validateOnlineGame } from "./online-games.js";
 import { applyMatchMutation } from "./match-mutation.js";
 import { MatchStore } from "./match-store.js";
-import { Room, type RoomData } from "./room.js";
+import { Room } from "./room.js";
+import type { RoomData, RoomSetup } from "./room-state.js";
+import { roomView } from "./room-view.js";
 
 function newSession(title: string, input: unknown, clock: unknown): MatchSession {
   validateOnlineGame(asObject(input));
@@ -59,8 +61,8 @@ export class Matches {
     return engineOptions(session.game, this.models.get(id), this.engines[id] ?? {});
   }
 
-  private room(id: string, session: MatchSession, data: RoomData) {
-    return new Room(id, session, data, new RoomRecords(this.db, id), this.options(session), this.now);
+  private room(id: string, session: MatchSession, data: RoomSetup | RoomData) {
+    return new Room(id, session, data, new RoomRecords(this.db, id), this.options(session), this.now, this.random);
   }
 
   private load(id: string) {
@@ -80,21 +82,8 @@ export class Matches {
     return { ...request, checkpoint, fallback };
   }
 
-  // Deliberately separate from account mutations. No network endpoint can
-  // request an engine turn, select a checkpoint or submit on a bot's behalf.
   playEngine(request: SearchRequest, move: Move, playedWith = request.settings) {
-    const { root, settings } = request;
-    this.edit(root.match, room => {
-      const active = room.activeEngine;
-      if (!active || !sameEngine(active, settings) || !currentRoot(root, room.id, room.session)) {
-        throw new HttpError(409, "The AI turn has changed.");
-      }
-      const now = this.now();
-      if (room.session.expireClock(now)) return;
-      room.session.submit(root.revision, move, now);
-      room.recordEngineMove({ root, settings: playedWith });
-      room.draw = null;
-    });
+    this.edit(request.root.match, room => room.playEngine(request, move, playedWith));
   }
 
   expireClocks(): readonly string[] {
@@ -102,7 +91,7 @@ export class Matches {
     const changed: string[] = [];
     for (const id of this.store.due(now)) {
       try {
-        if (this.edit(id, room => room.session.expireClock(now))) changed.push(id);
+        if (this.edit(id, room => room.expireClock(now))) changed.push(id);
       } catch (error) {
         console.error(`Failed to expire clock for match ${id}.`, error);
         try { this.store.deferDeadline(id, now); }
@@ -133,10 +122,10 @@ export class Matches {
     return commit.result;
   }
 
-  view(id: string, user?: User) { return this.load(id).view(user); }
+  view(id: string, user?: User) { return roomView(this.load(id), user); }
 
   stream(id: string, user?: User, cursor?: MatchCursor) {
-    return this.load(id).stream(user, cursor);
+    return roomView(this.load(id), user, cursor);
   }
 
   create(user: User, body: Record<string, unknown>) {
@@ -148,70 +137,52 @@ export class Matches {
     const slots = planSeats(body.seats, session.game.info, this.options(session), user, name => findAccount(this.db, name));
     const id = randomBytes(matchIdBytes).toString("hex");
     const room = this.room(id, session, {
-      sequence: 0, owner: user, listed: body.listed, randomizeSeats: body.randomizeSeats, slots,
-      rewind: null, draw: null,
+      owner: user, listed: body.listed, randomizeSeats: body.randomizeSeats, slots,
     });
-    room.startIfReady(this.random);
     transaction(this.db, () => this.store.save(room, true));
     for (const observer of this.observers) observer(room, room.participants());
-    return room.view(user);
+    return roomView(room, user);
   }
 
-  join(id: string, user: User, target: number | { revision: number }) {
+  join(id: string, user: User, seat: number) {
     return this.edit(id, room => {
-      // A withdrawn invitation must never turn into a public seat claim.
-      if (typeof target !== "number") room.checkRevision(target.revision);
-      const seat = typeof target === "number" ? target : room.slots.findIndex(slot => slot.invitation?.key === user.key);
-      if (seat < 0) throw new HttpError(409, "This invitation is no longer available.");
-      if (joinSeat(room, user, seat)) room.startIfReady(this.random);
-      return room.view(user);
+      room.join(user, seat);
+      return roomView(room, user);
+    });
+  }
+
+  answerInvitation(id: string, user: User, revision: number, accept: boolean) {
+    return this.edit(id, room => {
+      room.answerInvitation(user, revision, accept);
+      return room.access(user).visible ? roomView(room, user) : { left: true };
     });
   }
 
   leave(id: string, user: User) {
     return this.edit(id, room => {
-      leaveSeats(room, user);
-      return room.mayView(user) ? room.view(user) : { left: true };
+      room.leave(user);
+      return room.access(user).visible ? roomView(room, user) : { left: true };
     });
   }
 
   cancel(id: string, owner: User) {
     return this.edit(id, room => {
-      if (room.owner.key !== owner.key) throw new HttpError(403, "Only the host can close a waiting room.");
-      if (room.mode === "cancelled") return room.view(owner);
-      if (room.mode !== "waiting") throw new HttpError(409, "Close a waiting room before the match begins.");
-      room.cancelled = true;
-      room.session.invalidate(room.session.revision);
-      return room.view(owner);
+      room.close(owner);
+      return roomView(room, owner);
     });
   }
 
   invite(id: string, owner: User, name: unknown, seat: number) {
     return this.edit(id, room => {
-      if (room.owner.key !== owner.key) throw new HttpError(403, "Only the host can invite a player.");
-      inviteSeat(room, findAccount(this.db, name), seat);
-      return room.view(owner);
+      room.setInvitation(owner, seat, () => findAccount(this.db, name));
+      return roomView(room, owner);
     });
   }
 
   uninvite(id: string, owner: User, seat: number) {
     return this.edit(id, room => {
-      if (room.owner.key !== owner.key) throw new HttpError(403, "Only the host can release an invitation.");
-      const slot = room.slots[seat];
-      if (!slot?.invitation || slot.user || room.mode !== "waiting") throw new HttpError(409, "There is no invitation for that seat.");
-      slot.invitation = null;
-      room.session.invalidate(room.session.revision);
-      return room.view(owner);
-    });
-  }
-
-  decline(id: string, user: User, revision: number) {
-    return this.edit(id, room => {
-      room.checkRevision(revision);
-      if (room.mode !== "waiting" || !room.invited(user)) throw new HttpError(403, "There is no invitation for this account.");
-      for (const slot of room.slots) if (slot.invitation?.key === user.key) slot.invitation = null;
-      room.session.invalidate(room.session.revision);
-      return room.mayView(user) ? room.view(user) : { left: true };
+      room.setInvitation(owner, seat, null);
+      return roomView(room, owner);
     });
   }
 
@@ -225,20 +196,19 @@ export class Matches {
       `).get(id, user.key, requestId) as { fingerprint: string; node: number | null } | undefined;
       if (previous) {
         if (previous.fingerprint !== fingerprint) throw new HttpError(409, "That request ID was used with different data.");
-        return { match: room.stream(user, cursor), node: previous.node ?? undefined };
+        return { match: roomView(room, user, cursor), node: previous.node ?? undefined };
       }
-      const node = applyMatchMutation(room, user, revision, body.action, this.now());
+      const node = applyMatchMutation(room, user, revision, body.action);
       this.db.prepare("INSERT INTO match_requests VALUES (?, ?, ?, ?, ?)").run(id, user.key, requestId, fingerprint, node ?? null);
-      return { match: room.stream(user, cursor), node };
+      return { match: roomView(room, user, cursor), node };
     });
   }
 
   follow(id: string, user: User, value: unknown): ActivityChange {
     const room = this.load(id);
-    if (!room.listed || room.cancelled) throw new HttpError(404, "Match not found.");
     if (typeof value !== "boolean") throw new HttpError(400, "Choose whether to follow this match.");
     // This is an account preference. It must not reorder the public lobby or notify other players.
-    const changed = room.records.follow(user, value);
+    const changed = room.follow(user, value);
     const update = { id, match: activityCard(room, user) };
     if (changed) this.onFollow?.(user.key, update);
     return update;
@@ -246,15 +216,14 @@ export class Matches {
 
   earlierChat(id: string, user: User | undefined, through: number) {
     const room = this.load(id);
-    if (!room.mayView(user)) throw new HttpError(404, "Match not found.");
+    if (!room.access(user).visible) throw new HttpError(404, "Match not found.");
     return room.records.messages(through);
   }
 
   chat(id: string, user: User, value: unknown, cursor?: MatchCursor) {
     return this.edit(id, room => {
-      if (!room.mayView(user)) throw new HttpError(404, "Match not found.");
-      room.records.append(user, value, this.now());
-      return room.stream(user, cursor);
+      room.chat(user, value);
+      return roomView(room, user, cursor);
     });
   }
 }

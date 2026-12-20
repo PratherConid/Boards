@@ -22,10 +22,7 @@ export class OnlineLobby {
   private pendingLink = new URL(location.href).searchParams.get("match");
 
   constructor(private readonly playroom: Playroom, private readonly local: () => void, private readonly layout: WorkspaceLayout) {
-    this.panel = new OnlinePanel(
-      () => this.account, () => this.refresh(),
-      () => this.dialog.show(), this.local,
-    );
+    this.panel = new OnlinePanel(() => this.refresh(), () => this.dialog.show(), this.local);
     this.dialog = new AccountDialog({
       onShow: () => layout.cancelOpen(),
       signIn: async (mode, name, password, signal) => {

@@ -122,7 +122,7 @@ test("GTP extensions replay the selected branch, setup and rules and must return
   const rules = { ...standardGo(9, goRectangle(9, 5)), setup: [2, ...Array(44).fill(0)],
     koRule: "positional" as const, komi: [1, 6.5] };
   const session = new MatchSession({ game: "go", rules }, "Branches");
-  const live = session.submit(0, placeStone(9, 1));
+  const live = session.submit(0, placeStone(9, 1)).node;
   const node = session.variation(session.variation(0, placeStone(8, 1)), pass);
   const request = requestSearch<"gtp">("branch", session, node, settings);
   const position = new WorkerGame().sync(request).turn();
@@ -157,7 +157,7 @@ test("GTP extensions replay the selected branch, setup and rules and must return
 
 test("GTP evaluations use the acting seat, actual grid order and declared fields, never the cached move", async () => {
   const session = new MatchSession({ game: "go", rules: standardGo(3) }, "Review");
-  const node = session.submit(0, placeStone(4, 1));
+  const { node } = session.submit(0, placeStone(4, 1));
   const settings = { algorithm: "gtp", engineId: "time-only" } as const;
   const request = requestSearch<"gtp">("test", session, node, settings);
   // The engine can report visits without allowing the caller to set them.

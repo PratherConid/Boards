@@ -136,10 +136,8 @@ export function apiHandler(accounts: Accounts, matches: Matches, events: MatchEv
           result = matches.uninvite(id, user, nonnegativeInteger(body.seat, "seat"));
           break;
         case "accept":
-          result = matches.join(id, user, { revision: nonnegativeInteger(body.revision, "invitation revision") });
-          break;
         case "decline":
-          result = matches.decline(id, user, nonnegativeInteger(body.revision, "invitation revision"));
+          result = matches.answerInvitation(id, user, nonnegativeInteger(body.revision, "invitation revision"), action === "accept");
           break;
         case "action": result = matches.mutate(id, user, body, matchCursor(query)); break;
         case "chat": result = matches.chat(id, user, body.text, matchCursor(query)); break;

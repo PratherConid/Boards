@@ -1,102 +1,64 @@
 import { effectiveEngine, sameEngine } from "../ai/settings.js";
-import type { EngineOptions, EngineSettings, EngineStatus } from "../ai/types.js";
+import type { EngineOptions, EngineSettings } from "../ai/types.js";
 import type { SearchRequest } from "../ai/protocol.js";
-import type { MatchCursor, MatchListing, MatchStatus, OnlineMatchPatch, OnlineMatchView } from "../match/protocol.js";
+import type { Move } from "../core/move.js";
 import type { RandomIndex } from "../core/chance.js";
-import type { MatchSession } from "../match/session.js";
+import { currentRoot } from "../match/engine.js";
+import type { MatchStatus } from "../match/protocol.js";
+import type { Decision, MatchSession } from "../match/session.js";
 import type { User } from "./accounts.js";
-import type { RoomRecords } from "./room-records.js";
 import { HttpError } from "./errors.js";
+import { RoomAccess } from "./room-access.js";
+import type { RoomRecords } from "./room-records.js";
+import type { PendingDraw, PendingRewind, RoomData, RoomSetup, RoomSummary, Slot } from "./room-state.js";
 
-export interface Slot {
-  readonly engine?: EngineSettings;
-  fallbacks?: readonly { revision: number; node: number; settings: EngineSettings }[];
-  user: User | null;
-  invitation: User | null;
-}
-
-export interface PendingRewind {
-  proposal: number;
-  target: number;
-  requester: User;
-  remaining: User[];
-}
-
-interface PendingDraw {
-  readonly proposal: number;
-  readonly requester: User;
-}
-
-export interface RoomData {
-  readonly sequence: number;
-  readonly owner: User;
-  readonly listed: boolean;
-  readonly randomizeSeats?: boolean;
-  readonly slots: Slot[];
-  readonly rewind: PendingRewind | null;
-  readonly draw: PendingDraw | null;
-  readonly cancelled?: boolean;
-}
-
-export interface RoomSummary extends RoomData {
-  readonly mode: MatchStatus["mode"];
-  readonly actor: number | null;
-  readonly ply: number;
-}
-
-/** Both persisted directory rows and live rooms answer the same question for the viewer. */
-export function matchStatus(id: string, room: RoomSummary, user: User | undefined, following: boolean): MatchStatus {
-  const { mode, sequence, slots, rewind, draw, actor, ply } = room;
-  const seated = !!user && slots.some(slot => slot.user?.key === user.key);
-  const invited = mode === "waiting" && !!user && slots.some(slot => slot.invitation?.key === user.key);
-  const tracked = following || seated || invited || room.owner.key === user?.key;
-  let request: MatchStatus["request"] = null;
-  if (invited) request = "invitation";
-  else if (mode === "playing" && seated) {
-    if (rewind?.remaining.some(voter => voter.key === user?.key)) request = "rewind";
-    else if (!rewind && draw && draw.requester.key !== user?.key) request = "draw";
-  }
-  const occupied = slots.filter(slot => slot.user || slot.engine).length;
-  const yourTurn = mode === "playing" && !rewind && actor !== null && !!user && slots[actor]?.user?.key === user.key;
-  return { id, sequence, mode, tracked, following, request, occupied, yourTurn, ply };
-}
-
+/** A room owns online state changes. Persistence and notifications surround
+ * one complete operation, including seat assignment, offers and clocks. */
 export class Room {
-  readonly slots: Slot[];
-  readonly owner: User;
-  readonly listed: boolean;
-  readonly randomizeSeats: boolean;
-  sequence: number;
-  rewind: PendingRewind | null;
-  draw: PendingDraw | null;
-  cancelled: boolean;
+  private readonly slots: Slot[];
+  private readonly owner: User;
+  private readonly listed: boolean;
+  private readonly randomizeSeats: boolean;
+  sequence = 0;
+  private rewind: PendingRewind | null = null;
+  private draw: PendingDraw | null = null;
+  private cancelled = false;
 
-  constructor(readonly id: string, readonly session: MatchSession, data: RoomData,
-    readonly records: RoomRecords, private readonly engines: EngineOptions, private readonly now: () => number) {
-    this.slots = data.slots.map(slot => ({ ...slot }));
+  constructor(readonly id: string, readonly session: MatchSession, data: RoomSetup | RoomData,
+    readonly records: RoomRecords, readonly engines: EngineOptions, readonly now: () => number,
+    private readonly random: RandomIndex) {
+    this.slots = [...data.slots];
     this.owner = data.owner;
     this.listed = data.listed;
     this.randomizeSeats = data.randomizeSeats ?? false;
-    this.sequence = data.sequence;
-    this.rewind = data.rewind && { ...data.rewind, remaining: [...data.rewind.remaining] };
-    this.draw = data.draw;
-    this.cancelled = data.cancelled ?? false;
+    if ("sequence" in data) {
+      this.sequence = data.sequence;
+      this.rewind = data.rewind;
+      this.draw = data.draw;
+      this.cancelled = data.cancelled ?? false;
+    } else {
+      this.startIfReady();
+    }
   }
 
-  serialize(): RoomSummary {
+  summary(): RoomSummary {
     const mode = this.mode;
-    const { actor, ply } = this.session.game.summary(this.session.head);
+    const { actor, ply, resigned } = this.session.game.summary(this.session.head);
     return {
-      actor, ply, sequence: this.sequence, slots: this.slots, rewind: this.rewind,
-      owner: this.owner, listed: this.listed, mode,
+      owner: this.owner, listed: this.listed, slots: this.slots, sequence: this.sequence,
+      mode, actor, ply, rewind: this.rewind,
+      ...(resigned.length > 0 && { resigned }),
       draw: mode === "playing" ? this.draw : null,
       ...(this.randomizeSeats && { randomizeSeats: true }),
+      ...(this.session.game.info.allowAgreedDraw && { allowDraw: true }),
       ...(this.cancelled && { cancelled: true }),
     };
   }
 
-  seatsOf(user: User | undefined): number[] {
-    return user ? this.slots.flatMap((slot, seat) => slot.user?.key === user.key ? [seat] : []) : [];
+  access(user?: User) { return new RoomAccess(this.summary(), user); }
+
+  private checkRevision(revision: number) {
+    if (revision !== this.session.revision) throw new HttpError(409, "The game changed. Review its current position.");
   }
 
   participants(): Set<string> {
@@ -108,43 +70,201 @@ export class Room {
     return keys;
   }
 
-  startIfReady(random: RandomIndex): void {
+  private startIfReady(): void {
     if (this.mode !== "playing") return;
+    if (this.randomizeSeats) {
+      for (let i = this.slots.length - 1; i > 0; i--) {
+        const other = this.random(i + 1);
+        [this.slots[i], this.slots[other]] = [this.slots[other], this.slots[i]];
+      }
+    }
     this.session.startClock(this.now());
-    if (!this.randomizeSeats) return;
-    for (let i = this.slots.length - 1; i > 0; i--) {
-      const other = random(i + 1);
-      [this.slots[i], this.slots[other]] = [this.slots[other], this.slots[i]];
+  }
+
+  private assign(seats: readonly number[], slot: Slot): void {
+    for (const seat of seats) this.slots[seat] = slot;
+    this.session.invalidate(this.session.revision);
+    if (slot.user) this.startIfReady();
+  }
+
+  join(user: User, seat: number): void {
+    const viewer = this.access(user);
+    if (!viewer.visible) throw new HttpError(404, "Match not found.");
+    // A retry after the last seat triggered a shuffle may name a different seat.
+    if (viewer.seats.includes(seat)) return;
+    if (this.randomizeSeats && this.slots[seat] && viewer.seats.length && viewer.room.mode === "playing") return;
+    if (!viewer.actions().join.includes(seat)) throw new HttpError(409, "That seat is unavailable.");
+    this.assign([seat], { user, invitation: null });
+  }
+
+  answerInvitation(user: User, revision: number, accept: boolean): void {
+    this.checkRevision(revision);
+    const seats = this.access(user).actions().invitation;
+    if (!seats.length) throw new HttpError(409, "This invitation is no longer available.");
+    this.assign(seats, { user: accept ? user : null, invitation: null });
+  }
+
+  leave(user: User): void {
+    const viewer = this.access(user);
+    if (!viewer.seats.length) throw new HttpError(403, "A player seat is required.");
+    if (!viewer.actions().leave) throw new HttpError(409, "Leave seats before the match begins.");
+    this.assign(viewer.seats, { user: null, invitation: null });
+  }
+
+  close(user: User): void {
+    const viewer = this.access(user);
+    if (!viewer.host) throw new HttpError(403, "Only the host can close a waiting room.");
+    if (this.cancelled) return;
+    if (!viewer.actions().close) throw new HttpError(409, "Close a waiting room before the match begins.");
+    this.cancelled = true;
+    this.session.invalidate(this.session.revision);
+  }
+
+  setInvitation(user: User, seat: number, lookup: (() => User) | null): void {
+    const viewer = this.access(user);
+    if (!viewer.host) throw new HttpError(403, "Only the host can manage invitations.");
+    const allowed = viewer.actions();
+    if (!(lookup ? allowed.invite : allowed.release).includes(seat)) throw new HttpError(409, "That invitation is unavailable.");
+    const target = lookup?.() ?? null;
+    if (target?.key === user.key) throw new HttpError(409, "Choose yourself directly instead of inviting your own account.");
+    this.assign([seat], { user: null, invitation: target });
+  }
+
+  chat(user: User, value: unknown): void {
+    if (!this.access(user).actions().chat) throw new HttpError(404, "Match not found.");
+    this.records.append(user, value, this.now());
+  }
+
+  follow(user: User, value: boolean): boolean {
+    const allowed = this.access(user).actions();
+    if (!(value ? allowed.follow : allowed.unfollow)) throw new HttpError(404, "Match not found.");
+    return this.records.follow(user, value);
+  }
+
+  // Recheck the whole search root. No account endpoint can submit for a bot.
+  playEngine({ root, settings }: SearchRequest, move: Move, playedWith: EngineSettings): void {
+    const active = this.activeEngine;
+    if (!active || !sameEngine(active, settings) || !currentRoot(root, this.id, this.session)) {
+      throw new HttpError(409, "The AI turn has changed.");
+    }
+    const result = this.submit(root.revision, move);
+    const slot = this.slots[root.actor];
+    if (result.kind === "move" && slot.engine && !sameEngine(slot.engine, playedWith)) {
+      const turn = { revision: root.revision, node: result.node, settings: playedWith };
+      this.slots[root.actor] = { ...slot, fallbacks: [...slot.fallbacks ?? [], turn] };
     }
   }
 
-  invited(user: User | undefined): boolean {
-    return Boolean(user && this.slots.some(slot => slot.invitation?.key === user.key));
+  expireClock(now: number): boolean {
+    if (!this.session.expireClock(now)) return false;
+    this.draw = null;
+    return true;
   }
 
-  mayView(user: User | undefined): boolean {
-    return this.listed || this.seatsOf(user).length > 0 || this.invited(user) || this.owner.key === user?.key;
+  private submit(revision: number, decision: Decision, user?: User) {
+    const result = this.session.submit(revision, decision, this.now());
+    if (result.kind === "timeout" || this.draw?.requester.key !== user?.key) this.draw = null;
+    return result;
   }
 
-  get mode(): MatchListing["mode"] {
+  private player(user: User, revision: number) {
+    const viewer = this.access(user);
+    if (!viewer.seats.length) throw new HttpError(403, "A player seat is required.");
+    this.checkRevision(revision);
+    return viewer;
+  }
+
+  private livePlayer(user: User, revision: number) {
+    const viewer = this.player(user, revision);
+    if (viewer.canAct) return viewer;
+    if (viewer.room.mode !== "playing") throw new HttpError(409, "This match is not in play.");
+    if (this.rewind) throw new HttpError(409, "A rewind vote is pending.");
+    throw new HttpError(403, "All your seats have resigned.");
+  }
+
+  play(user: User, revision: number, decision: Decision): number {
+    const viewer = this.livePlayer(user, revision);
+    if (!viewer.yourTurn) throw new HttpError(403, "It is another player's turn.");
+    return ruleAction(() => this.submit(revision, decision, user)).node;
+  }
+
+  resign(user: User, revision: number, seat: number): number {
+    const allowed = this.livePlayer(user, revision).actions();
+    if (!allowed.resign.includes(seat)) throw new HttpError(403, "You cannot resign that seat.");
+    return ruleAction(() => this.session.resign(revision, seat, this.now()));
+  }
+
+  vary(user: User, revision: number, parent: number, decision: Decision): number {
+    const allowed = this.player(user, revision).actions();
+    if (!allowed.vary) throw new HttpError(409, "Variations are available after the online game ends.");
+    return ruleAction(() => this.session.variation(parent, decision));
+  }
+
+  offerDraw(user: User, revision: number): number | undefined {
+    const viewer = this.livePlayer(user, revision);
+    if (this.draw) throw new HttpError(409, "A draw offer is already pending.");
+    if (!viewer.actions().offerDraw) throw new HttpError(400, "A draw by agreement is unavailable.");
+    if (!viewer.otherPlayers().length) return ruleAction(() => this.session.agreeDraw(revision, this.now()));
+    if (this.expireClock(this.now())) return this.session.head;
+    // An offer can be replaced without invalidating the active move draft.
+    this.draw = { requester: user, proposal: this.sequence };
+  }
+
+  respondToDraw(user: User, revision: number, proposal: number, response: "accept" | "decline" | "withdraw"): number | undefined {
+    const viewer = this.livePlayer(user, revision);
+    const allowed = response === "withdraw" ? viewer.actions().withdrawDraw : viewer.request === "draw";
+    if (!allowed) throw new HttpError(403, "No matching draw offer.");
+    if (this.draw?.proposal !== proposal) throw new HttpError(409, "The draw offer changed.");
+    this.draw = null;
+    if (response === "accept") return ruleAction(() => this.session.agreeDraw(revision, this.now()));
+    return this.expireClock(this.now()) ? this.session.head : undefined;
+  }
+
+  requestRewind(user: User, revision: number, position?: number): number | undefined {
+    const viewer = this.livePlayer(user, revision);
+    if (!viewer.actions().rewind) throw new HttpError(403, "You cannot request a rewind.");
+    const { session } = this;
+    const target = position ?? session.game.beforeLastMove(session.head, viewer.seats);
+    if (target === null) throw new HttpError(400, "You have no previous move on this line.");
+    if (!session.game.canRewind(session.head, target)) throw new HttpError(400, "Choose an earlier playable position on the live line.");
+    const remaining = viewer.otherPlayers();
+    const now = this.now();
+    this.draw = null;
+    if (!remaining.length) return ruleAction(() => session.rewind(revision, target, now));
+    if (this.expireClock(now)) return session.head;
+    session.pauseClock(now);
+    session.invalidate(revision);
+    this.rewind = { proposal: session.revision, target, requester: user, remaining };
+  }
+
+  vote(user: User, revision: number, proposal: number, accept: boolean): number | undefined {
+    const { session, rewind: pending } = this;
+    const viewer = this.access(user);
+    if (!viewer.seats.length) throw new HttpError(403, "A player seat is required.");
+    // Several votes can arrive with the revision at which this request opened.
+    if (pending?.proposal !== proposal || revision < proposal || revision > session.revision) {
+      throw new HttpError(409, "The rewind request changed.");
+    }
+    if (viewer.request !== "rewind" && (accept || !viewer.actions().withdrawRewind)) {
+      throw new HttpError(403, "You do not have an outstanding rewind vote.");
+    }
+    if (accept && pending.remaining.length > 1) {
+      this.rewind = { ...pending, remaining: pending.remaining.filter(voter => voter.key !== user.key) };
+      session.invalidate(session.revision);
+      return;
+    }
+    const now = this.now();
+    const node = accept ? ruleAction(() => session.rewind(session.revision, pending.target, now)) : undefined;
+    if (!accept) session.invalidate(session.revision);
+    this.rewind = null;
+    session.startClock(now);
+    return node;
+  }
+
+  private get mode(): MatchStatus["mode"] {
     if (this.cancelled) return "cancelled";
     if (this.slots.some(slot => !slot.user && !slot.engine)) return "waiting";
     return this.session.game.summary(this.session.head).result ? "finished" : "playing";
-  }
-
-  private engineStatus(slot: Slot, finished: boolean): EngineStatus | undefined {
-    const engine = slot.engine;
-    if (!engine) return;
-    const active = finished ? engine : effectiveEngine(engine, this.engines);
-    if (engine !== active) return { ...active, fallbackFor: engine };
-    return slot.fallbacks ? { ...active, fallbackTurns: slot.fallbacks.length } : active;
-  }
-
-  recordEngineMove({ root, settings }: Pick<SearchRequest, "root" | "settings">) {
-    const slot = this.slots[root.actor];
-    if (slot.engine && sameEngine(slot.engine, settings)) return;
-    const turn = { revision: root.revision, node: this.session.head, settings };
-    slot.fallbacks = [...slot.fallbacks ?? [], turn];
   }
 
   get activeEngine() {
@@ -153,58 +273,11 @@ export class Room {
     const engine = seat === null ? undefined : this.slots[seat]?.engine;
     return engine && effectiveEngine(engine, this.engines);
   }
+}
 
-  private header(user: User | undefined): Omit<OnlineMatchView, "game" | "chat"> {
-    if (!this.mayView(user)) throw new HttpError(404, "Match not found.");
-    const status = matchStatus(this.id, this.serialize(), user, this.records.follows(user));
-    const { mode } = status;
-    const viewerSeats = this.seatsOf(user);
-    const unresolved = this.randomizeSeats && (mode === "waiting" || mode === "cancelled");
-    return {
-      ...status,
-      owner: this.owner.name, listed: this.listed, revision: this.session.revision,
-      randomizeSeats: this.randomizeSeats,
-      serverTime: this.now(),
-      viewerSeats, chatVersion: this.records.chatVersion,
-      previousMoveTarget: mode === "playing" && viewerSeats.length
-        ? this.session.game.beforeLastMove(this.session.head, viewerSeats) : null,
-      seats: this.slots.map((slot, seat) => ({
-        label: unresolved ? `Player ${seat + 1}` : this.session.game.info.seats[seat],
-        user: slot.user?.name ?? null,
-        ...(slot.engine && { engine: this.engineStatus(slot, mode === "finished") }),
-        reserved: mode === "waiting" && slot.invitation !== null,
-        invited: mode === "waiting" && (user?.key === slot.invitation?.key || user?.key === this.owner.key)
-          ? slot.invitation?.name ?? null : null,
-      })),
-      rewind: this.rewind && {
-        proposal: this.rewind.proposal, target: this.rewind.target, requestedBy: this.rewind.requester.name,
-        waitingFor: this.rewind.remaining.map(participant => participant.name),
-      },
-      draw: mode === "playing" && this.draw ? { offeredBy: this.draw.requester.name, proposal: this.draw.proposal } : null,
-    };
-  }
-
-  view(user: User | undefined): OnlineMatchView {
-    const header = this.header(user);
-    return { ...header, game: this.session.snapshot(), chat: this.records.messages(header.chatVersion) };
-  }
-
-  stream(user: User | undefined, cursor?: MatchCursor): OnlineMatchView | OnlineMatchPatch {
-    if (!cursor || cursor.after >= this.session.game.size || (cursor.chatVersion ?? 0) > this.records.chatVersion) return this.view(user);
-    const { after, chatVersion } = cursor;
-    const header = this.header(user);
-    const { title: _title, config: _config, ...record } = this.session.header();
-    return { ...header, kind: "tree-patch", game: { ...record, start: after, nodes: this.session.game.eventsAfter(after) },
-      ...(header.chatVersion !== chatVersion && { chat: this.records.messages(header.chatVersion, chatVersion) }) };
-  }
-
-  requireSeats(user: User): number[] {
-    const seats = this.seatsOf(user);
-    if (!seats.length) throw new HttpError(403, "A player seat is required.");
-    return seats;
-  }
-
-  checkRevision(revision: number) {
-    if (revision !== this.session.revision) throw new HttpError(409, "The game changed. Review its current position.");
+function ruleAction<T>(action: () => T): T {
+  try { return action(); } catch (error) {
+    if (error instanceof HttpError) throw error;
+    throw new HttpError(400, (error as Error).message);
   }
 }

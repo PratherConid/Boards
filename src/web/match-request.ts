@@ -7,14 +7,14 @@ function requestKey(view: MatchOverview): string | undefined {
   return `${view.id}/${view.request}/${view.rewind?.proposal ?? view.draw?.proposal ?? view.revision}`;
 }
 
-function describe(view: MatchOverview, username: string) {
+function describe(view: MatchOverview) {
   if (view.request === "rewind" && view.rewind) {
     return { heading: "Rewind requested", offer: `${view.rewind.requestedBy} requested a rewind to position ${view.rewind.target}.` };
   }
   if (view.request === "draw" && view.draw) {
     return { heading: "Draw offered", offer: `${view.draw.offeredBy} offered a draw.` };
   }
-  const seats = view.seats.filter(slot => slot.invited === username);
+  const seats = view.actions.invitation.map(seat => view.seats[seat]);
   return {
     heading: `Invitation from ${view.owner}`,
     offer: view.randomizeSeats
@@ -36,18 +36,23 @@ export class MatchRequestPanel {
 
   constructor(private readonly leave: () => void, private readonly refresh: (match: RemoteMatch) => Promise<void>) {}
 
-  show(match: RemoteMatch | null, username?: string): void {
+  private syncButtons(prompt: Prompt): void {
+    if (prompt !== this.prompt) return;
+    this.actions.querySelectorAll("button").forEach(control => { control.disabled = prompt.sending || !prompt.match.connected; });
+  }
+
+  show(match: RemoteMatch | null): void {
     const key = match && requestKey(match.view);
-    if (!match || !key || !username) {
+    if (!match || !key) {
       this.prompt = undefined;
       this.actions.replaceChildren();
       element("match-request").hidden = true;
       return;
     }
-    if (this.prompt?.match === match && this.prompt.key === key) return;
+    if (this.prompt?.match === match && this.prompt.key === key) return this.syncButtons(this.prompt);
     const prompt: Prompt = { match, key, sending: false };
     this.prompt = prompt;
-    const { heading, offer } = describe(match.view, username);
+    const { heading, offer } = describe(match.view);
     element("request-heading").textContent = heading;
     element("request-offer").textContent = offer;
     this.error.textContent = "";
@@ -58,15 +63,15 @@ export class MatchRequestPanel {
     accept.id = "accept-request";
     decline.id = "decline-request";
     this.actions.replaceChildren(accept, decline);
+    this.syncButtons(prompt);
     element("match-request").hidden = false;
   }
 
   private async answer(prompt: Prompt, accept: boolean): Promise<void> {
     const { match } = prompt;
-    if (this.prompt !== prompt || prompt.sending || requestKey(match.view) !== prompt.key) return;
-    const controls = this.actions.querySelectorAll("button");
+    if (this.prompt !== prompt || !match.connected || prompt.sending || requestKey(match.view) !== prompt.key) return;
     prompt.sending = true;
-    controls.forEach(control => { control.disabled = true; });
+    this.syncButtons(prompt);
     this.error.textContent = "";
     try {
       switch (match.view.request) {
@@ -82,7 +87,7 @@ export class MatchRequestPanel {
       if (this.prompt === prompt) this.error.textContent = (error as Error).message;
     } finally {
       prompt.sending = false;
-      controls.forEach(control => { control.disabled = false; });
+      this.syncButtons(prompt);
     }
   }
 }

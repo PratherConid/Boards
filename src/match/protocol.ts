@@ -89,6 +89,27 @@ export interface ArchivePage {
   readonly more: boolean;
 }
 
+/** The server also supplies live move permission in yourTurn and pending
+ * answers in request. Seat numbers are offsets into this view's seats. */
+export interface MatchActions {
+  readonly join: readonly number[];
+  readonly signInToJoin: readonly number[];
+  readonly invite: readonly number[];
+  readonly release: readonly number[];
+  readonly invitation: readonly number[];
+  readonly leave: boolean;
+  readonly close: boolean;
+  readonly resign: readonly number[];
+  readonly rewind: boolean;
+  readonly withdrawRewind: boolean;
+  readonly offerDraw: boolean;
+  readonly withdrawDraw: boolean;
+  readonly vary: boolean;
+  readonly follow: boolean;
+  readonly unfollow: boolean;
+  readonly chat: boolean;
+}
+
 export interface OnlineMatchView extends MatchStatus {
   readonly owner: string;
   readonly listed: boolean;
@@ -96,6 +117,7 @@ export interface OnlineMatchView extends MatchStatus {
   readonly revision: number;
   readonly serverTime: number;
   readonly viewerSeats: readonly number[];
+  readonly actions: MatchActions;
   readonly previousMoveTarget: NodeIndex | null;
   readonly seats: readonly OnlineSeat[];
   readonly game: MatchSnapshot;

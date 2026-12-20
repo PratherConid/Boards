@@ -22,8 +22,8 @@ async function timedChess(t: TestContext) {
   assert.equal(created.game.clock?.running, null);
   const match = `/matches/${created.id}`;
   await request(match, undefined, guest, 404);
-  await request(match + "/invite", { name: "Morgan", seat: 1 }, host);
-  const { data: joined } = await request<OnlineMatchView>(match + "/join", { seat: 1 }, guest);
+  const { data: reserved } = await request<OnlineMatchView>(match + "/invite", { name: "Morgan", seat: 1 }, host);
+  const { data: joined } = await request<OnlineMatchView>(match + "/accept", { revision: reserved.revision }, guest);
   assert.equal(joined.mode, "playing");
   assert.deepEqual(joined.game.clock?.running, { seat: 0, since: now() });
   const first = { kind: "play", decision: boardMove("e2", "e4") };
@@ -108,6 +108,10 @@ test("rewind votes pause the Chess clock and resume it on withdrawal or approval
   const { data: vote } = await send(host, "rewind", withdrawn.match.revision, rewind);
   assert.equal(vote.match.rewind?.target, white.match.game.head);
   assert.equal(vote.match.game.clock?.running, null);
+  assert.equal(vote.match.actions.withdrawRewind, true);
+  assert.equal(vote.match.yourTurn, false);
+  assert.deepEqual(vote.match.actions.resign, []);
+  assert.equal(vote.match.actions.rewind, false);
   advance(30_000);
   const { data: rewound } = await send(guest, "vote", vote.match.revision, {
     kind: "vote", accept: true, proposal: vote.match.rewind!.proposal,
@@ -169,6 +173,10 @@ test("large Go rooms reconnect with incremental moves and chat on both streams",
   const { data: publicView } = await request<OnlineMatchView>(goPath);
   assert.equal(publicView.seats[1].reserved, true);
   assert.equal(publicView.seats[1].invited, null);
+  assert.deepEqual(publicView.actions.signInToJoin, [0]);
+  assert.deepEqual(publicView.actions.join, []);
+  assert.deepEqual(publicView.actions.invite, []);
+  assert.equal(publicView.actions.chat, false);
   await request(goPath + "/uninvite", { seat: 1 }, guest, 403);
   await request(goPath + "/uninvite", { seat: 1 }, host);
   await request(goPath + "/join", { seat: 0 }, host);
@@ -201,8 +209,14 @@ test("large Go rooms reconnect with incremental moves and chat on both streams",
         assert.ok(replica.synchronizeAfter(delta.game, delta.game.start, delta.game.nodes));
         go = applyMatchPatch(go, delta);
         assert.deepEqual(replica.snapshot(), go.game);
-        assert.equal((await next()).game.head, go.game.head, "an initial snapshot is followed by patches on the same connection");
+        const guestView = await next();
         const patched = await nextPatch();
+        assert.equal(guestView.game.head, go.game.head, "an initial snapshot is followed by patches on the same connection");
+        assert.equal(guestView.yourTurn, index === 0);
+        assert.equal(patched.yourTurn, index === 1);
+        assert.deepEqual(guestView.actions.resign, go.mode === "playing" ? [1] : []);
+        assert.deepEqual(patched.actions.resign, go.mode === "playing" ? [0] : []);
+        assert.deepEqual(go.actions, (session === host ? patched : guestView).actions);
         assert.deepEqual(patched.game, go.game);
         assert.equal(patched.chat[0]?.text, "Ready to play");
       }
@@ -231,6 +245,11 @@ test("a draw offer leaves the current revision playable until an opponent accept
   }, session, status);
   const { data: pending } = await offer(host, "propose", { kind: "offer-draw" });
   assert.equal(pending.match.draw?.offeredBy, "Robin");
+  assert.equal(pending.match.actions.withdrawDraw, true);
+  assert.equal(pending.match.actions.offerDraw, false);
+  const { data: responding } = await request<OnlineMatchView>(agreement, undefined, guest);
+  assert.equal(responding.request, "draw");
+  assert.equal(responding.actions.withdrawDraw, false);
   assert.equal(pending.match.revision, opponents.revision, "a draw offer leaves the active draft revision alone");
   const original = { kind: "answer-draw", accept: true, proposal: pending.match.draw?.proposal };
   await offer(host, "self-answer", original, 403);
@@ -240,6 +259,7 @@ test("a draw offer leaves the current revision playable until an opponent accept
   const { data: completed } = await offer(guest, "accept", { ...original, proposal: replacement.match.draw?.proposal });
   assert.equal(completed.match.mode, "finished");
   assert.equal(completed.match.draw, null);
+  assert.equal(completed.match.actions.vary, true);
   assert.deepEqual(completed.match.game.tree.nodes[0].event, { kind: "draw" });
 });
 

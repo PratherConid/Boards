@@ -31,7 +31,7 @@ export class RandomSelfPlay {
   private play(move: Move): Turn {
     const { session } = this;
     this.current = this.mode === "live"
-      ? session.submit(session.revision, move)
+      ? session.submit(session.revision, move).node
       : session.variation(this.current, move);
     return this.turn();
   }

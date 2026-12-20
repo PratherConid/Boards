@@ -144,7 +144,7 @@ test("live estimates belong to the displayed node and late updates cannot replac
   controller.request(choice, "continuous", 1, true);
   streams[0]({ visits: 5, candidates: [] });
   assert.equal(controller.snapshot(choice).report?.visits, 5);
-  const node = session.submit(0, placeStone(4, 1));
+  const { node } = session.submit(0, placeStone(4, 1));
   controller.positionChanged(view(node), true);
   assert.equal(controller.snapshot(choice).report, undefined);
   controller.request(choice, "continuous", 1, true);

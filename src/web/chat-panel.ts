@@ -46,7 +46,7 @@ export class ChatPanel {
     if (!this.active) return;
     const { match, draft } = this.active;
     const value = this.field.value;
-    if (draft.sending || !value.trim()) return;
+    if (!match.connected || draft.sending || !value.trim()) return;
     this.submit.disabled = draft.sending = true;
     try {
       await match.sendChat(value.trim());
@@ -60,13 +60,13 @@ export class ChatPanel {
       if (this.active?.draft === draft) this.report((error as Error).message);
     } finally {
       draft.sending = false;
-      if (this.active?.draft === draft) this.submit.disabled = false;
+      if (this.active?.draft === draft) this.submit.disabled = !this.active.match.connected;
     }
   }
 
   private async loadEarlier(): Promise<void> {
     const match = this.rendered?.match;
-    if (!match?.loadEarlier || this.loading === match) return;
+    if (!match?.loadEarlier || !match.connected || this.loading === match) return;
     this.loading = match;
     this.older.disabled = true;
     try { await match.loadEarlier(); }
@@ -74,7 +74,7 @@ export class ChatPanel {
     finally {
       if (this.loading === match) {
         this.loading = undefined;
-        this.older.disabled = false;
+        this.older.disabled = !this.rendered?.match.connected;
       }
     }
   }
@@ -93,19 +93,19 @@ export class ChatPanel {
       this.active = { match, draft };
     }
     this.field.value = this.active?.draft.text ?? "";
-    this.submit.disabled = !!this.active?.draft.sending;
     this.form.hidden = !this.active;
   }
 
   render(match: MatchChat): void {
     this.selectDraft(match);
+    this.submit.disabled = !match.connected || !!this.active?.draft.sending;
+    this.older.disabled = !match.connected || this.loading === match;
     element("chat-status").textContent = match.canChat ? "" : "Log in to send a message.";
     const first = match.earlierMessages, end = first + match.messages.length;
     const previous = this.rendered;
     const same = previous?.match === match;
     if (same && first === previous.first && end === previous.end) return;
     this.older.hidden = first === 0;
-    this.older.disabled = this.loading === match;
     this.rendered = { match, first, end };
     const log = this.log, height = log.scrollHeight;
     const rows = (from: number, to: number) => match.messages.slice(from - first, to - first).map(message => {

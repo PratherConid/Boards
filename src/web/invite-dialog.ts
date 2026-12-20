@@ -20,7 +20,7 @@ export class InviteDialog {
     });
     element("invite-form").addEventListener("submit", event => {
       event.preventDefault();
-      if (this.selection && !this.selection.sending) void this.send(this.selection);
+      if (this.selection && !this.submit.disabled) void this.send(this.selection);
     });
   }
 
@@ -34,10 +34,12 @@ export class InviteDialog {
 
   sync(match: RemoteMatch | null): void {
     if (!this.selection) return;
-    if (match !== this.selection.match || match.view.mode !== "waiting" || match.view.seats[this.selection.seat].user) {
+    if (match !== this.selection.match || !match.view.actions.invite.includes(this.selection.seat)) {
       this.selection = undefined;
       this.dialog.close();
+      return;
     }
+    this.submit.disabled = this.selection.sending || !match.connected;
   }
 
   private async send(selection: Invitation): Promise<void> {
@@ -49,7 +51,10 @@ export class InviteDialog {
     } catch (error) {
       if (this.selection === selection) this.error.textContent = (error as Error).message;
     } finally {
-      if (this.selection === selection) this.submit.disabled = this.name.readOnly = selection.sending = false;
+      if (this.selection === selection) {
+        this.name.readOnly = selection.sending = false;
+        this.sync(selection.match);
+      }
     }
   }
 }

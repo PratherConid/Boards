@@ -27,3 +27,25 @@ test("a failed clock check is retried without blocking other expirations", conte
   now += 30_000;
   assert.deepEqual(matches.expireClocks(), [broken]);
 });
+
+test("a late engine fallback records only the timeout, even after restoring a full room", context => {
+  const db = openDatabase(":memory:");
+  context.after(() => db.close());
+  let now = 100;
+  const host = { name: "One", key: "one" };
+  const engine = { algorithm: "random" };
+  const room = new Matches(db, () => now).create(host, {
+    config: { game: "chess" }, title: "Deadline", listed: false,
+    seats: [{ engine }, "host"], clock: { initialMs: 1_000, incrementMs: 0 },
+  });
+  now += 500;
+  const matches = new Matches(db, () => now);
+  const turn = matches.engineRequest(room.id)!;
+  now += 500;
+  matches.playEngine(turn, { fields: {} }, { algorithm: "mcts", evaluator: "positional", visits: 1, temperature: 0 });
+  const view = matches.view(room.id, host);
+  assert.deepEqual(view.game.tree.nodes.map(node => node.event), [{ kind: "timeout", actor: 0 }]);
+  assert.deepEqual(view.seats[0].engine, engine);
+  assert.equal(view.revision, room.revision + 1);
+  assert.deepEqual(matches.expireClocks(), []);
+});

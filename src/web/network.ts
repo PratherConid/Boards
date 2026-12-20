@@ -48,21 +48,18 @@ export class RemoteMatch implements OnlineMatchAccess {
     if (this.state.rewind) return "Rewind vote pending";
     return undefined;
   }
-  get resignableSeats(): readonly number[] {
-    if (this.state.mode !== "playing" || this.state.rewind || this.disconnected) return [];
-    const { resigned } = this.session.game.summary(this.session.head);
-    return this.state.viewerSeats.filter(seat => !resigned.includes(seat));
-  }
-  canPlay(seat: number): boolean { return this.resignableSeats.includes(seat); }
+  get connected(): boolean { return !this.disconnected; }
+  get resignableSeats(): readonly number[] { return this.connected ? this.state.actions.resign : []; }
+  canPlay(): boolean { return this.connected && this.state.yourTurn; }
   rewindTarget(viewed: NodeIndex): NodeIndex | null {
-    if (!this.resignableSeats.length) return null;
+    if (!this.connected || !this.state.actions.rewind) return null;
     if (viewed === this.session.head) return this.state.previousMoveTarget;
     return this.session.game.canRewind(this.session.head, viewed) ? viewed : null;
   }
-  canVary(): boolean { return this.state.mode === "finished" && this.state.viewerSeats.length > 0 && !this.disconnected; }
+  canVary(): boolean { return this.connected && this.state.actions.vary; }
 
   get messages(): readonly ChatMessage[] { return this.state.chat; }
-  get canChat(): boolean { return this.client.signedIn; }
+  get canChat(): boolean { return this.state.actions.chat; }
   get earlierMessages(): number { return this.state.chatVersion - this.messages.length; }
   async loadEarlier(): Promise<void> {
     const through = this.earlierMessages;

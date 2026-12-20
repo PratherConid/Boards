@@ -4,11 +4,12 @@ import type { GameDefinition } from "../games/catalog.js";
 import { MatchSession, type MatchHeader } from "../match/session.js";
 import { HttpError } from "./errors.js";
 import type { Room } from "./room.js";
+import type { RoomSummary } from "./room-state.js";
 
 interface MatchRow { id: string; data: string }
 interface NodeRow { node_id: number; parent: number; event: string }
 
-export type StoredRoom = ReturnType<Room["serialize"]> & {
+export type StoredRoom = RoomSummary & {
   readonly snapshot: Omit<MatchHeader, "config">;
   readonly nodeCount: number;
 };
@@ -59,7 +60,7 @@ export class MatchStore {
     const persisted = insert ? 0 : this.cache.get(room.id)?.nodeCount;
     if (persisted === undefined) throw new Error("Load a match before saving changes.");
     const { config, ...snapshot } = room.session.header();
-    const record: StoredRoom = { ...room.serialize(), snapshot, nodeCount };
+    const record: StoredRoom = { ...room.summary(), snapshot, nodeCount };
     const data = JSON.stringify(record);
     const date = this.now();
     if (insert) {
