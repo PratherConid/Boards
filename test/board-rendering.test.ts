@@ -276,23 +276,80 @@ test("empty intersections remain selectable without vertex dots or legal move ma
   }
 });
 
+test("Gomoku and Quantum Go switch ordinary stones between billboards and spheres", () => {
+  const games: GameRequest[] = [{ game: "gomoku", variant: "freestyle" }, { game: "quantum-go" }];
+  for (const config of games) {
+    const game = openGame(config);
+    const presenter = boardPresenter(game.info.id);
+    const board = presenter.prepare(game.info);
+    const node = game.branch(0, [0, game.actions(0).finish]);
+    const view = { position: game.view(node), enabled: [], selected: [] };
+    const display = new Map([[presenter.displayChoices![0], 1]]);
+    const disc = board.frame(view, 0).instances.find(item => item.vertex === 0);
+    const sphere = board.frame({ ...view, display }, 0).instances.find(item => item.vertex === 0);
+    assert.equal(disc?.mesh, "circle");
+    assert.equal(disc?.billboardDepth, .42 * board.layout.spacing);
+    assert.equal(sphere?.mesh, "sphere");
+    assert.deepEqual(sphere?.at, disc?.at);
+  }
+});
+
+test("Go territory marks owned empty regions by stone color and leaves the picking targets intact", () => {
+  const graph = gridBoard(5, 1);
+  const games: GameRequest[] = [
+    { game: "go", rules: { ...standardGo(5, graph), scoreRule: "stone" } },
+    { game: "quantum-go", board: graph },
+  ];
+  for (const config of games) {
+    const game = openGame(config);
+    const presenter = boardPresenter(game.info.id);
+    const board = presenter.prepare(game.info);
+    const first = game.branch(0, [1, game.actions(0).finish]);
+    const next = game.branch(first, [3, game.actions(first).finish]);
+    const view = { position: game.view(next), enabled: [], selected: [] };
+    const display = new Map([[presenter.displayChoices![1], 1]]);
+    const original = board.frame(view, 0).instances;
+    const marked = board.frame({ ...view, display }, 0).instances;
+    const control = [[1, 1], null, null, null, [0, 1]] as const;
+    assert.deepEqual(board.frame({ ...view, display, control }, 0).instances, marked, "territory takes priority over conflicting estimates");
+    assert.deepEqual(marked.filter(item => !item.overlay), original);
+    const squares = marked.filter(item => item.overlay);
+    assert.deepEqual(squares.map(item => item.color), ["#888", game.info.colors[0], "#888", game.info.colors[1]]);
+    assert.deepEqual(squares.map(item => board.layout.points.indexOf(item.at)), [0, 0, 4, 4]);
+    assert.ok(squares.every(item => item.mesh === "quad" && item.billboardDepth !== undefined));
+  }
+});
+
 test("Quantum Go anchors the disc, number and resolution ring together until the stone resolves", () => {
   const game = openGame({ game: "quantum-go", board: compileClegBoard("rectB(3, 3);") });
-  const board = boardPresenter(game.info.id).prepare(game.info);
-  const pending = game.branch(game.branch(0, [0, 8, 9]), [1, 9]);
-  const render = (node: number, selected: number[] = []) => board.frame({
-    position: game.view(node), enabled: game.actions(node).vertices, selected,
+  const presenter = boardPresenter(game.info.id);
+  const board = presenter.prepare(game.info);
+  const spheres = new Map([[presenter.displayChoices![0], 1]]);
+  const first = game.branch(0, [0, 8, 9]);
+  const pending = game.branch(first, [1, 9]);
+  const territory = (node: number) => {
+    const view = game.view(node);
+    assert.equal(view.game, "quantum-go");
+    return view.territory;
+  };
+  assert.deepEqual(territory(first), [0, 1, 1, 1, 1, 1, 1, 1, 0]);
+  assert.deepEqual(territory(pending), Array(9).fill(0), "the new stone already borders the region during resolution");
+  const render = (node: number, selected: number[] = [], display?: typeof spheres) => board.frame({
+    position: game.view(node), enabled: game.actions(node).vertices, selected, display,
   }, 0);
   const frame = render(pending);
   const at = board.layout.points[0];
   assert.deepEqual(frame.anchors[0], at);
-  const layers = frame.instances.filter(item => item.at.every((v, i) => v === at[i]));
+  const here = (item: { at: Vec3 }) => item.at.every((v, i) => v === at[i]);
+  const layers = frame.instances.filter(here);
+  assert.deepEqual(render(pending, [], spheres).instances.filter(here), layers);
   assert.ok(layers.some(item => item.mesh === "circle" && item.vertex === 0));
   assert.ok(layers.some(item => item.graphic === "1"));
   assert.ok(layers.some(item => item.mesh === "ring"));
   assert.ok(layers.every(item => item.billboardDepth === .37 * board.layout.spacing));
   const next = game.branch(pending, [0, 9]);
-  const resolved = render(next);
+  assert.equal(render(next).instances.find(item => item.vertex === 0)?.mesh, "circle");
+  const resolved = render(next, [], spheres);
   assert.equal(resolved.instances.find(item => item.vertex === 0)?.mesh, "sphere");
   assert.ok(resolved.instances.every(item => item.billboardDepth === undefined));
   assert.equal(render(next, [0]).instances.find(item => item.mesh === "ring")?.billboardDepth, 0);
@@ -305,10 +362,20 @@ test("Go uses the same stone geometry and picking targets across embeddings", ()
     const board = { ...grid, vertices: grid.vertices.map((vertex, id) => ({ ...vertex, position: embed(vertex.position, id) })) };
     const game = openGame({ game: "go", rules: standardGo(9, board) });
     const head = game.branch(0, [marked, game.actions(0).finish]);
-    const prepared = boardPresenter(game.info.id).prepare(game.info);
+    const presenter = boardPresenter(game.info.id);
+    const prepared = presenter.prepare(game.info);
     const { layout, base } = prepared;
-    const view = { position: game.view(head), enabled: [], selected: [] };
+    const input = { position: game.view(head), enabled: [], selected: [] };
+    const billboard = prepared.frame(input, 0);
+    const stone = billboard.instances.filter(item => item.vertex === marked);
+    const radius = .42 * layout.spacing;
+    assert.deepEqual(stone.map(item => [item.color, item.axes[0][0]]), [["#333", radius], [game.info.colors[0], .95 * radius]]);
+    assert.ok(stone.every(item => item.mesh === "circle" && item.billboardDepth === radius));
+    assert.deepEqual(billboard.anchors[marked], layout.points[marked]);
+    const view = { ...input, display: new Map([[presenter.displayChoices![0], 1]]) };
     const state = prepared.frame(view, 0);
+    assert.deepEqual(state.anchors, billboard.anchors);
+    assert.deepEqual(state.instances.filter(item => item.vertex !== marked), billboard.instances.filter(item => item.vertex !== marked));
     assert.ok(!state.instances.some(instance => instance.mesh === "ring"));
     const visible = [...base, ...state.instances].filter(instance => instance.vertex !== undefined && !instance.onlyPick);
     const targets = state.instances.filter(instance => instance.onlyPick);

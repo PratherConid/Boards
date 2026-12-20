@@ -368,6 +368,10 @@ Before selecting an intersection, look beside **to move** for the colors with at
 
 Expand **Stone colors** to see who scores for each color, how many stones remain on the board and how much territory they surround. Placement counts show **used / limit** globally and by seat. A captured stone still counts as a placement. Setup stones and passes use no placements. The current scores, captures and counts follow the position you are reviewing. A seat has a color dot when it scores for exactly one color.
 
+In Go, Gomoku, and Quantum Go, open **Control → Game → Display preferences**. Set **Stone Display** to **Billboard** (the default) for flat circles that always face you, or **Sphere** for shaded 3D stones. Unresolved Quantum Go groups keep their numbered disks in both modes. Each game remembers its selection in this tab until you reload.
+
+Go and Quantum Go also offer **Center info**, initially **None**. Choose **Territory** to mark empty regions bordered by exactly one stone color. Gray-bordered squares show that color at the reviewed position, including during Quantum Go resolution. They take precedence over AI ownership estimates at those intersections.
+
 **Quantum Go** supports two to four local players. Each seat plays its matching color number. The numbers on disks identify entangled groups. The Quantum Go rules in Boards are vaguely based on [André Ranchin’s *Quantum Go*](https://arxiv.org/abs/1603.04751). In **New game**, choose whether each group’s owner picks the surviving stone or the game picks one uniformly at random.
 
 - **Choose a board.** Use the same **Board Constructor** as Go. Start with the default 9×9 grid, choose a Cleg preset, or enter a program such as `triB(5);` or `cublatB(3, 3, 3);`. Contact and liberties follow the graph edges, even when two vertices overlap on screen.

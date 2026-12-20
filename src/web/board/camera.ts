@@ -1,5 +1,6 @@
 import { add, cross, dot, length, scale, type Point, type Vec3 } from "./geometry.js";
 import type { ProjectionMatrix } from "./layout.js";
+import type { DisplayChoice } from "./scene.js";
 
 const lens = Math.tan(Math.PI / 8);
 const orbitRadiansPerPixel = Math.PI / 600;
@@ -8,6 +9,7 @@ const origin: Vec3 = [0, 0, 0];
 /** The small part of a board view that survives switching to another game. */
 export class BoardViewport {
   readonly camera = new BoardCamera();
+  readonly display = new Map<DisplayChoice, number>();
   projection?: ProjectionMatrix;
   locked = false;
   cursor = 0;

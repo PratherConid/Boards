@@ -3,11 +3,10 @@ import { rectangularDimensions } from "../../../core/grid.js";
 import { flatRing, selectionMarks } from "../../../web/board/highlights.js";
 import { shape } from "../../../web/board/primitives.js";
 import type { BoardPresenter, PrepareBoard } from "../../../web/board/scene.js";
-import { graphStone } from "../../../web/board/pieces.js";
 import { graphEdges } from "../../../web/board/surfaces.js";
 import { intersectionScene } from "../../../web/board/vertex-scene.js";
-import { ownershipMark } from "./ownership.js";
-import { goBoardBackground } from "./theme.js";
+import { centerInfo, centerRenderer } from "./ownership.js";
+import { goBoardBackground, stoneDisplay, stoneRenderer } from "./theme.js";
 
 const prepare: PrepareBoard = (info, projection) => {
   const board = graphEdges(info.board, projection);
@@ -19,17 +18,20 @@ const prepare: PrepareBoard = (info, projection) => {
     ...board,
     backgroundColor: goBoardBackground,
     describePiece: piece => `Color ${piece.color + 1} stone`,
-    frame: view => intersectionScene(board.layout, view, selectionMarks(view, highlight), (at, id, piece) => {
-      if (piece) return [graphStone(at, id, spacing, info.colors[piece.color])];
-      if (view.control?.[id]) return ownershipMark(at, id, spacing, info.colors, view.control[id]);
-      return stars.has(id)
-        ? [shape("sphere", at, hoshiRadius, hoshiRadius, hoshiRadius, "#594932", id)]
-        : [];
-    }),
+    frame(view) {
+      const drawStone = stoneRenderer(view, spacing);
+      const drawCenter = centerRenderer(view, spacing, info.colors);
+      return intersectionScene(board.layout, view, selectionMarks(view, highlight), (at, id, piece) => {
+        if (piece) return drawStone(at, id, info.colors[piece.color]);
+        const center = drawCenter(at, id);
+        if (center.length || !stars.has(id)) return center;
+        return [shape("sphere", at, hoshiRadius, hoshiRadius, hoshiRadius, "#594932", id)];
+      });
+    },
   };
 };
 
-export const boardPresenter: BoardPresenter = { prepare, editableProjection: () => true };
+export const boardPresenter: BoardPresenter = { prepare, displayChoices: [stoneDisplay, centerInfo], editableProjection: () => true };
 
 function starPoints(board: BoardGraph): ReadonlySet<number> {
   const points = new Set<number>();

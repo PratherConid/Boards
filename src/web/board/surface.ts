@@ -144,7 +144,7 @@ export class BoardSurface {
     this.invalidate();
   }
 
-  private invalidate(): void {
+  invalidate(): void {
     this.dirty = true;
     this.schedule();
   }
@@ -178,7 +178,7 @@ export class BoardSurface {
       const active = this.nodes[this.viewport.cursor];
       const focus = !this.pointerFocus && active === document.activeElement && active?.matches(":focus-visible")
         ? this.viewport.cursor : undefined;
-      const { instances, anchors, animating = false } = this.prepared.frame({ ...this.view, focus }, now);
+      const { instances, anchors, animating = false } = this.prepared.frame({ ...this.view, focus, display: this.viewport.display }, now);
       if (this.select) positionControls(this.nodes, this.anchors, anchors);
       this.anchors = anchors;
       this.renderer.setState(instances);

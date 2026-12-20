@@ -1,4 +1,5 @@
 import assert from "node:assert/strict";
+import { standardGoOptions } from "../../dist/src/games/go/config.js";
 import { openLocal } from "./page.mjs";
 
 export async function dots(page) {
@@ -91,7 +92,7 @@ export async function variants(page) {
   await setupFields({ "gomoku-win-length": "1" });
   await submitSetup();
   await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=A1]")?.style.left');
-  assert.equal(await evaluate(clearColor("board")), "255,220,140,255");
+  assert.equal(await evaluate(clearColor("board")), "220,179,92,255");
   await mouseClick("A1");
   await waitFor('document.getElementById("turn-status").textContent.includes("1 in a row · Black wins")');
 
@@ -254,7 +255,7 @@ export async function variants(page) {
   for (const cell of ["V1", "V3", "V1"]) await mouseClick(cell);
   await waitFor('document.querySelector("#board [data-label=V1]").getAttribute("aria-label").includes("blocked by an arrow")');
   await startGame("quantum-go");
-  assert.equal(await evaluate(clearColor("board")), "255,220,140,255");
+  assert.equal(await evaluate(clearColor("board")), "220,179,92,255");
   assert.equal(await evaluate('document.getElementById("quantum-same-color").checked'), true);
   assert.equal(await evaluate('document.getElementById("quantum-autocollapse").checked'), true);
   await mouseClick("A1");
@@ -353,4 +354,28 @@ export async function webgl(page) {
   await waitFor('document.getElementById("turn-status").textContent.includes("keep in group 1")');
   await mouseClick("V19");
   await waitFor('document.querySelector("#board [data-label=V19]").getAttribute("aria-label").includes("Color 1 stone")');
+
+  // Reversing this projection swaps the order of two identical stones in depth
+  // while preserving the picture. Compare the strip crossing their overlap.
+  await startGame("go", {
+    "go-cleg-source": "cublatB(1,1,2);",
+    "setup-rules": JSON.stringify({ ...standardGoOptions(), setup: [1, 1] }),
+  });
+  await page.activate("#game-tab-button");
+  await page.activate("#board-projection summary");
+  const overlap = async sign => {
+    await evaluate(`for (const [axis, value] of [["X", ${.5 * sign}], ["Z", ${sign}]]) {
+      const input = document.querySelector('#board-projection [aria-label="' + axis + ' from board dimension 3"]');
+      input.value = value;
+      input.dispatchEvent(new Event("change"));
+    }`);
+    await boardBounds();
+    const a = await boardCenter("V1"), b = await boardCenter("V2");
+    const clip = {
+      x: Math.ceil(Math.min(a.x, b.x)), y: Math.round(a.y) - 9,
+      width: Math.floor(Math.abs(b.x - a.x)), height: 18, scale: 1,
+    };
+    return (await send("Page.captureScreenshot", { clip })).data;
+  };
+  assert.ok(await overlap(1) === await overlap(-1), "a billboard edge blends with the stone behind it");
 }

@@ -16,7 +16,7 @@ export async function touch(page) {
   const presets = await evaluate('Array.from(document.getElementById("go-board-preset").options, o => o.value)');
   assert.deepEqual(presets.sort(), ["", ...files.map(name => name.slice(0, -5))].sort());
   assert.equal(await evaluate('document.getElementById("go-board-preset").value'), "rect_9_9");
-  await waitFor(`${clearColor("setup-preview-board")} === "255,220,140,255"`);
+  await waitFor(`${clearColor("setup-preview-board")} === "220,179,92,255"`);
   assert.ok(await evaluate('document.getElementById("setup-dialog").scrollWidth <= document.getElementById("setup-dialog").clientWidth'));
   assert.ok(await evaluate(`(() => {
     const source = document.getElementById("go-cleg-source");
@@ -30,7 +30,7 @@ export async function touch(page) {
   await waitFor('document.getElementById("setup-preview").textContent.startsWith("81 vertices")');
   await submitSetup();
   await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=E5]")?.style.left && document.querySelectorAll("#board .board-vertex").length === 81');
-  assert.equal(await evaluate(clearColor("board")), "255,220,140,255");
+  assert.equal(await evaluate(clearColor("board")), "220,179,92,255");
   assert.ok(await evaluate('document.querySelector("#export-sgf")?.dataset.exportFormat === "sgf"'));
   const initialBoard = await boardBounds();
   await evaluate('document.getElementById("command-input").value = "moves"; document.getElementById("command-form").requestSubmit()');
@@ -198,6 +198,16 @@ export async function projection(page) {
 
   await startGame("go", { "setup-title": "Projection test", "go-cleg-source": "hcubB(4, [2, 2, 2, 2]);" });
   await click("#game-tab-button");
+  const stoneDisplay = 'document.querySelector("#display-preferences select")';
+  await page.activate("#display-preferences summary");
+  assert.equal(await evaluate(`${stoneDisplay}.labels[0].firstChild.textContent`), "Stone Display");
+  assert.deepEqual(await evaluate(`Array.from(${stoneDisplay}.options, option => option.text)`), ["Billboard", "Sphere"]);
+  assert.equal(await evaluate(`${stoneDisplay}.value`), "Billboard");
+  const center = 'document.querySelectorAll("#display-preferences select")[1]';
+  assert.equal(await evaluate(`${center}.labels[0].firstChild.textContent`), "Center info");
+  assert.deepEqual(await evaluate(`Array.from(${center}.options, option => option.text)`), ["None", "Territory"]);
+  assert.equal(await evaluate(`${center}.value`), "None");
+  await evaluate(`${center}.value = "Territory"; ${center}.dispatchEvent(new Event("change"))`);
   await click("#board-projection summary");
   const fourthWeight = 'document.querySelector(\'#board-projection [aria-label="Y from board dimension 4"]\')';
   assert.equal(await evaluate('document.querySelectorAll("#board-projection input").length'), 12);
@@ -207,12 +217,18 @@ export async function projection(page) {
   await waitFor(`document.querySelector("#board [data-label=V13]").style.top !== ${JSON.stringify(beforeProjection)}`);
   await mouseClick("V13");
   await waitFor('document.querySelector("#board [data-label=V13]").getAttribute("aria-label").includes("Color 1 stone")');
+  await evaluate(`${stoneDisplay}.value = "Sphere"; ${stoneDisplay}.dispatchEvent(new Event("change"))`);
+  assert.equal(await evaluate(`${fourthWeight}.value`), "1");
   await evaluate('[...document.querySelectorAll("#local-games button")].at(-1).click()');
   assert.equal(await evaluate('document.getElementById("board-projection").hidden'), true);
+  assert.equal(await evaluate(stoneDisplay), null);
   await evaluate('[...document.querySelectorAll("#local-games button")].find(button => button.textContent.startsWith("Projection test")).click()');
+  assert.equal(await evaluate(`${stoneDisplay}.value`), "Sphere");
   assert.equal(await evaluate(`${fourthWeight}.value`), "1");
   await click("#reset-projection");
   assert.equal(await evaluate(`${fourthWeight}.value`), "0");
+  assert.equal(await evaluate(`${stoneDisplay}.value`), "Sphere");
+  assert.equal(await evaluate(`${center}.value`), "Territory");
   await click("#history-tab-button");
 }
 

@@ -17,11 +17,15 @@ impl Quantum {
         }
         let mut view = board_view(stones);
         view["captures"] = json!(state.world.captures);
-        if p.result.as_ref().is_some_and(|r| r.kind == "passes") {
+        let territory = if p.result.as_ref().is_some_and(|r| r.kind == "passes") {
             let score = self.go.score(&state.world);
             view["scores"] = json!(score.seats);
-            view["territory"] = json!(score.territory);
-        } else if p.result.is_none() {
+            score.territory
+        } else {
+            self.go.territory_owners(cells)
+        };
+        view["territory"] = json!(territory);
+        if p.result.is_none() {
             if let Some(group) = state.active() {
                 view["highlighted"] = json!(group.sites);
                 let prompt = if self.random_resolution(p) {

@@ -6,7 +6,7 @@ import type { BoardViewport } from "./board/camera.js";
 import type { BoardFrameInput, BoardInfo, BoardPresenter } from "./board/scene.js";
 import type { BoardSurface } from "./board/surface.js";
 import { updateClocks } from "./clock.js";
-import { button, element, label } from "./dom.js";
+import { button, disclosure, element, label } from "./dom.js";
 import { boardPresenter } from "./board-presenters.js";
 import { GameSummary, seatName } from "./game-summary.js";
 import { HistoryPanel } from "./history.js";
@@ -24,6 +24,23 @@ interface PlayroomViewState {
   readonly draft: readonly number[];
   readonly actions: ActionView;
   readonly control?: BoardFrameInput["control"];
+}
+
+function showDisplayPreferences(presenter: BoardPresenter, viewport: BoardViewport, redraw: () => void) {
+  const panel = element("display-preferences");
+  const fields = presenter.displayChoices?.map(choice => {
+    const row = label("label", choice.label, "panel-row");
+    const select = document.createElement("select");
+    select.append(...choice.options.map(option => new Option(option.label)));
+    select.selectedIndex = viewport.display.get(choice) ?? 0;
+    select.onchange = () => {
+      viewport.display.set(choice, select.selectedIndex);
+      redraw();
+    };
+    row.append(select);
+    return row;
+  });
+  panel.replaceChildren(...(fields?.length ? [disclosure("Display preferences", ...fields)] : []));
 }
 
 function updateMode({ online, session: { game, head } }: MatchAccess, viewed: number) {
@@ -95,6 +112,9 @@ export class PlayroomView {
         : `${seatName(match, position.actor)} to move${position.notice ? " · " + position.notice : ""}`;
     const presenter = boardPresenter(info.id);
     const dimensions = presenter.editableProjection?.(info.board) ? info.board.vertices[0].position.length : undefined;
+    if (this.activeBoard?.viewport !== viewport || this.activeBoard.presenter !== presenter) {
+      showDisplayPreferences(presenter, viewport, () => this.board.invalidate());
+    }
     this.activeBoard = { info, presenter, viewport };
     this.projectionEditor.show(viewport, dimensions);
     this.board.setGame(info, presenter, viewport);

@@ -24,6 +24,10 @@ export class InstanceBatch {
   private readonly buffer: WebGLBuffer;
   private data = new Float32Array(0);
 
+  get hasTranslucent(): boolean {
+    return this.mode === "translucent" || (this.mode !== "pick" && this.innerRadius >= 0);
+  }
+
   constructor(
     private readonly gl: GL, geometry: Float32Array, vertices: WebGLBuffer,
     readonly mode: DrawMode, readonly innerRadius: number,
@@ -90,7 +94,7 @@ export class InstanceLayer {
   private readonly batches = new Map<BoardMesh, Map<DrawMode, InstanceBatch>>();
 
   get hasTranslucent(): boolean {
-    return this.active.some(batch => batch.mode === "translucent");
+    return this.active.some(batch => batch.hasTranslucent);
   }
 
   constructor(

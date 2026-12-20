@@ -21,11 +21,6 @@ export function prismPiece(
   return layers;
 }
 
-export function graphStone(at: Vec3, id: number, spacing: number, color: string): BoardInstance {
-  const radius = .41 * spacing;
-  return shape("sphere", at, radius, radius, radius, color, id);
-}
-
 export function intersectionTarget(at: Vec3, id: number, s: number): BoardInstance {
   return { ...shape("pickSphere", at, .38 * s, .38 * s, .27 * s, "#594932", id), onlyPick: true };
 }

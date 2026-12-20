@@ -149,7 +149,13 @@ The [WebGL instance layers](src/web/board/instance-layer.ts) group objects by me
 
 A presenter can set `billboardDepth` in board units to face an instance toward the camera. The [vertex shader](src/web/board/shaders.ts) projects the anchor and size at the vertex and tests depth at the specified distance toward the camera. Drawing and picking use this same projection. The [Quantum Go presenter](src/games/quantum-go/web/board.ts) uses it for the disks, numbers and rings of unresolved stones. Orbiting updates the camera matrix without rebuilding the instances.
 
-Presenters declare whether their geometry supports an editable projection. The projection editor owns the matrix for each match in the tab. Layout validates all three rows against the graph's embedding dimension before using the matrix for geometry and picking. [Presenter contract](src/web/board/scene.ts) · [Projection editor](src/web/board/projection-editor.ts) · [Board layout](src/web/board/layout.ts)
+For circles and rings, fully covered pixels write depth in the opaque pass. The renderer blends partially covered pixels against that completed image with depth testing on and depth writes off. This keeps the board color out of the seam between overlapping stones. Picking covers the whole shape in one pass.
+
+Presenters declare display choices and how each option affects the scene. The first option is the default for new games and previews. The [viewport](src/web/board/camera.ts) keeps selections per match in the tab, alongside the camera and projection matrix. Changing a selection redraws the current frame and leaves the board geometry and game tree intact. Go, Gomoku, and Quantum Go share the [stone display options and renderer](src/games/go/web/theme.ts). Quantum Go draws unresolved groups separately to keep their numbers visible.
+
+Go and Quantum Go derive territory from the [same empty regions used for scoring](src/games/go/regions.rs). During resolution, [Quantum Go](src/games/quantum-go/view.rs) uses the stones visible in the pending turn. The [shared presenter helper](src/games/go/web/ownership.ts) can draw the resulting ownership map without running AI analysis.
+
+Presenters also declare whether their geometry supports an editable projection. Layout validates all three rows against the graph's embedding dimension before using the matrix for geometry and picking. [Presenter contract](src/web/board/scene.ts) · [Projection editor](src/web/board/projection-editor.ts) · [Board layout](src/web/board/layout.ts)
 
 ## Design rationale
 

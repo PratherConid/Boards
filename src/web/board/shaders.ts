@@ -70,6 +70,9 @@ void main() {
       opacity *= smoothstep(uInnerRadius - edge, uInnerRadius + edge, radius);
     }
     if (opacity <= 0.) discard;
+    // A partially covered pixel must not write depth before the object behind
+    // it is drawn. Picking still uses the whole visible footprint in one pass.
+    if (!uPick && (opacity < 1.) != uTranslucent) discard;
   }
   if (uPick) {
     pick = uvec4(vVertex, 0u);

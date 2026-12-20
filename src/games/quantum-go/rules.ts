@@ -21,8 +21,8 @@ export type QuantumDefinition = Required<Omit<QuantumGoGameConfig, "board">> & {
 
 export interface QuantumGoView {
   readonly captures: readonly number[];
-  /** Only scored after a full round of passes. */
-  readonly territory?: readonly number[];
+  /** Stone number at each owned empty vertex of the visible board, zero elsewhere. */
+  readonly territory: readonly number[];
 }
 
 export function parseGroupSizes(input: string): number[] {

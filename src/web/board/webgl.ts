@@ -94,10 +94,11 @@ class BoardContext {
     gl.uniform1i(this.pickMode, Number(picking));
     this.drawBatches(batch => batch.mode === "both" || (!picking && batch.mode === "visible"));
     if (!picking && (this.state.hasTranslucent || this.base.hasTranslucent)) {
-      // Keep the depth test so foreground pieces and graph edges occlude soft highlights.
+      // Blend soft highlights and the edges of circles against completed solid geometry.
+      // Keep the depth test so nearer pieces still occlude them.
       gl.depthMask(false);
       gl.uniform1i(this.translucent, 1);
-      this.drawBatches(batch => batch.mode === "translucent");
+      this.drawBatches(batch => batch.hasTranslucent);
       gl.uniform1i(this.translucent, 0);
       gl.depthMask(true);
     }

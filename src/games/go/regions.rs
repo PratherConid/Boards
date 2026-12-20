@@ -66,21 +66,33 @@ impl Go {
             })
     }
 
+    /// Build the owner map and count whole regions during the same traversal.
+    fn territory_map(&self, cells: &[u64], mut count: impl FnMut(usize, usize)) -> Vec<u64> {
+        let mut territory = vec![0; cells.len()];
+        for (owner, members) in self.territory(cells) {
+            count(Id::new(owner - 1).index(), members.len());
+            for i in members {
+                territory[i.index()] = owner;
+            }
+        }
+        territory
+    }
+
+    /// Quantum Go can show territory for a turn still being resolved, before scoring.
+    pub(crate) fn territory_owners(&self, cells: &[u64]) -> Vec<u64> {
+        self.territory_map(cells, |_, _| {})
+    }
+
     /// Measure both quantities regardless of the scoring rule. In particular,
     /// changing which seats score for a color does not change its territory.
     pub(crate) fn score(&self, world: &World) -> Score {
-        let cells = world.cells();
-        let mut territory = vec![0; cells.len()];
         let mut counts = vec![ColorCount::default(); self.config.stones.len()];
         for group in world.board.groups() {
             counts[Id::new(group.color - 1).index()].stones += group.members.len();
         }
-        for (owner, members) in self.territory(cells) {
-            counts[Id::new(owner - 1).index()].territory += members.len();
-            for i in members {
-                territory[i.index()] = owner
-            }
-        }
+        let territory = self.territory_map(world.cells(), |color, size| {
+            counts[color].territory += size;
+        });
         let points = counts.iter().map(|count| {
             let points = match self.config.score_rule {
                 Scoring::Stone => count.stones,

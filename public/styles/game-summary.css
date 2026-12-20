@@ -10,20 +10,21 @@
   font-variant-numeric: tabular-nums;
 }
 #game-summary h3 { font-size: .96rem; }
-#game-summary details, .projection-editor {
+.game-overview details {
   min-width: 0;
   border-bottom: 1px solid var(--divider);
 }
-#game-summary summary, .projection-editor summary {
+.game-overview summary {
   cursor: pointer;
   padding: 10px 0;
   font-size: .85rem;
   line-height: 1.35;
   font-weight: 650;
 }
-#game-summary summary::marker, .projection-editor summary::marker { color: var(--accent); }
-#game-summary summary:hover, .projection-editor summary:hover { color: var(--accent); }
-#game-summary summary:focus-visible, .projection-editor summary:focus-visible { outline-offset: -2px; }
+.game-overview summary::marker, .game-overview summary:hover { color: var(--accent); }
+.game-overview summary:focus-visible { outline-offset: -2px; }
+#display-preferences .panel-row { flex-wrap: wrap; padding-bottom: 10px; font-size: .85rem; }
+#display-preferences select { min-width: 0; max-width: 100%; }
 
 .game-setup { border-bottom: 1px solid var(--divider); }
 .game-setup > p { padding: 10px 0; }
