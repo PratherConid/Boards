@@ -34,6 +34,7 @@ class Runs(RunnerCase):
     def test_repair_interrupted_out_of_order_collection(self):
         run = self.train("repair", small_go())
         work = run / "i-000001"
+        original = load(work / "dataset.json")["fresh"]
         games = sorted((run / "data/games").glob("*.jsonl"), key=lambda p: load(p)["index"])
         # Recreate the state before the pointer was published. A partial line
         # after two complete records must never consume a task.
@@ -41,6 +42,8 @@ class Runs(RunnerCase):
         partial = work / "selfplay-00000.partial"
         partial.write_bytes(games[3].read_bytes() + games[1].read_bytes() + games[0].read_bytes()[:10])
         self.train("repair")
+        # Recovered and newly generated games must reproduce both digests in task order.
+        self.assertEqual(load(work / "dataset.json")["fresh"], original)
         stats = load(work / "metrics.json")["collection"]
         self.assertEqual((stats["verifiedGames"], stats["gamesMissingTelemetry"]), (4, 2))
         self.assertEqual([a["indices"] for a in stats["attempts"]], [[1, 3], [0, 2]])

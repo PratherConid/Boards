@@ -12,7 +12,11 @@ use std::{
     io::{BufRead, BufReader},
 };
 
-pub(super) fn read(input: &SourceFile, index: &mut Index, import: &data::Import) -> Result<Value> {
+pub(super) fn read(
+    input: &SourceFile,
+    index: &mut Index,
+    records: &mut data::Records,
+) -> Result<Value> {
     let path = &input.path;
     files::verify(path, &input.digest, "retraining input")?;
     let before = index.len();
@@ -38,7 +42,7 @@ pub(super) fn read(input: &SourceFile, index: &mut Index, import: &data::Import)
                 _ => (),
             }
         } else {
-            index.insert(task, import.verify(record, &bytes, split)?);
+            index.insert(task, records.verify(record, &bytes, split, None)?);
         }
         Ok(())
     };

@@ -4,7 +4,7 @@ mod retrain;
 mod teacher;
 
 use super::{
-    data::{self, Game, Import, TaskKey},
+    data::{self, Game, Records, TaskKey},
     files, identity,
     run::Run,
     runner::{
@@ -14,7 +14,6 @@ use super::{
     store::{Iteration, Progress, Store},
     Result,
 };
-use crate::ai::Contract;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
@@ -32,12 +31,12 @@ pub struct Collection {
     pub report: Value,
 }
 
-fn reject(
+fn reject<T>(
     work: &Iteration,
     path: &Path,
     accepted: usize,
     error: Box<dyn std::error::Error>,
-) -> Result<Collection> {
+) -> Result<T> {
     files::save(
         &work.folder.join("rejected.json"),
         &json!({
@@ -55,12 +54,51 @@ struct Schedule<'a> {
     run: &'a Run,
     tasks: Range<usize>,
     plan: SearchPlan,
-    import: Import<'a>,
+    teacher: &'a Teacher,
 }
 
 impl Schedule<'_> {
-    fn ingest(&self, index: &mut Index, path: &Path, audit: Option<&Pool>) -> Result<Vec<usize>> {
+    fn accept(
+        &self,
+        records: &mut Records,
+        index: &mut Index,
+        r: Record,
+        raw: &[u8],
+    ) -> Result<usize> {
         let cfg = &self.run.settings;
+        let contract = records.contract;
+        if r.run != self.run.id
+            || r.split != "train"
+            || !self.tasks.contains(&r.index)
+            || r.seed.value() != cfg.seed
+        {
+            return Err(format!("Wrong scheduled task {}.", r.index).into());
+        }
+        if r.plan != self.plan
+            || r.encoder.as_deref() != Some(&contract.encoder)
+            || r.encoder_options != contract.encoder_options
+        {
+            return Err(format!("Task {} changed search plan or learner.", r.index).into());
+        }
+        let id = r.index;
+        let key = (r.run.clone(), r.split.clone(), id);
+        if index.contains_key(&key) {
+            return Err(format!("Duplicate scheduled game {key:?}.").into());
+        }
+        index.insert(
+            key,
+            records.verify(r, raw, None, Some(&self.teacher.binding))?,
+        );
+        Ok(id)
+    }
+
+    fn recover(
+        &self,
+        records: &mut Records,
+        index: &mut Index,
+        path: &Path,
+        pool: &Pool,
+    ) -> Result<Vec<usize>> {
         let mut stream = BufReader::new(File::open(path)?);
         let mut raw = vec![];
         let mut indices = vec![];
@@ -69,32 +107,12 @@ impl Schedule<'_> {
             if stream.read_until(b'\n', &mut raw)? == 0 {
                 break;
             }
-            if !raw.ends_with(b"\n") && audit.is_some() {
+            if !raw.ends_with(b"\n") {
                 break;
             }
             let r: Record = serde_json::from_slice(&raw)?;
-            if r.run != self.run.id
-                || r.split != "train"
-                || !self.tasks.contains(&r.index)
-                || r.seed.value() != cfg.seed
-            {
-                return Err(format!("Wrong scheduled task {}.", r.index).into());
-            }
-            if r.plan != self.plan
-                || r.encoder.as_deref() != Some(&self.import.contract.encoder)
-                || r.encoder_options != self.import.contract.encoder_options
-            {
-                return Err(format!("Task {} changed search plan or learner.", r.index).into());
-            }
-            let key = (r.run.clone(), r.split.clone(), r.index);
-            if index.contains_key(&key) {
-                return Err(format!("Duplicate scheduled game {key:?}.").into());
-            }
-            if let Some(pool) = audit {
-                runner::regenerate::check(pool, &r)?;
-            }
-            indices.push(r.index);
-            index.insert(key, self.import.verify(r, &raw, None)?);
+            runner::regenerate::check(pool, &r)?;
+            indices.push(self.accept(records, index, r, &raw)?);
         }
         indices.sort_unstable();
         Ok(indices)
@@ -133,11 +151,12 @@ pub fn collect(
     run: &Run,
     store: &Store,
     work: &Iteration,
-    contract: &Contract,
+    records: &mut Records,
     previous: &Progress,
     runtime: &Runtime,
 ) -> Result<Collection> {
     let cfg = &run.settings;
+    let contract = records.contract;
     let search = &cfg.search;
     let offline = !run.retrain.is_empty();
     let teacher = if offline {
@@ -145,14 +164,8 @@ pub fn collect(
     } else {
         Some(Teacher::select(run, contract, store, previous)?)
     };
-    let data = store.data();
-    let import = Import {
-        data: &data,
-        contract,
-        training: &cfg.training,
-        teacher: teacher.as_ref().map(|t| &t.binding),
-    };
-    let mut identity = json!({"run":run.id,"iteration":work.number,"teacher":import.teacher,"teacherPolicy":search.teacher_policy});
+    let binding = teacher.as_ref().map(|t| &t.binding);
+    let mut identity = json!({"run":run.id,"iteration":work.number,"teacher":binding,"teacherPolicy":search.teacher_policy});
     let tasks = if offline {
         0..0
     } else {
@@ -191,12 +204,12 @@ pub fn collect(
             run,
             tasks,
             plan: SearchPlan::SelfPlay(search.plan),
-            import,
+            teacher: t,
         };
         let pool = Pool::new(cfg.sources.iter().cloned())?;
         let partials = work.attempts()?;
         for path in &partials {
-            match schedule.ingest(&mut index, path, Some(&pool)) {
+            match schedule.recover(records, &mut index, path, &pool) {
                 Ok(indices) if !indices.is_empty() => {
                     let entry = attempt(path, indices)?;
                     if entry["runtime"].is_null() {
@@ -212,7 +225,7 @@ pub fn collect(
             let path = work
                 .folder
                 .join(format!("selfplay-{:05}.partial", partials.len()));
-            let stats = runner::generate(Options {
+            let options = Options {
                 pool,
                 runtime: runtime.clone(),
                 run: run.id.clone(),
@@ -230,12 +243,20 @@ pub fn collect(
                     contract.encoder.clone(),
                     contract.encoder_options.clone(),
                 ),
+            };
+            let mut indices = vec![];
+            let stats = runner::generate_into(options, |game, raw| {
+                match schedule.accept(records, &mut index, game, raw) {
+                    Ok(id) => indices.push(id),
+                    Err(error) => {
+                        return reject(work, &path, index.len(), error).map_err(|e| e.to_string())
+                    }
+                }
+                Ok(())
             })?;
             files::save(&path.with_extension("stats"), &stats)?;
-            match schedule.ingest(&mut index, &path, None) {
-                Ok(indices) => attempts.push(attempt(&path, indices)?),
-                Err(error) => return reject(work, &path, index.len(), error),
-            }
+            indices.sort_unstable();
+            attempts.push(attempt(&path, indices)?);
         }
         if index.len() != schedule.tasks.len() {
             return Err("Incomplete scheduled iteration.".into());
@@ -243,7 +264,7 @@ pub fn collect(
     } else {
         let mut reports = vec![];
         for input in &run.retrain {
-            match retrain::read(input, &mut index, &import) {
+            match retrain::read(input, &mut index, records) {
                 Ok(item) => reports.push(item),
                 Err(error) => return reject(work, &input.path, index.len(), error),
             }

@@ -1,12 +1,8 @@
-//! A batch pins only the games that own its rows. Complete decisions stay
-//! together for optimization. Measurement and export can visit individual rows.
+//! Batch selection pins the game records. Optimization takes whole decisions,
+//! while measurement and export may visit a subset of their rows.
 use super::{
-    data::{
-        features::{Cache, Encoded, Row},
-        window::Window,
-        Partition,
-    },
-    runner::python::{Orientation, Sample},
+    data::{window::Window, Partition},
+    runner::{game_record::Pick, python::Orientation},
     sampling::Draws,
     Result,
 };
@@ -14,64 +10,12 @@ use crate::{ai::grid::GridSpec, game::Sampler};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, rc::Rc};
 
-pub struct Example {
-    pub family: Rc<str>,
-    game: Rc<Encoded>,
-    position: usize,
-}
-
-impl Example {
-    pub fn row(&self) -> &Row {
-        &self.game.rows[self.position]
+pub fn groups(picks: &[Pick]) -> BTreeMap<&str, Vec<usize>> {
+    let mut groups = BTreeMap::<&str, Vec<usize>>::new();
+    for (i, pick) in picks.iter().enumerate() {
+        groups.entry(&pick.family).or_default().push(i);
     }
-    fn sample(&self) -> Sample<'_> {
-        self.game.sample(self.position)
-    }
-}
-
-#[derive(Default)]
-pub struct Batch(pub Vec<Example>);
-
-impl Batch {
-    pub fn samples(&self) -> Vec<Sample<'_>> {
-        self.0.iter().map(Example::sample).collect()
-    }
-
-    pub fn groups(&self) -> BTreeMap<&str, Vec<usize>> {
-        let mut groups = BTreeMap::<&str, Vec<usize>>::new();
-        for (i, row) in self.0.iter().enumerate() {
-            groups.entry(&row.family).or_default().push(i);
-        }
-        groups
-    }
-
-    pub fn draw(draws: &mut Draws, cache: &mut Cache, count: usize) -> Result<Option<Self>> {
-        let mut rows = vec![];
-        let mut decisions = 0;
-        for _ in 0..count {
-            let Some(draw) = draws.next() else {
-                break;
-            };
-            let game = cache.get(&draw.loc)?;
-            let start = game.offsets[draw.index];
-            let end = game.offsets[draw.index + 1];
-            let family: Rc<str> = Rc::from(draw.loc.family.as_str());
-            if !draws.accept(draw, end - start) {
-                break;
-            }
-            decisions += 1;
-            rows.extend((start..end).map(|position| Example {
-                game: game.clone(),
-                family: family.clone(),
-                position,
-            }));
-        }
-        if rows.is_empty() {
-            return Ok(None);
-        }
-        draws.batch(decisions, rows.len());
-        Ok(Some(Self(rows)))
-    }
+    groups
 }
 
 #[derive(Clone, Copy)]
@@ -81,57 +25,71 @@ pub enum Selection {
     Export,
 }
 
-pub fn visit(
-    window: &Window,
-    cache: &mut Cache,
-    selection: Selection,
-    limit: usize,
-    mut visit: impl FnMut(&Batch) -> Result<()>,
-) -> Result<()> {
-    let partition = match selection {
-        Selection::Calibration => Partition::Train,
-        Selection::Export
-            if !window
-                .games
-                .iter()
-                .any(|g| g.partition == Some(Partition::Valid)) =>
-        {
-            Partition::Train
+impl Window<'_, '_> {
+    pub fn draw(&mut self, draws: &mut Draws, count: usize) -> Result<Vec<Pick>> {
+        let mut picks = vec![];
+        let mut decisions = 0;
+        for _ in 0..count {
+            let Some(draw) = draws.next(self) else {
+                break;
+            };
+            let game = self.records.get(&draw.loc)?;
+            let family = Rc::from(draw.loc.family.as_str());
+            let rows = game.picks(&family, draw.index);
+            if !draws.accept(draw, rows.len()) {
+                break;
+            }
+            decisions += 1;
+            picks.extend(rows);
         }
-        _ => Partition::Valid,
-    };
-    let mut batch = Batch::default();
-    for item in window
-        .games
-        .iter()
-        .filter(|g| g.partition == Some(partition))
-    {
-        let game = cache.get(&item.loc)?;
-        let family: Rc<str> = Rc::from(item.loc.family.as_str());
-        let end = if matches!(selection, Selection::Calibration) {
-            1
-        } else {
-            game.rows.len()
+        if !picks.is_empty() {
+            draws.batch(decisions, picks.len());
+        }
+        Ok(picks)
+    }
+
+    pub fn visit(
+        &mut self,
+        selection: Selection,
+        limit: usize,
+        mut visit: impl FnMut(&[Pick]) -> Result<()>,
+    ) -> Result<()> {
+        let partition = match selection {
+            Selection::Calibration => Partition::Train,
+            Selection::Export
+                if !self
+                    .games
+                    .iter()
+                    .any(|g| g.partition == Some(Partition::Valid)) =>
+            {
+                Partition::Train
+            }
+            _ => Partition::Valid,
         };
-        for position in 0..end {
-            batch.0.push(Example {
-                game: game.clone(),
-                family: family.clone(),
-                position,
-            });
-            if batch.0.len() == limit {
-                visit(&batch)?;
-                if matches!(selection, Selection::Export) {
-                    return Ok(());
+        let mut batch = vec![];
+        for item in self.games.iter().filter(|g| g.partition == Some(partition)) {
+            let game = self.records.get(&item.loc)?;
+            let family = Rc::from(item.loc.family.as_str());
+            let rows = (0..game.decisions.len()).flat_map(|i| game.picks(&family, i));
+            for pick in rows {
+                batch.push(pick);
+                if batch.len() == limit {
+                    visit(&batch)?;
+                    if matches!(selection, Selection::Export) {
+                        return Ok(());
+                    }
+                    batch.clear();
                 }
-                batch.0.clear();
+                if matches!(selection, Selection::Calibration) {
+                    break;
+                }
             }
         }
+        if !batch.is_empty() {
+            visit(&batch)?;
+        }
+        Ok(())
     }
-    if !batch.0.is_empty() {
-        visit(&batch)?;
-    }
-    Ok(())
 }
 
 /// Independently shuffle axes of equal size and reflect any subset. PyTorch

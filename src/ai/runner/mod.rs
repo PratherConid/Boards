@@ -4,6 +4,7 @@ mod branch;
 mod decision;
 mod encoding;
 mod evaluate;
+mod game_record;
 mod grid;
 mod lineup;
 mod options;
@@ -138,7 +139,16 @@ fn create_records(path: &std::path::Path) -> Result<BufWriter<File>> {
         .map_err(|e| format!("Cannot create {}: {e}", path.display()))
 }
 
-fn generate(mut options: Options) -> Result<Value> {
+fn generate(options: Options) -> Result<Value> {
+    generate_into(options, |_, _| Ok(()))
+}
+
+/// Publish each complete line for recovery before handing the same game to
+/// its consumer. The channel bounds the number of finished games in flight.
+fn generate_into(
+    mut options: Options,
+    mut accept: impl FnMut(record::Record, &[u8]) -> Result<()>,
+) -> Result<Value> {
     options.prepare()?;
     let o = &options;
     let started = Instant::now();
@@ -174,15 +184,19 @@ fn generate(mut options: Options) -> Result<Value> {
             });
         }
         drop(tx);
+        let mut line = Vec::new();
         for reply in rx {
             let record = reply?;
             stats.add(&record, o.plan.paired());
             if let Some(writer) = &mut file {
-                serde_json::to_writer(&mut *writer, &record).map_err(|e| e.to_string())?;
+                line.clear();
+                serde_json::to_writer(&mut line, &record).map_err(|e| e.to_string())?;
+                line.push(b'\n');
                 writer
-                    .write_all(b"\n")
+                    .write_all(&line)
                     .and_then(|_| writer.flush())
                     .map_err(|e| e.to_string())?;
+                accept(record, &line)?;
             }
         }
         Ok(())

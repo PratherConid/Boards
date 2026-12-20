@@ -1,6 +1,9 @@
 //! Sampling weights apply to a family across all retained games. Source
 //! quotas only describe the games to generate.
-use super::super::{runner::recipes::Description, settings::Training};
+use super::super::{
+    runner::recipes::Description,
+    settings::{SampleBy, Training},
+};
 use super::{stats, Game, Partition, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -68,13 +71,29 @@ impl<'a> Coverage<'a> {
     }
 }
 
-pub fn report(
+#[derive(Default)]
+struct Members<'a> {
+    fresh: Vec<&'a Game>,
+    train: Vec<usize>,
+    valid: Vec<&'a Game>,
+}
+
+/// An interval in the family distribution. Member indices address the
+/// retained game order, including frozen offline unions.
+pub struct Family {
+    pub end: f64,
+    pub games: Vec<usize>,
+    pub decision_ends: Vec<usize>,
+}
+
+/// Compute membership and probability once for both sampling and reporting.
+pub fn index(
     catalog: &Catalog,
     fresh: &[Game],
     retained: &[&Game],
     train: &Training,
     offline: bool,
-) -> Result<(Value, BTreeMap<String, f64>)> {
+) -> Result<(Value, Vec<Family>)> {
     let names = catalog.families(if offline { fresh } else { &[] }, &train.family_weights)?;
     let mut sources = BTreeMap::new();
     for (i, item) in catalog.sources.iter().enumerate() {
@@ -88,12 +107,12 @@ pub fn report(
         let run = (!offline).then(|| fresh[0].key.0.as_str());
         sources.insert((run, i), Coverage::new(run, i, &item.family, &item.recipe));
     }
-    let mut grouped = BTreeMap::<(&str, &str), Vec<&Game>>::new();
-    for (is_fresh, g) in fresh
-        .iter()
-        .map(|g| (true, g))
-        .chain(retained.iter().map(|g| (false, *g)))
-    {
+    let mut grouped = names
+        .into_iter()
+        .map(|name| (name, Members::default()))
+        .collect::<BTreeMap<_, _>>();
+    let window = retained.iter().enumerate().map(|(i, g)| (Some(i), *g));
+    for (index, g) in fresh.iter().map(|g| (None, g)).chain(window) {
         let loc = &g.loc;
         if !offline {
             let expected = catalog.sources.get(g.source).ok_or("Unknown source.")?;
@@ -111,47 +130,67 @@ pub fn report(
         if row.family != loc.family || row.recipe != loc.recipe {
             return Err("A producer changed the identity of a source.".into());
         }
-        let name = match (is_fresh, g.partition) {
-            (true, _) => {
+        let family = grouped.get_mut(&loc.family).ok_or("Unknown game family.")?;
+        match (index, g.partition) {
+            (None, _) => {
                 row.fresh += 1;
-                "fresh"
+                family.fresh.push(g);
             }
-            (_, Some(Partition::Train)) => {
+            (Some(i), Some(Partition::Train)) => {
                 row.train += 1;
-                "train"
+                family.train.push(i);
             }
-            (_, Some(Partition::Valid)) => {
+            (Some(_), Some(Partition::Valid)) => {
                 row.valid += 1;
-                "valid"
+                family.valid.push(g);
             }
-            _ => continue,
-        };
-        grouped.entry((&loc.family, name)).or_default().push(g);
-    }
-    let mut families = json!({});
-    let mut probabilities = BTreeMap::new();
-    for name in names {
-        let weight = train.family_weights.get(&name).copied().unwrap_or(1.);
-        let mut entry = json!({"weight":weight,"probability":0.});
-        if grouped.contains_key(&(name.as_str(), "train")) {
-            probabilities.insert(name.clone(), weight);
+            _ => (),
         }
-        for split in ["fresh", "train", "valid"] {
-            let games = grouped
-                .get(&(name.as_str(), split))
-                .map(Vec::as_slice)
-                .unwrap_or_default();
-            entry[split] = stats::summarize(games);
-        }
-        families[name] = entry;
     }
-    let total = probabilities.values().sum::<f64>();
+    let weight = |name: &str| train.family_weights.get(name).copied().unwrap_or(1.);
+    let total: f64 = grouped
+        .iter()
+        .filter(|(_, g)| !g.train.is_empty())
+        .map(|(name, _)| weight(name))
+        .sum();
     if !total.is_finite() {
         return Err("The total sampling weight must be finite.".into());
     }
-    for (key, v) in &mut probabilities {
-        *v /= total;
-        families[key]["probability"] = json!(*v);
+    let mut families = json!({});
+    let mut pool = vec![];
+    let mut end = 0.;
+    for (name, group) in grouped {
+        let weight = weight(&name);
+        let members = group.train.iter().map(|&i| retained[i]).collect::<Vec<_>>();
+        let probability = if members.is_empty() {
+            0.
+        } else {
+            weight / total
+        };
+        families[name] = json!({
+            "weight":weight, "probability":probability,
+            "fresh":stats::summarize(&group.fresh), "train":stats::summarize(&members),
+            "valid":stats::summarize(&group.valid)
+        });
+        if !members.is_empty() {
+            end += probability;
+            let decision_ends = if train.sample_by == SampleBy::Decision {
+                members
+                    .iter()
+                    .scan(0, |n, g| {
+                        *n += g.decisions;
+                        Some(*n)
+                    })
+                    .collect()
+            } else {
+                vec![]
+            };
+            pool.push(Family {
+                end,
+                games: group.train,
+                decision_ends,
+            });
+        }
     }
     for row in sources.values_mut() {
         row.status = if row.train > 0 {
@@ -176,6 +215,6 @@ pub fn report(
     Ok((
         json!({"sources":sources.into_values().collect::<Vec<_>>(),"families":families,
         "alternatives":catalog.alternatives,"sampleBy":train.sample_by}),
-        probabilities,
+        pool,
     ))
 }

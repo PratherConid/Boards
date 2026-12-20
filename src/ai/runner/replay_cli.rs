@@ -1,12 +1,16 @@
 //! Streaming JSON Lines interface for verification, feature extraction and review.
 use super::{
     encoding::EncoderArgs,
+    game_record::PolicyTarget,
     record::Record,
-    replay::{Output, Replay},
+    replay::{Decoded, Replay},
     Contract,
 };
-use crate::Result;
-use serde_json::Value;
+use crate::{
+    ai::{ports::horizons, selfplay::Weights},
+    Result,
+};
+use serde_json::{json, Value};
 use std::{
     collections::HashSet,
     io::{self, BufRead, Write},
@@ -68,13 +72,6 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
     if learner.is_some() && encoder.specified() {
         return Err("Choose --learner or explicit encoder settings.".into());
     }
-    let output = if features {
-        Output::Features
-    } else if extract.is_some() {
-        Output::Snapshot
-    } else {
-        Output::Summary
-    };
     let mut snapshot = None;
     let mut seen = HashSet::new();
     let mut writer = io::BufWriter::new(io::stdout().lock());
@@ -96,17 +93,20 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
             super::regenerate::check(pool, &game)
                 .map_err(|e| format!("Recipe audit of task {}: {e}", game.index))?;
         }
-        let summary = Replay {
+        let mut policies = vec![];
+        let decoded = Replay {
             record: &game,
-            output,
+            policy: features.then_some(PolicyTarget::Lcb),
+            observe: &mut |_, weights| policies.push(weights),
             learner: learner.as_ref(),
             teacher: teacher.as_ref(),
             encoder: &encoder,
         }
-        .validate()?;
+        .execute()?;
         if extract.is_some() {
-            snapshot = Some(summary);
+            snapshot = Some(super::branch::snapshot(&game));
         } else {
+            let summary = summary(&game, decoded, policies);
             writeln!(writer, "{summary}").map_err(|e| e.to_string())?;
         }
     }
@@ -120,4 +120,38 @@ pub fn run(mut args: impl Iterator<Item = String>) -> Result<()> {
         file.flush().map_err(|e| e.to_string())?;
     }
     writer.flush().map_err(|e| e.to_string())
+}
+
+/// Flatten only for consumers of the standalone JSON command.
+fn summary(r: &Record, decoded: Option<Decoded>, policies: Vec<Weights>) -> Value {
+    let mut summary = json!({"index":r.index,"samples":r.samples(),"setupDigest":r.setup_digest});
+    if let Some(decoded) = decoded {
+        summary["policyTargets"] = json!(policies);
+        summary["topology"] = json!(decoded.game.topology);
+        summary["topologyGroup"] = json!(decoded.topology_group);
+        summary["contract"] = json!(decoded.contract);
+        summary["start"] = json!(decoded.start);
+        summary["trajectory"] = json!(decoded.trajectory);
+        summary["keys"] = json!(decoded.contract.keys());
+        summary["lineage"] = json!(r.lineage());
+        let mut values = vec![];
+        let mut features = vec![];
+        let mut temporal = vec![vec![]; horizons().len()];
+        for decision in &decoded.game.decisions {
+            for row in &decision.rows {
+                values.push(&decision.utility);
+                features.push(&row.features);
+                let targets = decision.temporal.chunks_exact(decision.utility.len());
+                for (rows, target) in temporal.iter_mut().zip(targets) {
+                    rows.push(target);
+                }
+            }
+        }
+        summary["valueTargets"] = json!(values);
+        for ((name, _), rows) in horizons().iter().zip(temporal) {
+            summary["temporalTargets"][name] = json!(rows);
+        }
+        summary["features"] = json!(features);
+    }
+    summary
 }

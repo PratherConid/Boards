@@ -1,7 +1,7 @@
 //! Coverage counts retain the difference between raw, pruned and LCB targets.
 use super::super::runner::record::{Decision, Record};
 use super::{Game, Partition};
-use crate::ai::runner::targets::DecisionRows;
+use crate::ai::runner::targets::Example;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
@@ -32,33 +32,24 @@ impl Prefix {
         self.lcb_added_weight += other.lcb_added_weight;
         self.weight += other.weight;
     }
-}
 
-pub fn prefix_counts(decisions: &[DecisionRows]) -> BTreeMap<usize, Prefix> {
-    let mut counts = BTreeMap::new();
-    for prefix in decisions.iter().flat_map(|decision| &decision.prefixes) {
-        let row = prefix.policy.example;
-        let weights = &prefix.policy.weights;
-        let stats = counts
-            .entry(row.draft.len())
-            .or_insert_with(Prefix::default);
+    pub fn observe(&mut self, row: &Example, weights: &[(u32, f64)]) {
         let total = row.policy.iter().map(|(_, n)| u64::from(*n)).sum::<u64>();
-        stats.rows += 1;
-        stats.visits += total;
-        stats.legal += row.policy.len();
-        stats.weight += f64::from(row.weight);
+        self.rows += 1;
+        self.visits += total;
+        self.legal += row.policy.len();
+        self.weight += f64::from(row.weight);
         for (&(_, n), &(kept, w)) in row.policy.iter().zip(weights) {
             if n > 0 {
-                stats.visited += 1;
+                self.visited += 1;
                 let p = f64::from(n) / total as f64;
-                stats.raw_entropy_sum -= p * p.ln();
+                self.raw_entropy_sum -= p * p.ln();
             }
-            stats.retained += usize::from(kept > 0);
-            stats.pruned_visits += u64::from(n - kept);
-            stats.lcb_added_weight += w - f64::from(kept);
+            self.retained += usize::from(kept > 0);
+            self.pruned_visits += u64::from(n - kept);
+            self.lcb_added_weight += w - f64::from(kept);
         }
     }
-    counts
 }
 
 pub fn event_counts(game: &Record) -> BTreeMap<String, usize> {

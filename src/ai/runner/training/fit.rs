@@ -1,8 +1,8 @@
 //! Rust chooses the examples and update schedule. Gradients, optimizer
 //! tensors and the reference network remain in the learner process.
 use super::{
-    batches::{self, Batch, Selection},
-    data::{features::Cache, window::Window},
+    batches::{self, Selection},
+    data::window::Window,
     files, metrics,
     run::Run,
     runner::python::{Learner, Step, Weights},
@@ -68,12 +68,7 @@ impl Trainer {
         })
     }
 
-    pub fn optimize(
-        &mut self,
-        settings: &Settings,
-        window: &Window,
-        cache: &mut Cache,
-    ) -> Result<Fit> {
+    pub fn optimize(&mut self, settings: &Settings, window: &mut Window) -> Result<Fit> {
         let Self { learner, state } = self;
         let cfg = &settings.training;
         let weights = if cfg.average_decay > 0. {
@@ -82,25 +77,21 @@ impl Trainer {
             Weights::Live
         };
         let start = Instant::now();
-        let mut draws = Draws::new(
-            &mut state.sampler,
-            window,
-            cfg.samples_per_fresh,
-            cfg.sample_by,
-        )?;
+        let mut draws = Draws::new(&mut state.sampler, window.fresh_rows, cfg.samples_per_fresh)?;
         let lr = state.learning_rate;
         let mut calibration = None;
         let mut steps = 0;
         while steps < cfg.steps {
-            let Some(batch) = Batch::draw(&mut draws, cache, cfg.batch)? else {
+            let batch = window.draw(&mut draws, cfg.batch)?;
+            if batch.is_empty() {
                 break;
-            };
+            }
             if steps == 0 && cfg.surprise {
                 learner.freeze(Some(weights))?;
             }
             let measure = state.steps == 0;
             let before = if measure {
-                Some(metrics::calibration(learner, window, cache, cfg.batch)?)
+                Some(metrics::calibration(learner, window, cfg.batch)?)
             } else {
                 None
             };
@@ -114,12 +105,12 @@ impl Trainer {
                 None
             };
             let norm = learner.train_step(
-                &batch.samples(),
+                &batch,
                 Step {
                     lr,
                     ownership: cfg.ownership,
                     value_targets: cfg.value_targets,
-                    groups: batch.groups(),
+                    groups: batches::groups(&batch),
                     orientation,
                     measure,
                 },
@@ -127,7 +118,7 @@ impl Trainer {
             steps += 1;
             state.steps += 1;
             if let Some(before) = before {
-                let after = metrics::calibration(learner, window, cache, cfg.batch)?;
+                let after = metrics::calibration(learner, window, cfg.batch)?;
                 calibration = Some(json!({"before":before,"after":after,"updateNorm":norm}));
             }
         }
@@ -161,7 +152,7 @@ impl Trainer {
             training["initialCalibration"] = report;
         }
         let validation = if trained {
-            metrics::validation(learner, weights, window, cache, cfg.batch)?
+            metrics::validation(learner, weights, window, cfg.batch)?
         } else {
             json!({})
         };
@@ -177,8 +168,7 @@ impl Trainer {
         &mut self,
         run: &Run,
         work: &Iteration,
-        window: &Window,
-        cache: &mut Cache,
+        window: &mut Window,
         weights: Weights,
     ) -> Result<()> {
         let sources = run
@@ -202,11 +192,11 @@ impl Trainer {
                 json!({"splitHistory":window.history,"data":"../data","training":provenance}),
             )?)
         })?;
-        batches::visit(window, cache, Selection::Export, 4, |batch| {
+        window.visit(Selection::Export, 4, |batch| {
             files::stage(&work.folder.join("candidate.onnx"), |path| {
                 Ok(self
                     .learner
-                    .export_onnx(weights, path, provenance.clone(), &batch.samples())?)
+                    .export_onnx(weights, path, provenance.clone(), batch)?)
             })
         })
     }

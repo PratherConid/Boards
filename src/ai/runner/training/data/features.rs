@@ -1,194 +1,31 @@
-//! Derived tensors are cached once per game. All rows share a topology
-//! and ownership labels. A missing entry can be rebuilt from verified moves.
+//! The in-memory replay store and its rebuildable, content-addressed backing
+//! files hold exactly the same GameRecord. A batch pins the games it uses.
 use super::{
     super::{
         files::{self, Blob},
-        runner::{
-            python::{Sample, Target},
-            record::Record,
-            replay::{self, Decoded},
-        },
-        settings::PolicyTarget,
+        runner::{game_record::GameRecord, record::Record, replay},
+        settings::Training,
         Result,
     },
     Locator,
 };
-use crate::ai::{
-    tensors::{Input, StaticInputs, Topology},
-    Contract, Features,
-};
-use serde::{Deserialize, Serialize};
+use crate::ai::Contract;
 use std::{
     collections::{BTreeMap, HashMap},
     path::Path,
     rc::Rc,
 };
 
-#[derive(Serialize, Deserialize)]
-struct Cached<T, F = Features> {
-    topology: T,
-    owner: Vec<i64>,
-    rows: Vec<Row<F>>,
-    offsets: Vec<usize>,
-}
-
-#[derive(Serialize, Deserialize)]
-pub struct Row<T = Input> {
-    pub input: T,
-    pub target: Target,
-    pub prefix: usize,
-    pub phase: usize,
-}
-
-pub struct Encoded {
-    pub owner: Vec<i64>,
-    pub rows: Vec<Row>,
-    pub offsets: Vec<usize>,
-}
-
-impl Encoded {
-    pub fn sample(&self, i: usize) -> Sample<'_> {
-        let row = &self.rows[i];
-        Sample {
-            input: &row.input,
-            target: &row.target,
-            owner: &self.owner,
-        }
-    }
-}
-
-pub fn build(r: &Record, decoded: &Decoded, policy: PolicyTarget) -> Result<Vec<u8>> {
-    let sites = decoded.topology.vertices();
-    let owner = r
-        .ownership
-        .as_ref()
-        .map(|v| v.iter().map(|&x| x as i64).collect())
-        .unwrap_or_else(|| vec![-1; sites]);
-    let mut offsets = Vec::with_capacity(decoded.decisions.len() + 1);
-    let mut rows = Vec::with_capacity(r.samples());
-    for decision in &decoded.decisions {
-        offsets.push(rows.len());
-        for prefix in &decision.prefixes {
-            let row = prefix.policy.example;
-            let (actions, mut probabilities): (Vec<_>, Vec<f32>) = row
-                .policy
-                .iter()
-                .zip(&prefix.policy.weights)
-                .map(|(&(action, raw), &(kept, lcb))| {
-                    (
-                        action.index(),
-                        match policy {
-                            PolicyTarget::Raw => raw as f32,
-                            PolicyTarget::Pruned => kept as f32,
-                            PolicyTarget::Lcb => lcb as f32,
-                        },
-                    )
-                })
-                .unzip();
-            let sum = probabilities.iter().sum::<f32>();
-            if !sum.is_finite() || sum <= 0. {
-                return Err("Empty policy supervision.".into());
-            }
-            for p in &mut probabilities {
-                *p /= sum;
-            }
-            let target = Target {
-                actions,
-                probabilities,
-                weight: row.weight,
-                utility: decision.utility.to_vec(),
-                temporal: decision.temporal.iter().flatten().copied().collect(),
-            };
-            rows.push(Row {
-                input: &prefix.features,
-                target,
-                prefix: row.draft.len(),
-                phase: decision.phase,
-            });
-        }
-    }
-    offsets.push(rows.len());
-    Ok(rmp_serde::to_vec_named(&Cached {
-        topology: decoded.topology.inputs(),
-        owner,
-        rows,
-        offsets,
-    })?)
-}
-
-fn load(
-    data: &Path,
-    contract: &Contract,
-    loc: &Locator,
-    policy: PolicyTarget,
-) -> Result<(Encoded, usize)> {
-    let key = loc
-        .features
-        .as_deref()
-        .ok_or("A row has no feature file.")?;
-    let path = Blob::Features.path(data, key)?;
-    let bytes = if path.try_exists()? {
-        files::checked(&path, key)?
-    } else {
-        let raw: Record = serde_json::from_slice(&Blob::Game.read(data, &loc.raw)?)?;
-        let decoded = replay::decode(&raw, contract, None)?;
-        let bytes = build(&raw, &decoded, policy)?;
-        if files::digest(&bytes) != key {
-            return Err(format!("Rebuilt features disagree with {key}").into());
-        }
-        Blob::Features.put(data, &bytes)?;
-        bytes
-    };
-    let cached: Cached<StaticInputs> = rmp_serde::from_slice(&bytes)?;
-    let topology = Topology::prepare(cached.topology);
-    let mut memory =
-        topology.bytes() + cached.owner.len() * 8 + cached.offsets.len() * size_of::<usize>();
-    let rows = cached
-        .rows
-        .into_iter()
-        .map(|row| {
-            let target = row.target;
-            memory += size_of::<Row>()
-                + 4 * (row.input.nodes.len()
-                    + row.input.context.len()
-                    + target.utility.len()
-                    + target.temporal.len()
-                    + target.probabilities.len())
-                + target.actions.len() * size_of::<usize>();
-            let input = Input {
-                topology: topology.clone(),
-                features: row.input,
-            };
-            Row {
-                input,
-                target,
-                prefix: row.prefix,
-                phase: row.phase,
-            }
-        })
-        .collect();
-    Ok((
-        Encoded {
-            owner: cached.owner,
-            rows,
-            offsets: cached.offsets,
-        },
-        memory,
-    ))
-}
-
 struct Entry {
     last: u64,
     bytes: usize,
-    game: Rc<Encoded>,
+    game: Rc<GameRecord>,
 }
 
-/// Batches pin their games. The two indices give a direct lookup by digest
-/// and an eviction order by last access, without scanning the entire window.
-pub struct Cache<'a> {
-    data: &'a Path,
-    contract: &'a Contract,
-    policy: PolicyTarget,
+pub struct Records<'a> {
+    pub(super) data: &'a Path,
+    pub contract: &'a Contract,
+    pub(super) training: &'a Training,
     capacity: usize,
     used: usize,
     clock: u64,
@@ -196,44 +33,79 @@ pub struct Cache<'a> {
     order: BTreeMap<u64, Rc<str>>,
 }
 
-impl<'a> Cache<'a> {
-    pub fn new(
-        data: &'a Path,
-        contract: &'a Contract,
-        policy: PolicyTarget,
-        capacity: usize,
-    ) -> Self {
+impl<'a> Records<'a> {
+    pub fn new(data: &'a Path, contract: &'a Contract, training: &'a Training) -> Self {
         Self {
             data,
             contract,
-            policy,
-            capacity,
+            training,
+            capacity: training.cache_mib << 20,
             used: 0,
             clock: 0,
             entries: HashMap::new(),
             order: BTreeMap::new(),
         }
     }
-    pub fn get(&mut self, loc: &Locator) -> Result<Rc<Encoded>> {
+
+    fn persist(&self, game: &GameRecord, expected: Option<&str>) -> Result<(String, usize)> {
+        let bytes = rmp_serde::to_vec_named(game)?;
+        if let Some(key) = expected {
+            if files::digest(&bytes) != key {
+                return Err(format!("Rebuilt features disagree with {key}").into());
+            }
+        }
+        Ok((Blob::Features.put(self.data, &bytes)?, bytes.len()))
+    }
+
+    pub(super) fn store(&mut self, game: GameRecord) -> Result<(Option<String>, usize)> {
+        if game.decisions.is_empty() {
+            return Ok((None, 0));
+        }
+        let (key, size) = self.persist(&game, None)?;
+        self.keep(&key, game);
+        Ok((Some(key), size))
+    }
+
+    pub fn get(&mut self, loc: &Locator) -> Result<Rc<GameRecord>> {
         let key = loc
             .features
             .as_deref()
             .ok_or("Missing training examples.")?;
-        self.clock += 1;
         if let Some(entry) = self.entries.get_mut(key) {
             let id = self.order.remove(&entry.last).unwrap();
+            self.clock += 1;
             entry.last = self.clock;
             self.order.insert(self.clock, id);
             return Ok(Rc::clone(&entry.game));
         }
-        let (game, bytes) = load(self.data, self.contract, loc, self.policy)?;
+        let path = Blob::Features.path(self.data, key)?;
+        let game = if path.try_exists()? {
+            rmp_serde::from_slice(&files::checked(&path, key)?)?
+        } else {
+            let raw: Record = serde_json::from_slice(&Blob::Game.read(self.data, &loc.raw)?)?;
+            let decoded = replay::decode(
+                &raw,
+                self.contract,
+                None,
+                self.training.policy_target,
+                |_, _| {},
+            )?;
+            self.persist(&decoded.game, Some(key))?;
+            decoded.game
+        };
+        Ok(self.keep(key, game))
+    }
+
+    fn keep(&mut self, key: &str, game: GameRecord) -> Rc<GameRecord> {
+        let bytes = game.bytes();
         let game = Rc::new(game);
-        if bytes <= self.capacity {
+        if bytes <= self.capacity && !self.entries.contains_key(key) {
             while self.capacity - self.used < bytes {
                 let (_, oldest) = self.order.pop_first().unwrap();
                 self.used -= self.entries.remove(&oldest).unwrap().bytes;
             }
             self.used += bytes;
+            self.clock += 1;
             let id: Rc<str> = key.into();
             self.order.insert(self.clock, id.clone());
             self.entries.insert(
@@ -245,6 +117,6 @@ impl<'a> Cache<'a> {
                 },
             );
         }
-        Ok(game)
+        game
     }
 }

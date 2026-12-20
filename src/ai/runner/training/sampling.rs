@@ -1,8 +1,7 @@
 //! Family selection is independent of generation quotas. A row allowance
 //! can interrupt a batch, but never a decision with several trained prefixes.
 use super::{
-    data::{window::Window, Game, Locator, Partition},
-    settings::SampleBy,
+    data::{window::Window, Locator},
     Result,
 };
 use crate::game::Sampler;
@@ -85,35 +84,31 @@ fn credit(fresh: usize, rate: f64) -> Result<(usize, f64)> {
     ))
 }
 
-struct Family<'a> {
-    end: f64,
-    games: Vec<&'a Game>,
-    ends: Vec<usize>,
-}
-
-impl Family<'_> {
-    fn draw(&self, rng: &mut Sampler) -> Draw {
-        if let Some(&n) = self.ends.last() {
+impl Window<'_, '_> {
+    fn pick(&self, rng: &mut Sampler) -> Option<Draw> {
+        let last = self.families.last()?;
+        let pick = rng.fraction() * last.end;
+        let i = self.families.partition_point(|f| f.end <= pick);
+        let family = self.families.get(i).unwrap_or(last);
+        let ends = &family.decision_ends;
+        let (game, index) = if let Some(&n) = ends.last() {
             let offset = rng.index(n);
-            let i = self.ends.partition_point(|end| *end <= offset);
-            let base = if i == 0 { 0 } else { self.ends[i - 1] };
-            Draw {
-                loc: self.games[i].loc.clone(),
-                index: offset - base,
-            }
+            let i = ends.partition_point(|end| *end <= offset);
+            let base = if i == 0 { 0 } else { ends[i - 1] };
+            (&self.games[family.games[i]], offset - base)
         } else {
-            let game = self.games[rng.index(self.games.len())];
-            Draw {
-                loc: game.loc.clone(),
-                index: rng.index(game.decisions),
-            }
-        }
+            let g = &self.games[family.games[rng.index(family.games.len())]];
+            (g, rng.index(g.decisions))
+        };
+        Some(Draw {
+            loc: game.loc.clone(),
+            index,
+        })
     }
 }
 
 pub struct Draws<'a> {
     state: &'a mut State,
-    families: Vec<Family<'a>>,
     limit: usize,
     fraction: f64,
     deferred: usize,
@@ -125,55 +120,18 @@ pub struct Draws<'a> {
 }
 
 impl<'a> Draws<'a> {
-    pub fn new(
-        state: &'a mut State,
-        window: &'a Window,
-        rate: f64,
-        mode: SampleBy,
-    ) -> Result<Self> {
+    pub fn new(state: &'a mut State, fresh_rows: usize, rate: f64) -> Result<Self> {
         let previous = credit(state.fresh, rate)?.0;
         state.fresh = state
             .fresh
-            .checked_add(window.fresh_rows)
+            .checked_add(fresh_rows)
             .ok_or("Training row count overflow.")?;
         let (allowance, fraction) = credit(state.fresh, rate)?;
         let limit = (allowance - previous)
             .checked_add(state.blocked)
             .ok_or("Deferred credit overflow.")?;
-        let mut by_family = BTreeMap::<&str, Vec<&Game>>::new();
-        for game in window
-            .games
-            .iter()
-            .filter(|g| g.partition == Some(Partition::Train))
-        {
-            by_family.entry(&game.loc.family).or_default().push(game);
-        }
-        let mut sum = 0.;
-        let families = by_family
-            .into_iter()
-            .map(|(name, games)| {
-                sum += window.probabilities[name];
-                let ends = if mode == SampleBy::Decision {
-                    games
-                        .iter()
-                        .scan(0, |n, g| {
-                            *n += g.decisions;
-                            Some(*n)
-                        })
-                        .collect()
-                } else {
-                    vec![]
-                };
-                Family {
-                    end: sum,
-                    games,
-                    ends,
-                }
-            })
-            .collect();
         Ok(Self {
             state,
-            families,
             limit,
             fraction,
             deferred: 0,
@@ -185,7 +143,7 @@ impl<'a> Draws<'a> {
         })
     }
 
-    pub fn next(&mut self) -> Option<Draw> {
+    pub fn next(&mut self, window: &Window) -> Option<Draw> {
         if self.used == self.limit || self.deferred > 0 {
             return None;
         }
@@ -193,10 +151,7 @@ impl<'a> Draws<'a> {
             return Some(draw);
         }
         let mut rng = Sampler(self.state.rng);
-        let last = self.families.last()?;
-        let pick = rng.fraction() * last.end;
-        let i = self.families.partition_point(|f| f.end <= pick);
-        let draw = self.families.get(i).unwrap_or(last).draw(&mut rng);
+        let draw = window.pick(&mut rng)?;
         self.state.rng = rng.0;
         Some(draw)
     }

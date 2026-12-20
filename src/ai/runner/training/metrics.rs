@@ -1,8 +1,8 @@
 //! Neural measurements are per row. Only the native trainer knows how
 //! examples are grouped or which rows form a validation population.
 use super::{
-    batches::{self, Selection},
-    data::{features::Cache, window::Window},
+    batches::Selection,
+    data::window::Window,
     runner::python::{Learner, Weights},
     Result,
 };
@@ -44,22 +44,19 @@ impl Calibration {
     }
 }
 
-pub fn calibration(
-    learner: &mut Learner,
-    window: &Window,
-    cache: &mut Cache,
-    batch_size: usize,
-) -> Result<Value> {
+pub fn calibration(learner: &mut Learner, window: &mut Window, batch_size: usize) -> Result<Value> {
     let mut by_size = BTreeMap::<usize, Calibration>::new();
-    batches::visit(window, cache, Selection::Calibration, batch_size, |batch| {
-        let measured = learner.evaluate(Weights::Live, &batch.samples())?;
-        for (i, example) in batch.0.iter().enumerate() {
-            let row = example.row();
-            by_size.entry(row.input.vertices()).or_default().add(
-                &measured.values[i],
-                &row.target.utility,
-                measured.entropy[i],
-            );
+    window.visit(Selection::Calibration, batch_size, |batch| {
+        let measured = learner.evaluate(Weights::Live, batch)?;
+        for (i, pick) in batch.iter().enumerate() {
+            by_size
+                .entry(pick.game.topology.vertices())
+                .or_default()
+                .add(
+                    &measured.values[i],
+                    &pick.decision().utility,
+                    measured.entropy[i],
+                );
         }
         Ok(())
     })?;
@@ -89,21 +86,20 @@ impl Scores {
 pub fn validation(
     learner: &mut Learner,
     weights: Weights,
-    window: &Window,
-    cache: &mut Cache,
+    window: &mut Window,
     batch_size: usize,
 ) -> Result<Value> {
     let mut totals = BTreeMap::<String, Scores>::new();
-    batches::visit(window, cache, Selection::Validation, batch_size, |batch| {
-        let measured = learner.evaluate(weights, &batch.samples())?;
-        for (i, example) in batch.0.iter().enumerate() {
-            let row = example.row();
-            let weight = f64::from(row.target.weight);
-            let phase = ["early", "middle", "late"][row.phase];
+    window.visit(Selection::Validation, batch_size, |batch| {
+        let measured = learner.evaluate(weights, batch)?;
+        for (i, pick) in batch.iter().enumerate() {
+            let row = pick.row();
+            let weight = f64::from(pick.decision().weight());
+            let phase = ["early", "middle", "late"][pick.decision().phase];
             for name in [
                 "overall".into(),
-                format!("family.{}", example.family),
-                format!("vertices.{}", row.input.vertices()),
+                format!("family.{}", pick.family),
+                format!("vertices.{}", pick.game.topology.vertices()),
                 format!("prefix.{}", row.prefix),
                 format!("phase.{phase}"),
             ] {
@@ -114,7 +110,7 @@ pub fn validation(
                     *total.sums.entry(key.clone()).or_default() += values[i] * weight;
                 }
                 *total.sums.entry("uniformPolicy".into()).or_default() +=
-                    (row.target.actions.len() as f64).ln() * weight;
+                    (row.policy.len() as f64).ln() * weight;
             }
         }
         Ok(())

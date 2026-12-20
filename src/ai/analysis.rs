@@ -140,7 +140,7 @@ impl<G: Evaluate> Analysis<G> {
                     if let Some(value) = self.cache.get(&request.input) {
                         request.answer(value);
                     } else {
-                        let input = Batch::pack([request.input.as_ref()])?;
+                        let input = Batch::pack([request.input.parts()])?;
                         self.pending = Some(Pending {
                             task,
                             request,

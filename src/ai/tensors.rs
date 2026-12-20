@@ -38,14 +38,20 @@ impl Hash for Topology {
     }
 }
 
-impl Topology {
-    pub fn new(board: &Graph, grid: Option<&GridSpec>) -> Result<Arc<Self>> {
+/// Resident storage includes unused vector capacity. Wire sizes only count
+/// elements actually transmitted.
+pub(super) fn allocated<T>(values: &Vec<T>) -> usize {
+    values.capacity() * size_of::<T>()
+}
+
+impl StaticInputs {
+    pub fn new(board: &Graph, grid: Option<&GridSpec>) -> Result<Self> {
         if let Some(grid) = grid {
-            return Ok(Self::prepare(StaticInputs::Grid(grid.prepare(board)?)));
+            return Ok(Self::Grid(grid.prepare(board)?));
         }
-        let mut sources = Vec::new();
-        let mut targets = Vec::new();
-        let mut degree = Vec::new();
+        let mut sources = Vec::with_capacity(2 * board.edges.len());
+        let mut targets = Vec::with_capacity(2 * board.edges.len());
+        let mut degree = Vec::with_capacity(board.len());
         for (i, neighbors) in board.neighbors.iter().enumerate() {
             degree.push(neighbors.len());
             for j in neighbors {
@@ -53,11 +59,35 @@ impl Topology {
                 targets.push(i as i64);
             }
         }
-        Ok(Self::prepare(StaticInputs::Graph {
+        Ok(Self::Graph {
             sources,
             targets,
             degree,
-        }))
+        })
+    }
+
+    pub fn vertices(&self) -> usize {
+        match self {
+            StaticInputs::Graph { degree, .. } => degree.len(),
+            StaticInputs::Grid(grid) => grid.slots.len(),
+        }
+    }
+
+    pub fn bytes(&self) -> usize {
+        match self {
+            Self::Graph {
+                sources,
+                targets,
+                degree,
+            } => allocated(sources) + allocated(targets) + allocated(degree),
+            Self::Grid(grid) => allocated(&grid.slots) + allocated(&grid.geometry),
+        }
+    }
+}
+
+impl Topology {
+    pub fn new(board: &Graph, grid: Option<&GridSpec>) -> Result<Arc<Self>> {
+        Ok(Self::prepare(StaticInputs::new(board, grid)?))
     }
 
     pub(super) fn prepare(inputs: StaticInputs) -> Arc<Self> {
@@ -74,19 +104,11 @@ impl Topology {
     }
 
     pub fn vertices(&self) -> usize {
-        match &self.inputs {
-            StaticInputs::Graph { degree, .. } => degree.len(),
-            StaticInputs::Grid(grid) => grid.slots.len(),
-        }
+        self.inputs.vertices()
     }
 
     pub fn bytes(&self) -> usize {
-        match &self.inputs {
-            StaticInputs::Graph {
-                sources, degree, ..
-            } => 16 * sources.len() + 8 * degree.len(),
-            StaticInputs::Grid(grid) => 8 * grid.slots.len() + 4 * grid.geometry.len(),
-        }
+        self.inputs.bytes()
     }
 }
 
@@ -119,6 +141,10 @@ impl Features {
 }
 
 impl Input {
+    pub(super) fn parts(&self) -> (&StaticInputs, &Features) {
+        (self.topology.inputs(), &self.features)
+    }
+
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     pub fn packed_bytes(&self) -> usize {
         let dynamic = 4 * (self.features.nodes.len() + self.features.context.len());
@@ -127,7 +153,9 @@ impl Input {
                 StaticInputs::Graph { sources, .. } => {
                     12 * self.vertices() + 16 * sources.len() + 4
                 }
-                StaticInputs::Grid(_) => self.topology.bytes(),
+                StaticInputs::Grid(grid) => {
+                    size_of_val(grid.slots.as_slice()) + size_of_val(grid.geometry.as_slice())
+                }
             }
     }
 
@@ -186,10 +214,12 @@ pub enum Structure {
 }
 
 impl Batch {
-    pub fn pack<'a>(inputs: impl IntoIterator<Item = &'a Input>) -> Result<Self> {
+    pub(super) fn pack<'a>(
+        inputs: impl IntoIterator<Item = (&'a StaticInputs, &'a Features)>,
+    ) -> Result<Self> {
         let mut inputs = inputs.into_iter().peekable();
         let first = inputs.peek().ok_or("Empty neural batch.")?;
-        let mut structure = match first.topology.inputs() {
+        let mut structure = match first.0 {
             StaticInputs::Graph { .. } => Structure::Graph {
                 sources: vec![],
                 targets: vec![],
@@ -205,10 +235,10 @@ impl Batch {
         };
         let mut nodes = Vec::new();
         let mut context = Vec::new();
-        for (i, input) in inputs.enumerate() {
-            nodes.extend_from_slice(&input.features.nodes);
-            context.extend_from_slice(&input.features.context);
-            match (&mut structure, input.topology.inputs()) {
+        for (i, (topology, features)) in inputs.enumerate() {
+            nodes.extend_from_slice(&features.nodes);
+            context.extend_from_slice(&features.context);
+            match (&mut structure, topology) {
                 (
                     Structure::Graph {
                         sources,
@@ -227,8 +257,8 @@ impl Batch {
                     sources.extend(from.iter().map(|s| s + offset));
                     targets.extend(to.iter().map(|t| t + offset));
                     degree.extend(counts.iter().map(|&d| d as f32));
-                    graph.extend(std::iter::repeat_n(i as i64, input.vertices()));
-                    sizes.push(input.vertices() as f32);
+                    graph.extend(std::iter::repeat_n(i as i64, topology.vertices()));
+                    sizes.push(topology.vertices() as f32);
                 }
                 (
                     Structure::Grid {

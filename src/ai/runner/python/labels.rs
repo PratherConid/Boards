@@ -1,44 +1,26 @@
 //! The loss sees a sparse list of legal logits per row. Site logits from
 //! every board precede all extra logits in the flattened policy.
-use super::pack::Packed;
-use crate::{
-    ai::{ports::Ports, tensors::Input},
-    Result,
-};
-use serde::{Deserialize, Serialize};
-
-#[derive(Serialize, Deserialize)]
-pub struct Target {
-    pub actions: Vec<usize>,
-    pub probabilities: Vec<f32>,
-    pub weight: f32,
-    pub utility: Vec<f32>,
-    pub temporal: Vec<f32>,
-}
-
-pub struct Sample<'a> {
-    pub input: &'a Input,
-    pub target: &'a Target,
-    pub owner: &'a [i64],
-}
+use super::{super::game_record::Pick, pack::Packed};
+use crate::{ai::ports::Ports, Result};
 
 pub(super) fn append(
     buffer: &mut Vec<u8>,
     ports: &Ports,
     batch: &Packed,
-    samples: &[Sample],
+    picks: &[Pick],
     extras: usize,
 ) -> Result<()> {
     let counts = &batch.counts;
     for port in &ports.supervision {
         let start = buffer.len();
         let mut base = 0;
-        for (i, sample) in samples.iter().enumerate() {
-            let n = sample.input.vertices();
-            let target = sample.target;
+        for (i, pick) in picks.iter().enumerate() {
+            let n = pick.game.topology.vertices();
+            let decision = pick.decision();
+            let policy = pick.row().policy.as_ref();
             match port.name.as_str() {
                 "legal" => {
-                    for &action in &target.actions {
+                    for &(action, _) in policy {
                         let index = if action < n {
                             base + action
                         } else if action - n < extras {
@@ -49,14 +31,13 @@ pub(super) fn append(
                         buffer.extend((index as i64).to_le_bytes());
                     }
                 }
-                "sample" => buffer.extend(
-                    std::iter::repeat_n((i as i64).to_le_bytes(), target.actions.len()).flatten(),
-                ),
-                "target" => super::pack::floats(buffer, &target.probabilities),
-                "weight" => buffer.extend(target.weight.to_le_bytes()),
-                "utility" => super::pack::floats(buffer, &target.utility),
-                "temporal" => super::pack::floats(buffer, &target.temporal),
-                "owner" => super::pack::indices(buffer, sample.owner),
+                "sample" => buffer
+                    .extend(std::iter::repeat_n((i as i64).to_le_bytes(), policy.len()).flatten()),
+                "target" => buffer.extend(policy.iter().flat_map(|(_, p)| p.to_le_bytes())),
+                "weight" => buffer.extend(decision.weight().to_le_bytes()),
+                "utility" => super::pack::floats(buffer, &decision.utility),
+                "temporal" => super::pack::floats(buffer, &decision.temporal),
+                "owner" => super::pack::indices(buffer, &pick.game.owner),
                 "graph" => {
                     buffer.extend(std::iter::repeat_n((i as i64).to_le_bytes(), n).flatten())
                 }

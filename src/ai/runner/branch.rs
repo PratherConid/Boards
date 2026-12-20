@@ -30,11 +30,17 @@ pub fn restore<G: Game>(
     ))
 }
 
-pub fn node(index: usize, event: &Event) -> Value {
+fn node(index: usize, event: &Event) -> Value {
     json!({"parent":index, "event":event.rule})
 }
 
-pub fn snapshot(record: &Record, nodes: Vec<Value>) -> Value {
+pub fn snapshot(record: &Record) -> Value {
+    let nodes = record
+        .events
+        .iter()
+        .enumerate()
+        .map(|(i, event)| node(i, event))
+        .collect::<Vec<_>>();
     json!({
         "version":1, "actionVersion":record.action_version, "rulesVersion":record.rules_version,
         "title":format!("AI game {}", record.index), "config":record.config,

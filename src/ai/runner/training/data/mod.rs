@@ -1,7 +1,8 @@
 //! A dataset contains a bounded index of verified games. Sampling and
-//! validation read tensors lazily from the immutable, rebuildable cache.
+//! validation share the same store of finalized training records.
 pub mod coverage;
-pub mod features;
+mod features;
+pub use features::Records;
 pub mod splits;
 mod stats;
 pub mod window;
@@ -14,12 +15,12 @@ use super::{
         record::{Record, Teacher},
         replay,
     },
-    settings::{SplitBy, Training},
+    settings::SplitBy,
     Result,
 };
-use crate::{ai::Contract, Id};
+use crate::Id;
 use serde::{Deserialize, Serialize};
-use std::{collections::BTreeMap, path::Path};
+use std::collections::BTreeMap;
 
 pub const FORMAT: &str = "boards-dataset-v5";
 pub type TaskKey = (String, String, usize);
@@ -72,38 +73,42 @@ pub struct Game {
     pub ending: String,
 }
 
-pub struct Import<'a> {
-    pub data: &'a Path,
-    pub contract: &'a Contract,
-    pub training: &'a Training,
-    pub teacher: Option<&'a Selection>,
-}
-
-impl Import<'_> {
-    pub fn verify(&self, r: Record, raw: &[u8], partition: Option<Partition>) -> Result<Game> {
-        let replay = replay::decode(&r, self.contract, self.teacher)?;
-        let (features, feature_bytes) = if r.examples.is_empty() {
-            (None, 0)
-        } else {
-            let bytes = features::build(&r, &replay, self.training.policy_target)?;
-            (Some(Blob::Features.put(self.data, &bytes)?), bytes.len())
-        };
-        let lineage = r.lineage();
-        let group = match self.training.split_by {
-            SplitBy::Game => lineage.clone(),
-            SplitBy::Topology => replay.topology_group.clone(),
-        };
-        let decisions = replay.decisions.len();
-        let prefixes = stats::prefix_counts(&replay.decisions);
-        let events = stats::event_counts(&r);
+impl Records<'_> {
+    pub fn verify(
+        &mut self,
+        r: Record,
+        raw: &[u8],
+        partition: Option<Partition>,
+        teacher: Option<&Selection>,
+    ) -> Result<Game> {
+        let mut prefixes = BTreeMap::<usize, stats::Prefix>::new();
         let replay::Decoded {
-            topology,
+            game,
             topology_group,
             contract,
             start,
             trajectory,
-            ..
-        } = replay;
+        } = replay::decode(
+            &r,
+            self.contract,
+            teacher,
+            self.training.policy_target,
+            |row, weights| {
+                prefixes
+                    .entry(row.draft.len())
+                    .or_default()
+                    .observe(row, &weights);
+            },
+        )?;
+        let decisions = game.decisions.len();
+        let size = game.topology.vertices();
+        let (features, feature_bytes) = self.store(game)?;
+        let lineage = r.lineage();
+        let group = match self.training.split_by {
+            SplitBy::Game => lineage.clone(),
+            SplitBy::Topology => topology_group.clone(),
+        };
+        let events = stats::event_counts(&r);
         let loc = Locator {
             raw: Blob::Game.put(self.data, raw)?,
             features,
@@ -118,7 +123,7 @@ impl Import<'_> {
             group,
             decisions,
             rows: r.examples.len(),
-            size: topology.vertices(),
+            size,
             bytes: raw.len(),
             feature_bytes,
             source: r.origin.source,

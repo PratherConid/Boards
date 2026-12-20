@@ -20,8 +20,8 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 use crate::ai::runner;
 use cli::Args;
 use data::{
-    features::Cache,
-    window::{Dataset, Snapshot},
+    window::{ReplayBuffer, Snapshot},
+    Records,
 };
 use fit::Trainer;
 use run::Opened;
@@ -69,13 +69,14 @@ fn execute(args: Args) -> Result<()> {
     } = run::open(&store, &args)?;
     let cfg = &run.settings;
     let data = store.data();
-    let (mut progress, mut trainer, mut dataset) = if let Some(commit) = writer.latest(&run.id)? {
+    let records = Records::new(&data, &contract, &cfg.training);
+    let (mut progress, mut trainer, mut buffer) = if let Some(commit) = writer.latest(&run.id)? {
         let work = store.iteration(commit.progress.iteration);
         let snapshot: Snapshot = files::read(&work.folder.join("dataset.json"))?;
         (
             commit.progress,
             Trainer::restore(learner, &work, &commit.files["state.pt"])?,
-            Dataset::open(&data, snapshot.split_history, snapshot.games)?,
+            ReplayBuffer::open(records, snapshot.split_history, snapshot.games)?,
         )
     } else {
         if args.resume {
@@ -89,7 +90,7 @@ fn execute(args: Args) -> Result<()> {
         (
             Default::default(),
             Trainer::new(learner, cfg),
-            Dataset::open(&data, run.initial_split.clone(), vec![])?,
+            ReplayBuffer::open(records, run.initial_split.clone(), vec![])?,
         )
     };
     if progress.iteration >= args.iterations {
@@ -99,20 +100,15 @@ fn execute(args: Args) -> Result<()> {
         );
         return Ok(());
     }
-    let mut cache = Cache::new(
-        &data,
-        &contract,
-        cfg.training.policy_target,
-        cfg.training.cache_mib << 20,
-    );
     while progress.iteration < args.iterations {
         let work = store.iteration(progress.iteration + 1);
         files::directory(&work.folder)?;
-        let collected = collection::collect(&run, &store, &work, &contract, &progress, rt)?;
+        let collected =
+            collection::collect(&run, &store, &work, &mut buffer.records, &progress, rt)?;
         let games = collected.games.len();
-        let window = dataset.freeze(
+        let mut window = buffer.freeze(
             &work,
-            cfg,
+            cfg.seed,
             &run.catalog,
             collected.games,
             !run.retrain.is_empty(),
@@ -123,7 +119,7 @@ fn execute(args: Args) -> Result<()> {
             window.fresh_rows,
             window.games.len()
         );
-        let fit = trainer.optimize(cfg, &window, &mut cache)?;
+        let fit = trainer.optimize(cfg, &mut window)?;
         if !fit.trained && !run.retrain.is_empty() {
             return Err(format!(
                 "Frozen dataset cannot produce an update ({}). Check split and samplesPerFresh.",
@@ -150,7 +146,7 @@ fn execute(args: Args) -> Result<()> {
                 "Training   steps {}   rows {}   loss {}   validation {detail}",
                 fit.training["steps"], fit.training["samples"], fit.training["loss"]
             );
-            trainer.export(&run, &work, &window, &mut cache, fit.weights)?;
+            trainer.export(&run, &work, &mut window, fit.weights)?;
             Some(promotion::compare(
                 rt,
                 &run,

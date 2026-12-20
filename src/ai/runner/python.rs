@@ -2,7 +2,6 @@
 mod labels;
 mod learner;
 mod pack;
-pub use labels::{Sample, Target};
 pub use learner::{Learner, Orientation, Session, Step, ValueTargets, Weights};
 mod pipe;
 mod process;
@@ -76,7 +75,7 @@ impl Predictor {
         model: &Model,
         inputs: &[Arc<Input>],
     ) -> Result<Vec<Arc<Prediction>>> {
-        let batch = Packed::new(inputs.iter().map(AsRef::as_ref))?;
+        let batch = Packed::new(inputs.iter().map(|input| input.parts()))?;
         let (b, n) = (batch.counts.boards, batch.counts.vertices);
         self.0.buffer.clear();
         for length in [b, n, batch.counts.edges] {

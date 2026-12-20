@@ -1,14 +1,20 @@
 //! Check conditional visits against each exact parent, before playing the
 //! event. Rule ply can differ from displayed ply during a pending move.
 use super::{
-    record::{Decision, Record, Teacher},
+    record::{Decision, Event, Record, Teacher},
     targets,
 };
-use crate::{ai::Evaluate, event::RuleEvent, game::Position, moves::Choice, Id, Result};
+use crate::{
+    ai::{selfplay::Weights, Evaluate},
+    event::RuleEvent,
+    game::Position,
+    moves::Choice,
+    Id, Result,
+};
 use std::collections::BTreeSet;
 
 pub struct Audit<'a> {
-    pub record: &'a Record,
+    record: &'a Record,
     consumed: usize,
     searches: Vec<u64>,
     visits: Vec<u64>,
@@ -34,7 +40,40 @@ impl<'a> Audit<'a> {
         Ok(())
     }
 
-    pub fn decision<G: Evaluate>(
+    pub fn advance<G: Evaluate>(
+        &mut self,
+        game: &G,
+        p: &Position<G::State>,
+        node: usize,
+        event: &Event,
+        visit: impl FnMut(&targets::Example, Weights, &[usize]) -> Result<()>,
+    ) -> Result<Position<G::State>> {
+        let applied = event.rule.apply(game, p, None)?;
+        match (&event.rule, &event.trace) {
+            (RuleEvent::Move { r#move, .. }, Some(trace)) => {
+                if trace.ply != p.ply {
+                    return Err("Wrong rule ply.".into());
+                }
+                let path = Id::checked_offsets(&trace.path, game.info().finish() + 1)
+                    .ok_or("Invalid action ID.")?;
+                let choice = game.decode(p, &path)?;
+                if choice.r#move != *r#move {
+                    return Err("Selection path and structured move disagree.".into());
+                }
+                let labelled = self.decision(game, p, node, &trace.decision, &choice, &path)?;
+                self.path(game, p, node, &path, labelled, visit)?
+            }
+            (RuleEvent::Move { .. }, None) | (_, Some(_)) => {
+                return Err("Missing or unexpected move trace.".into())
+            }
+            (RuleEvent::Chance { .. }, None) => (),
+            _ if node < self.record.branch_length => (),
+            _ => return Err("Unexpected terminal event.".into()),
+        };
+        Ok(applied.position)
+    }
+
+    fn decision<G: Evaluate>(
         &mut self,
         game: &G,
         p: &Position<G::State>,
@@ -104,15 +143,16 @@ impl<'a> Audit<'a> {
         Ok(false)
     }
 
-    pub fn path<G: Evaluate>(
+    fn path<G: Evaluate>(
         &mut self,
         game: &G,
         p: &Position<G::State>,
         node: usize,
         path: &[usize],
         labelled: bool,
-    ) -> Result<Vec<targets::Verified<'a>>> {
-        let mut rows = vec![];
+        mut visit: impl FnMut(&targets::Example, Weights, &[usize]) -> Result<()>,
+    ) -> Result<()> {
+        let start = self.consumed;
         let samples = match self.record.events[node].trace.as_ref().map(|t| &t.decision) {
             Some(Decision::Search { sampled, .. }) => sampled.as_slice(),
             _ => &[],
@@ -153,20 +193,15 @@ impl<'a> Audit<'a> {
                 {
                     return Err("Selected action has no play weight.".into());
                 }
-                rows.push(targets::Verified {
-                    example: row,
-                    weights,
-                });
+                visit(row, weights, draft)?;
                 self.consumed += 1;
             }
         }
-        if rows
-            .iter()
-            .any(|r| r.example.weight != 1. / rows.len() as f32)
-        {
+        let rows = &self.record.examples[start..self.consumed];
+        if rows.iter().any(|r| r.weight != 1. / rows.len() as f32) {
             return Err("Incorrect decision weight.".into());
         }
-        Ok(rows)
+        Ok(())
     }
 }
 

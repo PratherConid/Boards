@@ -2,7 +2,7 @@
 use crate::{
     ai::{
         ports::{Ports, Tensor},
-        tensors::{Batch, Input, Structure},
+        tensors::{Batch, Features, StaticInputs, Structure},
     },
     Result,
 };
@@ -59,11 +59,11 @@ pub(super) struct Packed {
 }
 
 impl Packed {
-    pub fn new<'a>(inputs: impl Iterator<Item = &'a Input>) -> Result<Self> {
+    pub fn new<'a>(inputs: impl Iterator<Item = (&'a StaticInputs, &'a Features)>) -> Result<Self> {
         let (mut boards, mut vertices) = (0, 0);
-        let data = Batch::pack(inputs.inspect(|input| {
+        let data = Batch::pack(inputs.inspect(|(topology, _)| {
             boards += 1;
-            vertices += input.vertices();
+            vertices += topology.vertices();
         }))?;
         let edges = match &data.structure {
             Structure::Graph { sources, .. } => sources.len(),

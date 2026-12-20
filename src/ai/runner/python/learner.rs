@@ -1,6 +1,6 @@
 //! The learner never sees a search plan, replay file, or iteration schedule.
 //! Only complete minibatches and neural operations cross this boundary.
-use super::{labels, Packed, Pipe, Sample};
+use super::{super::game_record::Pick, labels, Packed, Pipe};
 use crate::{
     ai::{grid::GridSpec, ports::Ports, Contract},
     Result,
@@ -179,12 +179,15 @@ impl Learner {
     fn batch<T: DeserializeOwned>(
         &mut self,
         mut command: Value,
-        rows: &[Sample],
+        rows: &[Pick],
         supervised: bool,
     ) -> Result<T> {
-        let mut batch = Packed::new(rows.iter().map(|row| row.input))?;
+        let mut batch = Packed::new(
+            rows.iter()
+                .map(|pick| (&pick.game.topology, &pick.row().features)),
+        )?;
         if supervised {
-            batch.counts.actions = rows.iter().map(|r| r.target.actions.len()).sum();
+            batch.counts.actions = rows.iter().map(|r| r.row().policy.len()).sum();
         }
         command["counts"] = json!(batch.counts);
         self.session.send(command)?;
@@ -196,7 +199,7 @@ impl Learner {
         self.session.receive()
     }
 
-    pub fn train_step(&mut self, rows: &[Sample], step: Step) -> Result<Option<f64>> {
+    pub fn train_step(&mut self, rows: &[Pick], step: Step) -> Result<Option<f64>> {
         let mut command = json!(step);
         command["op"] = json!("train_step");
         let norm: Option<f64> = self.batch(command, rows, true)?;
@@ -206,7 +209,7 @@ impl Learner {
         Ok(norm)
     }
 
-    pub fn evaluate(&mut self, weights: Weights, rows: &[Sample]) -> Result<Measurements> {
+    pub fn evaluate(&mut self, weights: Weights, rows: &[Pick]) -> Result<Measurements> {
         let result: Measurements =
             self.batch(json!({"op":"evaluate","weights":weights}), rows, true)?;
         if result.entropy.len() != rows.len()
@@ -215,7 +218,7 @@ impl Learner {
                 .values
                 .iter()
                 .zip(rows)
-                .any(|(v, r)| v.len() != r.target.utility.len())
+                .any(|(v, r)| v.len() != r.decision().utility.len())
             || !result.losses.contains_key("policy")
             || !result.losses.contains_key("value")
             || result.losses.values().any(|v| v.len() != rows.len())
@@ -236,7 +239,7 @@ impl Learner {
         weights: Weights,
         path: &Path,
         metadata: Value,
-        sample: &[Sample],
+        sample: &[Pick],
     ) -> Result<()> {
         self.batch(json!({"op":"export","format":"onnx","weights":weights,"path":path,"metadata":metadata}), sample, false)
     }

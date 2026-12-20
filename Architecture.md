@@ -556,7 +556,15 @@ A [source](src/ai/runner/recipes.rs) supplies a fixed configuration, a [generate
 
 The [game adapters](src/engine/generated.rs) receive a generated board and a setup seed. Games own the opening, face selection and rule configuration. Shared code tracks the board program, seeds and assets. The [runner](src/ai/runner/lineup.rs) resolves each requested evaluator against the particular setup. One player may control every seat. Paired comparisons use two players and record both seat assignments.
 
-[Verified replay](src/ai/runner/replay.rs) groups all labelled prefixes of each move. Each group has one set of utility and [temporal targets](src/ai/runner/targets.rs). Each prefix keeps its own features, legal actions, visit counts, derived weights and any root estimates. The native trainer receives these typed groups. Only `boards-ai replay --features` converts observations to parallel JSON arrays for inspection.
+**Keep one finalized training record per game.** As in the [Goes replay buffer](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/training/replay_buffer.cpp#L12-L84), the buffer stores the record that supplies minibatches. The [collector](src/ai/runner/training/collection/mod.rs) receives the completed game directly after the writer flushes its recovery line. [Verified replay](src/ai/runner/replay.rs) checks the trajectory and builds a [`GameRecord`](src/ai/runner/game_record.rs) for the learner. Recovery and offline import use the same verification and target computation. The raw trajectory retains the search evidence so another learner can derive different observations or policies.
+
+| Scope | Stored once in `GameRecord` |
+| --- | --- |
+| Game | Graph or grid inputs and final ownership |
+| Decision | Final utility, temporal targets and game phase |
+| Trained prefix | Observation, prefix length and normalized probabilities for all legal actions, including zero-weight choices |
+
+The [record store](src/ai/runner/training/data/features.rs) retains the finished object in memory when it fits and writes that same structure to MessagePack. The [window](src/ai/runner/training/data/window.rs) freezes the game order and builds one [family index](src/ai/runner/training/data/coverage.rs) for coverage and sampling. [Minibatches](src/ai/runner/training/batches.rs) pin games by reference and select decisions and rows by index. Only the [tensor packer](src/ai/runner/python/labels.rs) repeats shared labels for the learner. Only the [replay command](src/ai/runner/replay_cli.rs) flattens observations for JSON inspection.
 
 Each [`boards-selfplay-v7` record](src/ai/runner/record.rs) contains a single played path. Three identities keep recovery, sampling and validation independent.
 
@@ -582,7 +590,7 @@ Each [`boards-selfplay-v7` record](src/ai/runner/record.rs) contains a single pl
 
 The [confidence adjustment](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/search/searchresults.cpp#L197-L241) can boost one training label using the root actor’s variance and a maximum-variance prior for small samples. Each simulation has unit weight. The played distribution is fixed before the boost. Rust supplies both reduced and confidence-adjusted weights with the raw record. [Training](training/Readme.md#how-training-examples-are-formed) selects and normalizes its policy target, so changing the objective requires no further search.
 
-[Temporal targets](src/ai/runner/targets.rs) use a single reverse pass. Initialize each horizon with the final seat vector. At each searched decision, interpolate toward that root’s mean using an area-dependent factor from [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/training/self_play.cpp#L18-L40). Cheap searches update the recurrence even though they create no rows. Recorded moves, forced transitions, chance outcomes and unsearched openings leave it unchanged. Only then does the [value codec](src/ai/scorer.rs) map each vector to the learner’s perspective. All prefixes share the same labels and split one unit of decision weight.
+[Temporal targets](src/ai/runner/game_record.rs) use a single reverse pass. Initialize each horizon with the final seat vector. At each searched decision, interpolate toward that root’s mean using an area-dependent factor from [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/training/self_play.cpp#L18-L40). Cheap searches update the recurrence even though they create no rows. Recorded moves, forced transitions, chance outcomes and unsearched openings leave it unchanged. Only then does the [value codec](src/ai/scorer.rs) map each vector to the learner’s perspective. All prefixes share the same labels and split one unit of decision weight.
 
 See [training and deployment](training/Readme.md) and [open experiments](Issues.md#ai-search-and-training).
 

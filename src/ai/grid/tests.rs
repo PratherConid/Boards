@@ -76,7 +76,7 @@ fn mixed_vertex_counts_use_cell_offsets_and_cache_actual_inputs() {
     assert_ne!(a, input(&[2., 0.], vec![]));
     assert_eq!(a, input(&[5., 3.], vec![[0, 1]]));
     let b = input(&[0., 3., 1.], vec![]);
-    let packed = Batch::pack([&a, &b]).unwrap();
+    let packed = Batch::pack([a.parts(), b.parts()]).unwrap();
     let Structure::Grid {
         slots, geometry, ..
     } = packed.structure

@@ -8,6 +8,7 @@ use super::{
     files,
     runner::{
         encoding::EncoderArgs,
+        game_record::PolicyTarget,
         plan::{SearchPlan, SelfPlay},
         python::{Session, ValueTargets},
         recipes::Declaration,
@@ -69,14 +70,6 @@ impl Search {
         };
         Ok(offset(iteration - 2)?..offset(iteration - 1)?)
     }
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum PolicyTarget {
-    Raw,
-    Pruned,
-    Lcb,
 }
 
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]

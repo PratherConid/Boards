@@ -1,15 +1,12 @@
-use super::super::{files, settings::Settings, store::Iteration, Result};
+use super::super::{files, store::Iteration, Result};
 use super::{
-    coverage::{self, Catalog},
+    coverage::{self, Catalog, Family},
     splits::{History, Ledger},
-    stats, Game, Partition, FORMAT,
+    stats, Game, Partition, Records, FORMAT,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::BTreeSet;
 
 #[derive(Serialize, Deserialize)]
 pub struct Reference {
@@ -33,17 +30,18 @@ pub struct Snapshot {
 
 /// Retained games and split assignments survive across collections. A fit
 /// only borrows the current window until the next collection is admitted.
-pub struct Dataset<'a> {
-    data: &'a Path,
+pub struct ReplayBuffer<'a> {
+    pub records: Records<'a>,
     ledger: Ledger,
     games: Vec<Game>,
 }
 
-pub struct Window<'a> {
-    pub games: &'a [Game],
-    pub history: &'a History,
+pub struct Window<'w, 'a> {
+    pub records: &'w mut Records<'a>,
+    pub games: &'w [Game],
+    pub history: &'w History,
     pub fresh_rows: usize,
-    pub probabilities: BTreeMap<String, f64>,
+    pub families: Vec<Family>,
 }
 
 fn overlap(games: &[&Game]) -> Vec<String> {
@@ -60,11 +58,11 @@ fn overlap(games: &[&Game]) -> Vec<String> {
         .collect()
 }
 
-impl<'a> Dataset<'a> {
-    pub fn open(data: &'a Path, history: History, games: Vec<Game>) -> Result<Self> {
+impl<'a> ReplayBuffer<'a> {
+    pub fn open(records: Records<'a>, history: History, games: Vec<Game>) -> Result<Self> {
         Ok(Self {
-            data,
-            ledger: Ledger::read(data, history)?,
+            ledger: Ledger::read(records.data, history)?,
+            records,
             games,
         })
     }
@@ -72,15 +70,15 @@ impl<'a> Dataset<'a> {
     pub fn freeze(
         &mut self,
         work: &Iteration,
-        cfg: &Settings,
+        seed: u64,
         catalog: &Catalog,
         mut fresh: Vec<Game>,
         offline: bool,
-    ) -> Result<Window<'_>> {
+    ) -> Result<Window<'_, 'a>> {
         let mut games = std::mem::take(&mut self.games);
         let ledger = &mut self.ledger;
-        let train = &cfg.training;
-        ledger.assign(self.data, &mut fresh, cfg.seed, train.validation)?;
+        let train = self.records.training;
+        ledger.assign(self.records.data, &mut fresh, seed, train.validation)?;
         let old = games.len();
         games.append(&mut fresh);
         let recent = &games[old..];
@@ -108,8 +106,7 @@ impl<'a> Dataset<'a> {
                 .collect()
         };
         let retained = indices.iter().map(|&i| &games[i]).collect::<Vec<_>>();
-        let (coverage, probabilities) =
-            coverage::report(catalog, recent, &retained, train, offline)?;
+        let (coverage, families) = coverage::index(catalog, recent, &retained, train, offline)?;
         let shared_tree_starts = overlap(&retained);
         if !shared_tree_starts.is_empty() {
             eprintln!(
@@ -153,10 +150,11 @@ impl<'a> Dataset<'a> {
         files::save(&work.folder.join("dataset.json"), &snapshot)?;
         self.games = snapshot.games;
         Ok(Window {
+            records: &mut self.records,
             games: &self.games,
             history: &ledger.history,
             fresh_rows: fresh_training_rows,
-            probabilities,
+            families,
         })
     }
 }
