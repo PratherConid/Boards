@@ -104,12 +104,13 @@ class Training(RunnerCase):
         cfg["sources"][0]["recipe"]["board"]["source"] = "cublatB(3, 2, 2);"
         cfg["gameConfigMatcher"]["cleg"] = ["cublatB(3, 2, 2);"]
         cfg["grid"] = dict(sideLens=[5, 3, 3], connPx=2, embedScale=2)
-        run = self.train("cube", cfg, "--past-occu", 8)
+        run = self.train("cube", cfg, "--past-occu", 8, "--past-action", 4)
         spec = load(run / "run.json")["spec"]
-        self.assertEqual(spec["encoderOptions"], {"nBound": 45, "pastOccu": 8})
+        self.assertEqual(spec["encoderOptions"], {"nBound": 45, "pastOccu": 8, "pastAction": 4})
         obs = replay_inputs(self, run, next((run / "data/games").glob("*.jsonl")))
-        nodes, _, slots, geometry = obs
-        self.assertEqual(nodes.shape, (12, 6 + 6 + 8 * 3))
+        nodes, context, slots, geometry = obs
+        self.assertEqual(nodes.shape, (12, 6 + 6 + 8 * 3 + 4))
+        self.assertEqual(context.shape, (1, 5 + 4 * 3))
         self.assertEqual(tuple(geometry.shape), (1, 45, 9))
         self.assertEqual(geometry[:, :, 0].sum(), 12)
         self.assertTrue(geometry[:, :, 1:].any())
@@ -155,6 +156,7 @@ class Training(RunnerCase):
         cfg["gameConfigMatcher"]["turns"][0] = {"kind": "any"}
         cfg["gameConfigMatcher"]["globalLimits"][0] = {"kind": "oneOf", "values": [None, 3]}
         cfg["encoderOptions"]["globalStoneBudget"] = [2, None]
+        cfg["encoderOptions"]["pastAction"] = 5
         cfg["sources"].append(second)
         run = self.train("resident", cfg, "--past-occu", 3, "--initial-games", 6)
         self.train("resident", None, "--past-occu", 2, error="encoderOptions.pastOccu")
@@ -182,7 +184,7 @@ class Training(RunnerCase):
         for game in load(second / "dataset.json")["fresh"]:
             raw = run / "data/games" / (game["raw"] + ".jsonl")
             record = load(raw)
-            self.assertEqual(record["encoderOptions"], {"nBound": 81, "pastOccu": 3,
+            self.assertEqual(record["encoderOptions"], {"nBound": 81, "pastOccu": 3, "pastAction": 5,
                                                         "includeSelection": True, "globalStoneBudget": [2, None]})
             teacher, = record["teachers"]
             self.assertTrue(teacher["policy"]["adaptive"])

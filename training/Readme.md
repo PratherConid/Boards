@@ -40,6 +40,7 @@ If you use [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c92
 | Data before the first update | `--min-rows` counts training rows | [`--initial-games N`](#choose-the-self-play-teacher) or `search.initialGames` counts complete games |
 | Games per subsequent iteration | `--games-per-iteration` | `--games-per-iteration` or `search.games` |
 | Previous Go boards | `--past-occu N` | [`--past-occu N`](#go-occupancy-history) or `encoderOptions.pastOccu` |
+| Previous Go actions | — | [`--past-action N`](#go-action-history) or `encoderOptions.pastAction` |
 | Go vertex bound | `--n-bound N` | [`--n-bound N`](#go-vertex-bound) or `encoderOptions.nBound` |
 | Full search budget | `--full-visits` | `--full-visits` or `search.visits` |
 | Concurrent games | `--gamegen-batch-size` | Up to `--workers` × `--games-per-worker` |
@@ -71,15 +72,36 @@ Each game checks the selected model when preparing its inputs. An oversized boar
 
 ### Go occupancy history
 
-Go graph networks and CNNs use the current board by default. Add `--past-occu N` with a positive integer to include the last N completed plies. The equivalent top-level run setting is `"encoderOptions": {"pastOccu": 8}` for eight past boards. Omit the option to disable history.
+Go graph networks and CNNs use the current board by default. Add `--past-occu N` with a positive integer to include the last N completed plies. The equivalent top-level run setting is `"encoderOptions": {"pastOccu": 8}` for eight past boards. Omit the option to disable occupancy history.
 
 ```powershell
 & $runner train --python $python --config training/go-run.json --run .\checkpoints\go\history --past-occu 8
 ```
 
-The encoder reads newest first, counts passes and repeats the actual starting board when a game is shorter than N plies. A saved variation includes the path leading up to its starting node. Choosing a site before choosing a stone color leaves history unchanged. Each past board adds one channel per color plus empty. With ordinary two-color Go and `nBound = 81`, the vertex width is 13 by default and 37 with `--past-occu 8`. Games that offer multiple colors on a turn add one channel for the selected site. [Channel order and superko](../Architecture.md#go-observations-and-history)
+The encoder reads newest first, counts passes and repeats the actual starting board when a game is shorter than N plies. A saved variation includes the path leading up to its starting node. Choosing a site before choosing a stone color leaves occupancy history unchanged. Each past board adds one channel per color plus empty. With ordinary two-color Go and `nBound = 81`, the vertex width is 13 by default and 37 with `--past-occu 8`. Games that offer multiple colors on a turn add one channel for the selected site. [Channel order and superko](../Architecture.md#go-observations-and-history)
 
-The run and exported model store the depth. Resume and warm start require it to match. To use a different depth, create a new run and optionally [retrain from raw games](#continue-initialize-or-reuse-data). Boards reconstructs the inputs from the saved events. Two compatible models can play each other with different depths.
+### Go action history
+
+Use `--past-action N` or `encoderOptions.pastAction` to give either Go network the last N [serialized actions](../Architecture.md#serialized-actions), newest first. N must be positive. Omit the option to disable it. You can combine both histories, for example `"encoderOptions": {"nBound": 81, "pastOccu": 2, "pastAction": 8}`.
+
+```powershell
+& $runner train --python $python --config training/go-cnn-run.json --run .\checkpoints\go\actions --past-action 8
+```
+
+Every Finish counts, including a forced Finish. A placement uses two slots, or three when the player explicitly chooses a color. A pass uses one. While choosing a color, the selected site is already the newest action. Earlier slots beyond the start of play are zero.
+
+| Play so far | Most recent four actions, newest first |
+| --- | --- |
+| Place at A | Finish, A, —, — |
+| Then pass | Finish, Finish, A, — |
+| Then select B | B, Finish, Finish, A |
+| Then choose color 2 and complete the move | Finish, stone 2, B, Finish |
+
+Each slot adds one channel per vertex and a global bit for each color plus Finish. With ordinary two-color Go and `nBound = 81`, `--past-action 8` increases the vertex width from 13 to 21 and the global width from 5 to 29. At a turn boundary, `--past-action 1` can show only Finish or an empty history.
+
+On 9×9, four ordinary placements fill eight action slots (672 additional floats). Four occupancy blocks use 972 additional floats and show the full board before each move. These counts measure stored features. The [graph network](networks.py) broadcasts global inputs to each vertex, so a smaller observation need not make inference faster.
+
+The run and exported model store both history depths. Resume and warm start require them to match. To use different depths, create a new run and optionally [retrain from raw games](#continue-initialize-or-reuse-data). Boards reconstructs both inputs from saved events, including the path to a variation. Two compatible models can play each other with different depths.
 
 ## Convolutional Go
 
@@ -190,7 +212,7 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 | `sources` | Each entry has a `recipe` object or filename and optional `weight` (positive integer), `family` and `lineage` fields. Weights define a repeating schedule. Weights 2 and 1 give the first source two games and the second one game per cycle. |
 | `gameConfigMatcher` | Required [game-specific predicates](#game-configuration-matchers) for accepting a setup. |
 | `encoder` | Registered Rust encoder. Go graph networks and CNNs use `go-graph-v4`, which encodes observations in vertex order. Othello uses `othello-v1`. The encoder supplies `layout.inputs` and `layout.outputs`. All sources must agree on the channels and their order. |
-| `encoderOptions` | Go accepts [`nBound`](#go-vertex-bound), [`pastOccu`](#go-occupancy-history) and [placement budget inputs](#go-placement-budget-inputs). Othello takes no options. |
+| `encoderOptions` | Go accepts [`nBound`](#go-vertex-bound), [`pastOccu`](#go-occupancy-history), [`pastAction`](#go-action-history) and [placement budget inputs](#go-placement-budget-inputs). Othello takes no options. |
 | `network` | `residual-graph-v1` takes `width` and `layers`. `residual-cnn-v2` defaults to `width` 64 and `layers` equal to the longest side. Its `kernelSize` applies only to residual blocks and defaults to 3 (odd and at least 3). `pointwise-v1` takes `width` and requires a single value and a single extra action. Graph and CNN models can keep `auxiliary: true` when `training.ownership` is zero. This preserves the ownership head for transfer and leaves its weights unchanged during fitting. By default the head exists only for positive ownership loss. |
 | `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
 | `search` | Set `games` per iteration, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. Choose [`initialGames` and `teacherPolicy`](#choose-the-self-play-teacher) for self-play. See [exploration settings](#self-play-exploration). |
@@ -386,7 +408,7 @@ New-Item -ItemType Directory -Force -Path $lab | Out-Null
 
 Standalone `selfplay` defaults to `--model uniform`. Use `--model default` to request the game's usual evaluator, or supply a registered ID or checkpoint path. Each invocation generates `--games` games with one evaluator. The Rust trainer coordinates the switch between iterations.
 
-`describe`, `selfplay` and `replay` accept `--encoder-options JSON` or the Go flags `--past-occu N` and `--n-bound N`. Use either flag alone or both together. An individual flag overrides just its field, so changing history depth during replay keeps the recorded bound. These flags configure the learner. A teacher always uses its own saved inputs. With no encoder flags, standalone self-play inherits a neural teacher’s settings or uses the game's defaults for a built-in teacher. Paired matches have no learner.
+`describe`, `selfplay` and `replay` accept `--encoder-options JSON` or any combination of the Go flags `--past-occu N`, `--past-action N` and `--n-bound N`. An individual flag overrides just its field, so changing a history depth during replay keeps the recorded bound. These flags configure the learner. A teacher always uses its own saved inputs. With no encoder flags, standalone self-play inherits a neural teacher’s settings or uses the game's defaults for a built-in teacher. Paired matches have no learner.
 
 `describe` prints the input and output layouts in `spec.layout` along with each declared source’s identity. Pass `--game-config-matcher <JSON>` to validate all sources and include the resolved predicate. Without this option the standalone command describes tensors only. A per-game Cleg program is parsed without being evaluated. Use a declared grid or vertex bound for that program. A fixed primary graph can provide its size if the bound is omitted. The runner resolves each player against the actual game when the task starts.
 
@@ -394,7 +416,7 @@ Runner outputs are created exclusively. Choose new names when repeating a comman
 
 - A fixed input is a full game configuration. A saved game uses the selected head, or a node specified by `--branch`. This restores the actual path, including chance, automatic moves and repetition history. Earlier moves receive no new targets. All current games can play with their [registered built-ins](../Readme.md#built-in-evaluators). Sampling algorithms are available in matches only. The `--sizes 6,8,6x8` shortcut is specific to Othello.
 - [Generated inputs](go.json) use a Cleg board with `"sampling": "per-game"` or `"sampling": "fixed"` plus a 32-bit `seed`. For Quantum Go supply its ordinary configuration fields under `rules`, excluding the board and game ID. For Dots and Boxes use `"rules": {"selector": "(all quad)"}`. For graph Chess and Amazons use their graph settings and optionally `"randomized": true`. A separate stream controls opening or face generation. A failed setup reports the task and seed.
-- **Replay** verifies masks, selected paths, visits, actors, chance outcomes, positions and terminal supervision. The saved board and events are sufficient. `--audit` also reruns the recipe. `--features` reconstructs vertex observations from the recorded encoder and options. Standalone replay supplies graph topology. `--past-occu N` changes the depth for that replay. `--encoder ID` starts from that encoder's defaults. `--learner run.json` uses the specified run's exact contract, including its grid and geometry for a CNN. Use this flag on its own without encoder overrides. `--extract` writes a normal game JSON file for the Boards UI.
+- **Replay** verifies masks, selected paths, visits, actors, chance outcomes, positions and terminal supervision. The saved board and events are sufficient. `--audit` also reruns the recipe. `--features` reconstructs vertex and global observations from the recorded encoder and options. Standalone replay supplies graph topology. `--past-occu N` and `--past-action N` override the respective depths for that replay. `--encoder ID` starts from that encoder's defaults. `--learner run.json` uses the specified run's exact contract, including its grid and geometry for a CNN. Use this flag on its own without encoder overrides. `--extract` writes a normal game JSON file for the Boards UI.
 - **Batching** uses `--workers` native threads with `--games-per-worker` independent games each. A game awaits one evaluation at a time. `--batch-size` caps positions. The trainer’s defaults allow six concurrent games, so six is the largest possible batch even with a limit of 16. `--batch-mib` caps packed inputs (default 32 MiB), `--cache-mib` budgets prediction caching (64 MiB, zero disables) and `--wait-us` controls intentional waiting (zero by default). `--inference-timeout-ms` optionally terminates a stalled worker during model load or a single batch exchange. Idle time is excluded. The deadline is disabled by default. Keep total AI parallelism on this laptop [below 16](../Architecture.md#contract-checks), including library threads.
 - **Metrics** report queue capacity, batch counts and size distribution, input bytes, vertices, directed graph edges or grid cells, cache hits, merges, forward time, visit counts and decision latency. `meanQueueUs` averages waiting time over evaluated and merged requests. Forward time covers the whole worker exchange. Waiting can overlap, so use `playingSeconds` for elapsed play and `seconds` for elapsed time including model load.
 

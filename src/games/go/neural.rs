@@ -26,6 +26,22 @@ fn bits(n: u64) -> usize {
     (u64::BITS - n.leading_zeros()) as usize
 }
 
+// Validate model-declared depths before allocating channels, including on wasm32.
+fn reserve_history(
+    names: &mut Vec<String>,
+    additional: Option<u64>,
+    expected: Option<usize>,
+) -> Result<()> {
+    let too_large = "Go history layout is too large.";
+    let count = additional.ok_or(too_large)?;
+    let width = (names.len() as u64).checked_add(count).ok_or(too_large)?;
+    if expected.is_some_and(|n| n as u64 != width) {
+        return Err("Go encoder options disagree with the model's input layout.".into());
+    }
+    let count = usize::try_from(count).map_err(|_| too_large)?;
+    names.try_reserve_exact(count).map_err(|_| too_large.into())
+}
+
 /// Channel k encodes max(0, 1 - value / 2^k), including for zero.
 fn clamp_scale(value: u64, width: usize) -> impl Iterator<Item = f32> {
     let mut scaled = value as f32;
@@ -85,12 +101,12 @@ impl Config {
     fn codec(&self, mut encoding: Encoding<'_>) -> Result<Codec<Go>> {
         let c = self;
         let input = Descriptor::resolve(c, &mut encoding)?;
-        let (sites, vertex) = VertexLayout::new(c, &input, encoding.expected_inputs)?;
-        let (context, global) = Context::new(c, &input)?;
-        let inputs = InputLayout { vertex, global };
         let mut extras = Vec::new();
         color_fields(&mut extras, "stone", c.stones.len());
         extras.push("finish".into());
+        let (sites, vertex) = VertexLayout::new(c, &input, encoding.expected_inputs)?;
+        let (context, global) = Context::new(c, &input, &extras, encoding.expected_inputs)?;
+        let inputs = InputLayout { vertex, global };
         let mut ownership = vec!["neutral".into()];
         color_fields(&mut ownership, "stone", c.stones.len());
         color_fields(&mut ownership, "territory", c.stones.len());
@@ -104,10 +120,30 @@ impl Config {
             move |game: &Go, p, draft| {
                 let turns = &game.config.turns;
                 let turn = &turns[p.ply % turns.len()];
-                Ok(crate::ai::Features {
+                let mut features = crate::ai::Features {
                     nodes: sites.encode(&p.state, turn, draft)?,
                     context: context.encode(&p.state.world, p.ply),
-                })
+                };
+                if sites.action_channels.is_empty() {
+                    return Ok(features);
+                }
+                // Pair the site plane and policy extras for the same action.
+                // The draft belongs to this observation only.
+                let vertices = game.info.board.len();
+                let history = p.state.world.history.actions(game.info.finish());
+                let actions = draft.iter().rev().copied().chain(history);
+                let blocks = context.action_blocks(&mut features.context);
+                let slots = sites.action_channels.clone().zip(blocks);
+                for ((channel, block), action) in slots.zip(actions) {
+                    if action < vertices {
+                        features.nodes[action * sites.stride + channel] = 1.;
+                    } else {
+                        *block
+                            .get_mut(action - vertices)
+                            .ok_or("Invalid Go action.")? = 1.;
+                    }
+                }
+                Ok(features)
             },
             ValueHead::Seats,
         ))

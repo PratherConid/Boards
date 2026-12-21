@@ -1,6 +1,8 @@
 //! Resolve the Go vertex channels once per codec. All draws for a model use
 //! its saved bound, even when their Cleg programs produce different sizes.
-use super::{bits, clamp_scale, color_fields, Descriptor, InputLayout, Result, State};
+use super::{
+    bits, clamp_scale, color_fields, reserve_history, Descriptor, InputLayout, Result, State,
+};
 use crate::go::{
     config::{Config, Turn},
     World,
@@ -14,8 +16,9 @@ pub(super) struct VertexLayout {
     group_size: usize,
     group_scale: f32,
     selected: Option<usize>,
-    past: usize,
-    stride: usize,
+    past_occupancy: Range<usize>,
+    pub(super) action_channels: Range<usize>,
+    pub(super) stride: usize,
 }
 
 fn occupancy_fields(names: &mut Vec<String>, name: &str, colors: usize) {
@@ -46,23 +49,17 @@ impl VertexLayout {
             names.push("selected".into());
             names.len() - 1
         });
-        let past = names.len();
-        // Check the declared width before allocating history or narrowing to
-        // a host index, including when loading a model on wasm32.
-        let width = steps
+        let actions = input.past_action.unwrap_or(0);
+        let additional = steps
             .checked_mul((colors + 1) as u64)
-            .and_then(|n| n.checked_add(past as u64))
-            .ok_or("Go occupancy layout is too large.")?;
-        if expected.is_some_and(|inputs| inputs.vertex.len() as u64 != width) {
-            return Err("Go encoder options disagree with the model's vertex channels.".into());
-        }
-        let stride = usize::try_from(width).map_err(|_| "Go occupancy layout is too large.")?;
-        names
-            .try_reserve_exact(stride - past)
-            .map_err(|_| "Go occupancy layout is too large.")?;
+            .and_then(|n| n.checked_add(actions));
+        reserve_history(&mut names, additional, expected.map(|i| i.vertex.len()))?;
+        let start = names.len();
         for k in 1..=steps {
             occupancy_fields(&mut names, &format!("pastOccupancy.{k}"), colors);
         }
+        let past_occupancy = start..names.len();
+        names.extend((1..=actions).map(|k| format!("pastAction.{k}")));
         let layout = Self {
             colors,
             legal,
@@ -70,8 +67,9 @@ impl VertexLayout {
             group_size,
             group_scale: 1. / bound as f32,
             selected,
-            past,
-            stride,
+            action_channels: past_occupancy.end..names.len(),
+            past_occupancy,
+            stride: names.len(),
         };
         Ok((layout, names))
     }
@@ -80,7 +78,8 @@ impl VertexLayout {
     fn occupancy(&self, nodes: &mut [f32], world: &World) {
         let mut boards = world.history.boards();
         let mut cells = world.cells();
-        for offset in std::iter::once(0).chain((self.past..self.stride).step_by(self.colors + 1)) {
+        let past = self.past_occupancy.clone().step_by(self.colors + 1);
+        for offset in std::iter::once(0).chain(past) {
             cells = boards.next().unwrap_or(cells);
             for (row, &color) in nodes.chunks_exact_mut(self.stride).zip(cells) {
                 let channel = if color == 0 {

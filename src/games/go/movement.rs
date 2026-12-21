@@ -1,7 +1,7 @@
 use super::{
     algo::{Captured, GoAlgoState, Group},
     config::Turn,
-    history::Repetition,
+    history::{Played, Repetition},
     Go, World,
 };
 use crate::Id;
@@ -223,7 +223,13 @@ impl Go {
         })
     }
 
-    pub(super) fn place(&self, world: &World, ply: usize, m: &Placement) -> World {
+    pub(super) fn place(
+        &self,
+        world: &World,
+        ply: usize,
+        m: &Placement,
+        color_action: Option<Id>,
+    ) -> World {
         let t = &self.config.turns[ply % self.config.turns.len()];
         let graph = &self.info.board;
         let stone = m.stone;
@@ -241,7 +247,11 @@ impl Go {
             }
         });
         removed.extend(own);
-        self.commit_placement(world, ply, board, removed.len(), stone)
+        let played = Played::Place {
+            site: m.site,
+            color_action,
+        };
+        self.commit_placement(world, ply, board, removed.len(), stone, Some(played))
     }
 
     fn commit_placement(
@@ -251,11 +261,12 @@ impl Go {
         board: GoAlgoState,
         captures: usize,
         stone: u64,
+        played: Option<Played>,
     ) -> World {
         let actor = self.config.turns[ply % self.config.turns.len()]
             .player
             .index();
-        let mut next = self.advance(world, ply, board, captures);
+        let mut next = self.advance(world, ply, board, captures, played);
         let k = Id::new(stone - 1).index();
         next.placements[k][actor] += 1;
         next.totals[k] += 1;
@@ -288,7 +299,7 @@ impl Go {
         {
             return Err("Superko");
         }
-        Ok(self.commit_placement(world, ply, board, removed.len(), actor + 1))
+        Ok(self.commit_placement(world, ply, board, removed.len(), actor + 1, None))
     }
 
     /// Losing alternatives to resolution changes occupancy without scoring captures.
@@ -308,15 +319,24 @@ impl Go {
     }
 
     fn commit_pass(&self, world: &World, ply: usize, board: GoAlgoState, captures: usize) -> World {
-        let mut next = self.advance(world, ply, board, captures);
+        let mut next = self.advance(world, ply, board, captures, Some(Played::Pass));
         next.passes += 1;
         next
     }
 
-    fn advance(&self, world: &World, ply: usize, board: GoAlgoState, captures: usize) -> World {
+    fn advance(
+        &self,
+        world: &World,
+        ply: usize,
+        board: GoAlgoState,
+        captures: usize,
+        played: Option<Played>,
+    ) -> World {
         let turns = &self.config.turns;
         let mut next = world.clone();
-        next.history = world.history.advance(&board, (ply + 1) % turns.len());
+        next.history = world
+            .history
+            .advance(&board, (ply + 1) % turns.len(), played);
         next.board = board;
         next.captures[turns[ply % turns.len()].player.index()] += captures;
         next

@@ -320,7 +320,7 @@ impl Game for Go {
             let m = self
                 .selected(legal, &choice.offsets())
                 .ok_or("Illegal Go placement.")?;
-            self.place(world, p.ply, m)
+            self.place(world, p.ply, m, choice.selections.get(1).copied())
         };
         Ok(self.position(next, p.ply + 1))
     }

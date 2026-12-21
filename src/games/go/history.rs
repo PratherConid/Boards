@@ -2,6 +2,7 @@
 //! its own immutable path of completed plies, including repeated boards.
 mod index;
 use super::{algo::GoAlgoState, config::Ko, id_set::IdSet};
+use crate::Id;
 use index::Index;
 use std::{
     cell::{Ref, RefCell},
@@ -16,9 +17,18 @@ pub(super) struct HistoryManager {
     index: RefCell<Rc<Index>>,
 }
 
+/// Keep the actual selections inline. A forced color has no action ID in
+/// the move, and a self-capture can erase the site from the resulting board.
+pub(super) enum Played {
+    Pass,
+    Place { site: Id, color_action: Option<Id> },
+}
+
 struct Ply {
     id: PositionId,
     cells: Rc<[u64]>,
+    // The opening and Quantum Go settlements have no ordinary Go move.
+    played: Option<Played>,
     parent: Option<Rc<Ply>>,
 }
 
@@ -66,7 +76,7 @@ impl HistoryManager {
     }
 
     pub fn start(self: &Rc<Self>, board: &GoAlgoState) -> History {
-        self.record(board, 0, None)
+        self.record(board, 0, None, None)
     }
 
     fn record(
@@ -74,6 +84,7 @@ impl HistoryManager {
         board: &GoAlgoState,
         slot: usize,
         parent: Option<&History>,
+        played: Option<Played>,
     ) -> History {
         let (id, cells) = Rc::make_mut(&mut self.index.borrow_mut()).record(self.slot(slot), board);
         let mut seen = parent.map(|h| h.seen.clone()).unwrap_or_default();
@@ -85,6 +96,7 @@ impl HistoryManager {
             tip: Rc::new(Ply {
                 id,
                 cells,
+                played,
                 parent: parent.map(|h| Rc::clone(&h.tip)),
             }),
             revisited,
@@ -114,14 +126,30 @@ impl History {
         });
     }
 
-    pub fn advance(&self, board: &GoAlgoState, slot: usize) -> Self {
-        self.manager.record(board, slot, Some(self))
+    pub fn advance(&self, board: &GoAlgoState, slot: usize, played: Option<Played>) -> Self {
+        self.manager.record(board, slot, Some(self), played)
+    }
+
+    fn plies(&self) -> impl Iterator<Item = &Ply> {
+        std::iter::successors(Some(self.tip.as_ref()), |ply| ply.parent.as_deref())
     }
 
     /// Completed occupancies from this position back to the initial board.
     pub fn boards(&self) -> impl Iterator<Item = &[u64]> {
-        std::iter::successors(Some(self.tip.as_ref()), |ply| ply.parent.as_deref())
-            .map(|ply| ply.cells.as_ref())
+        self.plies().map(|ply| ply.cells.as_ref())
+    }
+
+    /// Every completed Go move ends with Finish, including a pass.
+    pub fn actions(&self, finish: usize) -> impl Iterator<Item = usize> + '_ {
+        self.plies()
+            .map_while(|ply| ply.played.as_ref())
+            .flat_map(move |played| {
+                let reversed = match played {
+                    Played::Pass => [None, None],
+                    Played::Place { site, color_action } => [*color_action, Some(*site)],
+                };
+                std::iter::once(finish).chain(reversed.into_iter().flatten().map(Id::index))
+            })
     }
 
     pub fn check<'a>(&'a self, board: &'a GoAlgoState, slot: usize) -> KoCheck<'a> {

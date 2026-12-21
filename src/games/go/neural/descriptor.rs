@@ -1,6 +1,6 @@
 //! Budget inputs are an explicit part of the model layout. Each requested
 //! block has a finite-limit bit followed by Goes' remaining-count ramps.
-use super::{bits, clamp_scale, Encoding, GameConfigMatcher, Result};
+use super::{bits, clamp_scale, reserve_history, Encoding, GameConfigMatcher, InputLayout, Result};
 use crate::go::{
     config::{Config, MAX_LIMIT},
     World,
@@ -13,6 +13,7 @@ use serde_json::Value;
 pub(super) struct Descriptor {
     pub n_bound: u64,
     pub past_occu: Option<u64>,
+    pub past_action: Option<u64>,
     #[serde(default)]
     pub include_selection: bool,
     player_stone_budget: Option<Vec<Vec<Option<usize>>>>,
@@ -40,8 +41,8 @@ impl Descriptor {
         }
         let input: Self = serde_json::from_value(Value::Object(options.clone()))
             .map_err(|e| format!("Invalid Go input descriptor: {e}"))?;
-        if input.n_bound == 0 || input.past_occu == Some(0) {
-            return Err("Go nBound and pastOccu must be positive integers.".into());
+        if input.n_bound == 0 || input.past_occu == Some(0) || input.past_action == Some(0) {
+            return Err("Go nBound, pastOccu and pastAction must be positive integers.".into());
         }
         if selection && !input.include_selection {
             return Err(
@@ -70,11 +71,18 @@ struct Budget {
 pub(super) struct Context {
     turns: usize,
     budgets: Vec<Budget>,
+    action_start: usize,
+    extra_count: usize,
     width: usize,
 }
 
 impl Context {
-    pub fn new(c: &Config, input: &Descriptor) -> Result<(Self, Vec<String>)> {
+    pub fn new(
+        c: &Config,
+        input: &Descriptor,
+        extras: &[String],
+        expected: Option<&InputLayout>,
+    ) -> Result<(Self, Vec<String>)> {
         let turns = c.turns.len();
         let mut names: Vec<_> = (0..turns).map(|i| format!("turn.{i}")).collect();
         names.extend((0..=turns).map(|i| format!("consecutivePasses.{i}")));
@@ -124,14 +132,27 @@ impl Context {
             None => {}
             _ => return Err(mismatch.into()),
         }
+        let action_start = names.len();
+        let depth = input.past_action.unwrap_or(0);
+        let additional = depth.checked_mul(extras.len() as u64);
+        reserve_history(&mut names, additional, expected.map(|i| i.global.len()))?;
+        for k in 1..=depth {
+            names.extend(extras.iter().map(|extra| format!("pastAction.{k}.{extra}")));
+        }
         Ok((
             Self {
                 turns,
                 budgets,
+                action_start,
+                extra_count: extras.len(),
                 width: names.len(),
             },
             names,
         ))
+    }
+
+    pub fn action_blocks<'a>(&self, values: &'a mut [f32]) -> impl Iterator<Item = &'a mut [f32]> {
+        values[self.action_start..].chunks_exact_mut(self.extra_count)
     }
 
     pub fn encode(&self, world: &World, ply: usize) -> Vec<f32> {
@@ -151,6 +172,7 @@ impl Context {
             };
             values.extend(clamp_scale(limit - used, b.width));
         }
+        values.resize(self.width, 0.);
         values
     }
 }

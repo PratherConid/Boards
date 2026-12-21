@@ -12,6 +12,10 @@ pub(super) struct GoInputs {
     #[arg(long, value_name = "N")]
     #[serde(skip_serializing_if = "Option::is_none")]
     past_occu: Option<NonZeroU64>,
+    /// Number of previous serialized Go actions, including every Finish.
+    #[arg(long, value_name = "N")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    past_action: Option<NonZeroU64>,
     /// Go vertex bound for liberty and group size features.
     #[arg(long, value_name = "N")]
     #[serde(skip_serializing_if = "Option::is_none")]

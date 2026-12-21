@@ -26,6 +26,7 @@ fn matcher() -> Value {
     m
 }
 
+mod actions;
 mod matching;
 
 fn options(depth: usize) -> serde_json::Map<String, Value> {
@@ -227,20 +228,25 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
     let root = super::super::tests::play(&game, &game.initial().unwrap(), &[0]);
     let mut analysis = Analysis::new(game.as_ref()).unwrap();
     for depth in [2, 8] {
-        let codec = game
-            .encoder()
-            .configure(&game, &options(depth), None)
-            .unwrap();
+        let mut opts = options(depth);
+        opts.insert("pastAction".into(), json!(4));
+        let codec = game.encoder().configure(&game, &opts, None).unwrap();
         let channels = &codec.contract.layout.inputs.vertex;
         let stride = channels.len();
         let past = channel(channels, "pastOccupancy.1.1");
+        let action = channel(channels, "pastAction.2");
         let mut model = json!(ModelSpec::new(codec.contract, single_color_matcher()).unwrap());
         model["network"] = json!({"kind":"residual-graph-v1"});
         analysis
             .select(&game, "neural", Some(model.clone()))
             .unwrap();
-        model["encoderOptions"]["pastOccu"] = json!(depth + 1);
-        assert!(analysis.select(&game, "neural", Some(model)).is_err());
+        for (key, invalid) in [("pastOccu", depth as u64 + 1), ("pastAction", 1 << 32)] {
+            let mut malformed = model.clone();
+            malformed["encoderOptions"][key] = json!(invalid);
+            assert!(analysis
+                .select(&game, "neural", Some(malformed))
+                .is_err_and(|e| e.contains("input layout")));
+        }
         let settings = serde_json::from_value(json!({"seed":1,"visits":2})).unwrap();
         let request = analysis
             .start(
@@ -270,6 +276,8 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
         assert_eq!(nodes[stride + past + 2], 1.0); // It was empty on the recorded board.
         assert_eq!(nodes[past], 1.0); // Black on 0 at the preceding ply.
         assert_eq!(nodes[past + 3 + 2], 1.0); // Empty two plies ago.
+        assert_eq!(nodes[stride + action], 1.0); // Simulation site, after Finish.
+        assert_eq!(nodes[action + 2], 1.0); // Recorded site, after the preceding Finish.
         assert_eq!(game.history.len(), 2);
         analysis.cancel();
         assert_eq!(game.history.len(), 2);
