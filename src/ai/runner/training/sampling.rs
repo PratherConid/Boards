@@ -1,7 +1,10 @@
 //! Family selection is independent of generation quotas. A row allowance
 //! can interrupt a batch, but never a decision with several trained prefixes.
 use super::{
-    data::{window::Window, Locator},
+    data::{
+        window::{Mode, Window},
+        Locator,
+    },
     Result,
 };
 use crate::game::Sampler;
@@ -20,7 +23,9 @@ pub struct Draw {
 #[derive(Serialize, Deserialize)]
 pub struct State {
     rng: u64,
-    fresh: usize,
+    /// Rows which earn samplesPerFresh. The first self-play fit has its
+    /// own allowance and does not contribute to the fractional balance.
+    rated_rows: usize,
     blocked: usize,
     pending: Option<Draw>,
     pub exposure: BTreeMap<String, usize>,
@@ -30,7 +35,7 @@ impl State {
     pub fn new(seed: u64) -> Self {
         Self {
             rng: seed,
-            fresh: 0,
+            rated_rows: 0,
             blocked: 0,
             pending: None,
             exposure: BTreeMap::new(),
@@ -65,17 +70,18 @@ impl Window<'_, '_> {
             (&self.games[family.games[i]], offset - base)
         } else {
             let g = &self.games[family.games[rng.index(family.games.len())]];
-            (g, rng.index(g.decisions))
+            (g, rng.index(g.retained.decisions))
         };
         Some(Draw {
             loc: game.loc.clone(),
-            index,
+            index: game.retained.first_decision + index,
         })
     }
 }
 
 pub struct Draws<'a> {
     state: &'a mut State,
+    waiting: bool,
     limit: usize,
     fraction: f64,
     deferred: usize,
@@ -86,18 +92,26 @@ pub struct Draws<'a> {
 }
 
 impl<'a> Draws<'a> {
-    pub fn new(state: &'a mut State, fresh_rows: usize, rate: f64) -> Result<Self> {
-        let previous = credit(state.fresh, rate)?.0;
-        state.fresh = state
-            .fresh
-            .checked_add(fresh_rows)
-            .ok_or("Training row count overflow.")?;
-        let (allowance, fraction) = credit(state.fresh, rate)?;
-        let limit = (allowance - previous)
-            .checked_add(state.blocked)
-            .ok_or("Deferred credit overflow.")?;
+    pub fn new(state: &'a mut State, window: &Window, steps: usize, rate: f64) -> Result<Self> {
+        let (limit, fraction) = match window.mode {
+            Mode::Collecting => (0, credit(state.rated_rows, rate)?.1),
+            Mode::SelfPlay if steps == 0 => (window.total_rows, 0.),
+            Mode::SelfPlay | Mode::Offline => {
+                let previous = credit(state.rated_rows, rate)?.0;
+                state.rated_rows = state
+                    .rated_rows
+                    .checked_add(window.fresh_rows)
+                    .ok_or("Training row count overflow.")?;
+                let (allowance, fraction) = credit(state.rated_rows, rate)?;
+                let limit = (allowance - previous)
+                    .checked_add(state.blocked)
+                    .ok_or("Deferred credit overflow.")?;
+                (limit, fraction)
+            }
+        };
         Ok(Self {
             state,
+            waiting: window.mode == Mode::Collecting,
             limit,
             fraction,
             deferred: 0,
@@ -146,8 +160,12 @@ impl<'a> Draws<'a> {
         // Step limits cannot bank a backlog. Only fractional credit and
         // credit blocked by an unaffordable move are carried to the next fit.
         let unused = self.limit - self.used;
-        self.state.blocked = if self.deferred > 0 { unused } else { 0 };
-        let reason = if self.deferred > 0 {
+        if !self.waiting {
+            self.state.blocked = if self.deferred > 0 { unused } else { 0 };
+        }
+        let reason = if self.waiting {
+            "min rows"
+        } else if self.deferred > 0 {
             "deferred decision"
         } else if unused > 0 {
             "step limit"

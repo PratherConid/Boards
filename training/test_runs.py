@@ -7,6 +7,42 @@ from test_support import RunnerCase, load, save, small_go
 
 
 class Runs(RunnerCase):
+    def test_min_rows_across_collections_and_resume(self):
+        cfg = small_go()
+        cfg["search"]["games"] = 1
+        cfg["training"]["validation"] = 0
+        cfg["sources"][0]["recipe"]["rules"]["forcedPassOnly"] = True
+        cfg["gameConfigMatcher"]["forcedPassOnly"]["values"] = [True]
+        run = self.train("threshold", cfg, "--min-rows", 4)
+        first = run / "i-000001"
+        self.assertEqual(load(first / "dataset.json")["windowRows"], 0)
+        self.assertEqual(load(first / "metrics.json")["training"]["constraint"], "min rows")
+        self.assertIsNone(load(first / "manifest.json")["candidate"])
+
+        # Finish the entire second collection. All nine rows count for the
+        # first allowance, even though only the latest four can be drawn.
+        self.train("threshold", None, "--iterations", 2, "--games-per-iteration", 2)
+        second = run / "i-000002"
+        data = load(second / "dataset.json")
+        self.assertEqual(data["totals"], dict(training=9, uniform=9, validation=0))
+        self.assertEqual((data["windowRows"], data["freshTrainingRows"]), (4, 6))
+        family = data["coverage"]["families"]["source:0"]
+        self.assertEqual((family["fresh"]["rows"], family["train"]["rows"]), (6, 4))
+        self.assertEqual(family["train"]["prefixes"]["0"]["rows"], 4)
+        self.assertEqual([(g["id"], g["retained"]["firstDecision"]) for g in data["games"]], [(1, 2), (2, 0)])
+        self.assertEqual(load(second / "metrics.json")["training"]["sampleLimit"], 9)
+        self.assertEqual(load(second / "collection.json")["teacher"]["id"], "uniform")
+
+        # Grow faster than the new data to recover a partial game and a
+        # previously evicted game. Only the three network rows drive growth.
+        self.train("threshold", None, "--iterations", 3, "--taper-window-exponent", 1, "--expand-window-per-row", 2)
+        third = run / "i-000003"
+        data = load(third / "dataset.json")
+        self.assertEqual(load(third / "collection.json")["teacherIteration"], 2)
+        self.assertEqual(data["windowRows"], 10)
+        self.assertEqual([(g["id"], g["retained"]["rows"]) for g in data["games"]], [(0, 1), (1, 3), (2, 3), (3, 3)])
+        self.assertEqual(load(third / "metrics.json")["training"]["sampleLimit"], 9)
+
     def test_training_requires_an_explicit_match_for_every_source(self):
         cfg = small_go()
         matcher = cfg.pop("gameConfigMatcher")
@@ -22,8 +58,8 @@ class Runs(RunnerCase):
         short = copy.deepcopy(cfg["sources"][0])
         short["recipe"]["rules"]["maxPlies"] = 1
         cfg["sources"].insert(0, short)
-        cfg["training"].update(validation=0)
-        cfg["search"].update(initialGames=1, games=1, opening=1)
+        cfg["training"].update(validation=0, minRows=1)
+        cfg["search"].update(games=1, opening=1)
         run = self.train("empty", cfg)
         first = run / "i-000001"
         self.assertIsNone(load(first / "manifest.json")["candidate"])
@@ -66,7 +102,9 @@ class Runs(RunnerCase):
         plan = load(second / "collection.json")
         self.assertEqual((plan["startIndex"], plan["games"], plan["plan"]["visits"]), (4, 2, 7))
         training = load(second / "metrics.json")["training"]
-        self.assertEqual((training["learningRate"], training["totalSteps"], training["samples"]), (0.01, 2, 1))
+        self.assertEqual(load(work / "metrics.json")["training"]["learningRate"], 0.01)
+        self.assertAlmostEqual(training["learningRate"], 0.01 * manifest["settings"]["training"]["decay"])
+        self.assertEqual((training["totalSteps"], training["samples"]), (2, 1))
         self.assertEqual(load(run / "run.json"), manifest)
         self.assertEqual(load(run / "latest.json"), {"iteration": 2})
         self.train("repair", None, "--iterations", 3)
@@ -76,25 +114,28 @@ class Runs(RunnerCase):
 
     def test_deferred_move_survives_restart_and_eviction(self):
         cfg = small_go()
-        cfg["seed"] = 7  # Draw the two-prefix move first, then the one-prefix move.
+        cfg["seed"] = 11  # After the first fit, draw the two-prefix move, then the one-prefix move.
         rules = cfg["sources"][0]["recipe"]["rules"]
         rules.update(forcedPassOnly=True, maxPlies=2)
         rules["turns"][0]["stones"] = [1, 2]
         matcher = cfg["gameConfigMatcher"]
         matcher["forcedPassOnly"]["values"] = [True]
         matcher["turns"][0]["values"] = [rules["turns"][0]]
-        cfg["search"].update(initialGames=1, games=1)
-        cfg["training"].update(validation=0, windowGames=1, samplesPerFresh=0.5, sampleBy="game")
-        run = self.train("deferred", cfg)
-        first, second = run / "i-000001", run / "i-000002"
-        self.assertIsNone(load(first / "manifest.json")["candidate"])
-        self.assertEqual(load(first / "metrics.json")["training"]["deferredRows"], 2)
+        cfg["search"]["games"] = 1
+        cfg["training"].update(validation=0, minRows=2, expandWindowPerRow=0, samplesPerFresh=0.5, sampleBy="game")
+        run = self.train("deferred", cfg, "--iterations", 2)
+        second, third = run / "i-000002", run / "i-000003"
+        dataset = load(second / "dataset.json")
+        # The cutoff bisects a two-prefix decision. Both prefixes must remain available.
+        self.assertEqual((dataset["windowRows"], dataset["games"][0]["retained"]["rows"]), (2, 3))
+        self.assertEqual(load(second / "manifest.json")["candidate"], 1)
+        self.assertEqual(load(second / "metrics.json")["training"]["deferredRows"], 2)
         # Resuming must be able to regenerate the evicted game's features.
-        cache = next((run / "data/features").glob("*.msgpack"))
+        cache = run / "data/features/1.msgpack"
         cache.unlink()
-        self.train("deferred", None, "--iterations", 2)
+        self.train("deferred", None, "--iterations", 3)
         self.assertTrue(cache.exists())
-        metrics = load(second / "metrics.json")["training"]
+        metrics = load(third / "metrics.json")["training"]
         self.assertEqual((metrics["steps"], metrics["samples"], metrics["effectiveWeight"]), (1, 3, 2))
         heads = metrics["headSums"]
         value = sum(heads[h] for h in ("value", "valueLong", "valueMedium", "valueShort")) / 4
@@ -104,11 +145,11 @@ class Runs(RunnerCase):
         self.assertEqual(metrics["batches"], [dict(decisions=2, rows=3, count=1)])
         self.assertEqual(metrics["uniqueDecisions"], 2)
         import onnx
-        metadata = onnx.load(second / "candidate.onnx").metadata_props
+        metadata = onnx.load(third / "candidate.onnx").metadata_props
         model = json.loads(next(p.value for p in metadata if p.key == "boards"))
         self.assertEqual(model["gameConfigMatcher"], load(run / "run.json")["spec"]["gameConfigMatcher"])
         provenance = json.loads(next(p.value for p in metadata if p.key == "boards.training"))
-        self.assertEqual(provenance["drawsThisRun"], {"source:0": 2})
+        self.assertEqual(provenance["drawsThisRun"], {"source:0": 4})
 
     def test_game_split_and_zero_weight_ownership_transfer(self):
         import torch
@@ -121,14 +162,18 @@ class Runs(RunnerCase):
 
         cfg["gameConfigMatcher"]["cleg"] = [rectangle(n)["board"]["source"] for n in (4, 5, 6)]
         cfg["sources"] = [dict(family=str(n), recipe=rectangle(n)) for n in (4, 5)]
-        cfg["training"].update(familyWeights={"4": 2, "5": 5}, sampleBy="decision")
+        cfg["training"].update(minRows=9, familyWeights={"4": 2, "5": 5}, sampleBy="decision")
         first = self.train("coverage", cfg) / "i-000001"
-        coverage = load(first / "dataset.json")["coverage"]
+        dataset = load(first / "dataset.json")
+        self.assertEqual(dataset["totals"], dict(training=9, uniform=9, validation=3))
+        coverage = dataset["coverage"]
         self.assertEqual(len(load(first.parent / "run.json")["spec"]["gameConfigMatcher"]["cleg"]), 3)
         # Both board sizes have two games. Only one game goes to validation.
         self.assertCountEqual([(s["train"], s["valid"]) for s in coverage["sources"]], [(2, 0), (1, 1)])
         report = load(first / "metrics.json")
+        self.assertEqual(report["training"]["sampleLimit"], 9)
         valid = report["validation"]
+        self.assertEqual(valid["overall"]["rows"], 1)
         self.assertGreater(valid["overall"]["uniformPolicy"], 0)
         phases = [v for k, v in valid.items() if k.startswith("phase.")]
         self.assertEqual(sum(s["rows"] for s in phases), valid["overall"]["rows"])
@@ -158,8 +203,8 @@ class Runs(RunnerCase):
         cfg = small_go()
         source, = cfg["sources"]
         cfg["sources"] = [dict(source, family=f) for f in ("rare", "common")]
-        cfg["search"]["initialGames"] = 6
-        cfg["training"].update(windowGames=2, familyWeights={"rare": 3})
+        cfg["search"]["games"] = 6
+        cfg["training"].update(minRows=5, familyWeights={"rare": 3})
         parent = self.train("producer", cfg)
         work = parent / "i-000001"
         saved = load(work / "dataset.json")
@@ -201,6 +246,10 @@ class Runs(RunnerCase):
         for field in ("grid", "encoderOptions", "layout"):
             self.assertEqual(replay["contract"][field], load(cnn / "run.json")["spec"][field])
         self.assertCountEqual([g["key"] for g in converted], [g["key"] for g in saved["games"]])
+        def retained(items):
+            return {tuple(g["key"]): g["retained"] for g in items}
+
+        self.assertEqual(retained(converted), retained(saved["games"]))
         for game in converted:
             original = parent / "data/games" / f"{game['key'][2]}.jsonl"
             self.assertEqual(load(cnn / "data/games" / f"{game['id']}.jsonl"), load(original))

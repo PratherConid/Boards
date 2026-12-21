@@ -91,7 +91,7 @@ These priorities reflect how directly each issue could affect play. The [self-pl
 
 These Go experiments expand the work on [self-play strategies](#training-experiments) and [prediction targets](#search-and-evaluation).
 
-- [ ] **23 · Compare replay sampling and window sizes.** Compare the existing [game and decision sampling modes](training/Readme.md#sampling-and-validation) within each board family. Uniform game sampling gives each decision in a short game more weight. Separately test the starters’ 128-game window against a growing window based on unique decisions. [Replay sampling](AI_Review.md#how-a-decision-gets-into-a-batch) · [Window size](AI_Review.md#how-long-examples-survive)
+- [ ] **23 · Compare replay sampling and window sizes.** Compare the existing [game and decision sampling modes](training/Readme.md#sampling-and-validation) within each board family. Uniform game sampling gives each decision in a short game more weight. Compare the starters’ growing row window with one based on unique decisions. [Replay sampling](AI_Review.md#how-a-decision-gets-into-a-batch) · [Window size](AI_Review.md#how-long-examples-survive)
 
 - [ ] **24 · Isolate the effect of cheap searches on later targets.** Self-play now starts every search with fresh visits, disables exploration noise on cheap turns and uses their values in earlier temporal targets. In a future long training study, isolate the effect of cheap search quality on those labels. [Self-play exploration](training/Readme.md#self-play-exploration)
 

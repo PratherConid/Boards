@@ -105,11 +105,11 @@ The [sampler](src/ai/runner/training/sampling.rs) first chooses a family with pr
 
 Consider two equally weighted families from the historical review. One has games of 10, 46 and 7 decisions. The other has games of 9 and 5. Under game sampling, a decision in the five-decision game is **13.8 times** as likely as one in the 46-decision game. Under decision sampling the ratio is still **4.5** because the two families get equal mass and contain 14 and 63 decisions respectively.
 
-[Training credit](src/ai/runner/training/sampling.rs) counts retained fresh rows, while [batch size](src/ai/runner/training/fit.rs) counts decisions. A two-row decision earns and spends twice the row credit of a one-row decision but carries the same base loss weight. A small final batch still takes one optimizer step. Compare row and decision allowances at equal compute, recording unique decisions, rows and optimizer steps.
+[Training credit](src/ai/runner/training/sampling.rs) counts all new training rows, while [batch size](src/ai/runner/training/fit.rs) counts decisions. A two-row decision earns and spends twice the row credit of a one-row decision but carries the same base loss weight. A small final batch still takes one optimizer step. Compare row and decision allowances at equal compute, recording unique decisions, rows and optimizer steps.
 
 ### How long examples survive
 
-The [Go starters](training/go-cnn-run.json) retain up to 2,000 training games. This can cover very different amounts of play. A collection larger than the [window](src/ai/runner/training/data/window.rs) can evict its earliest games before the first update on that collection. [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L444-L455) and [KataGo](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/shuffle.py#L414-L435) grow the window with usable rows. For Boards, compare a bounded window based on unique decisions with the fixed game window. Count the age and representation of each family after eviction.
+The [replay window](src/ai/runner/training/data/schedule.rs) follows [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L454-L465) and [KataGo](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/shuffle.py#L414-L435) in growing with usable rows. The initial training allowance includes every training row, even when the first collection greatly exceeds the window. In Boards, a decision can also take several rows. Compare the current window with one based on unique decisions. Measure the age and representation of each family after eviction.
 
 ## Evaluation
 

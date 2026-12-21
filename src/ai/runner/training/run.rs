@@ -65,7 +65,7 @@ pub fn open<'a>(store: &'a Store, args: &Args) -> Result<Opened<'a>> {
 }
 
 impl Run {
-    pub const FORMAT: &'static str = "boards-run-v10";
+    pub const FORMAT: &'static str = "boards-run-v11";
 
     pub fn read(store: &Store, overrides: Option<&Args>) -> Result<Self> {
         let mut saved: Value = files::read(&store.root.join("run.json"))?;

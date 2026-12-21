@@ -19,7 +19,7 @@ fn resume_only_accepts_training_and_search_controls() {
         "--past-occu 2",
         "--value-targets blend",
         "--punish-early-resign",
-        "--initial-games 10",
+        "--min-rows 0",
     ] {
         let command = format!("train --run saved --resume {option}");
         assert!(
@@ -27,7 +27,8 @@ fn resume_only_accepts_training_and_search_controls() {
             "{option}"
         );
     }
-    let args = "train --run saved --resume --training-batch 8 --lr 0.01 --root-noise-weight 0";
+    let args = "train --run saved --resume --training-batch 8 --lr 0.01 --root-noise-weight 0 \
+                --min-rows 50 --taper-window-scale 300 --taper-window-exponent 0.5 --expand-window-per-row 0";
     let Command::Train(train) = Command::try_parse_from(args.split_whitespace()).unwrap() else {
         unreachable!()
     };
@@ -39,6 +40,10 @@ fn resume_only_accepts_training_and_search_controls() {
     let mut expected = settings.clone();
     expected["training"]["batch"] = json!(8);
     expected["training"]["learningRate"] = json!(0.01);
+    expected["training"]["minRows"] = json!(50);
+    expected["training"]["taperWindowScale"] = json!(300.);
+    expected["training"]["taperWindowExponent"] = json!(0.5);
+    expected["training"]["expandWindowPerRow"] = json!(0.);
     expected["search"]["exploration"]["rootNoiseWeight"] = json!(0.);
     train.apply(&mut settings).unwrap();
     assert_eq!(settings, expected);

@@ -203,7 +203,7 @@ class Training(RunnerCase):
         cfg["encoderOptions"]["globalStoneBudget"] = [2, None]
         cfg["encoderOptions"]["pastAction"] = 5
         cfg["sources"].append(second)
-        run = self.train("resident", cfg, "--past-occu", 3, "--initial-games", 6)
+        run = self.train("resident", cfg, "--past-occu", 3, "--games-per-iteration", 6)
         self.train("resident", None, "--past-occu", 2, error="--past-occu")
         first = run / "i-000001"
         self.assertEqual(len(load(first / "dataset.json")["fresh"]), 6)
@@ -211,7 +211,7 @@ class Training(RunnerCase):
         for raw in (run / "data/games").glob("*.jsonl"):
             self.assertEqual(load(raw)["teachers"][0]["evaluator"], "uniform")
 
-        self.train("resident", None, "--iterations", 2, "--batch-size", 3, "--wait-us", 100,
+        self.train("resident", None, "--iterations", 2, "--games-per-iteration", 4, "--batch-size", 3, "--wait-us", 100,
                    "--cache-mib", 0, "--batch-mib", 1, "--inference-timeout-ms", 60000)
         second = run / "i-000002"
         report = load(second / "metrics.json")["collection"]
@@ -251,8 +251,8 @@ class Training(RunnerCase):
         cfg["gameConfigMatcher"].update(cleg=["rectB(4, 5);", "rectB(randInt(4, 8), 5);"],
                                         turns=slots, stoneOwners=slots, komi=slots,
                                         playerLimits=[slots] * 3, globalLimits=slots)
-        cfg["training"]["windowGames"] = 1
-        run = self.train("multi", cfg, "--initial-games", 3, "--iterations", 2)
+        cfg["training"].update(minRows=1, expandWindowPerRow=0)
+        run = self.train("multi", cfg, "--iterations", 2)
         first = load(run / "i-000001/manifest.json")
         self.assertIsNone(first["incumbent"])
         self.assertFalse(list((run / "i-000001").glob("*.partial")))
@@ -265,12 +265,12 @@ class Training(RunnerCase):
         cfg = load(ROOT / "training/othello-run.json")
         cfg["sources"][0]["weight"] = 4
         cfg["evaluation"].update(pairs=3, visits=2)
-        cfg["search"].update(initialGames=4, games=4, opening=100)
+        cfg["search"].update(games=4, opening=100)
         run = self.train("quota", cfg)
         settings = load(run / "run.json")["settings"]
         self.assertEqual(settings["evaluation"]["pairsBySource"], [1, 1, 1])
         self.assertEqual(settings["search"]["teacherPolicy"], "latest")
-        self.assertEqual(settings["search"]["initialGames"], 4)
+        self.assertEqual(settings["training"]["minRows"], 2048)
         cfg["evaluation"]["pairs"] = 2
         self.train("insufficient", cfg, error="one pair per source")
 

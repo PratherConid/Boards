@@ -10,7 +10,7 @@ pub fn assign(
 ) -> Result<()> {
     let mut pending = Vec::new();
     for game in games {
-        if game.rows == 0 {
+        if game.retained.rows == 0 {
             game.partition = Some(Partition::Empty);
             continue;
         }

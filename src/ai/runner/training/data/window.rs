@@ -1,17 +1,17 @@
-use super::super::{files, store::Iteration, Result};
+use super::super::{
+    files,
+    store::{Iteration, Store},
+    Result,
+};
 use super::{
     coverage::{self, Catalog, Family},
+    retention::Reference,
+    schedule::Totals,
     splits, stats, Game, Partition, Records, FORMAT,
 };
 use crate::game::Sampler;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-
-#[derive(Serialize, Deserialize)]
-pub struct Reference {
-    pub id: usize,
-    pub features: bool,
-}
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -23,25 +23,54 @@ pub struct Snapshot {
     pub summary: Value,
     pub coverage: Value,
     pub fresh_training_rows: usize,
+    pub totals: Totals,
+    pub window_rows: usize,
 }
 
 /// Retained games and split assignments survive across collections. A fit
 /// only borrows the current window until the next collection is admitted.
 pub struct ReplayBuffer<'a> {
     pub records: Records<'a>,
+    store: &'a Store,
     games: Vec<Game>,
+    totals: Totals,
+}
+
+#[derive(Clone, Copy, PartialEq)]
+pub enum Mode {
+    Collecting,
+    SelfPlay,
+    Offline,
 }
 
 pub struct Window<'w, 'a> {
     pub records: &'w mut Records<'a>,
     pub games: &'w [Game],
     pub fresh_rows: usize,
+    pub total_rows: usize,
+    pub mode: Mode,
     pub families: Vec<Family>,
 }
 
+impl Window<'_, '_> {
+    pub fn training_rows(&self) -> usize {
+        self.games
+            .iter()
+            .filter(|g| g.partition == Some(Partition::Train))
+            .map(|g| g.retained.rows)
+            .sum()
+    }
+}
+
 impl<'a> ReplayBuffer<'a> {
-    pub fn open(records: Records<'a>, games: Vec<Game>) -> Self {
-        Self { records, games }
+    pub fn open(records: Records<'a>, store: &'a Store, previous: Option<Snapshot>) -> Self {
+        let (games, totals) = previous.map(|s| (s.games, s.totals)).unwrap_or_default();
+        Self {
+            records,
+            store,
+            games,
+            totals,
+        }
     }
 
     pub fn freeze(
@@ -52,67 +81,57 @@ impl<'a> ReplayBuffer<'a> {
         mut fresh: Vec<Game>,
         offline: bool,
     ) -> Result<Window<'_, 'a>> {
-        let mut games = std::mem::take(&mut self.games);
         let train = self.records.training;
         splits::assign(
             &mut fresh,
-            games.iter().any(|g| g.partition == Some(Partition::Train)),
+            self.totals.training > 0,
             Sampler(seed.wrapping_add(work.number as u64)),
             train.validation,
         )?;
-        let old = games.len();
-        games.append(&mut fresh);
-        let recent = &games[old..];
-        // Keep the tail of each partition independently. An offline dataset
-        // already describes a frozen union and retains its original task order.
-        let tail = |split, limit| {
-            games
-                .iter()
-                .enumerate()
-                .rev()
-                .filter(move |(_, g)| g.partition == Some(split))
-                .map(|(i, _)| i)
-                .take(limit)
-                .collect::<Vec<_>>()
-                .into_iter()
-                .rev()
-        };
-        let valid =
-            ((train.window_games as f64 * train.validation).round_ties_even() as usize).max(1);
-        let indices: Vec<usize> = if offline {
-            (0..games.len()).collect()
+        let fresh_training_rows = self.totals.add(&fresh);
+        let window_rows = if offline {
+            self.totals.training
         } else {
-            tail(Partition::Train, train.window_games)
-                .chain(tail(Partition::Valid, valid))
-                .collect()
+            self.totals.window_rows(train)?
         };
+        let mut games = std::mem::take(&mut self.games);
+        let start = games.len();
+        games.append(&mut fresh);
+        let end = games.len();
+        let indices = if offline {
+            // A frozen import already describes the requested union.
+            (start..end).collect()
+        } else {
+            // While waiting for minRows, keep the rows that will seed the first fit.
+            let limit = window_rows.max(train.min_rows);
+            let valid = ((limit as f64 * train.validation).round_ties_even() as usize).max(1);
+            let mut tail = |split, limit| {
+                self.records
+                    .retain_tail(self.store, work.number, &mut games, split, limit)
+            };
+            let mut indices = tail(Partition::Train, limit.min(self.totals.training))?;
+            indices.extend(tail(Partition::Valid, valid.min(self.totals.validation))?);
+            indices
+        };
+        let recent = &games[start..end];
         let retained = indices.iter().map(|&i| &games[i]).collect::<Vec<_>>();
         let (coverage, families) = coverage::index(catalog, recent, &retained, train, offline)?;
-        let fresh_training_rows = indices
-            .iter()
-            .filter(|&&i| i >= old && games[i].partition == Some(Partition::Train))
-            .map(|&i| games[i].rows)
-            .sum();
+        let fresh = recent.iter().map(Reference::from).collect();
         let summary = stats::summarize(&recent.iter().collect::<Vec<_>>());
-        let fresh = recent
-            .iter()
-            .map(|g| Reference {
-                id: g.loc.id,
-                features: g.feature_bytes > 0,
-            })
-            .collect();
-        let mut all = games.into_iter().map(Some).collect::<Vec<_>>();
+        let mut slots = games.into_iter().map(Some).collect::<Vec<_>>();
         let snapshot = Snapshot {
             format: FORMAT.into(),
             data: "../data".into(),
             games: indices
                 .into_iter()
-                .map(|i| all[i].take().unwrap())
+                .map(|i| slots[i].take().unwrap())
                 .collect(),
             fresh,
             summary,
             coverage,
             fresh_training_rows,
+            totals: self.totals,
+            window_rows,
         };
         files::save(&work.folder.join("dataset.json"), &snapshot)?;
         self.games = snapshot.games;
@@ -120,6 +139,14 @@ impl<'a> ReplayBuffer<'a> {
             records: &mut self.records,
             games: &self.games,
             fresh_rows: fresh_training_rows,
+            total_rows: self.totals.training,
+            mode: if offline {
+                Mode::Offline
+            } else if window_rows == 0 {
+                Mode::Collecting
+            } else {
+                Mode::SelfPlay
+            },
             families,
         })
     }

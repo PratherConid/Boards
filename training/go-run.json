@@ -57,7 +57,7 @@
   "training": {
     "steps": 3906,
     "batch": 128,
-    "windowGames": 2000,
+    "minRows": 2048,
     "samplesPerFresh": 4,
     "sampleBy": "decision",
     "validation": 0,

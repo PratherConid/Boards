@@ -160,7 +160,7 @@ pub fn index(
                 members
                     .iter()
                     .scan(0, |n, g| {
-                        *n += g.decisions;
+                        *n += g.retained.decisions;
                         Some(*n)
                     })
                     .collect()

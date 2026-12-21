@@ -3,6 +3,9 @@
 pub mod coverage;
 mod features;
 pub use features::Records;
+mod retention;
+pub use retention::Retained;
+mod schedule;
 mod splits;
 mod stats;
 pub mod window;
@@ -21,7 +24,7 @@ use crate::Id;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const FORMAT: &str = "boards-dataset-v8";
+pub const FORMAT: &str = "boards-dataset-v9";
 pub type TaskKey = (String, String, usize);
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -45,8 +48,7 @@ pub struct Game {
     #[serde(flatten)]
     pub loc: Locator,
     pub partition: Option<Partition>,
-    pub rows: usize,
-    pub decisions: usize,
+    pub retained: Retained,
     pub size: usize,
     pub bytes: usize,
     pub feature_bytes: usize,
@@ -57,7 +59,6 @@ pub struct Game {
     pub plan: SearchPlan,
     pub teachers: Vec<Teacher>,
     pub visits: u64,
-    pub prefixes: BTreeMap<usize, stats::Prefix>,
     pub events: BTreeMap<String, usize>,
     pub ending: crate::game::Termination,
 }
@@ -68,8 +69,8 @@ impl Records<'_> {
         id: usize,
         r: Record,
         raw: &[u8],
-        partition: Option<Partition>,
         teacher: Option<&Selection>,
+        rows: Option<usize>,
     ) -> Result<Game> {
         if r.utility != *self.utility {
             return Err(format!("Task {} uses different game utility settings.", r.index).into());
@@ -87,10 +88,31 @@ impl Records<'_> {
                     .observe(row, &weights);
             },
         )?;
-        let decisions = game.decisions.len();
+        let retained = match rows {
+            Some(n) if n != r.examples.len() => Retained::tail(&r.examples, n)?,
+            _ => Retained {
+                first_decision: 0,
+                decisions: game.decisions.len(),
+                rows: r.examples.len(),
+                prefixes,
+            },
+        };
         let size = game.topology.vertices();
         Blob::Game.put(self.data, id, raw)?;
         let feature_bytes = self.store(id, game)?;
+        Game::metadata(id, r, raw.len(), size, feature_bytes, retained)
+    }
+}
+
+impl Game {
+    fn metadata(
+        id: usize,
+        r: Record,
+        bytes: usize,
+        size: usize,
+        feature_bytes: usize,
+        retained: Retained,
+    ) -> Result<Self> {
         let events = stats::event_counts(&r);
         let loc = Locator {
             id,
@@ -99,11 +121,10 @@ impl Records<'_> {
         Ok(Game {
             key: (r.run, r.split, r.index),
             loc,
-            partition,
-            decisions,
-            rows: r.examples.len(),
+            partition: None,
+            retained,
             size,
-            bytes: raw.len(),
+            bytes,
             feature_bytes,
             source: r.origin.source,
             seed: r.seed,
@@ -116,7 +137,6 @@ impl Records<'_> {
             plan: r.plan,
             teachers: r.teachers,
             visits: r.visits.iter().sum(),
-            prefixes,
             events,
             ending: r.result.ok_or("Missing ending kind.")?.kind,
         })

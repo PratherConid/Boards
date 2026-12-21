@@ -88,7 +88,7 @@ pub fn summarize(games: &[&Game]) -> Value {
         for (event, n) in &g.events {
             *events.entry(event).or_insert(0usize) += n;
         }
-        for (&depth, counts) in &g.prefixes {
+        for (&depth, counts) in &g.retained.prefixes {
             by_prefix.entry(depth).or_default().add(counts);
         }
     }
@@ -112,7 +112,7 @@ pub fn summarize(games: &[&Game]) -> Value {
         "games":games.len(),"encoders":encoders,
         "boardSeeds":games.iter().filter_map(|g|g.board_seed).unique().count(),
         "prefixes":prefixes,"events":events,"endings":endings,"splits":splits,
-        "decisions":total(|g|g.decisions),"rows":total(|g|g.rows),"bytes":total(|g|g.bytes),
+        "decisions":total(|g|g.retained.decisions),"rows":total(|g|g.retained.rows),"bytes":total(|g|g.bytes),
         "featureBytes":total(|g|g.feature_bytes),"visits":games.iter().map(|g|g.visits).sum::<u64>()
     })
 }

@@ -27,7 +27,7 @@ pub struct Args {
     pub config: Option<PathBuf>,
     /// Continue from run.json and the latest checkpoint in --run.
     #[arg(long, conflicts_with_all = ["config", "warm_start", "retrain", "GoInputs",
-        "UtilityArgs", "TargetArgs", "initial_games"])]
+        "UtilityArgs", "TargetArgs"])]
     pub resume: bool,
     /// Initialize the learner and first teacher from supplied weights.
     #[arg(long, value_name = "WEIGHTS.pt")]
@@ -42,6 +42,8 @@ pub struct Args {
     pub runtime: Runtime,
     #[command(flatten)]
     optimizer: Option<OptimizerArgs>,
+    #[command(flatten)]
+    replay: Option<ReplayArgs>,
     #[command(flatten, next_help_heading = "Learner inputs")]
     inputs: Option<GoInputs>,
     #[command(flatten)]
@@ -52,6 +54,28 @@ pub struct Args {
     targets: Option<TargetArgs>,
     #[command(flatten)]
     utility: Option<UtilityArgs>,
+}
+
+#[derive(clap::Args, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[command(next_help_heading = "Self-play replay window")]
+struct ReplayArgs {
+    /// Training rows required before the first update and initial window size (2048).
+    #[arg(long, value_name = "N")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    min_rows: Option<std::num::NonZeroUsize>,
+    /// Row scale of the power-law taper (50000).
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    taper_window_scale: Option<f64>,
+    /// Exponent of the replay window growth curve (0.65).
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    taper_window_exponent: Option<f64>,
+    /// Initial growth per extra training row (0.4). Zero keeps the window fixed.
+    #[arg(long)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expand_window_per_row: Option<f64>,
 }
 
 #[derive(clap::Args, serde::Serialize)]
@@ -86,11 +110,7 @@ struct TargetArgs {
 #[serde(rename_all = "camelCase")]
 #[command(next_help_heading = "Self-play")]
 struct SearchArgs {
-    /// Games before the first update of a new run. Defaults to 1,000.
-    #[arg(long)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    initial_games: Option<usize>,
-    /// Games per subsequent self-play iteration.
+    /// Games per self-play iteration, including the first.
     #[arg(long = "games-per-iteration", value_name = "N")]
     #[serde(skip_serializing_if = "Option::is_none")]
     games: Option<usize>,
@@ -115,7 +135,10 @@ impl Args {
 
     pub fn check_offline(&self, offline: bool) -> Result<()> {
         if offline
-            && (self.iterations.get() != 1 || self.search.is_some() || self.exploration.is_some())
+            && (self.iterations.get() != 1
+                || self.search.is_some()
+                || self.exploration.is_some()
+                || self.replay.is_some())
         {
             return Err(
                 "Retraining uses one frozen dataset and does not accept self-play settings.".into(),
@@ -150,6 +173,7 @@ impl Args {
         apply_group(settings, "search", &self.search)?;
         apply_group(&mut settings["search"], "exploration", &self.exploration)?;
         apply_group(settings, "training", &self.targets)?;
+        apply_group(settings, "training", &self.replay)?;
         apply_group(settings, "training", &self.optimizer)
     }
 }

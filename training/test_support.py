@@ -35,8 +35,8 @@ def small_go(*, cnn=False):
     cfg["network"] = dict(kind=cfg["network"]["kind"], width=8, layers=1)
     if not cnn:
         cfg["encoderOptions"] = dict(nBound=81)
-    cfg["search"] = dict(initialGames=4, games=4, visits=4, cheapProbability=0)
-    cfg["training"] = dict(steps=1, batch=2, windowGames=128, samplesPerFresh=3,
+    cfg["search"] = dict(games=4, visits=4, cheapProbability=0)
+    cfg["training"] = dict(steps=1, batch=2, minRows=6, samplesPerFresh=3,
                            ownership=0.2, valueTargets="separate", augmentGrid=cnn)
     return cfg
 

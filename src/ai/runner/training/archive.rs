@@ -42,7 +42,7 @@ pub fn audit(store: &Store) -> Result<Value> {
         for game in snapshot.fresh {
             require(&Blob::Game.path(&data, game.id))?;
             games += 1;
-            if game.features {
+            if game.feature_bytes > 0 {
                 require(&Blob::Features.path(&data, game.id))?;
                 features += 1;
             }

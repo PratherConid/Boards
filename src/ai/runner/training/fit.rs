@@ -80,7 +80,12 @@ impl Trainer {
             Weights::Live
         };
         let start = Instant::now();
-        let mut draws = Draws::new(&mut state.sampler, window.fresh_rows, cfg.samples_per_fresh)?;
+        let mut draws = Draws::new(
+            &mut state.sampler,
+            window,
+            state.steps,
+            cfg.samples_per_fresh,
+        )?;
         let lr = state.learning_rate;
         let mut steps = 0;
         while steps < cfg.steps {

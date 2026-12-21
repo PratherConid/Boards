@@ -88,7 +88,7 @@ impl Schedule<'_> {
         }
         index.insert(
             key,
-            records.verify(id, r, raw, None, Some(&self.teacher.binding))?,
+            records.verify(id, r, raw, Some(&self.teacher.binding), None)?,
         );
         Ok(id)
     }

@@ -43,7 +43,6 @@ pub struct Settings {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Search {
     pub teacher_policy: TeacherPolicy,
-    pub initial_games: usize,
     pub games: usize,
     pub max_events: usize,
     #[serde(flatten)]
@@ -70,7 +69,10 @@ pub enum SampleBy {
 pub struct Training {
     pub steps: usize,
     pub batch: usize,
-    pub window_games: usize,
+    pub min_rows: usize,
+    pub taper_window_scale: f64,
+    pub taper_window_exponent: f64,
+    pub expand_window_per_row: f64,
     pub samples_per_fresh: f64,
     pub learning_rate: f64,
     pub decay: f64,
@@ -98,7 +100,7 @@ fn defaults(section: &mut Value, defaults: Value) -> Result<()> {
 }
 
 impl Settings {
-    fn from_config(mut data: Value) -> Result<Self> {
+    pub(super) fn from_config(mut data: Value) -> Result<Self> {
         if !data.is_object() || data.get("evaluation").is_none() {
             return Err("Specify an evaluation object or null in the run settings.".into());
         }
@@ -111,7 +113,7 @@ impl Settings {
         defaults(
             search,
             json!({
-                "initialGames":1000, "maxEvents":10000, "teacherPolicy":"latest",
+                "maxEvents":10000, "teacherPolicy":"latest",
                 "opening":0, "exploration":{},
                 "cheapProbability":SelfPlay::DEFAULT_CHEAP_PROBABILITY,
                 "cheapVisits":SelfPlay::default_cheap_visits(visits)
@@ -121,6 +123,8 @@ impl Settings {
         defaults(
             &mut data["training"],
             json!({
+                "minRows":2048, "taperWindowScale":50000., "taperWindowExponent":0.65,
+                "expandWindowPerRow":0.4,
                 "learningRate":0.001, "decay":0.998, "averageDecay":0.98, "ownership":1., "surprise":false,
                 "validation":0.15, "sampleBy":"decision", "familyWeights":{}, "cacheMiB":256,
                 "policyTarget":"lcb", "valueTargets":"blend", "augmentGrid":false
@@ -173,22 +177,20 @@ impl Settings {
             return Err("Training needs a nonzero probability of full searches.".into());
         }
         if self.sources.is_empty()
-            || [
-                s.initial_games,
-                s.games,
-                s.max_events,
-                t.steps,
-                t.batch,
-                t.window_games,
-                t.cache_mib,
-            ]
-            .contains(&0)
+            || [s.games, s.max_events, t.steps, t.batch, t.cache_mib].contains(&0)
             || t.cache_mib > usize::MAX >> 20
         {
             return Err(
                 "Expected sources, positive game counts, limits, batch and training cache size."
                     .into(),
             );
+        }
+        if t.min_rows == 0
+            || t.taper_window_scale <= 0.
+            || t.taper_window_exponent <= 0.
+            || t.expand_window_per_row < 0.
+        {
+            return Err("minRows, taperWindowScale and taperWindowExponent must be positive. expandWindowPerRow must be nonnegative.".into());
         }
         if !(0.0..1.).contains(&t.validation)
             || !(0.0..1.).contains(&t.average_decay)
@@ -225,12 +227,20 @@ fn training_defaults_do_not_depend_on_iteration_size() {
     let mut data: Value =
         serde_json::from_str(include_str!("../../../../training/go-run.json")).unwrap();
     data["search"] = json!({"games":3, "visits":600});
-    data["training"] = json!({"steps":1, "batch":2, "windowGames":10, "samplesPerFresh":1});
+    data["training"] = json!({"steps":1, "batch":2, "samplesPerFresh":1});
     let cfg = Settings::from_config(data).unwrap();
-    assert_eq!(cfg.search.initial_games, 1000);
     assert_eq!(cfg.search.plan.cheap_visits, 100);
     assert_eq!(cfg.search.plan.cheap_probability, 0.75);
     let t = cfg.training;
+    assert_eq!(t.min_rows, 2048);
+    assert_eq!(
+        (
+            t.taper_window_scale,
+            t.taper_window_exponent,
+            t.expand_window_per_row
+        ),
+        (50000., 0.65, 0.4)
+    );
     assert_eq!((t.learning_rate, t.decay, t.ownership), (0.001, 0.998, 1.));
     assert!(t.sample_by == SampleBy::Decision && t.value_targets == ValueTargets::Blend);
 }

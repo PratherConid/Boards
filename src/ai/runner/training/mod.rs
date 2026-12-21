@@ -20,7 +20,7 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 use crate::ai::runner;
 pub(super) use cli::Args;
 use data::{
-    window::{ReplayBuffer, Snapshot},
+    window::{Mode, ReplayBuffer, Snapshot},
     Records,
 };
 use fit::Trainer;
@@ -70,7 +70,7 @@ pub(super) fn train(args: Args) -> Result<()> {
         (
             commit.progress,
             Trainer::restore(learner, &work, args.learning_rate())?,
-            ReplayBuffer::open(records, snapshot.games),
+            ReplayBuffer::open(records, &store, Some(snapshot)),
         )
     } else {
         if args.resume {
@@ -79,7 +79,7 @@ pub(super) fn train(args: Args) -> Result<()> {
         (
             Default::default(),
             Trainer::new(learner, cfg),
-            ReplayBuffer::open(records, vec![]),
+            ReplayBuffer::open(records, &store, None),
         )
     };
     if progress.iteration >= args.iterations.get() {
@@ -103,13 +103,17 @@ pub(super) fn train(args: Args) -> Result<()> {
             !run.retrain.is_empty(),
         )?;
         println!(
-            "Verified {} games   {} fresh training rows   {} in window",
+            "Verified {} games   {} fresh training rows   {} total   {} in window",
             games,
             window.fresh_rows,
-            window.games.len()
+            window.total_rows,
+            window.training_rows()
         );
+        if window.mode == Mode::Collecting {
+            println!("Waiting for {} training rows.", cfg.training.min_rows);
+        }
         let fit = trainer.optimize(cfg, &mut window)?;
-        if !fit.trained && !run.retrain.is_empty() {
+        if !fit.trained && window.mode == Mode::Offline {
             return Err(format!(
                 "Frozen dataset cannot produce an update ({}). Check split and samplesPerFresh.",
                 fit.training["constraint"]

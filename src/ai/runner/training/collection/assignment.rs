@@ -46,11 +46,7 @@ impl<'a> Schedule<'a> {
                 run: run.id.clone(),
                 iteration: work.number,
                 start_index: start,
-                games: if work.number == 1 {
-                    search.initial_games
-                } else {
-                    search.games
-                },
+                games: search.games,
                 plan: search.plan,
                 teacher: teacher.binding.clone(),
                 teacher_policy: search.teacher_policy,

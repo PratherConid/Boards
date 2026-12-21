@@ -68,7 +68,8 @@ impl Window<'_, '_> {
         for item in self.games.iter().filter(|g| g.partition == Some(partition)) {
             let game = self.records.get(&item.loc)?;
             let family = Rc::from(item.loc.family.as_str());
-            let rows = (0..game.decisions.len()).flat_map(|i| game.picks(&family, i));
+            let rows = (item.retained.first_decision..game.decisions.len())
+                .flat_map(|i| game.picks(&family, i));
             for pick in rows {
                 batch.push(pick);
                 if batch.len() == limit {
