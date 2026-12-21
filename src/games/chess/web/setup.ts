@@ -72,7 +72,7 @@ export const installChessSetup: InstallGameSetup = (host, changed) => {
         ? "Start with w or b. Enter one piece and vertex label per token."
         : "Enter all six FEN fields, including the side to move and castling rights.";
       element("chess-position-help").textContent = format
-        + " Uppercase is White or Red and lowercase is Black. Each side needs exactly one King or General.";
+        + " Uppercase is White and lowercase is Black. Each side needs exactly one King or General.";
       element("chess-castling").hidden = board.variant !== "standard";
       editing = key;
     }

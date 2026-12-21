@@ -255,9 +255,6 @@ impl Chess {
             draw_limits.setting(),
         ];
         info.markers.extend(geo.wraparound_marker());
-        if opening.board.cells.contains(&GENERAL) && opening.board.cells.contains(&-GENERAL) {
-            info.seats[0] = "Red".into();
-        }
         let mut game = Self {
             movement,
             pieces,

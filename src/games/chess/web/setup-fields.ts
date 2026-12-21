@@ -36,7 +36,7 @@ export const fields = `
       </div>
     </details>
   </div>
-  <p id="chess-xiangqi-help" class="panel-note" hidden>The armies adapt to the selected board. Choose the 9×10 preset for the traditional opening. Red moves first. Chess draw and stalemate rules apply.</p>
+  <p id="chess-xiangqi-help" class="panel-note" hidden>The armies adapt to the selected board. Choose the 9×10 preset for the traditional opening. White moves first with the red pieces. Chess draw and stalemate rules apply.</p>
   <label class="choice"><input id="chess-check-attack-on-king" type="checkbox" aria-describedby="chess-king-help">Check Attack on King or General</label>
   <p id="chess-king-help" class="panel-note">When off, a King or General may stay under attack. Capturing it wins.</p>
   <fieldset>

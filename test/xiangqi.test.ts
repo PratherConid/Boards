@@ -13,7 +13,10 @@ test("the Xiangqi opening is an ordinary Chess position with 44 moves and 1,920 
   assert.equal(config.fen, "theagaeht/9/1c5c1/s1s1s1s1s/9/9/S1S1S1S1S/1C5C1/9/THEAGAEHT w - - 0 1");
   assert.deepEqual(config.palaceCenters, ["e2", "e9"]);
   assert.ok(!("opening" in config));
-  assert.deepEqual(openGame(config).view(0), game.view(0));
+  const reopened = openGame(config);
+  assert.deepEqual(game.info.seats, ["White", "Black"]);
+  assert.deepEqual(reopened.info.seats, game.info.seats);
+  assert.deepEqual(reopened.view(0), game.view(0));
   const moves = (node: number) => {
     const { vertices, finish } = game.actions(node);
     return vertices.flatMap(a => game.actions(node, [a]).vertices.map(b => [a, b, finish]));

@@ -112,7 +112,7 @@ export async function variants(page) {
   await setupFields({ "chess-start": "xiangqi" });
   await submitSetup();
   await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=b3]")?.style.left');
-  assert.ok(await evaluate('document.querySelector("#board [data-label=e1]").getAttribute("aria-label").includes("general")'));
+  assert.ok(await evaluate('document.querySelector("#board [data-label=e1]").getAttribute("aria-label").includes("White general")'));
   await click("#game-tab-button");
   await page.activate("#display-preferences summary");
   const style = 'document.querySelector("#display-preferences select")';
