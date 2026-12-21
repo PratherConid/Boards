@@ -102,7 +102,8 @@ fn utility_flags_are_validated_by_the_source_game() {
 
 #[test]
 fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
-    let mut options = game_options("selfplay --output unused --visits 16 --seed 1072");
+    let mut options =
+        game_options("selfplay --output unused --visits 16 --seed 1072 --cheap-probability 0");
     assert_eq!(options.model, service::PlayerSpec::Named("uniform".into()));
     let config = json!({
         "game":"quantum-go", "players":2, "board":Grid::square(4).graph().unwrap(),

@@ -23,6 +23,14 @@ pub struct SelfPlay {
     pub exploration: Exploration,
 }
 
+impl SelfPlay {
+    pub const DEFAULT_CHEAP_PROBABILITY: f64 = 0.75;
+
+    pub fn default_cheap_visits(visits: u32) -> u32 {
+        visits.min(100)
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Limit {

@@ -32,7 +32,7 @@ class Targets(RunnerCase):
         recipe["rules"].update(seatCount=4, stoneOwners=[[], []], komi=[0, 0, 2, 1])
         source = self.base / "go.json"
         save(source, recipe)
-        args = ("--config", source, "--games", 1, "--visits", 4)
+        args = ("--config", source, "--games", 1, "--visits", 4, "--cheap-probability", 0)
         first = self.base / "first.jsonl"
         self.invoke("selfplay", *args, "--output", first)
         game = load(first)

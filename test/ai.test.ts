@@ -22,7 +22,7 @@ function request(session: MatchSession, visits: number, draft: number[] = [], no
 test("checkpoint choices depend on the declared Cleg program across different board sizes", () => {
   const source = "rectB(randInt(3,4),4);";
   const start = (seed: number) => {
-    const rules = { ...standardGo(9, compileClegBoard(source, seed)), cleg: { source, seed } };
+    const rules = { ...standardGo(9, compileClegBoard(source, seed)), komi: [0, 0], cleg: { source, seed } };
     return new MatchSession({ game: "go", rules }, "Rectangle");
   };
   const small = start(0), large = start(1);

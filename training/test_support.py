@@ -31,9 +31,13 @@ def small_go(*, cnn=False):
     cfg["gameConfigMatcher"]["cleg"] = [recipe["board"]["source"]]
     recipe["rules"]["maxPlies"] = 3
     cfg.update(sources=[{"recipe": recipe}], evaluation=None)
-    cfg["network"].update(width=8, layers=1)
-    cfg["search"].update(games=4, visits=4, cheapProbability=0, cheapVisits=1)
-    cfg["training"].update(steps=1, batch=2)
+    # Keep the test workload independent of the full self-play schedule.
+    cfg["network"] = dict(kind=cfg["network"]["kind"], width=8, layers=1)
+    if not cnn:
+        cfg["encoderOptions"] = dict(nBound=81)
+    cfg["search"] = dict(initialGames=4, games=4, visits=4, cheapProbability=0)
+    cfg["training"] = dict(steps=1, batch=2, windowGames=128, samplesPerFresh=3,
+                           ownership=0.2, valueTargets="separate", augmentGrid=cnn)
     return cfg
 
 

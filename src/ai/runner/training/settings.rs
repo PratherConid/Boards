@@ -98,29 +98,32 @@ fn defaults(section: &mut Value, defaults: Value) -> Result<()> {
 }
 
 impl Settings {
-    pub fn load(path: &Path, args: &Args, session: &mut Session, offline: bool) -> Result<Self> {
-        let mut data: Value = files::read(path)?;
+    fn from_config(mut data: Value) -> Result<Self> {
         if !data.is_object() || data.get("evaluation").is_none() {
             return Err("Specify an evaluation object or null in the run settings.".into());
         }
-        args.apply(&mut data)?;
         if data["modelSeed"].is_null() {
             data["modelSeed"] = data["seed"].clone();
         }
         let search = &mut data["search"];
-        let games = search["games"].clone();
+        let visits = serde_json::from_value(search["visits"].clone())
+            .map_err(|_| "Expected a positive integer for search.visits.")?;
         defaults(
             search,
-            json!({"initialGames":games, "maxEvents":10000, "teacherPolicy":"latest",
-            "opening":0, "cheapProbability":0., "cheapVisits":1, "exploration":{}}),
+            json!({
+                "initialGames":1000, "maxEvents":10000, "teacherPolicy":"latest",
+                "opening":0, "exploration":{},
+                "cheapProbability":SelfPlay::DEFAULT_CHEAP_PROBABILITY,
+                "cheapVisits":SelfPlay::default_cheap_visits(visits)
+            }),
         )?;
         defaults(&mut search["exploration"], json!(Exploration::default()))?;
         defaults(
             &mut data["training"],
             json!({
-                "learningRate":0.002, "decay":1., "averageDecay":0.98, "ownership":0., "surprise":false,
-                "validation":0.15, "sampleBy":"game", "familyWeights":{}, "cacheMiB":256,
-                "policyTarget":"lcb", "valueTargets":"terminal", "augmentGrid":false
+                "learningRate":0.001, "decay":0.998, "averageDecay":0.98, "ownership":1., "surprise":false,
+                "validation":0.15, "sampleBy":"decision", "familyWeights":{}, "cacheMiB":256,
+                "policyTarget":"lcb", "valueTargets":"blend", "augmentGrid":false
             }),
         )?;
         if !data["grid"].is_null() {
@@ -138,8 +141,13 @@ impl Settings {
                 return Err("Allocate at least one pair per source.".into());
             }
         }
-        let mut cfg: Self =
-            serde_json::from_value(data).map_err(|e| format!("Invalid run settings: {e}"))?;
+        serde_json::from_value(data).map_err(|e| format!("Invalid run settings: {e}").into())
+    }
+
+    pub fn load(path: &Path, args: &Args, session: &mut Session, offline: bool) -> Result<Self> {
+        let mut data = files::read(path)?;
+        args.apply(&mut data)?;
+        let mut cfg = Self::from_config(data)?;
         let base = path.parent().unwrap();
         for recipe in cfg.sources.iter_mut().map(|s| &mut s.recipe) {
             if let Some(file) = recipe.as_str() {
@@ -209,4 +217,20 @@ impl Settings {
     pub fn encoder(&self) -> EncoderArgs {
         EncoderArgs::new(self.encoder.clone(), self.encoder_options.clone())
     }
+}
+
+#[cfg(test)]
+#[test]
+fn training_defaults_do_not_depend_on_iteration_size() {
+    let mut data: Value =
+        serde_json::from_str(include_str!("../../../../training/go-run.json")).unwrap();
+    data["search"] = json!({"games":3, "visits":600});
+    data["training"] = json!({"steps":1, "batch":2, "windowGames":10, "samplesPerFresh":1});
+    let cfg = Settings::from_config(data).unwrap();
+    assert_eq!(cfg.search.initial_games, 1000);
+    assert_eq!(cfg.search.plan.cheap_visits, 100);
+    assert_eq!(cfg.search.plan.cheap_probability, 0.75);
+    let t = cfg.training;
+    assert_eq!((t.learning_rate, t.decay, t.ownership), (0.001, 0.998, 1.));
+    assert!(t.sample_by == SampleBy::Decision && t.value_targets == ValueTargets::Blend);
 }

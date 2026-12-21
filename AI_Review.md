@@ -10,7 +10,7 @@ The [open issues](Issues.md#go-network-playing-strength) list the experiments by
 
 ### Where features mix
 
-The [Go graph starter](training/go-run.json) has three [message-passing blocks](training/networks.py). Each vertex receives its own state, its degree, the mean of its neighbors and the board mean. Two examples distinguish a lack of depth from a lack of information.
+The [Go graph starter](training/go-run.json) now has nine [message-passing blocks](training/networks.py). The examples below used the earlier three-block network. Each vertex receives its own state, its degree, the mean of its neighbors and the board mean. Two examples distinguish a lack of depth from a lack of information.
 
 | Input | What the model can distinguish | What to test |
 | --- | --- | --- |
@@ -54,7 +54,7 @@ In either case, keep the decision’s total value and ownership weights fixed. C
 
 ### How much does a cheap search affect earlier decisions?
 
-The [Go starters](training/go-run.json) use 48 visits for a full search and 8 for a cheap one. Cheap searches start fresh without root noise. They produce [values and path counts](src/ai/runner/decision.rs) but no policy rows. Their values still enter the [three temporal targets](src/ai/runner/game_record.rs) of earlier decisions.
+The [Go starters](training/go-run.json) use 600 visits for a full search and 100 for a cheap one. Cheap searches start fresh without root noise. They produce [values and path counts](src/ai/runner/decision.rs) but no policy rows. Their values still enter the [three temporal targets](src/ai/runner/game_record.rs) of earlier decisions.
 
 For a [horizon](src/ai/tensors.json) with coefficient `c` and N sites, each searched decision takes a fraction `f = 1 / (1 + cN)` of the remaining weight. On 81 sites the shortest horizon gives the current search about 44% and the next search about 25%. That second search can be cheap. To isolate its effect, hold the trajectories and policy targets fixed and recompute the temporal labels with and without those estimates. Report the change in effective horizon as well as prediction error.
 
@@ -109,13 +109,13 @@ Consider two equally weighted families from the historical review. One has games
 
 ### How long examples survive
 
-The [Go starters](training/go-cnn-run.json) retain 128 training games. This can cover very different amounts of play. A collection larger than the [window](src/ai/runner/training/data/window.rs) can evict its earliest games before the first update on that collection. [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L444-L455) and [KataGo](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/shuffle.py#L414-L435) grow the window with usable rows. For Boards, compare a bounded window based on unique decisions with the fixed game window. Count the age and representation of each family after eviction.
+The [Go starters](training/go-cnn-run.json) retain up to 2,000 training games. This can cover very different amounts of play. A collection larger than the [window](src/ai/runner/training/data/window.rs) can evict its earliest games before the first update on that collection. [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L444-L455) and [KataGo](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/shuffle.py#L414-L435) grow the window with usable rows. For Boards, compare a bounded window based on unique decisions with the fixed game window. Count the age and representation of each family after eviction.
 
 ## Evaluation
 
 ### Which distribution should decide promotion?
 
-The [Go starter](training/go-run.json) schedules two random rectangles for each fixed 9×9 game, gives each available family half the training probability and allocates four of eight [match pairs](src/ai/runner/training/settings/evaluation.rs) to each source. These are three independent choices.
+A run can schedule two random rectangles for each fixed 9×9 game, give each available family half the training probability and allocate four of eight [match pairs](src/ai/runner/training/settings/evaluation.rs) to each source. These are three independent choices.
 
 A model scoring 1.0 on one source and 0.25 on the other averages 0.625, clearing the 0.55 threshold for that opponent. Decide whether acceptable performance on every family is required. By default, self-play uses the latest candidate. [Teacher selection](training/Readme.md#choose-the-self-play-teacher) ties the next collection to promotion only with `teacherPolicy: "promoted"`.
 
@@ -128,7 +128,7 @@ A pair plays the same opening with seats reversed. The [scorer](src/ai/runner/ev
 | A always 1, B always ½ | 0.75 | 0.0945 | 0 |
 | A and B each have two 1s and two ½s | 0.75 | 0.0945 | 0.1021 |
 
-All variation in the first example comes from differences between sources. Four identical observations within a source give weak evidence about future games. [Promotion](src/ai/runner/training/promotion.rs) applies the optional penalty to the pooled estimate. The Go starters use the [default penalty of zero](src/ai/runner/training/settings.rs).
+All variation in the first example comes from differences between sources. Four identical observations within a source give weak evidence about future games. [Promotion](src/ai/runner/training/promotion.rs) applies the optional penalty to the pooled estimate. The [penalty defaults to zero](src/ai/runner/training/settings.rs) when evaluation is enabled.
 
 [Evaluation](training/Readme.md#paired-evaluation) reuses openings by default. Reserve independent openings for the final estimate of the selected model’s strength. For [multiplayer matches](src/ai/runner/lineup.rs), define how to rotate seats, weight opponent lineups and score shared wins before interpreting a pooled score.
 

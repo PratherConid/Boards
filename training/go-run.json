@@ -1,18 +1,15 @@
 {
   "seed": 2301,
   "sources": [
-    {
-      "family": "rectangles",
-      "recipe": "go.json",
-      "weight": 2
-    },
-    {
-      "family": "9x9",
-      "recipe": "go-9x9.json"
-    }
+    { "family": "rectangles", "recipe": "go.json" }
   ],
   "gameConfigMatcher": {
-    "cleg": ["rectB(randInt(5, 7), randInt(5, 7));", "rectB(9, 9);"],
+    "cleg": [
+      "rectB(randInt(7, 13), randInt(7, 13));",
+      "rectB(7, 7);",
+      "rectB(9, 9);",
+      "rectB(13, 13);"
+    ],
     "stones": { "kind": "any" },
     "turns": [
       { "kind": "oneOf", "values": [{ "player": 0, "stones": [1] }] },
@@ -24,7 +21,7 @@
     ],
     "komi": [
       { "kind": "oneOf", "values": [0] },
-      { "kind": "oneOf", "values": [7.5] }
+      { "kind": "oneOf", "values": [0] }
     ],
     "playerLimits": [
       [{ "kind": "oneOf", "values": [null] }, { "kind": "oneOf", "values": [null] }],
@@ -44,35 +41,30 @@
   "encoder": "go-graph-v5",
   "utility": { "punishEarlyResign": false },
   "encoderOptions": {
-    "nBound": 81
+    "nBound": 169
   },
   "network": {
     "kind": "residual-graph-v1",
-    "width": 32,
-    "layers": 3
+    "width": 128,
+    "layers": 9
   },
   "search": {
-    "games": 32,
-    "visits": 48,
-    "cheapProbability": 0.25,
-    "cheapVisits": 8
+    "games": 500,
+    "visits": 600,
+    "cheapProbability": 0.75,
+    "cheapVisits": 100
   },
   "training": {
-    "steps": 150,
-    "batch": 16,
-    "windowGames": 128,
-    "samplesPerFresh": 3,
-    "ownership": 0.2,
-    "valueTargets": "separate"
+    "steps": 3906,
+    "batch": 128,
+    "windowGames": 2000,
+    "samplesPerFresh": 4,
+    "sampleBy": "decision",
+    "validation": 0,
+    "ownership": 1,
+    "valueTargets": "blend",
+    "learningRate": 0.001,
+    "decay": 0.998
   },
-  "evaluation": {
-    "pairs": 8,
-    "visits": 24,
-    "opening": 3,
-    "opponents": {
-      "score-atari": 0.55,
-      "random-no-eye-fill": 0.55
-    },
-    "incumbent": 0.55
-  }
+  "evaluation": null
 }

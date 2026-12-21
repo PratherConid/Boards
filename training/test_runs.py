@@ -23,7 +23,7 @@ class Runs(RunnerCase):
         short["recipe"]["rules"]["maxPlies"] = 1
         cfg["sources"].insert(0, short)
         cfg["training"].update(validation=0)
-        cfg["search"].update(games=1, opening=1)
+        cfg["search"].update(initialGames=1, games=1, opening=1)
         run = self.train("empty", cfg)
         first = run / "i-000001"
         self.assertIsNone(load(first / "manifest.json")["candidate"])
@@ -83,8 +83,8 @@ class Runs(RunnerCase):
         matcher = cfg["gameConfigMatcher"]
         matcher["forcedPassOnly"]["values"] = [True]
         matcher["turns"][0]["values"] = [rules["turns"][0]]
-        cfg["search"]["games"] = 1
-        cfg["training"].update(validation=0, windowGames=1, samplesPerFresh=0.5)
+        cfg["search"].update(initialGames=1, games=1)
+        cfg["training"].update(validation=0, windowGames=1, samplesPerFresh=0.5, sampleBy="game")
         run = self.train("deferred", cfg)
         first, second = run / "i-000001", run / "i-000002"
         self.assertIsNone(load(first / "manifest.json")["candidate"])
@@ -158,7 +158,7 @@ class Runs(RunnerCase):
         cfg = small_go()
         source, = cfg["sources"]
         cfg["sources"] = [dict(source, family=f) for f in ("rare", "common")]
-        cfg["search"].update(games=6)
+        cfg["search"]["initialGames"] = 6
         cfg["training"].update(windowGames=2, familyWeights={"rare": 3})
         parent = self.train("producer", cfg)
         work = parent / "i-000001"

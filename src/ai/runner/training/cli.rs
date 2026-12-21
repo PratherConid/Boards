@@ -86,7 +86,7 @@ struct TargetArgs {
 #[serde(rename_all = "camelCase")]
 #[command(next_help_heading = "Self-play")]
 struct SearchArgs {
-    /// Games before the first update of a new run. Defaults to the normal iteration size.
+    /// Games before the first update of a new run. Defaults to 1,000.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     initial_games: Option<usize>,
@@ -98,11 +98,11 @@ struct SearchArgs {
     #[arg(long = "full-visits", value_name = "N")]
     #[serde(skip_serializing_if = "Option::is_none")]
     visits: Option<u32>,
-    /// Visits for a cheap search.
+    /// Visits for a cheap search. Defaults to 100, capped at the full budget.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     cheap_visits: Option<u32>,
-    /// Probability of a cheap search without a training row.
+    /// Probability of a cheap search without a training row. Defaults to 0.75.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     cheap_probability: Option<f64>,

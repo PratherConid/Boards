@@ -70,20 +70,20 @@ class Training(RunnerCase):
         self.assertEqual(grid.flatten().tolist(), [2, 2, 2, 0])
 
     def test_cnn_pooling_settings(self):
-        recipe = load(ROOT / "training/go-cnn-run.json")
-
         def settings(**overrides):
-            return resolve(dict(recipe["network"], **overrides), recipe["grid"], ownership=False, temporal=False)
+            network = dict(kind="residual-cnn-v2", **overrides)
+            return resolve(network, {"sideLens": [9, 9]}, ownership=False, temporal=False)
 
         net = settings()
-        self.assertEqual((net["layers"], net["globalPoolingBlocks"], net["globalPoolingChannels"]), (9, 3, 8))
+        self.assertEqual((net["width"], net["layers"], net["globalPoolingBlocks"], net["globalPoolingChannels"]),
+                         (128, 9, 3, 32))
         self.assertEqual(pooling_indices(9, 3), {1, 4, 7})
         self.assertEqual(pooling_indices(10, 4), {1, 3, 6, 8})
         self.assertEqual(pooling_indices(3, 3), {0, 1, 2})
         self.assertEqual(pooling_indices(3, 0), set())
         self.assertEqual(settings(layers=5)["globalPoolingBlocks"], 2)
         for key, invalid in (("globalPoolingBlocks", [-1, 10, 1.5, True]),
-                             ("globalPoolingChannels", [0, 32, 1.5, False])):
+                             ("globalPoolingChannels", [0, 128, 1.5, False])):
             for value in invalid:
                 with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
                     settings(**{key: value})
@@ -105,14 +105,13 @@ class Training(RunnerCase):
         self.assertAlmostEqual(x.grad[0, 1, 0, -1].item(), 3.2, places=5)
 
     def test_grid_slots_preserve_vertices_and_isolate_boards(self):
-        recipe = load(ROOT / "training/go-cnn-run.json")
         layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
                   "outputs": {"extras": ["stone", "finish"], "values": ["a", "b"],
                               "ownership": ["empty", "a", "b"]}}
         for sides in ([5, 3], [2, 3, 6]):
             with self.subTest(sides=sides):
-                grid = dict(recipe["grid"], sideLens=sides, connPx=2)
-                network = resolve(dict(recipe["network"], width=8), grid, ownership=True, temporal=True)
+                grid = dict(sideLens=sides, embedScale=1, connPx=2)
+                network = resolve(dict(kind="residual-cnn-v2", width=8), grid, ownership=True, temporal=True)
                 spec = {"grid": grid, "network": network, "layout": layout}
                 model = create_model(spec)
                 self.assertEqual(len(model.blocks), max(sides))
@@ -266,7 +265,7 @@ class Training(RunnerCase):
         cfg = load(ROOT / "training/othello-run.json")
         cfg["sources"][0]["weight"] = 4
         cfg["evaluation"].update(pairs=3, visits=2)
-        cfg["search"].update(games=4, opening=100)
+        cfg["search"].update(initialGames=4, games=4, opening=100)
         run = self.train("quota", cfg)
         settings = load(run / "run.json")["settings"]
         self.assertEqual(settings["evaluation"]["pairsBySource"], [1, 1, 1])

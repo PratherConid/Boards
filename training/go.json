@@ -3,7 +3,7 @@
   "game": "go",
   "board": {
     "kind": "cleg",
-    "source": "rectB(randInt(5, 7), randInt(5, 7));",
+    "source": "rectB(randInt(7, 13), randInt(7, 13));",
     "sampling": "per-game"
   },
   "rules": {
@@ -28,7 +28,7 @@
     ],
     "komi": [
       0,
-      7.5
+      0
     ],
     "koRule": "situational",
     "scoreRule": "area"

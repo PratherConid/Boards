@@ -181,11 +181,11 @@ pub struct Selfplay {
     /// Random opening plies before search.
     #[arg(long, default_value_t = 0)]
     opening: usize,
-    /// Visits for a cheap search, defaulting to one sixth of full visits (at least one).
+    /// Visits for a cheap search. Defaults to 100, capped at the full budget.
     #[arg(long)]
     cheap_visits: Option<u32>,
     /// Probability of a cheap search without a training row.
-    #[arg(long, default_value_t = 0.)]
+    #[arg(long, default_value_t = SelfPlay::DEFAULT_CHEAP_PROBABILITY)]
     cheap_probability: f64,
     #[command(flatten)]
     common: Games,
@@ -207,7 +207,9 @@ impl Selfplay {
         };
         let plan = SearchPlan::SelfPlay(SelfPlay {
             visits,
-            cheap_visits: self.cheap_visits.unwrap_or_else(|| (visits / 6).max(1)),
+            cheap_visits: self
+                .cheap_visits
+                .unwrap_or_else(|| SelfPlay::default_cheap_visits(visits)),
             cheap_probability: self.cheap_probability,
             opening: self.opening,
             exploration,

@@ -54,7 +54,7 @@ def _graph(spec):
 
 
 def _cnn_settings(network, grid, auxiliary):
-    width = network.get("width", 64)
+    width = network["width"]
     layers = network.get("layers", max(grid["sideLens"]))
     positive(width=width, layers=layers)
     blocks = network.get("globalPoolingBlocks", (layers + 1) // 3)
@@ -97,6 +97,7 @@ def architecture(network):
 def resolve(network, grid, *, ownership, temporal):
     """Resolve architecture parameters against the requested input and output heads."""
     network = network.copy()
+    network.setdefault("width", 128)
     arch = architecture(network)
     if arch.uses_grid != (grid is not None):
         raise ValueError("Network and input layout disagree")

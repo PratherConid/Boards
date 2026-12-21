@@ -4,7 +4,7 @@ Use [the play instructions](../Readme.md#using-a-neural-model) if you already ha
 
 Start training with `boards-ai train`. The [Rust trainer](../src/ai/runner/training/mod.rs) owns configuration, generation, replay, sampling, validation, checkpoint publication and promotion. It keeps a [PyTorch learner](learn.py) alive across iterations for neural operations. A separate [prediction worker](serve.py) runs one forward pass per inference batch. Self-play loads PyTorch weights into the [same network](architectures.py) that the optimizer trains. Promotion matches load the ONNX export. See [the inference contract](../Architecture.md#the-inference-contract) and [open issues](../Issues.md#ai-search-and-training).
 
-[First run](#first-run) · [CNNs](#convolutional-go) · [Run files](#run-files-and-recovery) · [Settings](#configure-a-run) · [Native commands](#run-the-native-tools-directly) · [Deployment](#publish-a-promoted-export)
+[First run](#first-run) · [CNNs](#convolutional-go) · [Run files](#run-files-and-recovery) · [Settings](#configure-a-run) · [Native commands](#run-the-native-tools-directly) · [Deployment](#publish-an-export)
 
 ## First run
 
@@ -18,12 +18,16 @@ $python = ".\.venv\Scripts\python.exe"
 & $python -m pip install --cache-dir .\checkpoints\.cache\pip -r training/requirements.txt
 & $python -B -m unittest discover -s training -p "test_*.py"
 $run = ".\checkpoints\go\trial"
-& $runner train --python $python --config training/go-run.json --run $run
+& $runner train --python $python --config training/go-run.json --run $run --initial-games 2 --games-per-iteration 2 --full-visits 4 --cheap-visits 1
 ```
 
 To train Othello, use `--config training/othello-run.json` and a different run directory. The [Othello starter](othello-run.json) evaluates candidates against Position and mobility on 6×6, 8×8 and 8×10. Start with CPU. Pass `--device cuda` with a CUDA-enabled PyTorch installation to use a GPU for training and PyTorch self-play. Export checks and automatic promotion matches use CPU ONNX Runtime. No download of a trained model is required. The tests check exported models against real replay data. With Node 24 and `npm ci` they also exercise the [WASM client](../src/ai/inference.ts).
 
-The [small Go run](go-run.json) starts with 32 games of uniform MCTS across [random rectangles](go.json) and the default 9×9 board. It replays every event in Rust, trains on verified decisions, evaluates held-out rows, exports a candidate and plays reversed pairs against two built-ins. Eight pairs are a smoke test. Use larger, independent samples to assess strength.
+The command above runs a two-game smoke test on the [graph network](go-run.json). For the full schedule, start a new run with a different directory and omit the four overrides after `--run $run`. Both Go starters collect 1,000 games with uniform MCTS before the first update, then 500 games per iteration using the latest candidate. Full searches use 600 visits. Cheap searches use 100 visits and occur with probability 0.75. Neither starter holds out validation games or runs promotion matches.
+
+Both starters train only on [random rectangles](go.json). Width and height are drawn independently from 7 through 13 for each game. Their [matchers](#game-configuration-matchers) also accept fixed 7×7, 9×9 and 13×13 programs. In the game setup, set **both komi values to zero** to use these exports.
+
+The optimizer draws batches of 128 decisions from the latest 2,000 training games. Each fresh row allows four samples. The 3,906-step cap is the largest number of full batches that fits within 500,000 samples. Boards uses a fixed game window and applies a factor of 0.998 to the learning rate after each fit. [Goes](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/src/train.cpp#L448-L466) grows its window by row count and also has a [learning-rate warmup and floor](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/src/train.cpp#L609-L613).
 
 An **iteration** collects its scheduled games and commits the result. An optimizer update produces a new candidate. With evaluation enabled, `matches.json` records scores and `manifest.json` identifies the candidate and incumbent. When no whole decision fits the available training allowance, the trainer commits the collection and sampler state alone. It skips export, evaluation and learning rate decay, keeps both model pointers, and advances to the next task index. [Inspect the coverage and limits](#sampling-and-validation) before increasing the iteration count.
 
@@ -49,7 +53,7 @@ If you use [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c92
 | Optimizer batch | `--batch-size` | `--training-batch` or `training.batch` |
 | Learning rate | `--lr` | `--lr` or `training.learningRate` |
 
-Set `--cheap-visits` and `--cheap-probability` for `search.cheapVisits` and `search.cheapProbability`. The native runner calls its full budget `--visits`. See [self-play exploration](#self-play-exploration) for root and move controls and [how training examples are formed](#how-training-examples-are-formed) for `--policy-target` and `--value-targets`.
+Both `train` and `selfplay` default to a cheap-search probability of 0.75 and a cheap budget of 100 visits capped at the full budget. Override these with `--cheap-probability` and `--cheap-visits` or the training fields `search.cheapProbability` and `search.cheapVisits`. Explicit cheap budgets must fit within the full budget (`--full-visits` for training, `--visits` for standalone self-play). See [self-play exploration](#self-play-exploration) for root and move controls and [how training examples are formed](#how-training-examples-are-formed) for `--policy-target` and `--value-targets`.
 
 ### Choose a network
 
@@ -59,16 +63,16 @@ Set `--cheap-visits` and `--cheap-probability` for `search.cheapVisits` and `sea
 | Go on a useful 2D or 3D embedding | [CNN](go-cnn-run.json) | Choose a grid and scale covering every supported program. Increasing resolution also increases memory and computation. |
 | Othello | [Pointwise model](othello-run.json) | Uses relative disc and board features and a value for the acting player. A terminal starting board contributes no decisions. |
 
-Othello can also use the graph or CNN architectures. Keep the Othello encoder and recipes, choose the corresponding `network` settings, and supply a `grid` covering your boards for a CNN. Othello has no ownership labels, so keep `training.ownership` at zero.
+Othello can also use the graph or CNN architectures. Keep the Othello encoder and recipes, choose the corresponding `network` settings, and supply a `grid` covering your boards for a CNN. Othello has no ownership labels, so its starter explicitly sets `training.ownership` to zero.
 
-The two Go starters use alternating seats, one color each, optional pass, area scoring, situational superko, no suicide and komi `[0, 7.5]`. The same encoder also supports multiplayer Go, multiple color choices and finite budgets. For more than two seats set `evaluation` to `null`. Automatic comparisons require two seats. The other seven games support search and replay with their built-in evaluators.
+The two Go starters use alternating seats, one color each, optional pass, area scoring, situational superko, no suicide and komi `[0, 0]`. The same encoder also supports multiplayer Go, multiple color choices and finite budgets. For more than two seats set `evaluation` to `null`. Automatic comparisons require two seats. The other seven games support search and replay with their built-in evaluators.
 
 ### Go vertex bound
 
 Choose one positive `nBound` large enough for every board covered by the matcher. As in Goes, the [Go encoder](../Architecture.md#go-observations-and-history) uses its bit length for the number of liberty channels and divides group sizes by the bound. The run and each exported model store the resolved value. Smaller boards use the same channels and scale. Boards checks each actual draw against the bound.
 
-- A CNN defaults to the product of its grid side lengths. A 9×9 grid gives `nBound = 81` and seven liberty channels.
-- A fixed graph defaults to its vertex count. For a graph model with multiple sizes or per-game board sampling, set a shared bound explicitly. The [graph starter](go-run.json) uses 81 for both random rectangles and fixed 9×9. To include 19×19, set `--n-bound 361` and add `rectB(19, 19);` to `gameConfigMatcher.cleg`. Add a corresponding source to train on it.
+- A CNN defaults to the product of its grid side lengths. The 13×13 starter grid gives `nBound = 169` and eight liberty channels.
+- A fixed graph defaults to its vertex count. For a graph model with multiple sizes or per-game board sampling, set a shared bound explicitly. The [graph starter](go-run.json) uses 169 and follows [Goes’ graph defaults](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/src/train.cpp#L51-L58) with nine message-passing blocks of width 128. To include 19×19, set `--n-bound 361` and add `rectB(19, 19);` to `gameConfigMatcher.cleg`. Add a corresponding source to train on it.
 
 Each game checks the selected model when preparing its inputs. An oversized board stops that task and reports the task index, run seed and Cleg seed. Training never resamples a board to make it fit. Changing the bound changes group-size inputs even when the channel count stays the same. Start a new run for a new bound. You can [replay raw games](#continue-initialize-or-reuse-data) with the new encoder.
 
@@ -80,11 +84,11 @@ Go graph networks and CNNs use the current board by default. Add `--past-occu N`
 & $runner train --python $python --config training/go-run.json --run .\checkpoints\go\history --past-occu 8
 ```
 
-The encoder reads newest first, counts passes and repeats the actual starting board when a game is shorter than N plies. A saved variation includes the path leading up to its starting node. Choosing a site before choosing a stone color leaves occupancy history unchanged. Each past board adds one channel per color plus empty. With ordinary two-color Go and `nBound = 81`, the vertex width is 13 by default and 37 with `--past-occu 8`. Games that offer multiple colors on a turn add one channel for the selected site. [Channel order and superko](../Architecture.md#go-observations-and-history)
+The encoder reads newest first, counts passes and repeats the actual starting board when a game is shorter than N plies. A saved variation includes the path leading up to its starting node. Choosing a site before choosing a stone color leaves occupancy history unchanged. Each past board adds one channel per color plus empty. With ordinary two-color Go and `nBound = 169`, the vertex width is 14 by default and 38 with `--past-occu 8`. Games that offer multiple colors on a turn add one channel for the selected site. [Channel order and superko](../Architecture.md#go-observations-and-history)
 
 ### Go action history
 
-Use `--past-action N` or `encoderOptions.pastAction` to give either Go network the last N [serialized actions](../Architecture.md#serialized-actions), newest first. N must be positive. Omit the option to disable it. You can combine both histories, for example `"encoderOptions": {"nBound": 81, "pastOccu": 2, "pastAction": 8}`.
+Use `--past-action N` or `encoderOptions.pastAction` to give either Go network the last N [serialized actions](../Architecture.md#serialized-actions), newest first. N must be positive. Omit the option to disable it. You can combine both histories, for example `"encoderOptions": {"nBound": 169, "pastOccu": 2, "pastAction": 8}`.
 
 ```powershell
 & $runner train --python $python --config training/go-cnn-run.json --run .\checkpoints\go\actions --past-action 8
@@ -99,7 +103,7 @@ Every Finish counts, including a forced Finish. A placement uses two slots, or t
 | Then select B | B, Finish, Finish, A |
 | Then choose color 2 and complete the move | Finish, stone 2, B, Finish |
 
-Each slot adds one channel per vertex and a global bit for each color plus Finish. With ordinary two-color Go and `nBound = 81`, `--past-action 8` increases the vertex width from 13 to 21 and the global width from 5 to 29. At a turn boundary, `--past-action 1` can show only Finish or an empty history.
+Each slot adds one channel per vertex and a global bit for each color plus Finish. With ordinary two-color Go and `nBound = 169`, `--past-action 8` increases the vertex width from 14 to 22 and the global width from 5 to 29. At a turn boundary, `--past-action 1` can show only Finish or an empty history.
 
 On 9×9, four ordinary placements fill eight action slots (672 additional floats). Four occupancy blocks use 972 additional floats and show the full board before each move. These counts measure stored features. The [graph network](networks.py) broadcasts global inputs to each vertex, so a smaller observation need not make inference faster.
 
@@ -107,9 +111,9 @@ The run and exported model store both history depths. Resume and warm start requ
 
 ## Convolutional Go
 
-Use the [CNN starter](go-cnn-run.json) for 2D and 3D boards whose embedding is useful for play. It shares the [graph starter](go-run.json)'s Go observation, training sources and action format. The standard 9×9 preset and rectangles drawn from [go.json](go.json) both fit in a 9×9 box at unit scale. See [network architecture](../Architecture.md#neural-networks).
+Use the [CNN starter](go-cnn-run.json) for 2D and 3D boards whose embedding is useful for play. It shares the [graph starter](go-run.json)'s Go observation, training sources and action format. Every rectangle drawn from [go.json](go.json) fits in the same 13×13 box at unit scale. See [network architecture](../Architecture.md#neural-networks).
 
-The starter leaves `network.layers` unset so the number of residual blocks follows the longest grid side, as in [Goes 2D](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/model/cnn2d.cpp#L6-L80) and [3D](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/model/cnn3d.cpp#L6-L72). On 9×9 this gives nine blocks of width 32. With the default kernels, the spatial path reaches the opposite corner after four blocks. [Global pooling](#global-pooling-blocks) lets information from the entire board reach every vertex as early as block 2.
+The starter leaves `network.layers` unset so the number of residual blocks follows the longest grid side, as in [Goes 2D](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/model/cnn2d.cpp#L6-L80) and [3D](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/model/cnn3d.cpp#L6-L72). The 13×13 grid gives every draw 13 residual blocks of width 128. With the default kernels, the spatial path reaches the opposite corner of the largest board after six blocks.
 
 ```powershell
 $cnn = ".\checkpoints\go\cnn"
@@ -118,11 +122,11 @@ $cnn = ".\checkpoints\go\cnn"
 
 The `residual-cnn-v2` input layer combines a fixed 3×3 spatial convolution (3×3×3 in 3D) with a separate linear projection of global features.
 
-Open **Games → Import AI resources → Import browser networks** and select `i-000001/candidate.onnx` from that run. Start a new game of standard Go on 9×9. Under **Players**, assign an AI seat and select **Neural network**. Deployment is identical for graph and convolutional models. The full [play instructions](../Readme.md#using-a-neural-model) also cover the server and terminal.
+Open **Games → Import AI resources → Import browser networks** and select `i-000001/candidate.onnx` from that run. Start a 9×9 Go game and set both komi values to zero. Under **Players**, assign an AI seat and select **Neural network**. Deployment is identical for graph and convolutional models. The full [play instructions](../Readme.md#using-a-neural-model) also cover the server and terminal.
 
 ### Global pooling blocks
 
-The 9×9 starter pools at blocks **2, 5 and 8**. Each of these blocks uses 8 channels to summarize the board and 24 to process local patterns. The two optional settings inside `network` work for both 2D and 3D CNNs.
+The CNN starter sets `globalPoolingBlocks` to 0 to match the residual stack in [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/model/cnn2d.cpp). Remove that setting to pool at blocks **2, 5, 9 and 12**. Each of those blocks would use 32 channels for pooling and 96 for local patterns. The two optional settings inside `network` work for both 2D and 3D CNNs.
 
 - `globalPoolingBlocks` selects how many of the existing blocks pool. It defaults to one third of `layers`, rounded to the nearest integer. Set it to any integer from 0 through `layers`. Zero disables pooling in the residual stack. The output heads keep their own pooling.
 - `globalPoolingChannels` selects how many intermediate channels each pooling block uses for its summary. It defaults to one quarter of `width`, rounded to the nearest integer with ties up and a minimum of one. When pooling is enabled, choose an integer from 1 through `width - 1` to leave room for local channels.
@@ -161,7 +165,7 @@ Each CNN checks the actual coordinates when preparing the game. A collision or o
 
 ### Training orientations
 
-Set `training.augmentGrid` to `true` to sample one orientation per optimizer batch. The CNN starter enables it. Omitting it leaves orientations unchanged. The sampled transformation can reflect any axis and exchange axes of equal length. A square allows eight orientations, a cube 48. The validity plane, vertex slots and edge subpixels move together. Original vertex IDs and training targets stay in game order. The run seed and global optimizer step determine the orientation, so resuming preserves the sequence. Validation and deployed models always use the original orientation.
+Set `training.augmentGrid` to `true` to sample one orientation per optimizer batch. The CNN starter keeps the original orientation. The sampled transformation can reflect any axis and exchange axes of equal length. A square allows eight orientations, a cube 48. The validity plane, vertex slots and edge subpixels move together. Original vertex IDs and training targets stay in game order. The run seed and global optimizer step determine the orientation, so resuming preserves the sequence. Validation and deployed models always use the original orientation.
 
 ### Train a 3D example
 
@@ -199,7 +203,7 @@ Run artifacts stay under the repository root in ignored directories. Each run ha
 | `i-000001/manifest.json`, `i-000001/matches.json` | Iteration, cumulative game count, candidate and incumbent iteration numbers and promotion result. Trained iterations also write a comparison summary. |
 | `latest.json` | Number of the last committed iteration. Either model can come from an older iteration. |
 
-The [initializer](../src/ai/runner/training/run.rs) stages the run and starting weights before publishing the directory. The [run store](../src/ai/runner/training/store.rs) commits each manifest before atomically replacing the latest pointer. Successful commits retire collection scratch files. Keep the raw games. The trainer rebuilds missing features on demand, and offline retraining replays raw games for the selected learner. Only [published ONNX files](#publish-a-promoted-export) belong under `models/`.
+The [initializer](../src/ai/runner/training/run.rs) stages the run and starting weights before publishing the directory. The [run store](../src/ai/runner/training/store.rs) commits each manifest before atomically replacing the latest pointer. Successful commits retire collection scratch files. Keep the raw games. The trainer rebuilds missing features on demand, and offline retraining replays raw games for the selected learner. Only [published ONNX files](#publish-an-export) belong under `models/`.
 
 The [replay buffer](../src/ai/runner/training/data/window.rs) keeps the verified record in memory and gathers rows directly from it. Each game shares board inputs and ownership. Each decision shares its value targets across selections. The [cache](../src/ai/runner/training/data/features.rs) uses up to `training.cacheMiB` MiB for resident record data (default 256). Reducing this setting can increase disk reads without changing the sampling window. Active batches can keep evicted games alive, and reconstruction, serialization and PyTorch require additional memory.
 
@@ -238,7 +242,7 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 | `gameConfigMatcher` | Required [game-specific predicates](#game-configuration-matchers) for accepting a setup. |
 | `encoder` | Registered Rust encoder. Go graph networks and CNNs use `go-graph-v5`, which encodes observations in vertex order. Othello uses `othello-v1`. The encoder supplies `layout.inputs` and `layout.outputs`. All sources must agree on the channels and their order. |
 | `encoderOptions` | Go accepts [`nBound`](#go-vertex-bound), [`pastOccu`](#go-occupancy-history), [`pastAction`](#go-action-history) and [placement budget inputs](#go-placement-budget-inputs). Othello takes no options. |
-| `network` | `residual-graph-v1` takes `width` and `layers`. `residual-cnn-v2` defaults to `width` 64 and `layers` equal to the longest side. Its `kernelSize` applies only to residual blocks and defaults to 3 (odd and at least 3). See [global pooling blocks](#global-pooling-blocks) for the CNN's pooling settings. `pointwise-v1` takes `width` and requires a single value and a single extra action. Graph and CNN models can keep `auxiliary: true` when `training.ownership` is zero. This preserves the ownership head for transfer and leaves its weights unchanged during fitting. By default the head exists only for positive ownership loss. |
+| `network` | All architectures default to `width` 128. `residual-graph-v1` requires `layers`. `residual-cnn-v2` defaults to as many layers as the longest grid side. Its `kernelSize` applies only to residual blocks and defaults to 3 (odd and at least 3). See [global pooling blocks](#global-pooling-blocks) for the CNN's pooling settings. `pointwise-v1` requires a single value and a single extra action. Graph and CNN models can keep `auxiliary: true` when `training.ownership` is zero. This preserves the ownership head for transfer and leaves its weights unchanged during fitting. By default the head exists only for positive ownership loss. |
 | `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
 | `utility` | Optional [game-specific settings](#game-utility) for evaluating outcomes. Go and Quantum Go accept `punishEarlyResign`. Other games accept an empty object. |
 | `search` | Set `games` per iteration, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. Choose [`initialGames` and `teacherPolicy`](#choose-the-self-play-teacher) for self-play. See [exploration settings](#self-play-exploration). |
@@ -283,7 +287,7 @@ For example, this two-color, two-seat encoder tracks the first seat’s allowanc
 ```json
 {
   "encoderOptions": {
-    "nBound": 81,
+    "nBound": 169,
     "playerStoneBudget": [[3, null], [null, null]],
     "globalStoneBudget": [null, 0]
   }
@@ -302,10 +306,10 @@ The runner saves resolved settings in the run, game records and training provena
 
 The teacher is the evaluator used inside MCTS. A fresh run starts with **uniform MCTS** entirely in Rust. At each decision the evaluator assigns equal priors to legal next actions and starts with zero scalar values or equal probabilities for each possible pair result. The game applies known resignations before search backs up the estimate. Search still uses terminal results, exploration noise and visit counts. For example, a Go site choice and a subsequent color choice each get their own uniform prior. The seeded `initial.pt` initializes the learner. A `--warm-start` run uses the supplied weights for both the initial teacher and the learner.
 
-Set `search.initialGames` to a positive integer, or override it with `--initial-games N`. The default is `search.games`. The trainer collects exactly N games in iteration one before training. Each subsequent iteration collects `search.games` games. With the Go starter, this command collects 50 games, trains once, then uses the new network for 32 games and trains again.
+Set `search.initialGames` to a positive integer, or override it with `--initial-games N`. The default is 1,000, independent of `search.games`. The trainer collects exactly N games in iteration one before training. Each subsequent iteration collects `search.games` games. This example collects 50 games, trains once, then uses the new network for 32 games and trains again.
 
 ```powershell
-& $runner train --python $python --config training/go-run.json --run checkpoints/go/first50 --initial-games 50 --iterations 2
+& $runner train --python $python --config training/go-run.json --run checkpoints/go/first50 --initial-games 50 --games-per-iteration 32 --iterations 2
 ```
 
 The first collection uses game indices 0–49 and the second uses 50–81. The source schedule and seed streams continue across this boundary. The count includes games held out for validation and games without targets. The [replay window](#sampling-and-validation) still limits the data used for training. If an iteration cannot update the learner, the current teacher stays in use.
@@ -360,11 +364,11 @@ For each horizon, [Rust](../src/ai/runner/game_record.rs) starts with Z and work
 
 | `--value-targets` or `training.valueTargets` | [Value loss](batches.py) |
 | --- | --- |
-| `separate` (both Go starters) | Predict Z and the three horizons separately. Average the four losses. Only the final head supplies search values. |
-| `blend` | Train one prediction against the equal mean of Z and all three horizons, following [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/training/self_play.cpp#L123-L149). |
-| `terminal` (default when omitted) | Predict Z alone. |
+| `separate` | Predict Z and the three horizons separately. Average the four losses. Only the final head supplies search values. |
+| `blend` (default) | Train one prediction against the equal mean of Z and all three horizons, following [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/training/self_play.cpp#L123-L149). |
+| `terminal` | Predict Z alone. |
 
-Categorical value heads use cross-entropy averaged over pairs. Scalar heads use mean squared error. The total loss adds masked policy cross-entropy and the selected value loss. Go also supports ownership cross-entropy averaged over real vertices. For C colors, `2C + 1` classes distinguish neutral sites, stones by color and empty territory by color. Missing labels are ignored. The Go starters use ownership weight 0.2. [Inference and ONNX export](networks.py) return only site logits, extra action logits and the primary outcome prediction. The temporal projections and ownership head remain in PyTorch training checkpoints.
+Categorical value heads use cross-entropy averaged over pairs. Scalar heads use mean squared error. The total loss adds masked policy cross-entropy and the selected value loss. Go also supports ownership cross-entropy averaged over real vertices. For C colors, `2C + 1` classes distinguish neutral sites, stones by color and empty territory by color. Missing labels are ignored. The default ownership weight is 1. The loss differs from Goes’ squared ownership error and additional point loss. [Inference and ONNX export](networks.py) return only site logits, extra action logits and the primary outcome prediction. The temporal projections and ownership head remain in PyTorch training checkpoints.
 
 ### Sampling and validation
 
@@ -374,13 +378,13 @@ The [splitter](../src/ai/runner/training/data/splits.rs) shuffles new games usin
 
 The [window](../src/ai/runner/training/data/window.rs) keeps up to `windowGames` training games and up to `max(1, round(windowGames × validation))` validation games separately. `dataset.json` reports fresh and retained counts by family, original run and source indices, split coverage, distinct board seeds, raw and feature bytes, endings and search statistics by prefix.
 
-A `family` is a stable sampling ID. Supply an explicit name such as `rectangles` to reference it in `training.familyWeights`. The default `source:<index>` uses the zero-based source index. Set explicit names when combining runs with different source orders. Equal names share one sampling weight. Separate names can distinguish uses of the same recipe. For a 3-to-1 ratio in the Go starter use `"familyWeights": {"rectangles": 3, "9x9": 1}`. Weights default to one and normalize over the families with retained training rows. Each family’s actual selection probability is in `coverage.families`.
+A `family` is a stable sampling ID. Supply an explicit name such as `rectangles` to reference it in `training.familyWeights`. The default `source:<index>` uses the zero-based source index. Set explicit names when combining runs with different source orders. Equal names share one sampling weight. Separate names can distinguish uses of the same recipe. For a run with two families, a 3-to-1 ratio would use `"familyWeights": {"rectangles": 3, "9x9": 1}`. Weights default to one and normalize over the families with retained training rows. Each family’s actual selection probability is in `coverage.families`.
 
-The [sampler](../src/ai/runner/training/sampling.rs) first chooses a family using the [same index](../src/ai/runner/training/data/coverage.rs) as the coverage report. Generation quotas only affect which games are available. With `sampleBy: "game"` (default), it chooses a game uniformly, then a decision uniformly within that game. With `"decision"` every retained decision in the family has the same chance. Sampling uses replacement. Rust uses SplitMix64 for the sampling stream and saves its position at each commit. Grid orientations use a separate stream keyed by seed and optimizer step. A complete decision contributes all its trained prefixes.
+The [sampler](../src/ai/runner/training/sampling.rs) first chooses a family using the [same index](../src/ai/runner/training/data/coverage.rs) as the coverage report. Generation quotas only affect which games are available. With the default `sampleBy: "decision"`, every retained decision in the family has the same chance. With `"game"`, the sampler chooses a game uniformly, then a decision uniformly within that game. Sampling uses replacement. Rust uses SplitMix64 for the sampling stream and saves its position at each commit. Grid orientations use a separate stream keyed by seed and optimizer step. A complete decision contributes all its trained prefixes.
 
 `training.batch` counts decisions. `samplesPerFresh` grants row credit for each new training row retained in the window. The [Rust training loop](../src/ai/runner/training/fit.rs) stops at `steps` or when the next whole decision would exceed that credit. A partial batch can still produce an update. The [sampler state](../src/ai/runner/training/sampling.rs) preserves the exact deferred decision and blocked credit across resume and window eviction. Reaching the step limit carries only fractional credit.
 
-`surprise` weights rows by one plus the policy KL divergence from the frozen starting candidate. `ownership` sets the auxiliary loss coefficient. `learningRate`, `decay` and `averageDecay` control the initial AdamW learning rate, decay per successful fit and averaging per update. [Training metrics](metrics.py) and the [Rust reports](../src/ai/runner/training/metrics.rs) include loss weighted over all sampled rows, the mean of step losses, head sums and effective weight, batch sizes, family draws and weights, gradients, clipping and the binding limit. Validation uses original decision weights. `metrics.json` reports errors overall and by family, size, prefix length and game phase. `phase.early`, `phase.middle` and `phase.late` group the first, middle and last thirds of the searched continuation, including cheap turns when locating each decision. `value` is the primary prediction’s cross-entropy or scalar mean squared error against the final outcome. `valueShort`, `valueMedium` and `valueLong` measure predictions against their own targets. The `Final` suffix measures the same predictions against the actual outcome. Training’s `headSums.valueLoss` tracks the value term used in the objective.
+`surprise` weights rows by one plus the policy KL divergence from the frozen starting candidate. `ownership` sets the auxiliary loss coefficient. The initial AdamW `learningRate` defaults to 0.001. Each successful fit multiplies it by `decay` (default 0.998). `averageDecay` controls averaging per update. [Training metrics](metrics.py) and the [Rust reports](../src/ai/runner/training/metrics.rs) include loss weighted over all sampled rows, the mean of step losses, head sums and effective weight, batch sizes, family draws and weights, gradients, clipping and the binding limit. Validation uses original decision weights. `metrics.json` reports errors overall and by family, size, prefix length and game phase. `phase.early`, `phase.middle` and `phase.late` group the first, middle and last thirds of the searched continuation, including cheap turns when locating each decision. `value` is the primary prediction’s cross-entropy or scalar mean squared error against the final outcome. `valueShort`, `valueMedium` and `valueLong` measure predictions against their own targets. The `Final` suffix measures the same predictions against the actual outcome. Training’s `headSums.valueLoss` tracks the value term used in the objective.
 
 In `dataset.json`, `summary.prefixes["0"]` describes fresh root rows. `visitCoverage` and `targetCoverage` divide visited and retained action counts by the number of legal actions across those rows. `prunedFraction` measures the fraction of raw visits removed before confidence adjustment. `lcbAddedWeight` reports the extra weight separately. The same counters are available by family and split under `coverage.families`.
 
@@ -416,6 +420,7 @@ $cfg.sources = @(foreach ($name in $presets) {
   @{ recipe = $game }
 })
 $cfg.gameConfigMatcher.cleg = @(foreach ($source in $cfg.sources) { $source.recipe.board.source })
+$cfg.search.initialGames = 90
 $cfg.search.games = 90
 $cfg.encoderOptions.nBound = 2 * 13 * 13
 $path = Join-Path $PWD 'checkpoints/graphs.json'
@@ -430,8 +435,8 @@ This model accepts new seeds of those programs. To accept a fixed 9×9 rectangle
 ```powershell
 $lab = ".\checkpoints\manual"
 New-Item -ItemType Directory -Force -Path $lab | Out-Null
-& $runner describe --config training/go.json --encoder go-graph-v5 --n-bound 81 --past-occu 8
-& $runner selfplay --config training/go.json --model uniform --n-bound 81 --past-occu 8 --games 8 --visits 48 --seed 431 --output "$lab\games.jsonl"
+& $runner describe --config training/go.json --encoder go-graph-v5 --n-bound 169 --past-occu 8
+& $runner selfplay --config training/go.json --model uniform --n-bound 169 --past-occu 8 --games 8 --visits 48 --seed 431 --output "$lab\games.jsonl"
 & $runner replay --input "$lab\games.jsonl"
 & $runner replay --input "$lab\games.jsonl" --audit training/go.json
 & $runner replay --input "$lab\games.jsonl" --extract 0 "$lab\review.json"
@@ -457,18 +462,20 @@ Runner outputs are created exclusively. Choose new names when repeating a comman
 - **Batching** uses `--workers` native threads with `--games-per-worker` independent games each. A game awaits one evaluation at a time. `--batch-size` caps positions. The trainer’s defaults allow six concurrent games, so six is the largest possible batch even with a limit of 16. `--batch-mib` caps packed inputs (default 32 MiB), `--cache-mib` budgets prediction caching (64 MiB, zero disables) and `--wait-us` controls intentional waiting (zero by default). `--inference-timeout-ms` optionally terminates a stalled worker during model load or a single batch exchange. Idle time is excluded. The deadline is disabled by default. Keep total AI parallelism on this laptop [below 16](../Architecture.md#contract-checks), including library threads.
 - **Metrics** report queue capacity, batch counts and size distribution, input bytes, vertices, directed graph edges or grid cells, cache hits, merges, forward time, visit counts and decision latency. `meanQueueUs` averages waiting time over evaluated and merged requests. Forward time covers the whole worker exchange. Waiting can overlap, so use `playingSeconds` for elapsed play and `seconds` for elapsed time including model load.
 
-## Publish a promoted export
+## Publish an export
 
-The files under `checkpoints/` and `models/` stay inside Boards and out of Git. Keep `state.pt` for resume, `candidate.pt` for native self-play, and `candidate.onnx` for interactive inference. The ONNX file contains its metadata and weights. It has no companion files.
+The commands below copy the latest candidate for the Go starters. For runs with evaluation enabled, they copy the promoted incumbent when one exists. The files under `checkpoints/` and `models/` stay inside Boards and out of Git. Keep `state.pt` for resume, `candidate.pt` for native self-play, and `candidate.onnx` for interactive inference. The ONNX file contains its metadata and weights. It has no companion files.
 
 ```powershell
 $latest = Get-Content "$run\latest.json" -Raw | ConvertFrom-Json
 $dir = "i-{0:D6}" -f $latest.iteration
 $manifest = Get-Content "$run\$dir\manifest.json" -Raw | ConvertFrom-Json
-if ($manifest.incumbent) {
-  $source = Join-Path $run ("i-{0:D6}\candidate.onnx" -f $manifest.incumbent)
+$settings = (Get-Content "$run\run.json" -Raw | ConvertFrom-Json).settings
+$iteration = if ($null -eq $settings.evaluation) { $manifest.candidate } else { $manifest.incumbent }
+if ($iteration) {
+  $source = Join-Path $run ("i-{0:D6}\candidate.onnx" -f $iteration)
   New-Item -ItemType Directory -Force -Path models | Out-Null
-  $name = "{0}-i-{1:D6}.onnx" -f (Split-Path $run -Leaf), $manifest.incumbent
+  $name = "{0}-i-{1:D6}.onnx" -f (Split-Path $run -Leaf), $iteration
   Copy-Item -LiteralPath $source -Destination (Join-Path "models" $name)
 }
 ```
