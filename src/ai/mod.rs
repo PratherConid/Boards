@@ -34,6 +34,8 @@ pub(crate) use budget::Budget;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 pub(crate) use encoder::ModelRequest;
 pub(crate) use encoder::{Encoder, Encoding};
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) use evaluation::TerminalData;
 pub(crate) use evaluation::{Evaluate, Evaluation, Evaluator, MoveSampler};
 pub(crate) use model::{Contract, InputLayout, ModelSpec, ModelTarget, OutputLayout};
 pub(crate) use registry::{Descriptor, Registration, Registry};

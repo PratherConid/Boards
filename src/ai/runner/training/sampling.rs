@@ -82,7 +82,7 @@ impl Window<'_, '_> {
 pub struct Draws<'a> {
     state: &'a mut State,
     waiting: bool,
-    limit: usize,
+    pub limit: usize,
     fraction: f64,
     deferred: usize,
     pub used: usize,

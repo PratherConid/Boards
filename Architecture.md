@@ -610,6 +610,8 @@ The [record store](src/ai/runner/training/data/features.rs) retains the finished
 
 The [schedule](src/ai/runner/training/data/schedule.rs) applies [Goes’ row threshold and taper](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L454-L465) after each complete collection and validation split. It counts all training rows for the initial allowance and caps uniform rows at `minRows` for growth. [Retention](src/ai/runner/training/data/retention.rs) keeps the newest rows and includes all prefixes of the oldest overlapping decision. The snapshot records the eligible suffix of each game separately from its immutable trajectory. A wider window can restore older rows with their original split assignments.
 
+The [training logger](src/ai/runner/training/logging.rs) reports each newly completed game after verification. [Game code](src/ai/evaluation.rs) supplies named counts alongside any ownership targets. Only the targets enter the training records. Winners come from the recorded rule outcome. The Rust trainer controls [reporting frequency](training/Readme.md#monitor-training) and reads running loss totals from the learner without resetting them until the fit ends.
+
 Each [`boards-selfplay-v9` record](src/ai/runner/record.rs) contains a single played path.
 
 - `(run, split, index)` identifies one scheduled task. [Offline imports](src/ai/runner/training/collection/retrain.rs) count identical records for the same task once and reject conflicts.

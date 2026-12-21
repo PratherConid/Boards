@@ -113,6 +113,9 @@ pub struct Record {
     pub visits: Vec<u64>,
     #[serde(skip)]
     pub latency_us: Vec<Vec<u64>>,
+    /// Like search latency, these diagnostics live only until the game is reported.
+    #[serde(skip)]
+    pub counts: Vec<(&'static str, Vec<usize>)>,
 }
 
 impl Record {
@@ -162,6 +165,7 @@ impl Record {
             searches: vec![0; count],
             visits: vec![0; count],
             latency_us: vec![vec![]; count],
+            counts: vec![],
         })
     }
 
@@ -175,7 +179,9 @@ impl Record {
         self.result = Some(result.clone());
         self.utility = utility.settings();
         self.values = utility.terminal(game, p, result).utilities;
-        self.ownership = game.terminal_labels(p);
+        let terminal = game.terminal_data(p);
+        self.ownership = terminal.ownership;
+        self.counts = terminal.counts;
         self.plies = p.ply;
         Ok(())
     }

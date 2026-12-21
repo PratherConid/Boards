@@ -48,18 +48,17 @@ pub struct Window<'w, 'a> {
     pub games: &'w [Game],
     pub fresh_rows: usize,
     pub total_rows: usize,
+    pub coverage: Value,
     pub mode: Mode,
     pub families: Vec<Family>,
 }
 
-impl Window<'_, '_> {
-    pub fn training_rows(&self) -> usize {
-        self.games
-            .iter()
-            .filter(|g| g.partition == Some(Partition::Train))
-            .map(|g| g.retained.rows)
-            .sum()
-    }
+pub fn training_rows(games: &[Game]) -> usize {
+    games
+        .iter()
+        .filter(|g| g.partition == Some(Partition::Train))
+        .map(|g| g.retained.rows)
+        .sum()
 }
 
 impl<'a> ReplayBuffer<'a> {
@@ -140,6 +139,7 @@ impl<'a> ReplayBuffer<'a> {
             games: &self.games,
             fresh_rows: fresh_training_rows,
             total_rows: self.totals.training,
+            coverage: snapshot.coverage,
             mode: if offline {
                 Mode::Offline
             } else if window_rows == 0 {

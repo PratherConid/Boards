@@ -25,6 +25,15 @@ pub struct Diagnostics {
     pub measurements: serde_json::Map<String, Value>,
 }
 
+impl Diagnostics {
+    /// Use the same effective row weights as the learner's reported total.
+    pub fn head_loss(&self, name: &str) -> Option<f64> {
+        let weight = self.measurements.get("effectiveWeight")?.as_f64()?;
+        let sum = self.measurements.get("headSums")?.get(name)?.as_f64()?;
+        (weight > 0.).then(|| sum / weight)
+    }
+}
+
 #[derive(Clone, Copy, Serialize, Deserialize, PartialEq, clap::ValueEnum)]
 #[serde(rename_all = "lowercase")]
 pub enum ValueTargets {
@@ -155,8 +164,8 @@ impl Learner {
         self.session.call(json!({"op":"freeze","weights":weights}))
     }
 
-    pub fn metrics(&mut self) -> Result<Diagnostics> {
-        self.session.call(json!({"op":"metrics"}))
+    pub fn metrics(&mut self, reset: bool) -> Result<Diagnostics> {
+        self.session.call(json!({"op":"metrics","reset":reset}))
     }
 
     fn batch<T: DeserializeOwned>(

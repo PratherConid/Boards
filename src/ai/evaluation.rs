@@ -65,6 +65,15 @@ impl<G: Game> MoveSampler<G> {
     };
 }
 
+/// A game can derive supervision and final counts in the same scoring pass.
+/// Only ownership is a training target. Counts are for live diagnostics.
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+#[derive(Default)]
+pub struct TerminalData {
+    pub ownership: Option<Vec<usize>>,
+    pub counts: Vec<(&'static str, Vec<usize>)>,
+}
+
 /// This interface depends on the rules. The rules never invoke search.
 pub trait Evaluate: Game + Sized + 'static {
     type Utility: super::Utility<Self>;
@@ -84,8 +93,8 @@ pub trait Evaluate: Game + Sized + 'static {
     }
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    fn terminal_labels(&self, _p: &Position<Self::State>) -> Option<Vec<usize>> {
-        None
+    fn terminal_data(&self, _p: &Position<Self::State>) -> TerminalData {
+        TerminalData::default()
     }
 
     /// Optional one-based stone color on each vertex, zero for neutral.

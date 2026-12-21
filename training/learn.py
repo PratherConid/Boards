@@ -64,7 +64,7 @@ class Session:
         if op == "freeze":
             return learner.freeze(**args)
         if op == "metrics":
-            return learner.metrics()
+            return learner.metrics(**args)
         if op == "train_step":
             return learner.train_step(self.read(args.pop("counts"), supervised=True), **args)
         if op == "evaluate":

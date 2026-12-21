@@ -65,5 +65,5 @@ class RunnerCase(unittest.TestCase):
             path = self.base / f"{name}.json"
             save(path, config)
             args = ["--config", path]
-        self.invoke("train", "--run", run, *args, *options, error=error)
+        self.training_output = self.invoke("train", "--run", run, *args, *options, error=error)
         return run

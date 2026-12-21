@@ -85,9 +85,10 @@ class Learner:
             self.average.update_parameters(self.model)
         self.stats.add(groups, batch, objective, norm, CLIP_NORM)
 
-    def metrics(self):
+    def metrics(self, *, reset):
         report = self.stats.report()
-        self.stats = FitMetrics()
+        if reset:
+            self.stats = FitMetrics()
         report["averagedSteps"] = int(self.average.n_averaged) if self.average else None
         return report
 

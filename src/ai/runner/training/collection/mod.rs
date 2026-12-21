@@ -7,6 +7,7 @@ mod teacher;
 use super::{
     data::{self, Game, Records, TaskKey},
     files,
+    logging::Log,
     run::Run,
     runner::{
         self, encoding::EncoderArgs, options::Tasks, plan::SearchPlan, record::Record,
@@ -17,7 +18,7 @@ use super::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::BTreeMap,
+    collections::{btree_map::Entry, BTreeMap},
     fs::File,
     io::{BufRead, BufReader},
     ops::Range,
@@ -59,13 +60,13 @@ struct Schedule<'a> {
 }
 
 impl Schedule<'_> {
-    fn accept(
+    fn accept<'a>(
         &self,
         records: &mut Records,
-        index: &mut Index,
+        index: &'a mut Index,
         r: Record,
         raw: &[u8],
-    ) -> Result<usize> {
+    ) -> Result<&'a Game> {
         let cfg = &self.run.settings;
         let contract = &records.model.contract;
         if r.run != self.run.id
@@ -83,14 +84,14 @@ impl Schedule<'_> {
         }
         let id = r.index;
         let key = (r.run.clone(), r.split.clone(), id);
-        if index.contains_key(&key) {
-            return Err(format!("Duplicate scheduled game {key:?}.").into());
+        match index.entry(key) {
+            Entry::Occupied(entry) => {
+                Err(format!("Duplicate scheduled game {:?}.", entry.key()).into())
+            }
+            Entry::Vacant(entry) => {
+                Ok(entry.insert(records.verify(id, r, raw, Some(&self.teacher.binding), None)?))
+            }
         }
-        index.insert(
-            key,
-            records.verify(id, r, raw, Some(&self.teacher.binding), None)?,
-        );
-        Ok(id)
     }
 
     fn recover(
@@ -113,7 +114,7 @@ impl Schedule<'_> {
             }
             let r: Record = serde_json::from_slice(&raw)?;
             runner::regenerate::check(pool, &r)?;
-            indices.push(self.accept(records, index, r, &raw)?);
+            indices.push(self.accept(records, index, r, &raw)?.loc.id);
         }
         indices.sort_unstable();
         Ok(indices)
@@ -155,6 +156,7 @@ pub fn collect(
     records: &mut Records,
     previous: &Progress,
     runtime: &Runtime,
+    log: Log,
 ) -> Result<Collection> {
     let cfg = &run.settings;
     let contract = &records.model.contract;
@@ -167,18 +169,11 @@ pub fn collect(
     if !offline {
         let teacher = Teacher::select(run, contract, store, previous);
         let schedule = Schedule::open(run, work, previous.games, &teacher)?;
-        println!(
-            "Iteration {}   games {}   teacher {}",
-            work.number,
-            schedule.tasks.len(),
-            teacher
-                .binding
-                .model
-                .as_deref()
-                .unwrap_or(runner::lineup::UNIFORM)
-        );
         let pool = run.pool(schedule.plan.paired())?;
         let partials = work.attempts()?;
+        if !partials.is_empty() {
+            log.line(format_args!("Verifying interrupted self-play records"));
+        }
         for path in &partials {
             match schedule.recover(records, &mut index, path, &pool) {
                 Ok(indices) if !indices.is_empty() => {
@@ -192,6 +187,12 @@ pub fn collect(
                 Err(error) => return reject(work, path, index.len(), error),
             }
         }
+        let model = teacher
+            .binding
+            .model
+            .as_deref()
+            .unwrap_or(runner::lineup::UNIFORM);
+        let play = log.self_play(schedule.tasks.len(), index.len(), model, schedule.plan);
         if let Some(missing) = schedule.missing(&index) {
             let path = work
                 .folder
@@ -217,15 +218,22 @@ pub fn collect(
                 ),
             };
             let mut indices = vec![];
-            let stats = runner::generate_into(options, |game, raw| {
-                match schedule.accept(records, &mut index, game, raw) {
-                    Ok(id) => indices.push(id),
-                    Err(error) => {
-                        return reject(work, &path, index.len(), error).map_err(|e| e.to_string())
+            let stats =
+                runner::generate_into(options, log.heartbeat(&|n| play.idle(n)), |game, raw| {
+                    let details = play.result(&game);
+                    match schedule.accept(records, &mut index, game, raw) {
+                        Ok(verified) => {
+                            indices.push(verified.loc.id);
+                            play.game(indices.len(), verified, &details);
+                        }
+                        Err(error) => {
+                            return reject(work, &path, index.len(), error)
+                                .map_err(|e| e.to_string())
+                        }
                     }
-                }
-                Ok(())
-            })?;
+                    Ok(())
+                })?;
+            play.finish(&stats);
             files::save(&path.with_extension("stats"), &stats)?;
             indices.sort_unstable();
             attempts.push(attempt(&path, indices)?);
@@ -234,7 +242,10 @@ pub fn collect(
             return Err("Incomplete scheduled iteration.".into());
         }
     } else {
-        println!("Iteration {}   offline replay", work.number);
+        log.line(format_args!(
+            "Offline replay   sources={}",
+            run.retrain.len()
+        ));
         let mut reports = vec![];
         for input in &run.retrain {
             match retrain::read(input, &mut index, records) {

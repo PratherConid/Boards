@@ -2,6 +2,7 @@
 //! exact portable artifact using the native paired schedule on CPU.
 use super::{
     files,
+    logging::Log,
     run::Run,
     runner::{
         self, evaluate, options::Tasks, plan::Limit, runtime::Runtime, service::PlayerSpec, Options,
@@ -24,6 +25,7 @@ pub fn compare(
     store: &Store,
     work: &Iteration,
     incumbent: Option<usize>,
+    log: Log,
 ) -> Result<bool> {
     let cfg = &run.settings;
     let summary = work.folder.join("matches.json");
@@ -62,6 +64,10 @@ pub fn compare(
             Limit::TimeMs(ms) => ("ms", ms),
         };
         for (i, opponent) in opponents.iter().enumerate() {
+            log.line(format_args!(
+                "Match   opponent={}   pairs={}   {key}={amount}",
+                opponent.label, gate.pairs
+            ));
             let name = format!("match-{key}-{i}.jsonl");
             let path = stage.path().join(&name);
             let stats = runner::generate(Options {
@@ -106,7 +112,11 @@ pub fn compare(
             } else {
                 format!("inconclusive, {} excluded pairs", overall.excluded_pairs)
             };
-            println!("{} at {amount} {key}   {status}", opponent.label);
+            log.line(format_args!(
+                "{} at {amount} {key}   {status}",
+                opponent.label
+            ));
+            log.inference(&stats);
             results.push(json!({"opponent":opponent.label,"budget":{(key):amount},"threshold":opponent.threshold,
                 "passed":passed,"adjustedScore":lower,"scores":scores,"runtime":stats,
                 "path":name,"seed":seed}));

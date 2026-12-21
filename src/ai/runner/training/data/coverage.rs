@@ -184,9 +184,6 @@ pub fn index(
         } else {
             "missing"
         };
-        if row.train == 0 {
-            println!("Source {} ({})   {}", row.source, row.family, row.status);
-        }
     }
     Ok((
         json!({"sources":sources.into_values().collect::<Vec<_>>(),"families":families,

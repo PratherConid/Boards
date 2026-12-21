@@ -90,7 +90,7 @@ impl Declaration {
     }
 }
 
-fn configuration(recipe: &Value) -> &Value {
+pub(super) fn configuration(recipe: &Value) -> &Value {
     recipe.get("config").unwrap_or(recipe)
 }
 

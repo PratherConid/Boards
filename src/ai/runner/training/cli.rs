@@ -38,6 +38,12 @@ pub struct Args {
     /// Total iterations to complete, including any previously committed.
     #[arg(long, default_value = "1", value_name = "N")]
     pub iterations: std::num::NonZeroUsize,
+    /// 0 hides progress, 1 reports games and training, 2 or higher adds inference statistics.
+    #[arg(long, default_value_t = 1, value_name = "N")]
+    pub verbosity: u8,
+    /// Seconds between progress reports during long games and optimizer updates.
+    #[arg(long, default_value = "30", value_name = "N")]
+    pub progress_seconds: std::num::NonZeroU64,
     #[command(flatten)]
     pub runtime: Runtime,
     #[command(flatten)]

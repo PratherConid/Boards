@@ -139,7 +139,7 @@ impl GameOperation for Replay<'_> {
         if r.plies != p.ply
             || r.result.as_ref() != Some(result)
             || r.values != terminal.utilities
-            || r.ownership != game.terminal_labels(&p)
+            || r.ownership != game.terminal_data(&p).ownership
         {
             return Err("Terminal result, utility or labels do not match the replay.".into());
         }

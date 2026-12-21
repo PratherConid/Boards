@@ -37,9 +37,9 @@ use service::{Player, Service};
 use std::{
     fs::File,
     io::{BufWriter, Write},
-    sync::mpsc::sync_channel,
+    sync::mpsc::{sync_channel, RecvTimeoutError},
     thread,
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 impl GameOperation for crate::ai::ModelRequest<'_> {
@@ -158,13 +158,14 @@ fn create_records(path: &std::path::Path) -> Result<BufWriter<File>> {
 }
 
 fn generate(options: Options) -> Result<Value> {
-    generate_into(options, |_, _| Ok(()))
+    generate_into(options, None, |_, _| Ok(()))
 }
 
 /// Publish each complete line for recovery before handing the same game to
 /// its consumer. The channel bounds the number of finished games in flight.
 fn generate_into(
     mut options: Options,
+    idle: Option<(Duration, &dyn Fn(usize))>,
     mut accept: impl FnMut(record::Record, &[u8]) -> Result<()>,
 ) -> Result<Value> {
     options.prepare()?;
@@ -203,7 +204,21 @@ fn generate_into(
         }
         drop(tx);
         let mut line = Vec::new();
-        for reply in rx {
+        let mut completed = 0;
+        loop {
+            let reply = if let Some((interval, report)) = idle {
+                match rx.recv_timeout(interval) {
+                    Ok(reply) => reply,
+                    Err(RecvTimeoutError::Timeout) => {
+                        report(completed);
+                        continue;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => break,
+                }
+            } else {
+                let Ok(reply) = rx.recv() else { break };
+                reply
+            };
             let record = reply?;
             stats.add(&record)?;
             if let Some(writer) = &mut file {
@@ -216,6 +231,7 @@ fn generate_into(
                     .map_err(|e| e.to_string())?;
                 accept(record, &line)?;
             }
+            completed += 1;
         }
         Ok(())
     })?;

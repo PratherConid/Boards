@@ -52,8 +52,25 @@ If you use [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453f
 | Maximum inference batch | `--nn-max-batch` | `--batch-size` |
 | Optimizer batch | `--batch-size` | `--training-batch` or `training.batch` |
 | Learning rate | `--lr` | `--lr` or `training.learningRate` |
+| Console detail | `--verbosity` | [`--verbosity N`](#monitor-training) |
 
 Both `train` and `selfplay` default to a cheap-search probability of 0.75 and a cheap budget of 100 visits capped at the full budget. Override these with `--cheap-probability` and `--cheap-visits` or the training fields `search.cheapProbability` and `search.cheapVisits`. Explicit cheap budgets must fit within the full budget (`--full-visits` for training, `--visits` for standalone self-play). See [self-play exploration](#self-play-exploration) for root and move controls and [how training examples are formed](#how-training-examples-are-formed) for `--policy-target` and `--value-targets`.
+
+### Monitor training
+
+`boards-ai train` writes progress to stdout as it runs. Use `--verbosity 2 --progress-seconds 30` for a long run. Both settings apply to this invocation and can change on resume. Redirect stdout to a file under `checkpoints/` outside the run directory to keep the log. Errors and library warnings go to stderr.
+
+| Verbosity | Output |
+| --- | --- |
+| `0` | Suppress progress. The trainer still writes the usual checkpoint and metrics files. |
+| `1` (default) | Setup, checkpoint and resume information, the self-play schedule, each newly verified game, replay window, optimizer progress, validation when enabled and commits. |
+| `2` or higher | Also show neural rows, batch count and mean size, forward time, cache hits and merged requests per inference service. Uniform self-play uses no neural service. |
+
+Game lines follow completion order. `task` identifies the scheduled game. `plies` counts completed moves and `rows` counts training examples before the validation split. Go reports `stones` and `territories` in stone color order starting at color 1. Othello reports `counts` in Black, White order. `winners` always lists the rules engine's zero-based seat indices. A tie for first in Go can list multiple seats. An Othello draw has `winners=[]`.
+
+If no game finishes for `--progress-seconds N` seconds (default 30), the trainer reports how many have finished. Recovered games count toward completion. Only games played since resuming contribute to the rate estimate. The optimizer reports after the first step, periodically at step boundaries and at completion. ETA applies to the current phase. Training can reach either the step limit or the row allowance first.
+
+The reported `loss` combines `policy`, `valueLoss` for the configured value targets and the ownership weight times `ownership` when enabled. These are running means weighted as in `metrics.json`. The commit line confirms that the checkpoint is available for resume.
 
 ### Choose a network
 

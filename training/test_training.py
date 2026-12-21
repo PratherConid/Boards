@@ -267,6 +267,9 @@ class Training(RunnerCase):
         cfg["evaluation"].update(pairs=3, visits=2)
         cfg["search"].update(games=4, opening=100)
         run = self.train("quota", cfg)
+        self.assertEqual(self.training_output.count("counts=["), 4)
+        self.assertEqual(self.training_output.count("winners=["), 4)
+        self.assertNotIn("territories=", self.training_output)
         settings = load(run / "run.json")["settings"]
         self.assertEqual(settings["evaluation"]["pairsBySource"], [1, 1, 1])
         self.assertEqual(settings["search"]["teacherPolicy"], "latest")

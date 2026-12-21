@@ -8,6 +8,7 @@ mod data;
 mod files;
 mod fit;
 mod identity;
+mod logging;
 mod metrics;
 mod promotion;
 mod run;
@@ -24,10 +25,14 @@ use data::{
     Records,
 };
 use fit::Trainer;
+use logging::Log;
 use run::Opened;
 pub(super) use run::Run;
 use serde_json::json;
-use std::path::{Path, PathBuf};
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
 use store::Store;
 
 pub(super) fn audit(root: PathBuf) -> Result<()> {
@@ -55,21 +60,26 @@ pub(super) fn train(args: Args) -> Result<()> {
         new_folder(&args.run)?
     };
     let store = Store { root };
+    let log = Log::start(&args, &store);
     let Opened {
         run,
         model,
         mut learner,
         mut writer,
     } = run::open(&store, &args)?;
+    log.setup(&args, &run);
     let cfg = &run.settings;
     let data = store.data();
     let records = Records::new(&data, &model, cfg);
     let (mut progress, mut trainer, mut buffer) = if let Some(commit) = writer.latest(&run.id)? {
         let work = store.iteration(commit.progress.iteration);
         let snapshot: Snapshot = files::read(&work.folder.join("dataset.json"))?;
+        let trainer = Trainer::restore(learner, &work, args.learning_rate())?;
+        let (steps, samples) = trainer.totals();
+        log.restored(&commit.progress, &snapshot, steps, samples);
         (
             commit.progress,
-            Trainer::restore(learner, &work, args.learning_rate())?,
+            trainer,
             ReplayBuffer::open(records, &store, Some(snapshot)),
         )
     } else {
@@ -83,17 +93,19 @@ pub(super) fn train(args: Args) -> Result<()> {
         )
     };
     if progress.iteration >= args.iterations.get() {
-        println!(
+        log.line(format_args!(
             "Already committed through iteration {}.",
             progress.iteration
-        );
+        ));
         return Ok(());
     }
     while progress.iteration < args.iterations.get() {
+        let started = Instant::now();
         let work = store.iteration(progress.iteration + 1);
+        let log = log.iteration(&work, args.iterations.get());
         files::directory(&work.folder)?;
         let collected =
-            collection::collect(&run, &store, &work, &mut buffer.records, &progress, rt)?;
+            collection::collect(&run, &store, &work, &mut buffer.records, &progress, rt, log)?;
         let games = collected.games.len();
         let mut window = buffer.freeze(
             &work,
@@ -102,17 +114,8 @@ pub(super) fn train(args: Args) -> Result<()> {
             collected.games,
             !run.retrain.is_empty(),
         )?;
-        println!(
-            "Verified {} games   {} fresh training rows   {} total   {} in window",
-            games,
-            window.fresh_rows,
-            window.total_rows,
-            window.training_rows()
-        );
-        if window.mode == Mode::Collecting {
-            println!("Waiting for {} training rows.", cfg.training.min_rows);
-        }
-        let fit = trainer.optimize(cfg, &mut window)?;
+        log.data(games, &window, cfg.training.min_rows);
+        let fit = trainer.optimize(cfg, &mut window, log)?;
         if !fit.trained && window.mode == Mode::Offline {
             return Err(format!(
                 "Frozen dataset cannot produce an update ({}). Check split and samplesPerFresh.",
@@ -129,16 +132,7 @@ pub(super) fn train(args: Args) -> Result<()> {
         )?;
         trainer.save(&work)?;
         let promoted = if fit.trained {
-            let held = &fit.validation["overall"];
-            let detail = if held.is_null() {
-                "unavailable".into()
-            } else {
-                format!("policy {} value {}", held["policy"], held["value"])
-            };
-            println!(
-                "Training   steps {}   rows {}   loss {}   validation {detail}",
-                fit.training["steps"], fit.training["samples"], fit.training["loss"]
-            );
+            log.line(format_args!("Exporting candidate.pt and candidate.onnx"));
             trainer.export(&run, &work, &mut window, fit.weights)?;
             Some(promotion::compare(
                 rt,
@@ -146,18 +140,22 @@ pub(super) fn train(args: Args) -> Result<()> {
                 &store,
                 &work,
                 progress.incumbent,
+                log,
             )?)
         } else {
             None
         };
         progress = writer.publish(&run.id, &work, progress, games, promoted)?;
-        match promoted {
-            Some(passed) => println!("Committed iteration {}   promoted {passed}", work.number),
-            None => println!(
-                "Committed collection {} without an update ({})",
-                work.number, fit.training["constraint"]
-            ),
-        }
+        let update = match promoted {
+            Some(passed) if cfg.evaluation.is_some() => format!("   promoted={passed}"),
+            Some(_) => String::new(),
+            None => format!("   no update   constraint={}", fit.training["constraint"]),
+        };
+        let (steps, samples) = trainer.totals();
+        log.line(format_args!(
+            "Committed iteration {}   total games={}   total steps={steps}   total samples={samples}   elapsed={:.2}s{update}",
+            work.number, progress.games, started.elapsed().as_secs_f64()
+        ));
     }
     Ok(())
 }

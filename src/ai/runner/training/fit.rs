@@ -3,7 +3,9 @@
 use super::{
     batches::{self, Selection},
     data::window::Window,
-    files, metrics,
+    files,
+    logging::Log,
+    metrics,
     run::Run,
     runner::python::{Learner, Step, Weights},
     sampling::{self, Draws},
@@ -71,7 +73,11 @@ impl Trainer {
         })
     }
 
-    pub fn optimize(&mut self, settings: &Settings, window: &mut Window) -> Result<Fit> {
+    pub fn totals(&self) -> (usize, usize) {
+        (self.state.steps, self.state.samples)
+    }
+
+    pub fn optimize(&mut self, settings: &Settings, window: &mut Window, log: Log) -> Result<Fit> {
         let Self { learner, state } = self;
         let cfg = &settings.training;
         let weights = if cfg.average_decay > 0. {
@@ -87,6 +93,7 @@ impl Trainer {
             cfg.samples_per_fresh,
         )?;
         let lr = state.learning_rate;
+        let mut display = log.fitting(cfg, lr, state.samples, start);
         let mut steps = 0;
         while steps < cfg.steps {
             let batch = window.draw(&mut draws, cfg.batch)?;
@@ -117,6 +124,9 @@ impl Trainer {
             )?;
             steps += 1;
             state.steps += 1;
+            if display.due(steps, &draws) {
+                display.report(&learner.metrics(false)?, &draws, false);
+            }
         }
         let trained = steps > 0;
         if trained {
@@ -126,11 +136,12 @@ impl Trainer {
             state.learning_rate *= cfg.decay;
         }
         state.samples += draws.used;
-        let mut training = draws.finish();
-        let mut stats = learner.metrics()?;
+        let mut stats = learner.metrics(true)?;
         if stats.steps != steps || stats.loss.is_some() != trained {
             return Err("Learner diagnostics disagree with optimizer updates.".into());
         }
+        display.report(&stats, &draws, true);
+        let mut training = draws.finish();
         training["steps"] = json!(steps);
         training["loss"] = json!(stats.loss);
         if let Some(groups) = stats.group_weights {
@@ -145,7 +156,11 @@ impl Trainer {
         training["totalSteps"] = json!(state.steps);
         training["totalSamples"] = json!(state.samples);
         let validation = if trained {
-            metrics::validation(learner, weights, window, cfg.batch)?
+            let report = metrics::validation(learner, weights, window, cfg.batch)?;
+            if cfg.validation > 0. || report.get("overall").is_some() {
+                log.validation(&report, cfg.ownership > 0.);
+            }
+            report
         } else {
             json!({})
         };

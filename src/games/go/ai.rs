@@ -52,21 +52,35 @@ impl Evaluate for Go {
     }
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    fn terminal_labels(&self, p: &Position<State>) -> Option<Vec<usize>> {
-        if !matches!(
-            p.result.as_ref()?.kind,
-            Termination::Passes | Termination::MoveLimit
-        ) {
-            return None;
+    fn terminal_data(&self, p: &Position<State>) -> crate::ai::TerminalData {
+        let world = &p.state.world;
+        let score = self.score(world);
+        let counts = &score.counts;
+        // A resignation has observable counts but no ownership target.
+        let ownership = match p.result.as_ref().map(|r| r.kind) {
+            Some(Termination::Passes | Termination::MoveLimit) => Some(
+                world
+                    .cells()
+                    .iter()
+                    .zip(score.territory)
+                    .map(|(&stone, owner)| {
+                        if owner == 0 {
+                            stone as usize
+                        } else {
+                            counts.len() + owner as usize
+                        }
+                    })
+                    .collect(),
+            ),
+            _ => None,
+        };
+        crate::ai::TerminalData {
+            ownership,
+            counts: vec![
+                ("stones", counts.iter().map(|c| c.stones).collect()),
+                ("territories", counts.iter().map(|c| c.territory).collect()),
+            ],
         }
-        let cells = p.state.world.cells();
-        let mut classes: Vec<_> = cells.iter().map(|&color| color as usize).collect();
-        for (color, region) in self.territory(cells) {
-            for i in region {
-                classes[i.index()] = self.config.stones.len() + color as usize;
-            }
-        }
-        Some(classes)
     }
 
     fn ownership(&self, p: &Position<State>) -> Option<Vec<u64>> {

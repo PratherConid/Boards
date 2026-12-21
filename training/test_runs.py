@@ -10,10 +10,11 @@ class Runs(RunnerCase):
     def test_min_rows_across_collections_and_resume(self):
         cfg = small_go()
         cfg["search"]["games"] = 1
-        cfg["training"]["validation"] = 0
+        cfg["training"].update(validation=0, steps=2)
         cfg["sources"][0]["recipe"]["rules"]["forcedPassOnly"] = True
         cfg["gameConfigMatcher"]["forcedPassOnly"]["values"] = [True]
-        run = self.train("threshold", cfg, "--min-rows", 4)
+        run = self.train("threshold", cfg, "--min-rows", 4, "--verbosity", 0)
+        self.assertEqual(self.training_output, "")
         first = run / "i-000001"
         self.assertEqual(load(first / "dataset.json")["windowRows"], 0)
         self.assertEqual(load(first / "metrics.json")["training"]["constraint"], "min rows")
@@ -22,6 +23,12 @@ class Runs(RunnerCase):
         # Finish the entire second collection. All nine rows count for the
         # first allowance, even though only the latest four can be drawn.
         self.train("threshold", None, "--iterations", 2, "--games-per-iteration", 2)
+        self.assertIn("Restored iteration 1", self.training_output)
+        self.assertIn("reloaded=3", self.training_output)
+        self.assertEqual(self.training_output.count("stones=["), 2)
+        self.assertIn("territories=[", self.training_output)
+        self.assertIn("winners=[", self.training_output)
+        self.assertNotIn("Inference ", self.training_output)
         second = run / "i-000002"
         data = load(second / "dataset.json")
         self.assertEqual(data["totals"], dict(training=9, uniform=9, validation=0))
@@ -30,12 +37,22 @@ class Runs(RunnerCase):
         self.assertEqual((family["fresh"]["rows"], family["train"]["rows"]), (6, 4))
         self.assertEqual(family["train"]["prefixes"]["0"]["rows"], 4)
         self.assertEqual([(g["id"], g["retained"]["firstDecision"]) for g in data["games"]], [(1, 2), (2, 0)])
-        self.assertEqual(load(second / "metrics.json")["training"]["sampleLimit"], 9)
+        metrics = load(second / "metrics.json")["training"]
+        self.assertEqual(metrics["sampleLimit"], 9)
+        # A progress read after step one must leave the complete fit intact.
+        self.assertIn("Training progress", self.training_output)
+        self.assertEqual(metrics["steps"], 2)
+        for key in ("policy", "valueLoss", "ownership"):
+            mean = metrics["headSums"][key] / metrics["effectiveWeight"]
+            self.assertIn(f"{key}={mean:.5f}", self.training_output)
         self.assertEqual(load(second / "collection.json")["teacher"]["id"], "uniform")
 
         # Grow faster than the new data to recover a partial game and a
         # previously evicted game. Only the three network rows drive growth.
-        self.train("threshold", None, "--iterations", 3, "--taper-window-exponent", 1, "--expand-window-per-row", 2)
+        self.train("threshold", None, "--iterations", 3, "--verbosity", 2,
+                   "--taper-window-exponent", 1, "--expand-window-per-row", 2)
+        self.assertIn("Inference ", self.training_output)
+        self.assertIn("mean batch=", self.training_output)
         third = run / "i-000003"
         data = load(third / "dataset.json")
         self.assertEqual(load(third / "collection.json")["teacherIteration"], 2)
@@ -92,6 +109,8 @@ class Runs(RunnerCase):
         partial.write_bytes(games[3].read_bytes() + games[1].read_bytes() + games[0].read_bytes()[:10])
         self.train("repair", None, "--iterations", 2, "--full-visits", 7, "--games-per-iteration", 2,
                    "--lr", 0.01, "--training-batch", 1)
+        self.assertIn("Recovered 2/4 games", self.training_output)
+        self.assertEqual(self.training_output.count("stones=["), 4)
         # The first collection keeps its original schedule, even across a change of options.
         self.assertEqual(load(work / "dataset.json")["fresh"], original)
         stats = load(work / "metrics.json")["collection"]
