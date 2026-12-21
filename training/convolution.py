@@ -1,4 +1,4 @@
-"""Residual Go CNN. Rust supplies the vertex-to-cell map for each board."""
+"""Residual grid CNN. Rust supplies the vertex-to-cell map for each board."""
 
 import torch
 from torch import nn
@@ -30,8 +30,9 @@ class GridNetwork(nn.Module):
         self.cells, geometry = grid_shape(grid)
         conv = nn.Conv2d if len(self.spatial) == 2 else nn.Conv3d
         width = cfg["width"]
-        channels = len(inputs["vertex"]) + len(inputs["global"]) + geometry
-        self.stem = conv(channels, width, 1)
+        self.conv_spatial = conv(len(inputs["vertex"]) + geometry, width, 3, padding=1, bias=False)
+        global_channels = len(inputs["global"])
+        self.linear_global = nn.Linear(global_channels, width, bias=False) if global_channels else None
         self.blocks = nn.Sequential(*(
             Residual(conv, width, cfg["kernelSize"]) for _ in range(cfg["layers"])
         ))
@@ -43,15 +44,25 @@ class GridNetwork(nn.Module):
         self.ownership = nn.Linear(width, len(outputs["ownership"])) if cfg["auxiliary"] else None
         self.temporal = temporal_head(width, len(outputs["values"])) if cfg["temporal"] else None
 
-    def forward(self, nodes, context, slots, geometry, *, ownership=True, temporal=True):
-        batch = context.shape[0]
+    def project_inputs(self, nodes, context, slots, geometry):
+        """Return the initial feature grid and the mask of real vertices."""
+        batch = geometry.shape[0]
         valid = geometry[:, :, :1]
         # Slots already include the per-board offset. The same map gathers
         # output rows back into game order, including non-row-major Cleg IDs.
         x = nodes.new_zeros((batch * self.cells, nodes.shape[1])).index_copy(0, slots, nodes)
-        x = torch.cat((x.reshape(batch, self.cells, -1), valid * context[:, None, :], geometry), dim=2)
+        x = torch.cat((x.reshape(batch, self.cells, -1), geometry), dim=2)
         x = x.transpose(1, 2).reshape(batch, x.shape[2], *self.spatial)
-        h = self.blocks(self.stem(x).relu()).flatten(2).transpose(1, 2)
+        h = self.conv_spatial(x)
+        if self.linear_global is not None:
+            # Project once per board. Only real vertices receive the global signal.
+            offset = self.linear_global(context).unsqueeze(-1)
+            h = h + (offset * valid.transpose(1, 2)).reshape_as(h)
+        return h.relu(), valid
+
+    def forward(self, nodes, context, slots, geometry, *, ownership=True, temporal=True):
+        h, valid = self.project_inputs(nodes, context, slots, geometry)
+        h = self.blocks(h).flatten(2).transpose(1, 2)
         vertices = h.flatten(0, 1).index_select(0, slots)
 
         # Holes transmit information inside the residual stack. Only real

@@ -44,6 +44,30 @@ class Training(RunnerCase):
         for actual, expected in zip(changed[:3], (sites[order], extras, values), strict=True):
             torch.testing.assert_close(actual, expected)
 
+    def test_grid_projects_board_context_only_at_vertices(self):
+        cfg = small_go(cnn=True)
+        cfg["grid"].update(sideLens=[4, 1])
+        cfg["network"].update(width=1, kernelSize=5, auxiliary=False, temporal=False)
+        cfg["layout"] = {"inputs": {"vertex": ["x"], "global": ["turn"]},
+                         "outputs": {"extras": ["finish"], "values": ["actor"], "ownership": []}}
+        model = create_model(cfg)
+        with torch.no_grad():
+            model.conv_spatial.weight.zero_()
+            model.conv_spatial.weight[0, 0].fill_(1)
+            model.linear_global.weight.fill_(1)
+        slots = torch.tensor([0, 1, 3])
+        geometry = torch.tensor([[[1.], [1.], [0.], [1.]]])
+        nodes = torch.tensor([[0.], [2.], [0.]])
+        grid, _ = model.project_inputs(nodes, torch.tensor([[3.]]), slots, geometry)
+        # The 3-wide input kernel reaches the hole at 2 but not the vertex at 3.
+        self.assertEqual(grid.flatten().tolist(), [5, 5, 2, 3])
+
+        cfg["layout"]["inputs"]["global"] = []
+        spatial_only = create_model(cfg)
+        spatial_only.conv_spatial.load_state_dict(model.conv_spatial.state_dict())
+        grid, _ = spatial_only.project_inputs(nodes, torch.empty(1, 0), slots, geometry)
+        self.assertEqual(grid.flatten().tolist(), [2, 2, 2, 0])
+
     def test_grid_slots_preserve_vertices_and_isolate_boards(self):
         recipe = load(ROOT / "training/go-cnn-run.json")
         layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},

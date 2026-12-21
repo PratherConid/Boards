@@ -51,7 +51,7 @@
     "connPx": 0
   },
   "network": {
-    "kind": "residual-cnn-v1",
+    "kind": "residual-cnn-v2",
     "width": 32,
     "layers": 4,
     "kernelSize": 3

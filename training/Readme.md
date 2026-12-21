@@ -90,6 +90,8 @@ $cnn = ".\checkpoints\go\cnn"
 & $runner train --python $python --config training/go-cnn-run.json --run $cnn
 ```
 
+The `residual-cnn-v2` input layer combines a fixed 3×3 spatial convolution (3×3×3 in 3D) with a separate linear projection of global features. The projections have different weight shapes from the earlier CNN. Start a new run or [retrain from recorded games](#continue-initialize-or-reuse-data) when switching architectures.
+
 Open **Games → Import AI resources → Import browser networks** and select `i-000001/candidate.onnx` from that run. Start a new game of standard Go on 9×9. Under **Players**, assign an AI seat and select **Neural network**. Deployment is identical for graph and convolutional models. The full [play instructions](../Readme.md#using-a-neural-model) also cover the server and terminal.
 
 ### Size a grid
@@ -189,7 +191,7 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 | `gameConfigMatcher` | Required [game-specific predicates](#game-configuration-matchers) for accepting a setup. |
 | `encoder` | Registered Rust encoder. Go graph networks and CNNs use `go-graph-v4`, which encodes observations in vertex order. Othello uses `othello-v1`. The encoder supplies `layout.inputs` and `layout.outputs`. All sources must agree on the channels and their order. |
 | `encoderOptions` | Go accepts [`nBound`](#go-vertex-bound), [`pastOccu`](#go-occupancy-history) and [placement budget inputs](#go-placement-budget-inputs). Othello takes no options. |
-| `network` | `residual-graph-v1` takes `width` and `layers`. `residual-cnn-v1` defaults to `width` 64, `layers` equal to the longest side and `kernelSize` 3 (odd and at least 3). `pointwise-v1` takes `width` and requires a single value and a single extra action. Graph and CNN models can keep `auxiliary: true` when `training.ownership` is zero. This preserves the ownership head for transfer and leaves its weights unchanged during fitting. By default the head exists only for positive ownership loss. |
+| `network` | `residual-graph-v1` takes `width` and `layers`. `residual-cnn-v2` defaults to `width` 64 and `layers` equal to the longest side. Its `kernelSize` applies only to residual blocks and defaults to 3 (odd and at least 3). `pointwise-v1` takes `width` and requires a single value and a single extra action. Graph and CNN models can keep `auxiliary: true` when `training.ownership` is zero. This preserves the ownership head for transfer and leaves its weights unchanged during fitting. By default the head exists only for positive ownership loss. |
 | `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
 | `search` | Set `games` per iteration, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. Choose [`initialGames` and `teacherPolicy`](#choose-the-self-play-teacher) for self-play. See [exploration settings](#self-play-exploration). |
 | `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. `windowGames` bounds the training games in the replay window. `samplesPerFresh` limits optimizer rows per new training row in that window. Choose [policy and value targets](#how-training-examples-are-formed). |

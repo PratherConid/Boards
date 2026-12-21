@@ -70,7 +70,7 @@ def _cnn(spec):
 ARCHITECTURES = {
     "pointwise-v1": Architecture(_point_settings, _point),
     "residual-graph-v1": Architecture(_graph_settings, _graph),
-    "residual-cnn-v1": Architecture(_cnn_settings, _cnn, uses_grid=True),
+    "residual-cnn-v2": Architecture(_cnn_settings, _cnn, uses_grid=True),
 }
 
 

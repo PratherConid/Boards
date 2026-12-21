@@ -182,7 +182,7 @@ class Runs(RunnerCase):
                    work / "conflict.json", error="Conflicting dataset partitions")
         cfg["encoderOptions"]["pastOccu"] = 4
         self.train("incompatible", cfg, "--warm-start", work / "candidate.pt", error="encoderOptions.pastOccu")
-        cfg["network"] = dict(kind="residual-cnn-v1", width=8, layers=1)
+        cfg["network"] = dict(kind="residual-cnn-v2", width=8, layers=1)
         cfg["grid"] = dict(sideLens=[4, 4])
         cnn = self.train("cnn", cfg, "--retrain", work / "dataset.json", work / "dataset.json")
         converted = load(cnn / "i-000001/dataset.json")["games"]
