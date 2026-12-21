@@ -2,7 +2,7 @@
 //! their batch offsets depend on how it processes the topology.
 use super::{
     grid::{GridInput, GridSpec},
-    model::Layout,
+    model::{InputLayout, OutputLayout},
 };
 use crate::{graph::Graph, Result};
 use serde::{Deserialize, Serialize};
@@ -125,9 +125,9 @@ pub struct Input {
 }
 
 impl Features {
-    pub fn validate(&self, vertices: usize, layout: &Layout) -> Result<()> {
-        if self.nodes.len() != vertices * layout.vertex.len()
-            || self.context.len() != layout.global.len()
+    pub fn validate(&self, vertices: usize, inputs: &InputLayout) -> Result<()> {
+        if self.nodes.len() != vertices * inputs.vertex.len()
+            || self.context.len() != inputs.global.len()
             || !self
                 .nodes
                 .iter()
@@ -292,10 +292,10 @@ pub struct Prediction {
 }
 
 impl Prediction {
-    pub fn checked(mut self, layout: &Layout, vertices: usize) -> Result<Self> {
+    pub fn checked(mut self, outputs: &OutputLayout, vertices: usize) -> Result<Self> {
         if self.sites.len() != vertices
-            || self.extras.len() != layout.extras.len()
-            || self.values.len() != layout.values.len()
+            || self.extras.len() != outputs.extras.len()
+            || self.values.len() != outputs.values.len()
             || !self.sites.iter().chain(&self.extras).all(|x| x.is_finite())
         {
             return Err("Invalid neural policy or output shape.".into());

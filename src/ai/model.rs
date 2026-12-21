@@ -1,19 +1,33 @@
 //! The model contract is shared by the offline runner and interactive hosts.
-//! A game supplies its normalized configuration and ordered feature names.
+//! Each game names its observation channels and prediction targets in tensor order.
 use super::{grid::GridSpec, GameConfigMatcher};
 use crate::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub(super) const FORMAT: &str = "boards-model-v2";
+pub(super) const FORMAT: &str = "boards-model-v3";
 
 pub type EncoderOptions = serde_json::Map<String, Value>;
 
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Layout {
+    pub inputs: InputLayout,
+    pub outputs: OutputLayout,
+}
+
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct InputLayout {
     pub vertex: Vec<String>,
     pub global: Vec<String>,
+}
+
+/// The policy always has one score per vertex. Only the remaining action
+/// names, value channels and optional ownership classes depend on the game.
+#[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
+#[serde(deny_unknown_fields)]
+pub struct OutputLayout {
     pub extras: Vec<String>,
     pub values: Vec<String>,
     pub ownership: Vec<String>,
@@ -61,6 +75,9 @@ impl ModelSpec {
         let fields = spec
             .as_object_mut()
             .ok_or("Expected a model specification.")?;
+        if fields.get("format").and_then(Value::as_str) != Some(FORMAT) {
+            return Err(format!("Expected model format {FORMAT}."));
+        }
         let network = fields
             .remove("network")
             .ok_or("Missing network description.")?;
@@ -72,12 +89,11 @@ impl ModelSpec {
             .ok_or("Missing gameConfigMatcher.")?;
         let contract: Contract = serde_json::from_value(spec)
             .map_err(|e| format!("Invalid model specification: {e}"))?;
-        if contract.format != FORMAT
-            || contract.game.is_empty()
+        if contract.game.is_empty()
             || contract.encoder.is_empty()
-            || contract.layout.vertex.is_empty()
-            || contract.layout.extras.last().map(String::as_str) != Some("finish")
-            || contract.layout.values.is_empty()
+            || contract.layout.inputs.vertex.is_empty()
+            || contract.layout.outputs.extras.last().map(String::as_str) != Some("finish")
+            || contract.layout.outputs.values.is_empty()
         {
             return Err("Unknown or incomplete model specification.".into());
         }

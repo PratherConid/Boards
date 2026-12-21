@@ -9,7 +9,7 @@ use super::{
     Go, State,
 };
 use crate::{
-    ai::{Codec, Encoder, Encoding, GameConfigMatcher, Layout, ValueHead},
+    ai::{Codec, Encoder, Encoding, GameConfigMatcher, InputLayout, OutputLayout, ValueHead},
     Result,
 };
 use descriptor::{Context, Descriptor};
@@ -85,23 +85,22 @@ impl Config {
     fn codec(&self, mut encoding: Encoding<'_>) -> Result<Codec<Go>> {
         let c = self;
         let input = Descriptor::resolve(c, &mut encoding)?;
-        let (sites, vertex) = VertexLayout::new(c, &input, encoding.expected_layout)?;
+        let (sites, vertex) = VertexLayout::new(c, &input, encoding.expected_inputs)?;
         let (context, global) = Context::new(c, &input)?;
+        let inputs = InputLayout { vertex, global };
         let mut extras = Vec::new();
         color_fields(&mut extras, "stone", c.stones.len());
         extras.push("finish".into());
         let mut ownership = vec!["neutral".into()];
         color_fields(&mut ownership, "stone", c.stones.len());
         color_fields(&mut ownership, "territory", c.stones.len());
-        let layout = Layout {
-            vertex,
-            global,
+        let outputs = OutputLayout {
             extras,
             ownership,
             values: (0..c.seat_count).map(|s| format!("seat.{s}")).collect(),
         };
         Ok(Codec::new(
-            encoding.contract(layout),
+            encoding.contract(inputs, outputs),
             move |game: &Go, p, draft| {
                 let turns = &game.config.turns;
                 let turn = &turns[p.ply % turns.len()];

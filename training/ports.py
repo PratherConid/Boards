@@ -28,7 +28,8 @@ def grid_shape(grid):
 
 
 def resolve(spec, *, training=False):
-    widths = {k: len(v) for k, v in spec["layout"].items()}
+    widths = {f"{side}.{name}": len(channels)
+              for side, fields in spec["layout"].items() for name, channels in fields.items()}
     widths["horizons"] = len(HORIZONS)
     if "grid" in spec:
         widths["cells"], widths["channels"] = grid_shape(spec["grid"])

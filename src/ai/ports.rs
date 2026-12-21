@@ -70,10 +70,10 @@ impl Ports {
                 dims.push(match width {
                     Width::Fixed(n) => *n,
                     Width::Field(field) => match field.as_str() {
-                        "vertex" => layout.vertex.len(),
-                        "global" => layout.global.len(),
-                        "extras" => layout.extras.len(),
-                        "values" => layout.values.len(),
+                        "inputs.vertex" => layout.inputs.vertex.len(),
+                        "inputs.global" => layout.inputs.global.len(),
+                        "outputs.extras" => layout.outputs.extras.len(),
+                        "outputs.values" => layout.outputs.values.len(),
                         "horizons" => schema.horizons.len(),
                         "cells" => grid.as_ref().ok_or("Missing grid")?.cells,
                         "channels" => grid.as_ref().ok_or("Missing grid")?.channels,

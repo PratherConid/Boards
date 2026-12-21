@@ -119,8 +119,8 @@ impl<G: Evaluate> Analysis<G> {
             return Err("Stale prediction ticket.".into());
         }
         let Pending { task, request, .. } = self.pending.take().unwrap();
-        let layout = self.binding.layout().ok_or("No neural evaluator.")?;
-        let prediction = prediction.checked(layout, request.input.vertices())?;
+        let outputs = self.binding.output_layout().ok_or("No neural evaluator.")?;
+        let prediction = prediction.checked(outputs, request.input.vertices())?;
         let value = Arc::new(prediction);
         self.cache
             .insert(Arc::clone(&request.input), Arc::clone(&value));

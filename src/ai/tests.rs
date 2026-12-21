@@ -172,9 +172,7 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
 
 #[test]
 fn saturated_onnx_utilities_allow_only_roundoff() {
-    let layout = super::Layout {
-        vertex: vec![],
-        global: vec![],
+    let outputs = super::OutputLayout {
         extras: vec![],
         values: vec!["a".into(), "b".into()],
         ownership: vec![],
@@ -185,7 +183,7 @@ fn saturated_onnx_utilities_allow_only_roundoff() {
             extras: vec![],
             values: vec![x, -x],
         }
-        .checked(&layout, 1)
+        .checked(&outputs, 1)
     };
     assert_eq!(check(1. + 2. * f32::EPSILON).unwrap().values, [1., -1.]);
     for x in [1. + 3. * f32::EPSILON, f32::NAN, f32::INFINITY] {

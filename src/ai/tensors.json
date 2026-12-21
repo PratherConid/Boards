@@ -1,7 +1,7 @@
 {
   "common": [
-    {"name":"nodes", "dtype":"float32", "axis":"vertices", "dims":["vertex"]},
-    {"name":"context", "dtype":"float32", "axis":"boards", "dims":["global"], "optional":true}
+    {"name":"nodes", "dtype":"float32", "axis":"vertices", "dims":["inputs.vertex"]},
+    {"name":"context", "dtype":"float32", "axis":"boards", "dims":["inputs.global"], "optional":true}
   ],
   "graph": [
     {"name":"sources", "dtype":"int64", "axis":"edges", "dims":[], "optional":true},
@@ -21,14 +21,14 @@
     {"name":"sample", "dtype":"int64", "axis":"actions", "dims":[]},
     {"name":"target", "dtype":"float32", "axis":"actions", "dims":[]},
     {"name":"weight", "dtype":"float32", "axis":"boards", "dims":[]},
-    {"name":"utility", "dtype":"float32", "axis":"boards", "dims":["values"]},
-    {"name":"temporal", "dtype":"float32", "axis":"boards", "dims":["horizons","values"]},
+    {"name":"utility", "dtype":"float32", "axis":"boards", "dims":["outputs.values"]},
+    {"name":"temporal", "dtype":"float32", "axis":"boards", "dims":["horizons","outputs.values"]},
     {"name":"owner", "dtype":"int64", "axis":"vertices", "dims":[]}
   ],
   "horizons": [["valueLong", 0.176], ["valueMedium", 0.056], ["valueShort", 0.016]],
   "outputs": [
     {"name":"sites", "dtype":"float32", "axis":"vertices", "dims":[]},
-    {"name":"extras", "dtype":"float32", "axis":"boards", "dims":["extras"]},
-    {"name":"values", "dtype":"float32", "axis":"boards", "dims":["values"]}
+    {"name":"extras", "dtype":"float32", "axis":"boards", "dims":["outputs.extras"]},
+    {"name":"values", "dtype":"float32", "axis":"boards", "dims":["outputs.values"]}
   ]
 }

@@ -1,6 +1,6 @@
 //! Resolve the Go vertex channels once per codec. All draws for a model use
 //! its saved bound, even when their Cleg programs produce different sizes.
-use super::{bits, clamp_scale, color_fields, Descriptor, Layout, Result, State};
+use super::{bits, clamp_scale, color_fields, Descriptor, InputLayout, Result, State};
 use crate::go::{
     config::{Config, Turn},
     World,
@@ -27,7 +27,7 @@ impl VertexLayout {
     pub(super) fn new(
         c: &Config,
         input: &Descriptor,
-        expected: Option<&Layout>,
+        expected: Option<&InputLayout>,
     ) -> Result<(Self, Vec<String>)> {
         let colors = c.stones.len();
         let bound = input.n_bound;
@@ -53,7 +53,7 @@ impl VertexLayout {
             .checked_mul((colors + 1) as u64)
             .and_then(|n| n.checked_add(past as u64))
             .ok_or("Go occupancy layout is too large.")?;
-        if expected.is_some_and(|layout| layout.vertex.len() as u64 != width) {
+        if expected.is_some_and(|inputs| inputs.vertex.len() as u64 != width) {
             return Err("Go encoder options disagree with the model's vertex channels.".into());
         }
         let stride = usize::try_from(width).map_err(|_| "Go occupancy layout is too large.")?;

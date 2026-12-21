@@ -1,8 +1,8 @@
 //! Discovery compares a model's declared predicate with the game's setup.
-//! A selected model binds its own input layout to the concrete game.
+//! A selected model binds its input and output layouts to the concrete game.
 use super::{
     grid::GridSpec,
-    model::{Contract, EncoderOptions, Layout, ModelSpec, ModelTarget},
+    model::{Contract, EncoderOptions, InputLayout, Layout, ModelSpec, ModelTarget, OutputLayout},
     scorer::Codec,
     GameConfigMatcher,
 };
@@ -25,7 +25,7 @@ pub struct Encoding<'a> {
     pub grid: Option<&'a GridSpec>,
     pub vertices: Option<usize>,
     pub matcher: Option<&'a GameConfigMatcher>,
-    pub expected_layout: Option<&'a Layout>,
+    pub expected_inputs: Option<&'a InputLayout>,
     game: &'static str,
     revision: usize,
     id: &'static str,
@@ -42,14 +42,14 @@ pub struct ModelRequest<'a> {
 }
 
 impl Encoding<'_> {
-    pub fn contract(self, layout: Layout) -> Contract {
+    pub fn contract(self, inputs: InputLayout, outputs: OutputLayout) -> Contract {
         Contract {
             format: super::model::FORMAT.into(),
             game: self.game.into(),
             rules_revision: self.revision,
             encoder: self.id.into(),
             encoder_options: self.options,
-            layout,
+            layout: Layout { inputs, outputs },
             grid: self.grid.cloned(),
         }
     }
@@ -78,14 +78,14 @@ impl<G: Game> Encoder<G> {
         grid: Option<&GridSpec>,
         vertices: Option<usize>,
         matcher: Option<&GameConfigMatcher>,
-        expected_layout: Option<&Layout>,
+        expected_inputs: Option<&InputLayout>,
     ) -> Result<Codec<G>> {
         (self.build)(Encoding {
             options: options.clone(),
             grid,
             vertices,
             matcher,
-            expected_layout,
+            expected_inputs,
             game: self.game,
             revision: self.revision,
             id: self.id,
@@ -134,12 +134,15 @@ impl<G: Game> Encoder<G> {
             model.grid.as_ref(),
             Some(game.info().board.len()),
             Some(&network.game_config_matcher),
-            Some(&model.layout),
+            Some(&model.layout.inputs),
         )?;
-        if codec.contract.layout != model.layout
+        if codec.contract.layout.inputs != model.layout.inputs
             || codec.contract.encoder_options != model.encoder_options
         {
-            return Err("The model layout does not match its encoder options.".into());
+            return Err("The model input layout does not match its encoder options.".into());
+        }
+        if codec.contract.layout.outputs != model.layout.outputs {
+            return Err("The model output layout does not match this game.".into());
         }
         Ok(codec)
     }

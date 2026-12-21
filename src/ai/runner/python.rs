@@ -82,9 +82,9 @@ impl Predictor {
             self.0.buffer.extend((length as u64).to_le_bytes());
         }
         batch.inputs(&mut self.0.buffer, &model.ports)?;
-        let layout = &model.spec.contract.layout;
-        let extras = layout.extras.len();
-        let values = layout.values.len();
+        let outputs = &model.spec.contract.layout.outputs;
+        let extras = outputs.extras.len();
+        let values = outputs.values.len();
         let expected = (n + b * (extras + values)) * 4;
         let payload = self.0.exchange(expected)?;
         if payload.len() != expected {
@@ -108,7 +108,7 @@ impl Predictor {
                     extras: slice(n + i * extras, extras),
                     values: slice(n + b * extras + i * values, values),
                 };
-                let prediction = prediction.checked(layout, input.vertices())?;
+                let prediction = prediction.checked(outputs, input.vertices())?;
                 offset += input.vertices();
                 Ok(Arc::new(prediction))
             })

@@ -125,5 +125,5 @@ fn placement_matchers_are_independent_of_the_models_budget_channels() {
     let limited = ModelSpec::new(no_budgets, m).unwrap();
     assert!(!source.encoder().matches(limited.target()));
     let codec = game.encoder().bind(&game, &limited).unwrap();
-    assert_eq!(codec.contract.layout.global.len(), 5);
+    assert_eq!(codec.contract.layout.inputs.global.len(), 5);
 }

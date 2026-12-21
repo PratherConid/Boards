@@ -68,7 +68,7 @@
   min-height: 0;
 }
 .game-header > div:first-child { min-width: 0; }
-#game-title, .game-mode, .seat-status .seat-name { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#game-title, .game-mode, .seat-status .seat-name { white-space: nowrap; overflow-x: clip; text-overflow: ellipsis; }
 .game-mode { color: var(--muted); font-size: .78rem; margin-bottom: 3px; }
 .seat-status {
   display: grid;

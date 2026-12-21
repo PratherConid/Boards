@@ -19,13 +19,16 @@ const model = protobuf.parse(`
 `).root.lookupType("Model");
 
 const spec = {
-  format: "boards-model-v2", game: "othello", rulesRevision: 1, encoder: "othello-v1",
+  format: "boards-model-v3", game: "othello", rulesRevision: 1, encoder: "othello-v1",
   gameConfigMatcher: { width: { kind: "any" }, height: { kind: "any" } },
   network: { kind: "pointwise-v1", width: 1 },
   layout: {
-    vertex: ["own", "opponent", "empty", "legal", "reply", "corner", "edge", "exposed", "exposedDiagonal",
-      "ownCornerNeighbor", "opponentCornerNeighbor", "adjacentOwn", "adjacentOpponent", "adjacentEmpty", "quarter", "flipsUpTo12"],
-    global: [], extras: ["finish"], values: ["actor"], ownership: [],
+    inputs: {
+      vertex: ["own", "opponent", "empty", "legal", "reply", "corner", "edge", "exposed", "exposedDiagonal",
+        "ownCornerNeighbor", "opponentCornerNeighbor", "adjacentOwn", "adjacentOpponent", "adjacentEmpty", "quarter", "flipsUpTo12"],
+      global: [],
+    },
+    outputs: { extras: ["finish"], values: ["actor"], ownership: [] },
   },
 };
 

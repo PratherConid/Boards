@@ -144,7 +144,7 @@ impl Session {
         Ok(Learner {
             session: self,
             ports,
-            extras: contract.layout.extras.len(),
+            extras: contract.layout.outputs.extras.len(),
         })
     }
 }

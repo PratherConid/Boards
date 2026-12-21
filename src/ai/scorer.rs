@@ -1,5 +1,5 @@
 use super::{
-    model::{Contract, Layout},
+    model::{Contract, OutputLayout},
     policy::Policy,
     task::Port,
     tensors::{Features, Input, Prediction, Topology},
@@ -76,7 +76,7 @@ impl<G: Game> Codec<G> {
 
     pub fn features(&self, game: &G, position: &State<G>, prefix: &[usize]) -> Result<Features> {
         let features = (self.encode)(game, position, prefix)?;
-        features.validate(game.info().board.len(), &self.contract.layout)?;
+        features.validate(game.info().board.len(), &self.contract.layout.inputs)?;
         Ok(features)
     }
 }
@@ -98,9 +98,9 @@ pub(super) enum Binding<G: Game> {
 }
 
 impl<G: Game> Binding<G> {
-    pub fn layout(&self) -> Option<&Layout> {
+    pub fn output_layout(&self) -> Option<&OutputLayout> {
         match self {
-            Self::Neural { codec, .. } => Some(&codec.contract.layout),
+            Self::Neural { codec, .. } => Some(&codec.contract.layout.outputs),
             Self::Builtin { .. } => None,
         }
     }

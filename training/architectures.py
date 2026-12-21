@@ -34,10 +34,11 @@ def _point_settings(network, grid, auxiliary):
 def _point(spec):
     from networks import Pointwise
     layout = spec["layout"]
-    if len(layout["extras"]) != 1 or len(layout["values"]) != 1:
+    outputs = layout["outputs"]
+    if len(outputs["extras"]) != 1 or len(outputs["values"]) != 1:
         raise ValueError("Pointwise needs one Finish slot and one value")
     net = spec["network"]
-    return Pointwise(len(layout["vertex"]), net["width"], net["temporal"])
+    return Pointwise(len(layout["inputs"]["vertex"]), net["width"], net["temporal"])
 
 
 def _graph_settings(network, grid, auxiliary):
@@ -99,6 +100,6 @@ def create_model(spec):
     arch = architecture(spec["network"])
     if arch.uses_grid != ("grid" in spec):
         raise ValueError("Network and input layout disagree")
-    if spec["network"].get("auxiliary") and not spec["layout"]["ownership"]:
+    if spec["network"].get("auxiliary") and not spec["layout"]["outputs"]["ownership"]:
         raise ValueError("The encoder does not provide ownership targets")
     return arch.build(spec)

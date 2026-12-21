@@ -38,7 +38,7 @@ pub(super) enum Command {
     Match(play::Match),
     /// Verify JSONL trajectories, inspect training features or extract a game.
     Replay(replay_cli::Args),
-    /// Describe the neural input contract for the selected sources.
+    /// Describe the neural inputs and outputs for the selected sources.
     Describe {
         #[command(flatten)]
         sources: play::Sources,

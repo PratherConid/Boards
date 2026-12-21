@@ -1,5 +1,7 @@
 use super::*;
-use crate::ai::{Codec, Encoder, Encoding, Features, GameConfigMatcher, Layout, ValueHead};
+use crate::ai::{
+    Codec, Encoder, Encoding, Features, GameConfigMatcher, InputLayout, OutputLayout, ValueHead,
+};
 
 // A single declaration fixes both the encoded order and the public names.
 macro_rules! channels {
@@ -43,15 +45,17 @@ impl Othello {
         if !encoding.options.is_empty() {
             return Err("The Othello encoder takes no options.".into());
         }
-        let layout = Layout {
+        let inputs = InputLayout {
             vertex: CHANNELS.iter().map(|&name| name.into()).collect(),
             global: vec![],
+        };
+        let outputs = OutputLayout {
             extras: vec!["finish".into()],
             values: vec!["actor".into()],
             ownership: vec![],
         };
         Ok(Codec::new(
-            encoding.contract(layout),
+            encoding.contract(inputs, outputs),
             Self::encode,
             ValueHead::ActorZeroSum,
         ))

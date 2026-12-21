@@ -22,11 +22,11 @@ from ports import input_names
 
 class Training(RunnerCase):
     def test_mixed_graphs_are_independent_and_equivariant(self):
-        layout = {"vertex": ["x", "y"], "global": ["turn"], "extras": ["finish"],
-                  "values": ["actor"], "ownership": []}
+        layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
+                  "outputs": {"extras": ["finish"], "values": ["actor"], "ownership": []}}
         torch.manual_seed(27)
         network = GraphNetwork(layout, 16, 2, False).eval()
-        inputs = sample(layout, (1, 4, 2))
+        inputs = sample(layout["inputs"], (1, 4, 2))
         x, context, sources, targets, degree, graph, sizes = inputs
         sites, extras, values = network(*inputs)[:3]
         # Node 0 has no edges. Check both singleton and connected components.
@@ -46,8 +46,9 @@ class Training(RunnerCase):
 
     def test_grid_slots_preserve_vertices_and_isolate_boards(self):
         recipe = load(ROOT / "training/go-cnn-run.json")
-        layout = {"vertex": ["x", "y"], "global": ["turn"], "extras": ["stone", "finish"],
-                  "values": ["a", "b"], "ownership": ["empty", "a", "b"]}
+        layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
+                  "outputs": {"extras": ["stone", "finish"], "values": ["a", "b"],
+                              "ownership": ["empty", "a", "b"]}}
         for sides in ([5, 3], [4, 2, 3]):
             with self.subTest(sides=sides):
                 spec = {"grid": dict(recipe["grid"], sideLens=sides, connPx=2),
@@ -93,8 +94,8 @@ class Training(RunnerCase):
 
     def test_sparse_policy_mask_and_temporal_gradients(self):
         cfg = small_go()
-        layout = {"vertex": ["x", "y"], "global": ["turn"], "extras": ["finish"],
-                  "values": ["a", "b"], "ownership": ["empty", "a", "b"]}
+        layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
+                  "outputs": {"extras": ["finish"], "values": ["a", "b"], "ownership": ["empty", "a", "b"]}}
         spec = dict(layout=layout, network=dict(cfg["network"], auxiliary=True, temporal=True))
         model = create_model(spec)
         inputs = dict(zip(input_names(spec), probe(spec, (3, 4)), strict=True))

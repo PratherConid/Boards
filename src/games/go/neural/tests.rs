@@ -54,9 +54,9 @@ fn liberty_ramps_count_distinct_friendly_sites_for_the_current_turn() {
     .unwrap();
     let opts = [("nBound".into(), json!(8))].into_iter().collect();
     let codec = game.encoder().configure(&game, &opts, None).unwrap();
-    let layout = &codec.contract.layout;
+    let inputs = &codec.contract.layout.inputs;
     assert_eq!(
-        &layout.vertex[5..10],
+        &inputs.vertex[5..10],
         [
             "liberty.0",
             "liberty.1",
@@ -65,11 +65,11 @@ fn liberty_ramps_count_distinct_friendly_sites_for_the_current_turn() {
             "groupSize"
         ]
     );
-    let passes = channel(&layout.global, "consecutivePasses.0");
+    let passes = channel(&inputs.global, "consecutivePasses.0");
     let mut p = game.initial().unwrap();
     for count in 0..=3 {
         let x = codec.features(&game, &p, &[]).unwrap();
-        let group = |i: usize| &x.nodes[i * layout.vertex.len()..][5..10];
+        let group = |i: usize| &x.nodes[i * inputs.vertex.len()..][5..10];
         let expected = if count == 1 {
             [1., 1., 1., 1., 0.25]
         } else {
@@ -99,7 +99,7 @@ fn the_model_fixes_group_scale_and_liberty_width_across_cleg_draws() {
         .contract;
     let mut model = ModelSpec::new(contract, matcher()).unwrap();
     assert_eq!(model.contract.encoder_options["nBound"], 25);
-    let size = channel(&model.contract.layout.vertex, "groupSize");
+    let size = channel(&model.contract.layout.inputs.vertex, "groupSize");
     assert_eq!(size, 5 + 5);
     for side in [3, 5] {
         let draw = Go::new(config(side)).unwrap();
@@ -137,12 +137,12 @@ fn past_occupancy_uses_complete_plies_and_repeats_the_opening() {
     for n in [0, 1, 2, 8] {
         let options = options(n);
         let codec = encoder.configure(&game, &options, None).unwrap();
-        let layout = &codec.contract.layout;
-        let selected = channel(&layout.vertex, "selected");
-        assert_eq!(layout.vertex.len(), 12 + 3 * n);
+        let inputs = &codec.contract.layout.inputs;
+        let selected = channel(&inputs.vertex, "selected");
+        assert_eq!(inputs.vertex.len(), 12 + 3 * n);
         for (ply, p) in positions.iter().enumerate() {
             let x = codec.features(&game, p, &[]).unwrap();
-            for (i, row) in x.nodes.chunks_exact(layout.vertex.len()).enumerate() {
+            for (i, row) in x.nodes.chunks_exact(inputs.vertex.len()).enumerate() {
                 for k in 0..=n {
                     let expected = positions[ply.saturating_sub(k)].state.world.cells()[i];
                     let offset = if k == 0 {
@@ -162,15 +162,22 @@ fn past_occupancy_uses_complete_plies_and_repeats_the_opening() {
         let draft = codec.features(&game, &positions[0], &[3]).unwrap();
         let mut expected = codec.features(&game, &positions[0], &[]).unwrap();
         assert_eq!(draft.context, expected.context);
-        expected.nodes[3 * layout.vertex.len() + selected] = 1.;
+        expected.nodes[3 * inputs.vertex.len() + selected] = 1.;
         assert_eq!(draft.nodes, expected.nodes);
         let mut m = matcher();
         m["globalLimits"][0] = json!({"kind":"any"});
         let mut model = ModelSpec::new(codec.contract, m).unwrap();
         assert!(encoder.matches(model.target()));
         encoder.bind(&game, &model).unwrap();
-        model.contract.layout.vertex.swap(0, 1);
-        assert!(encoder.bind(&game, &model).is_err());
+        let mut wrong_inputs = model.clone();
+        wrong_inputs.contract.layout.inputs.vertex.swap(0, 1);
+        assert!(encoder
+            .bind(&game, &wrong_inputs)
+            .is_err_and(|e| e.contains("input layout")));
+        model.contract.layout.outputs.ownership.swap(0, 1);
+        assert!(encoder
+            .bind(&game, &model)
+            .is_err_and(|e| e.contains("output layout")));
     }
 }
 
@@ -224,8 +231,9 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
             .encoder()
             .configure(&game, &options(depth), None)
             .unwrap();
-        let stride = codec.contract.layout.vertex.len();
-        let past = channel(&codec.contract.layout.vertex, "pastOccupancy.1.1");
+        let channels = &codec.contract.layout.inputs.vertex;
+        let stride = channels.len();
+        let past = channel(channels, "pastOccupancy.1.1");
         let mut model = json!(ModelSpec::new(codec.contract, single_color_matcher()).unwrap());
         model["network"] = json!({"kind":"residual-graph-v1"});
         analysis

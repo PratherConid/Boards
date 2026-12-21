@@ -17,7 +17,7 @@ def replay_inputs(case, run, raw):
     replay = json.loads(case.invoke("replay", "--input", raw, "--features", "--learner", run / "run.json"))
     obs = replay["features"][0] | replay["topology"]
     spec = replay["contract"]
-    vertices = len(obs["nodes"]) // len(spec["layout"]["vertex"])
+    vertices = len(obs["nodes"]) // len(spec["layout"]["inputs"]["vertex"])
     obs.update(graph=[0] * vertices, sizes=[vertices])
     counts = dict(boards=1, vertices=vertices, edges=len(obs.get("sources", [])))
     return tuple(torch.tensor(obs[p["name"]], dtype=getattr(torch, p["dtype"])).reshape(shape(p, counts))

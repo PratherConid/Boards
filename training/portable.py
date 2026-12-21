@@ -12,7 +12,7 @@ from networks import Inference
 from ports import OUTPUTS, grid_shape, input_names, inputs as input_ports, ordered
 
 
-def sample(layout, counts=(3, 5)):
+def sample(inputs, counts=(3, 5)):
     """A path in each component, with no edges for singletons."""
     generator = torch.Generator().manual_seed(13)
     sizes = torch.tensor(counts, dtype=torch.int64)
@@ -22,16 +22,16 @@ def sample(layout, counts=(3, 5)):
     targets = torch.cat([left + 1, left])
     degree = torch.bincount(targets, minlength=sum(counts))
     return ordered(False,
-                   nodes=torch.randn(len(owners), len(layout["vertex"]), generator=generator),
-                   context=torch.randn(len(counts), len(layout["global"]), generator=generator),
+                   nodes=torch.randn(len(owners), len(inputs["vertex"]), generator=generator),
+                   context=torch.randn(len(counts), len(inputs["global"]), generator=generator),
                    sources=sources, targets=targets, degree=degree.float()[:, None],
                    graph=owners, sizes=sizes.float()[:, None])
 
 
 def probe(spec, counts=(3, 5)):
-    layout = spec["layout"]
+    inputs = spec["layout"]["inputs"]
     if "grid" not in spec:
-        return sample(layout, counts)
+        return sample(inputs, counts)
     generator = torch.Generator().manual_seed(13)
     cells, channels = grid_shape(spec["grid"])
     slots = torch.cat([torch.randperm(cells, generator=generator)[:k] + b * cells
@@ -39,8 +39,8 @@ def probe(spec, counts=(3, 5)):
     geometry = torch.zeros(len(counts) * cells, channels)
     geometry[slots, 0] = 1.
     return ordered(True,
-                   nodes=torch.randn(len(slots), len(layout["vertex"]), generator=generator),
-                   context=torch.randn(len(counts), len(layout["global"]), generator=generator),
+                   nodes=torch.randn(len(slots), len(inputs["vertex"]), generator=generator),
+                   context=torch.randn(len(counts), len(inputs["global"]), generator=generator),
                    slots=slots, geometry=geometry.reshape(len(counts), cells, channels))
 
 

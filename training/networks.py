@@ -59,13 +59,14 @@ class GraphNetwork(nn.Module):
 
     def __init__(self, layout: dict, width: int, layers: int, auxiliary: bool, temporal: bool = False):
         super().__init__()
-        self.input = nn.Linear(len(layout["vertex"]) + len(layout["global"]), width)
+        inputs, outputs = layout["inputs"], layout["outputs"]
+        self.input = nn.Linear(len(inputs["vertex"]) + len(inputs["global"]), width)
         self.blocks = nn.ModuleList(MessageBlock(width) for _ in range(layers))
         self.policy = nn.Linear(width, 1)
-        self.extras = nn.Linear(width, len(layout["extras"]))
-        self.values = nn.Linear(width, len(layout["values"]))
-        self.ownership = nn.Linear(width, len(layout["ownership"])) if auxiliary else None
-        self.temporal = temporal_head(width, len(layout["values"])) if temporal else None
+        self.extras = nn.Linear(width, len(outputs["extras"]))
+        self.values = nn.Linear(width, len(outputs["values"]))
+        self.ownership = nn.Linear(width, len(outputs["ownership"])) if auxiliary else None
+        self.temporal = temporal_head(width, len(outputs["values"])) if temporal else None
 
     def forward(self, nodes, context, sources, targets, degree, graph, sizes, *, ownership=True, temporal=True):
         x = torch.cat((nodes, context.index_select(0, graph)), dim=1)

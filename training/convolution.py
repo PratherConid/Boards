@@ -24,23 +24,24 @@ class GridNetwork(nn.Module):
     def __init__(self, spec: dict):
         super().__init__()
         cfg, layout, grid = spec["network"], spec["layout"], spec["grid"]
+        inputs, outputs = layout["inputs"], layout["outputs"]
         # Axis zero is contiguous in Rust and the last spatial axis in PyTorch.
         self.spatial = tuple(reversed(grid["sideLens"]))
         self.cells, geometry = grid_shape(grid)
         conv = nn.Conv2d if len(self.spatial) == 2 else nn.Conv3d
         width = cfg["width"]
-        channels = len(layout["vertex"]) + len(layout["global"]) + geometry
+        channels = len(inputs["vertex"]) + len(inputs["global"]) + geometry
         self.stem = conv(channels, width, 1)
         self.blocks = nn.Sequential(*(
             Residual(conv, width, cfg["kernelSize"]) for _ in range(cfg["layers"])
         ))
         self.policy = nn.Linear(width, 1)
         self.attention = nn.Linear(width, 1)
-        self.extras = nn.Linear(width, len(layout["extras"]))
+        self.extras = nn.Linear(width, len(outputs["extras"]))
         self.value_features = nn.Sequential(nn.Linear(2 * width, width), nn.ReLU())
-        self.values = nn.Linear(width, len(layout["values"]))
-        self.ownership = nn.Linear(width, len(layout["ownership"])) if cfg["auxiliary"] else None
-        self.temporal = temporal_head(width, len(layout["values"])) if cfg["temporal"] else None
+        self.values = nn.Linear(width, len(outputs["values"]))
+        self.ownership = nn.Linear(width, len(outputs["ownership"])) if cfg["auxiliary"] else None
+        self.temporal = temporal_head(width, len(outputs["values"])) if cfg["temporal"] else None
 
     def forward(self, nodes, context, slots, geometry, *, ownership=True, temporal=True):
         batch = context.shape[0]

@@ -26,10 +26,10 @@ impl Descriptor {
             _ => c.turns.iter().any(|t| t.stones.len() > 1),
         };
         let options = &mut encoding.options;
-        if selection && encoding.expected_layout.is_none() {
+        if selection && encoding.expected_inputs.is_none() {
             options.entry("includeSelection").or_insert(true.into());
         }
-        if encoding.expected_layout.is_none() && !options.contains_key("nBound") {
+        if encoding.expected_inputs.is_none() && !options.contains_key("nBound") {
             let n = match encoding.grid {
                 Some(grid) => grid.shape()?.cells,
                 None => encoding
