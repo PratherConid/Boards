@@ -223,7 +223,7 @@ export async function projection(page) {
   assert.equal(await evaluate(`${fourthWeight}.value`), "1");
   await evaluate('[...document.querySelectorAll("#local-games button")].at(-1).click()');
   assert.equal(await evaluate('document.getElementById("board-projection").hidden'), true);
-  assert.equal(await evaluate(stoneDisplay), null);
+  assert.equal(await evaluate(`${stoneDisplay}.value`), "Chess");
   await evaluate('[...document.querySelectorAll("#local-games button")].find(button => button.textContent.startsWith("Projection test")).click()');
   assert.equal(await evaluate(`${stoneDisplay}.value`), "Sphere");
   assert.equal(await evaluate(`${fourthWeight}.value`), "1");

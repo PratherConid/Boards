@@ -3,15 +3,17 @@ import { flatRing, selectionMarks, tileMoveMarks } from "../../../web/board/high
 import type { BoardLayout } from "../../../web/board/layout.js";
 import { billboardDisc, disc, prismPiece, type PrismPiece } from "../../../web/board/pieces.js";
 import { shape } from "../../../web/board/primitives.js";
-import type { BoardFrameInput, BoardGraphic, BoardInstance, BoardPresenter, PrepareBoard, PreparedBoard } from "../../../web/board/scene.js";
+import type { BoardBase, BoardFrameInput, BoardGraphic, BoardInfo, BoardInstance, PrepareBoard, PreparedBoard } from "../../../web/board/scene.js";
 import { graphEdges, hexTiles, squareSelection, squareTiles } from "../../../web/board/surfaces.js";
 import { intersectionScene, vertexScene } from "../../../web/board/vertex-scene.js";
+
+type FlatSurface = "square" | "hexagon" | "intersection";
 
 interface PieceStyle {
   readonly graphics: readonly BoardGraphic[];
   model(piece: PieceView): PrismPiece | { glyph: string; ink: string };
   selection(view: BoardFrameInput): readonly number[];
-  positionHighlight?(layout: BoardLayout, surface: "square" | "hexagon" | { billboardDepth: number }): (id: number) => BoardInstance;
+  positionHighlight?(layout: BoardLayout, surface: FlatSurface | { billboardDepth: number }): (id: number) => BoardInstance;
   describePiece?: PreparedBoard["describePiece"];
 }
 
@@ -20,7 +22,7 @@ const hexSelection = ["#afdc82", "#79bd73", "#429660"];
 
 /** Chess-style games share tile geometry and billboards. The presenter
  * supplies its own pieces and decides which selections remain highlighted. */
-export function pieceBoard(style: PieceStyle): BoardPresenter {
+export function pieceBoard(style: PieceStyle) {
   const graph: PrepareBoard = (info, projection) => {
     const board = graphEdges(info.board, projection);
     const s = board.layout.spacing;
@@ -56,20 +58,11 @@ export function pieceBoard(style: PieceStyle): BoardPresenter {
     };
   };
 
-  const prepare: PrepareBoard = (info, projection) => {
-    const { tiling } = info.board;
-    if (!tiling) return graph(info, projection);
-    const hexagonal = tiling.shape === "hexagon";
-    const board = hexagonal
-      ? hexTiles(info.board, "flat", tiling.shades.map(shade => hexPalette[shade]))
-      : squareTiles(info.board);
-    const marks = tileMoveMarks(board.layout, hexagonal ? .49 : .48);
-    const positionHighlight = style.positionHighlight?.(board.layout, tiling.shape);
-    const selectedTile = hexagonal
-      ? (id: number) => board.highlight(id, hexSelection[tiling.shades[id]])
-      : squareSelection(info.board, board);
+  function flat(info: BoardInfo, board: BoardBase, surface: FlatSurface, selectedTile?: (id: number) => BoardInstance): PreparedBoard {
+    const marks = tileMoveMarks(board.layout, surface === "square" ? .48 : .49);
+    const positionHighlight = style.positionHighlight?.(board.layout, surface);
     const { spacing } = board.layout;
-    const size = hexagonal ? .47 : undefined;
+    const size = surface === "hexagon" ? .47 : undefined;
     return {
       ...board,
       graphics: style.graphics,
@@ -82,12 +75,23 @@ export function pieceBoard(style: PieceStyle): BoardPresenter {
       }, {
         ...marks,
         positionHighlight,
-        selection: style.selection(view).map(selectedTile),
+        selection: selectedTile ? style.selection(view).map(selectedTile)
+          : selectionMarks({ ...view, selected: style.selection(view) }, marks.highlight).selection,
         showLegal: view.selected.length > 0,
-        occupiedMarker: hexagonal ? "highlight" : "squareCorners",
+        occupiedMarker: surface === "square" ? "squareCorners" : "highlight",
       }),
     };
+  }
+
+  const tiles: PrepareBoard = info => {
+    const { tiling } = info.board;
+    if (tiling?.shape === "hexagon") {
+      const board = hexTiles(info.board, "flat", tiling.shades.map(shade => hexPalette[shade]));
+      return flat(info, board, "hexagon", id => board.highlight(id, hexSelection[tiling.shades[id]]));
+    }
+    const board = squareTiles(info.board);
+    return flat(info, board, "square", squareSelection(info.board, board));
   };
 
-  return { prepare, editableProjection: board => !board.tiling };
+  return { graph, tiles, intersections: (info: BoardInfo, board: BoardBase) => flat(info, board, "intersection") };
 }

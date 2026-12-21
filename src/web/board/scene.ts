@@ -1,10 +1,10 @@
-import type { BoardGraph, VertexId, VertexIndex } from "../../core/board.js";
+import type { VertexId, VertexIndex } from "../../core/board.js";
 import type { GameInfo, PieceView, PositionView } from "../../core/rules.js";
 import type { Vec3 } from "./geometry.js";
 import type { BoardLayout, ProjectionMatrix } from "./layout.js";
 import type { BoardMesh } from "./meshes.js";
 
-export type BoardInfo = Pick<GameInfo, "title" | "board" | "seats" | "colors" | "markers">;
+export type BoardInfo = Pick<GameInfo, "id" | "title" | "board" | "seats" | "colors" | "markers" | "metadata">;
 
 export interface BoardBitmap {
   readonly size: number;
@@ -34,17 +34,20 @@ export interface DisplayChoice {
   readonly options: readonly { readonly label: string }[];
 }
 
-export function displayOption<T extends DisplayChoice>(view: BoardFrameInput, choice: T): T["options"][number] {
+export interface DisplayPreferences {
+  readonly display?: ReadonlyMap<DisplayChoice, number>;
+}
+
+export function displayOption<T extends DisplayChoice>(view: DisplayPreferences, choice: T): T["options"][number] {
   return choice.options[view.display?.get(choice) ?? 0];
 }
 
 /** The viewed position plus the current interaction state for a presenter. */
-export interface BoardFrameInput {
+export interface BoardFrameInput extends DisplayPreferences {
   readonly position: PositionView;
   readonly enabled: readonly VertexIndex[];
   readonly selected: readonly VertexIndex[];
   readonly focus?: VertexIndex;
-  readonly display?: ReadonlyMap<DisplayChoice, number>;
   /** Per-vertex color and support among the sampled positions. */
   readonly control?: readonly (readonly [color: number, support: number] | null)[];
 }
@@ -58,7 +61,7 @@ export interface BoardFrame {
 export interface BoardBase {
   readonly layout: BoardLayout;
   readonly base: readonly BoardInstance[];
-  readonly pointName: "squares" | "cells" | "vertices";
+  readonly pointName: "squares" | "cells" | "vertices" | "intersections";
 }
 
 export interface PreparedBoard extends BoardBase {
@@ -73,7 +76,8 @@ export interface PreparedBoard extends BoardBase {
 export type PrepareBoard = (info: BoardInfo, projection?: ProjectionMatrix) => PreparedBoard;
 
 export interface BoardPresenter {
+  /** A change of preparation function replaces the static surface and pick geometry. */
   readonly prepare: PrepareBoard;
   readonly displayChoices?: readonly DisplayChoice[];
-  editableProjection?(board: BoardGraph): boolean;
+  readonly editableProjection?: boolean;
 }

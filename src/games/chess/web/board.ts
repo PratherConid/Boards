@@ -1,5 +1,6 @@
 import { lift, shape } from "../../../web/board/primitives.js";
-import type { BoardBitmap } from "../../../web/board/scene.js";
+import { displayOption, type BoardBitmap, type BoardInfo, type BoardPresenter, type DisplayPreferences } from "../../../web/board/scene.js";
+import { chineseChessBoard } from "./chinese-chess-board.js";
 import { chessArtworkSize } from "./piece-artwork.generated.js";
 import { pieceBoard } from "./piece-board.js";
 import { chessModel, chessPieceGraphics } from "./piece-meshes.js";
@@ -25,13 +26,13 @@ function checkGlow(extent: number): BoardBitmap {
 const squareGlow = checkGlow(Math.SQRT2);
 const roundGlow = checkGlow(1 / transparentStop);
 
-export const boardPresenter = pieceBoard({
+const pieces = pieceBoard({
   graphics: [...chessPieceGraphics, ..."ABCDEFGHIJKLMNOPQRSTUVWXYZ", squareGlow, roundGlow],
   model: chessModel,
   selection: view => view.selected,
   positionHighlight({ points, spacing }, surface) {
     const billboard = typeof surface === "object";
-    const radius = (billboard ? transparentStop / Math.SQRT2 : surface === "square" ? .5 : .49) * spacing;
+    const radius = (surface === "square" ? .5 : transparentStop / Math.SQRT2) * spacing;
     const graphic = surface === "square" ? squareGlow : roundGlow;
     // Stay between the tile and the prism, or just behind the billboard face.
     const billboardDepth = billboard ? surface.billboardDepth - .002 * spacing : undefined;
@@ -41,3 +42,19 @@ export const boardPresenter = pieceBoard({
     });
   },
 });
+
+const graph = { label: "Graph", prepare: pieces.graph, editableProjection: true };
+const graphOnly = { label: "Board style", options: [graph] };
+const rectangle = {
+  label: "Board style",
+  options: [
+    { label: "Chess", prepare: pieces.tiles },
+    { label: "Chinese chess", prepare: (info: BoardInfo) => pieces.intersections(info, chineseChessBoard(info)) },
+    graph,
+  ],
+};
+
+export function boardPresenter(info: BoardInfo, preferences: DisplayPreferences): BoardPresenter {
+  const choice = info.metadata?.rectangle ? rectangle : graphOnly;
+  return { ...displayOption(preferences, choice), displayChoices: [choice] };
+}

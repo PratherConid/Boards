@@ -50,7 +50,7 @@ test("randomized hexagons and spatial boards store the actual queens and use the
     for (const color of [0, 1]) assert.equal(position.pieces.filter(p => p?.color === color).length, 4);
     const selected = [game.actions(0).vertices[0]];
     const enabled = game.actions(0, selected).vertices;
-    const board = boardPresenter("amazons").prepare(game.info);
+    const board = boardPresenter(game.info).prepare(game.info);
     const { instances } = board.frame({ position, enabled, selected }, 0);
     if (layout.variant === "graph") {
       assert.equal(board.base.filter(i => i.mesh === "rod").length, layout.board.edges.length);

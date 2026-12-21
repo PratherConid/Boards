@@ -49,7 +49,7 @@ export function installSetup(create: (request: SetupRequest, signal: AbortSignal
 
   function showPreview(start: OpenGame, detail?: string): void {
     const info = start.info;
-    preview.setGame(info, boardPresenter(info.id));
+    preview.setGame(info, boardPresenter(info));
     const seats = info.seats.length === 1 ? "1 seat" : `${info.seats.length} seats`;
     const summary = `${info.board.vertices.length} ${preview.pointName} · ${seats}${detail ? ` · ${detail}` : ""}`;
     previewBoard.hidden = false;

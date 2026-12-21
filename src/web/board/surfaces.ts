@@ -61,7 +61,7 @@ export function graphEdges(board: BoardGraph, projection?: ProjectionMatrix): Bo
   return { layout, base, pointName: "vertices" };
 }
 
-function gridLabels(board: BoardGraph, { points, spacing: s }: BoardLayout, square: boolean): BoardInstance[] {
+export function gridLabels(board: BoardGraph, { points, spacing: s }: BoardLayout, square: boolean, offset = .5): BoardInstance[] {
   const size = rectangularDimensions(board);
   if (!size) return [];
   const [width, height] = size, labels: BoardInstance[] = [];
@@ -69,11 +69,11 @@ function gridLabels(board: BoardGraph, { points, spacing: s }: BoardLayout, squa
   const fileStep = Math.max(1, Math.ceil(width / maxAxisLabels));
   const rankStep = Math.max(1, Math.ceil(height / maxAxisLabels));
   for (let x = 0; x < width; x += fileStep) {
-    labels.push(text(add(points[x], [square ? .34 * s : 0, (square ? -.34 : -.5) * s, .008 * s]),
+    labels.push(text(add(points[x], [square ? .34 * s : 0, (square ? -.34 : -offset) * s, .008 * s]),
       (square ? .14 : .23) * s, board.vertices[x].label.replace(/\d+$/, ""), ink));
   }
   for (let y = 0; y < height; y += rankStep) {
-    labels.push(text(add(points[y * width], [(square ? -.34 : -.5) * s, square ? .34 * s : 0, .008 * s]),
+    labels.push(text(add(points[y * width], [(square ? -.34 : -offset) * s, square ? .34 * s : 0, .008 * s]),
       (square ? .14 : .23) * s, String(y + 1), ink));
   }
   return labels;

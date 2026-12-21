@@ -57,6 +57,16 @@ export type ChanceOutcome = {
 export type ChessMetadata = {
     readonly programs: Readonly<Record<ChessProgramName, string>>;
     readonly pieceSymbols: Readonly<Record<ChessPieceName, string>>;
+    readonly rectangle?: ChessRectangle;
+};
+export type ChessRectangle = {
+    readonly width: number;
+    readonly height: number;
+    readonly river: number;
+    readonly palaceDiagonals: ReadonlyArray<[
+        number,
+        number
+    ]>;
 };
 export type ClaimedFace = {
     readonly vertices: ReadonlyArray<number>;

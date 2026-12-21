@@ -71,7 +71,7 @@ test("all game boards provide selectable WebGL geometry at the fitted camera pos
   ];
   for (const config of games) {
     const game = openGame(config);
-    const board = boardPresenter(game.info.id).prepare(game.info);
+    const board = boardPresenter(game.info).prepare(game.info);
     const { layout } = board;
     const state = board.frame({ position: game.view(0), enabled: [], selected: [] }, 0);
     const instances = [...board.base, ...state.instances];
@@ -88,22 +88,23 @@ test("all game boards provide selectable WebGL geometry at the fitted camera pos
 });
 
 test("the Chess surface stays the same when the opening changes", () => {
-  const presenter = boardPresenter("chess");
-  const surface = (config: GameRequest) => presenter.prepare(openGame(config).info).base;
+  const surface = (config: GameRequest) => {
+    const { info } = openGame(config);
+    return boardPresenter(info).prepare(info).base;
+  };
   assert.deepEqual(surface(xiangqiOpening), surface(xiangqiBoard));
 });
 
-test("Chess uses image-derived prisms and matching top artwork on square and hexagonal boards", () => {
+test("Chess uses image-derived prisms and matching top artwork for both armies", () => {
   const meshes = new Map<string, Float32Array>();
   const faces = new Set<string>();
   const games: GameRequest[] = [
     { game: "chess" },
-    { game: "chess", variant: "hexagonal", size: 6 },
     xiangqiOpening,
   ];
   for (const config of games) {
     const game = openGame(config);
-    const prepared = boardPresenter(game.info.id).prepare(game.info);
+    const prepared = boardPresenter(game.info).prepare(game.info);
     const position = game.view(0);
     const frame = prepared.frame({ position, enabled: [], selected: [] }, 0);
     const bodies = frame.instances.filter(instance => !instance.overlay);
@@ -144,7 +145,7 @@ test("Chess uses image-derived prisms and matching top artwork on square and hex
 
 test("Amazons uses chess queens and one unadorned cross for each blocked square", () => {
   const game = openGame({ game: "amazons" });
-  const board = boardPresenter("amazons").prepare(game.info);
+  const board = boardPresenter(game.info).prepare(game.info);
   const move = game.selectLabels(0, [], ["d1", "d2", "d1"]);
   const position = game.view(game.branch(0, [...move, game.actions(0).finish]));
   const { instances } = board.frame({ position, selected: [], enabled: [] }, 0);
@@ -164,7 +165,7 @@ test("Amazons uses chess queens and one unadorned cross for each blocked square"
 
 test("Amazons highlights the moving queen and shows chess-sized dots for both landings and shots", () => {
   const game = openGame({ game: "amazons" });
-  const board = boardPresenter("amazons").prepare(game.info);
+  const board = boardPresenter(game.info).prepare(game.info);
   const [from, to] = game.selectLabels(0, [], ["d1", "d2"]);
   const start = game.view(0);
   for (const selected of [[from], [from, to]]) {
@@ -181,15 +182,15 @@ test("Amazons highlights the moving queen and shows chess-sized dots for both la
   }
 });
 
-test("Chess colors the selected tile according to its shade and keeps keyboard focus separate", () => {
-  for (const variant of ["standard", "hexagonal"] as const) {
-    const game = openGame(variant === "hexagonal" ? { game: "chess", variant, size: 6 } : { game: "chess", variant });
+test("Chess and Amazons color selected tiles by shade and keep keyboard focus separate", () => {
+  for (const game of [openGame({ game: "chess" }), openGame({ game: "amazons", variant: "hexagonal", size: 6, seed: 43 })]) {
     const { tiling, vertices } = game.info.board;
-    assert.equal(tiling?.shape, variant === "standard" ? "square" : "hexagon");
+    assert.equal(tiling?.shape, game.info.id === "chess" ? "square" : "hexagon");
     assert.equal(tiling?.shades.length, vertices.length);
-    const board = boardPresenter(game.info.id).prepare(game.info);
+    const board = boardPresenter(game.info).prepare(game.info);
     const shades = new Map<string, string>();
-    for (const id of game.actions(0).vertices) {
+    for (const [id, piece] of game.view(0).pieces.entries()) {
+      if (!piece) continue;
       const tile = board.base.find(item => item.vertex === id)!;
       const view = { position: game.view(0), enabled: [], selected: [id] };
       const frame = board.frame(view, 0);
@@ -203,13 +204,13 @@ test("Chess colors the selected tile according to its shade and keeps keyboard f
       assert.ok(focused.instances.some(item => item.mesh === "ring"));
       assert.ok(focused.instances.some(item => item.color === mark.color));
     }
-    assert.equal(new Set(shades.values()).size, variant === "standard" ? 2 : 3);
+    assert.equal(new Set(shades.values()).size, tiling?.shape === "square" ? 2 : 3);
   }
 });
 
 test("Chess marks a capture with four corners around a 1.05-square circle and an empty target with a dot", () => {
   const game = openGame({ game: "chess", fen: "4k3/8/8/3p4/4P3/8/8/4K3 w - - 0 2" });
-  const board = boardPresenter(game.info.id).prepare(game.info);
+  const board = boardPresenter(game.info).prepare(game.info);
   const selected = game.selectLabels(0, [], ["e4"]);
   const enabled = game.actions(0, selected).vertices;
   const frame = board.frame({ position: game.view(0), enabled, selected }, 0);
@@ -239,7 +240,7 @@ test("Chess and Chess960 clear selection highlights after castling", () => {
   for (const variant of ["standard", "chess960"] as const) {
     const rights = variant === "standard" ? "K" : "H";
     const game = openGame({ game: "chess", variant, fen: `4k3/8/8/8/8/8/8/4K2R w ${rights} - 0 1` });
-    const board = boardPresenter(game.info.id).prepare(game.info);
+    const board = boardPresenter(game.info).prepare(game.info);
     const selections = game.selectLabels(0, [], ["e1", variant === "standard" ? "g1" : "h1"]);
     const head = game.branch(0, [...selections, game.actions(0).finish]);
     const view = { position: game.view(head), enabled: game.actions(head).vertices, selected: [] };
@@ -250,7 +251,7 @@ test("Chess and Chess960 clear selection highlights after castling", () => {
 
 test("Hex draws two goal borders per color and shows keyboard focus without marking legal cells", () => {
   const game = openGame({ game: "hex" });
-  const board = boardPresenter("hex").prepare(game.info);
+  const board = boardPresenter(game.info).prepare(game.info);
   const borders = board.base.filter(instance => instance.overlay);
   for (const color of game.info.colors) {
     assert.equal(borders.filter(border => border.color === color).length, 2);
@@ -267,7 +268,7 @@ test("empty intersections remain selectable without vertex dots or legal move ma
   for (const config of configs) {
     const game = openGame(config);
     const id = game.info.id;
-    const board = boardPresenter(id).prepare(game.info);
+    const board = boardPresenter(game.info).prepare(game.info);
     const enabled = game.actions(0).vertices;
     const frame = board.frame({ position: game.view(0), enabled, selected: [] }, 0);
     assert.ok(board.base.every(instance => instance.vertex === undefined), id);
@@ -280,7 +281,7 @@ test("Gomoku and Quantum Go switch ordinary stones between billboards and sphere
   const games: GameRequest[] = [{ game: "gomoku", variant: "freestyle" }, { game: "quantum-go" }];
   for (const config of games) {
     const game = openGame(config);
-    const presenter = boardPresenter(game.info.id);
+    const presenter = boardPresenter(game.info);
     const board = presenter.prepare(game.info);
     const node = game.branch(0, [0, game.actions(0).finish]);
     const view = { position: game.view(node), enabled: [], selected: [] };
@@ -302,7 +303,7 @@ test("Go territory marks owned empty regions by stone color and leaves the picki
   ];
   for (const config of games) {
     const game = openGame(config);
-    const presenter = boardPresenter(game.info.id);
+    const presenter = boardPresenter(game.info);
     const board = presenter.prepare(game.info);
     const first = game.branch(0, [1, game.actions(0).finish]);
     const next = game.branch(first, [3, game.actions(first).finish]);
@@ -322,7 +323,7 @@ test("Go territory marks owned empty regions by stone color and leaves the picki
 
 test("Quantum Go anchors the disc, number and resolution ring together until the stone resolves", () => {
   const game = openGame({ game: "quantum-go", board: compileClegBoard("rectB(3, 3);") });
-  const presenter = boardPresenter(game.info.id);
+  const presenter = boardPresenter(game.info);
   const board = presenter.prepare(game.info);
   const spheres = new Map([[presenter.displayChoices![0], 1]]);
   const first = game.branch(0, [0, 8, 9]);
@@ -362,7 +363,7 @@ test("Go uses the same stone geometry and picking targets across embeddings", ()
     const board = { ...grid, vertices: grid.vertices.map((vertex, id) => ({ ...vertex, position: embed(vertex.position, id) })) };
     const game = openGame({ game: "go", rules: standardGo(9, board) });
     const head = game.branch(0, [marked, game.actions(0).finish]);
-    const presenter = boardPresenter(game.info.id);
+    const presenter = boardPresenter(game.info);
     const prepared = presenter.prepare(game.info);
     const { layout, base } = prepared;
     const input = { position: game.view(head), enabled: [], selected: [] };
@@ -421,7 +422,7 @@ test("Go and Quantum Go billboard rings on every projection, Dots and Boxes only
   ];
   for (const config of games) {
     const game = openGame(config);
-    const { prepare } = boardPresenter(game.info.id);
+    const { prepare } = boardPresenter(game.info);
     const spatial = prepare(game.info);
     const flat = prepare(game.info, [[1, 0, 0], [0, 1, 0], [1, 1, 0]]);
     for (const mark of [{ selected: [0] }, { selected: [], focus: 0 }, { selected: [0], focus: 0 }]) {
@@ -440,7 +441,7 @@ test("Go and Quantum Go billboard rings on every projection, Dots and Boxes only
 
 test("a graph projection remaps higher dimensions for drawing and picking", () => {
   const game = openGame({ game: "go", rules: standardGo(2, compileClegBoard("hcubB(4, [2, 2, 2, 2]);")) });
-  const present = boardPresenter(game.info.id).prepare;
+  const present = boardPresenter(game.info).prepare;
   const standard = present(game.info);
   const projected = present(game.info, [[1, 0, 0, 0], [0, 1, 0, 1], [0, 0, 1, 0]]);
   assert.throws(() => present(game.info, [[1, 0, 0, 1], [0], [0, 0, 1, 0]]), /projection row needs 4 finite coefficients/);
@@ -460,7 +461,7 @@ test("Checkers marks the next jumped disc and its landing separately throughout 
   squares[9] = 1;
   squares[18] = squares[36] = -1;
   const game = new GameTree(checkersRules({ setup: squares }));
-  const board = boardPresenter("checkers").prepare(game.info);
+  const board = boardPresenter(game.info).prepare(game.info);
   const { points, spacing } = board.layout;
   for (const [selected, target, landing] of [[[9], 18, 27], [[9, 27], 36, 45]] as const) {
     const position = { ...game.view(0), pieces: game.preview(0, selected)! };
@@ -478,7 +479,7 @@ test("Checkers marks the next jumped disc and its landing separately throughout 
 
 test("Othello presenters animate disc flips independently for each board surface", () => {
   const game = openGame({ game: "othello" });
-  const present = boardPresenter(game.info.id).prepare;
+  const present = boardPresenter(game.info).prepare;
   const board = present(game.info), preview = present(game.info);
   const from = game.view(0), enabled = game.actions(0).vertices;
   const dots = board.frame({ position: from, enabled, selected: [] }, 0).instances.filter(item => item.mesh === "circle");

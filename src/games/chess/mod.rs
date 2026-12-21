@@ -97,14 +97,30 @@ impl Board {
             .any(|&p| p * side > 0 && !pieces::royal(p))
     }
 }
+
 #[derive(serde::Serialize)]
-#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase")]
 pub struct ChessMetadata<'a> {
     #[cfg_attr(feature = "view-types", ts(type = "Record<ChessProgramName, string>"))]
     programs: &'a BTreeMap<String, String>,
     #[cfg_attr(feature = "view-types", ts(type = "Record<ChessPieceName, string>"))]
     piece_symbols: BTreeMap<&'a str, char>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    rectangle: Option<ChessRectangle>,
+}
+
+/// Only a rectangular grid has the two flat board styles. The river and
+/// diagonals come from the same coordinates and relations as the move rules.
+#[derive(serde::Serialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+struct ChessRectangle {
+    width: usize,
+    height: usize,
+    river: f64,
+    #[cfg_attr(feature = "view-types", ts(as = "Vec<[usize; 2]>"))]
+    palace_diagonals: Vec<[Id; 2]>,
 }
 
 pub struct Chess {
@@ -177,6 +193,15 @@ impl Game for Chess {
         GameMetadata::Chess(ChessMetadata {
             programs: self.programs.record(),
             piece_symbols: self.pieces.symbols(),
+            rectangle: match self.geo {
+                Geometry::Rectangle(grid) => Some(ChessRectangle {
+                    width: grid.width,
+                    height: grid.height,
+                    river: geometry::river(&self.info.board),
+                    palace_diagonals: self.movement.palace_diagonals(),
+                }),
+                _ => None,
+            },
         })
     }
     fn info(&self) -> &Info {

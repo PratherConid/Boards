@@ -113,10 +113,27 @@ export async function variants(page) {
   await submitSetup();
   await waitFor('!document.getElementById("setup-dialog").open && document.querySelector("#board [data-label=b3]")?.style.left');
   assert.ok(await evaluate('document.querySelector("#board [data-label=e1]").getAttribute("aria-label").includes("general")'));
+  await click("#game-tab-button");
+  await page.activate("#display-preferences summary");
+  const style = 'document.querySelector("#display-preferences select")';
+  assert.equal(await evaluate(`${style}.labels[0].firstChild.textContent`), "Board style");
+  assert.deepEqual(await evaluate(`Array.from(${style}.options, o => o.text)`), ["Chess", "Chinese chess", "Graph"]);
+  assert.equal(await evaluate(`${style}.value`), "Chess");
+  const setStyle = async name => {
+    await evaluate(`${style}.value = ${JSON.stringify(name)}; ${style}.dispatchEvent(new Event("change"))`);
+    await page.boardBounds();
+  };
+  await setStyle("Graph");
+  assert.equal(await evaluate('document.getElementById("board-projection").hidden'), false);
   await mouseClick("b3");
   await waitFor('document.querySelector("#board [data-label=b10]").getAttribute("aria-disabled") === "false"');
+  await setStyle("Chinese chess");
+  assert.equal(await evaluate('document.getElementById("board-projection").hidden'), true);
+  assert.match(await evaluate('document.getElementById("game-summary").textContent'), /90 intersections/);
+  assert.equal(await evaluate('document.querySelector("#board [data-label=b3]").getAttribute("aria-pressed")'), "true");
   await mouseClick("b10");
   await waitFor('document.querySelector("#board [data-label=b10]").getAttribute("aria-label").includes("cannon")');
+  await click("#history-tab-button");
   await click("#new-game");
   await setupFields({ "chess-start": "chess" });
   await waitFor('document.getElementById("setup-preview").textContent.startsWith("90 squares")');
@@ -161,9 +178,9 @@ export async function variants(page) {
   assert.match(fen, /^[rnbqk]{8}\/pppppppp\/8\/8\/8\/8\/PPPPPPPP\/[RNBQK]{8} w - - 0 1$/);
   assert.equal(fen.slice(0, 8).toUpperCase(), fen.split("/").at(-1).slice(0, 8));
   await setupFields({ "chess-cleg-source": "prod(lineB(9),regpolyB(6));", "chess-start": "chess", "chess-randomized": true });
-  await waitFor('document.getElementById("setup-preview").textContent.startsWith("54 squares")');
+  await waitFor('document.getElementById("setup-preview").textContent.startsWith("54 vertices")');
   await setupFields({ "chess-cleg-source": "trihexB(4);" });
-  await waitFor('document.getElementById("setup-preview").textContent.startsWith("61 cells")');
+  await waitFor('document.getElementById("setup-preview").textContent.startsWith("61 vertices")');
   assert.equal(await evaluate('document.getElementById("chess-wrap-help").hidden'), true);
   await setupFields({ "chess-start": "custom" });
   await waitFor('!document.getElementById("setup-fen").disabled');
@@ -181,6 +198,7 @@ export async function variants(page) {
   assert.equal(await evaluate('document.getElementById("ply-number").textContent'), "Ply 0");
   await startGame("chess", { "chess-board-preset": "trihex_5" });
   assert.equal(await evaluate(clearColor("board")), "240,236,227,255");
+  assert.deepEqual(await evaluate(`Array.from(${style}.options, o => o.text)`), ["Graph"]);
   assert.equal(await evaluate('document.getElementById("chess-hex-help").hidden'), false);
   assert.equal(await evaluate('document.querySelectorAll("#board .board-vertex").length'), 91);
 

@@ -38,4 +38,4 @@ const prepare: PrepareBoard = (info, projection) => {
   };
 };
 
-export const boardPresenter: BoardPresenter = { prepare, displayChoices: [stoneDisplay, centerInfo], editableProjection: () => true };
+export const boardPresenter: BoardPresenter = { prepare, displayChoices: [stoneDisplay, centerInfo], editableProjection: true };

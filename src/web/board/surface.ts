@@ -74,12 +74,10 @@ export class BoardSurface {
   }
 
   setGame(info: BoardInfo, presenter: BoardPresenter, viewport?: BoardViewport): void {
-    const current = this.info;
-    const projection = viewport?.projection;
-    const sameBoard = (!viewport || viewport === this.viewport) && current?.board === info.board && current.title === info.title && current.seats === info.seats
-      && current.colors === info.colors && current.markers === info.markers && this.presenter === presenter;
-    if (sameBoard && this.appliedProjection === projection) return;
-    if (projection !== undefined && !presenter.editableProjection?.(info.board)) throw new Error("This board does not offer an editable projection.");
+    const projection = presenter.editableProjection ? viewport?.projection : undefined;
+    const sameBoard = (!viewport || viewport === this.viewport) && this.info === info;
+    // A different surface can share the same game, controls, camera and move draft.
+    if (sameBoard && this.presenter?.prepare === presenter.prepare && this.appliedProjection === projection) return;
     const prepared = presenter.prepare(info, projection);
     this.cancelGesture?.();
     this.info = info;

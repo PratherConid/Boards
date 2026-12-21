@@ -62,15 +62,17 @@ function seatDisplay(index: number, detailed: boolean) {
 
 function settings(info: OpenGame["info"], pointName: string, program?: string) {
   const setup = label("section", "", "game-setup");
-  const board = `Board · ${info.board.vertices.length} ${pointName}`;
-  setup.append(label("h3", `Game · ${info.title}`),
-    program ? disclosure(board, label("pre", program, "board-program")) : label("p", board));
+  const board = program ? disclosure("", label("pre", program, "board-program")) : label("p", "");
+  const heading = board.querySelector("summary") ?? board;
+  const updatePointName = (name: string) => { heading.textContent = `Board · ${info.board.vertices.length} ${name}`; };
+  updatePointName(pointName);
+  setup.append(label("h3", `Game · ${info.title}`), board);
   if (info.settings.length) {
     const list = label("dl", "");
     for (const setting of info.settings) detailRow(list, setting.label, setting.value);
     setup.append(list);
   }
-  return setup;
+  return { setup, updatePointName };
 }
 
 /** The setup and panel elements belong to the active game. Navigating the
@@ -97,7 +99,8 @@ function prepareSummary(game: OpenGame, pointName: string) {
   const review = label("section", "", "position-summary");
   review.append(heading, roster);
   if (status) review.append(status.panel);
-  element("game-summary").replaceChildren(settings(info, pointName, status?.boardProgram), review);
+  const { setup, updatePointName } = settings(info, pointName, status?.boardProgram);
+  element("game-summary").replaceChildren(setup, review);
 
   function update(match: MatchAccess, viewed: number, position: PositionView) {
     const { head, clock } = match.session;
@@ -119,11 +122,15 @@ function prepareSummary(game: OpenGame, pointName: string) {
     }
     return status?.update(position);
   }
-  return { game, update };
+  return { game, update, updatePointName };
 }
 
 export class GameSummary {
   private active?: ReturnType<typeof prepareSummary>;
+
+  updatePointName(name: string): void {
+    this.active?.updatePointName(name);
+  }
 
   render(match: MatchAccess, viewed: number, position: PositionView, pointName: string) {
     const { game } = match.session;

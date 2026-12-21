@@ -33,6 +33,7 @@ function showDisplayPreferences(presenter: BoardPresenter, viewport: BoardViewpo
     const select = document.createElement("select");
     select.append(...choice.options.map(option => new Option(option.label)));
     select.selectedIndex = viewport.display.get(choice) ?? 0;
+    select.disabled = choice.options.length === 1;
     select.onchange = () => {
       viewport.display.set(choice, select.selectedIndex);
       redraw();
@@ -67,7 +68,7 @@ export class PlayroomView {
   private exportedGame?: OpenGame;
   private renderedBoard?: { game: OpenGame; node: number };
   private readonly projectionEditor: ProjectionEditor;
-  private activeBoard?: { info: BoardInfo; presenter: BoardPresenter; viewport: BoardViewport };
+  private activeBoard?: { info: BoardInfo; viewport: BoardViewport };
   private readonly rewindButtons = document.querySelectorAll<HTMLButtonElement>('[data-match-action="rewind"]');
   private readonly resignButtons = document.querySelectorAll<HTMLButtonElement>('[data-match-action="resign"]');
 
@@ -78,11 +79,26 @@ export class PlayroomView {
     matchActions: { rewind: () => void; resign: () => void },
   ) {
     this.history = new HistoryPanel(go);
-    this.projectionEditor = new ProjectionEditor(() => {
-      if (this.activeBoard) this.board.setGame(this.activeBoard.info, this.activeBoard.presenter, this.activeBoard.viewport);
-    });
+    this.projectionEditor = new ProjectionEditor(() => this.refreshBoard());
     for (const button of this.rewindButtons) button.addEventListener("click", matchActions.rewind);
     for (const button of this.resignButtons) button.addEventListener("click", matchActions.resign);
+  }
+
+  private refreshBoard(showPreferences = false): void {
+    if (!this.activeBoard) return;
+    const { info, viewport } = this.activeBoard;
+    const presenter = boardPresenter(info, viewport);
+    if (showPreferences) {
+      showDisplayPreferences(presenter, viewport, () => {
+        const previous = this.board.pointName;
+        this.refreshBoard();
+        if (this.board.pointName !== previous) this.summary.updatePointName(this.board.pointName);
+        this.board.invalidate();
+      });
+    }
+    const dimensions = presenter.editableProjection ? info.board.vertices[0].position.length : undefined;
+    this.projectionEditor.show(viewport, dimensions);
+    this.board.setGame(info, presenter, viewport);
   }
 
   renderViewLock(locked: boolean): void {
@@ -114,14 +130,10 @@ export class PlayroomView {
       ? `${position.result.reason} · ${outcome}`
       : position.actor === null ? position.notice ?? "Resolving position"
         : `${seatName(match, position.actor)} to move${position.notice ? " · " + position.notice : ""}`;
-    const presenter = boardPresenter(info.id);
-    const dimensions = presenter.editableProjection?.(info.board) ? info.board.vertices[0].position.length : undefined;
-    if (this.activeBoard?.viewport !== viewport || this.activeBoard.presenter !== presenter) {
-      showDisplayPreferences(presenter, viewport, () => this.board.invalidate());
+    if (this.activeBoard?.viewport !== viewport || this.activeBoard.info !== info) {
+      this.activeBoard = { info, viewport };
+      this.refreshBoard(true);
     }
-    this.activeBoard = { info, presenter, viewport };
-    this.projectionEditor.show(viewport, dimensions);
-    this.board.setGame(info, presenter, viewport);
     this.renderViewLock(viewport.locked);
     this.board.setPending(busy || playing);
     if (!busy || this.renderedBoard?.game !== game || this.renderedBoard.node !== viewed) {

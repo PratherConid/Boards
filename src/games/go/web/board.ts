@@ -31,7 +31,7 @@ const prepare: PrepareBoard = (info, projection) => {
   };
 };
 
-export const boardPresenter: BoardPresenter = { prepare, displayChoices: [stoneDisplay, centerInfo], editableProjection: () => true };
+export const boardPresenter: BoardPresenter = { prepare, displayChoices: [stoneDisplay, centerInfo], editableProjection: true };
 
 function starPoints(board: BoardGraph): ReadonlySet<number> {
   const points = new Set<number>();

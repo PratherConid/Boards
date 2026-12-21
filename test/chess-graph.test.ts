@@ -20,6 +20,44 @@ test("Cleg recognizes chess tilings from their edges and keeps other embeddings"
   assert.deepEqual(chessBoard(rewired), { variant: "graph", board: rewired });
 });
 
+test("only rectangular Chess grids offer a choice of board style", () => {
+  for (const source of ["rectB(8,8);", "prod(lineB(8),regpolyB(8));", "trihexB(5);", "cublatB(4,4,4);"]) {
+    const game = openGame({ game: "chess", ...chessBoard(compileClegBoard(source)) });
+    const presenter = boardPresenter(game.info);
+    const options = presenter.displayChoices![0].options.map(option => option.label);
+    const rectangle = source.startsWith("rectB");
+    assert.deepEqual(options, rectangle ? ["Chess", "Chinese chess", "Graph"] : ["Graph"]);
+    const surface = presenter.prepare(game.info);
+    assert.equal(surface.pointName, rectangle ? "squares" : "vertices");
+    if (!rectangle) assert.equal(surface.base.filter(i => i.mesh === "rod").length, game.info.board.edges.length);
+  }
+});
+
+test("Chinese chess draws the configured palaces and splits files only between ranks", () => {
+  for (const height of [9, 10]) {
+    const { info } = openGame({ ...xiangqiBoard, dimensions: { width: 9, height }, palaceCenters: ["b2", "h8"] });
+    const choice = boardPresenter(info).displayChoices![0];
+    const display = new Map([[choice, choice.options.findIndex(o => o.label === "Chinese chess")]]);
+    const scene = boardPresenter(info, { display }).prepare(info);
+    const { points, spacing } = scene.layout;
+    const ink = scene.base.filter(i => i.overlay && !i.graphic);
+    const diagonals = ink.filter(i => i.axes[0][0] && i.axes[0][1]);
+    assert.equal(diagonals.length, 8);
+    for (const label of ["b2", "h8"]) {
+      const [x, y] = points[info.board.vertices.findIndex(v => v.label === label)];
+      assert.equal(diagonals.filter(i => Math.hypot(i.at[0] - x, i.at[1] - y) < spacing).length, 4);
+    }
+    const centerFile = ink.filter(i => i.at[0] === 0 && i.axes[0][0] === 0);
+    assert.equal(centerFile.length, height === 10 ? 2 : 1);
+    if (height === 10) {
+      for (const line of centerFile) assert.ok(Math.abs(Math.abs(line.at[1]) - line.axes[0][1] - spacing / 2) < 1e-8);
+    } else {
+      assert.ok(ink.some(i => i.at[1] === 0 && i.axes[1][1] > spacing / 4), "the shared rank is shaded");
+    }
+    assert.deepEqual(scene.base.filter(i => i.vertex !== undefined).map(i => i.vertex), points.map((_, i) => i));
+  }
+});
+
 test("ordinary graph chess centers each tied rank by file and depth and leaves shared neighbors empty", () => {
   const board = compileClegBoard("cublatB(4, 3, 3);");
   const rules = chessRules({ variant: "graph", board, checkAttackOnKing: false });
@@ -107,15 +145,19 @@ test("check glows stay behind the King or General through selection, focus and c
     const royal = position.pieces.findIndex(p => p?.color === 0 && (p.kind === "king" || p.kind === "general"));
     assert.deepEqual(position.highlighted, [royal]);
     if (game.info.board.tiling?.shape === "hexagon") assert.equal(position.result?.kind, "checkmate");
-    const scene = boardPresenter("chess").prepare(game.info);
     const selected = position.result ? [] : [royal];
-    const { instances } = scene.frame({ position, selected, enabled: [], focus: royal }, 0);
-    const glow = instances.find(i => i.overlay === "translucent")!;
-    const piece = instances.find(i => i.vertex === royal && !i.overlay)!;
-    assert.ok(glow.graphic && scene.graphics?.includes(glow.graphic));
-    assert.deepEqual(glow.at.slice(0, 2), piece.at.slice(0, 2));
-    if (piece.billboardDepth !== undefined) assert.ok(glow.billboardDepth! < piece.billboardDepth);
-    else assert.ok(glow.at[2] < piece.at[2] - piece.axes[2][2]);
+    const choice = boardPresenter(game.info).displayChoices![0];
+    for (const index of choice.options.keys()) {
+      const display = new Map([[choice, index]]);
+      const scene = boardPresenter(game.info, { display }).prepare(game.info);
+      const { instances } = scene.frame({ position, selected, enabled: [], focus: royal }, 0);
+      const glow = instances.find(i => i.overlay === "translucent")!;
+      const piece = instances.find(i => i.vertex === royal && !i.overlay)!;
+      assert.ok(glow.graphic && scene.graphics?.includes(glow.graphic));
+      assert.deepEqual(glow.at.slice(0, 2), piece.at.slice(0, 2));
+      if (piece.billboardDepth !== undefined) assert.ok(glow.billboardDepth! < piece.billboardDepth);
+      else assert.ok(glow.at[2] < piece.at[2] - piece.axes[2][2]);
+    }
   }
 });
 
@@ -132,7 +174,7 @@ test("graph chess uses the shared rules, custom pieces and camera-facing pieces 
   assert.deepEqual(openGame(custom.config).view(0).pieces[4], { color: 0, kind: "jumper", symbol: "J" });
   const enabled = game.actions(0, [1]).vertices;
   assert.ok(enabled.includes(2));
-  const scene = boardPresenter("chess").prepare(game.info);
+  const scene = boardPresenter(game.info).prepare(game.info);
   assert.equal(scene.base.filter(i => i.mesh === "rod").length, board.edges.length);
   const { instances } = scene.frame({ position: game.view(0), enabled, selected: [1] }, 0);
   const facing = instances.filter(i => i.billboardDepth !== undefined);

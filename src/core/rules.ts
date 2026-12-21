@@ -31,7 +31,7 @@ export interface Transition<Position> {
   readonly label: string;
 }
 
-export type GameInfo = Omit<Initialization<unknown>, "features" | "metadata" | "resolved" | "root">;
+export type GameInfo = Omit<Initialization<unknown>, "features" | "resolved" | "root">;
 
 export type Rules<Position extends RulePosition, Definition = unknown> = GameInfo & RuleOperations<Position> & {
   readonly resolved: Definition;

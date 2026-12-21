@@ -58,15 +58,15 @@ export function chessRules(options: ChessOptions = {}) {
   return engineRules({ ...options, game: "chess" });
 }
 
-type ChessDefaults = ChessSettings & ChessMetadata & { readonly fen: string };
+type ChessDefaults = ChessSettings & Pick<ChessMetadata, "programs" | "pieceSymbols"> & { readonly fen: string };
 let defaults: ChessDefaults | undefined;
 
 /** The setup editor and record tools share the engine's defaults. */
 export function chessDefaults(): ChessDefaults {
   if (!defaults) {
-    const { metadata, resolved: { fen, checkAttackOnKing, drawLimits } } = chessRules();
+    const { metadata: { programs, pieceSymbols }, resolved: { fen, checkAttackOnKing, drawLimits } } = chessRules();
     if (!fen) throw new Error("Missing standard Chess opening.");
-    defaults = Object.freeze({ ...metadata, fen, checkAttackOnKing, drawLimits });
+    defaults = Object.freeze({ programs, pieceSymbols, fen, checkAttackOnKing, drawLimits });
   }
   return defaults;
 }

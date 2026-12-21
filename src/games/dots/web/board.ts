@@ -35,4 +35,4 @@ const prepare: PrepareBoard = (info, projection) => {
   };
 };
 
-export const boardPresenter: BoardPresenter = { prepare, editableProjection: () => true };
+export const boardPresenter: BoardPresenter = { prepare, editableProjection: true };

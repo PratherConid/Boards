@@ -10,6 +10,25 @@ pub(in crate::chess) struct BaseDefinitions {
     pub(super) geometry: Facts,
 }
 
+impl Movement {
+    pub(in crate::chess) fn palace_diagonals(&self) -> Vec<[Id; 2]> {
+        let relation = self
+            .schema
+            .relation("palaceDiagonal", 3)
+            .expect("validated palace relation");
+        // Both directions are legal. Draw each segment once, even for overlapping palaces.
+        let mut edges: Vec<_> = self
+            .geometry
+            .rows(relation)
+            .filter(|row| row[0] < row[2])
+            .map(|row| [Id::new(row[0]), Id::new(row[2])])
+            .collect();
+        edges.sort_unstable();
+        edges.dedup();
+        edges
+    }
+}
+
 impl BaseDefinitions {
     pub fn compile(
         geo: &Geometry,
