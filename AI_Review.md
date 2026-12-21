@@ -30,7 +30,7 @@ The [CNN](training/convolution.py) has a different limitation. With `connPx = 0`
 
 Fresh [uniform self-play](training/Readme.md#choose-the-self-play-teacher) bypasses the initial network. Its output scale still affects the learner’s first gradients.
 
-- **Go.** The historical graph model at seed 2301 predicted about **+0.87** for the second seat on three openings despite a nearly uniform policy. On the synthetic 9×9 input above, the newer graph starter gave **−0.55** at that seed and ranged from **−0.85 to +0.98** across seeds 0–15. The original sign and magnitude are specific to that earlier check.
+- **Go.** The historical graph model at seed 2301 predicted about **+0.87** for the second seat on three openings despite a nearly uniform policy. On the synthetic 9×9 input above, the newer graph starter gave **−0.55** at that seed and ranged from **−0.85 to +0.98** across seeds 0–15. Both checks used earlier scalar heads. Repeat the calibration check on the current pair probabilities and implied utilities.
 - **Othello.** At seed 404801 the historical [pointwise model](training/networks.py) predicted −0.954, −0.990 and −0.995 for the actor on boards of 36, 64 and 80 sites. Its value head sums site contributions and divides by √N, so a common offset grows as √N. At a tanh output of magnitude 0.995, the derivative is about 0.01.
 
 Compare smaller final weights and zero biases on fixed inputs. Measure gradients reaching the shared layers and calibration after the first updates. A zero weight matrix would block that head’s first gradient to those layers.
@@ -71,7 +71,7 @@ Testing that admission rule requires the search-time prior or the measured surpr
 
 ### Whose result and which objective?
 
-In a three-seat game with strictly ordered scores, [Boards](src/ai/evaluation.rs) gives the players (+1, −1, −1). The rank component of [Goes’ pairwise utility](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/mcts/utility.cpp#L19-L61) gives (+1, 0, −1). A player certain to lose has an incentive to secure second place under the latter objective. Test score margin or pairwise rank as an auxiliary prediction while holding the search utility fixed. Define credit by seat when colors have multiple owners.
+[Boards’ Go utility](src/games/go/utility.rs) uses the rank component of [Goes’ pairwise utility](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/mcts/utility.cpp#L19-L61). An open question is whether predicting score margins as an auxiliary task improves the rank distributions. Hold search utility fixed to isolate that effect.
 
 ### Six policy predictions from two stored targets
 

@@ -9,7 +9,7 @@ use crate::{
     ai::{
         scorer::Scorer,
         task::{Port, Task},
-        Evaluate, MoveSampler, Search,
+        Evaluate, MoveSampler, Search, Utility,
     },
     event::RuleEvent,
     game::Status,
@@ -88,6 +88,7 @@ impl Run<'_> {
             players,
         } = self;
         let training = !o.plan.paired();
+        let utility = G::Utility::read(&o.utility)?;
         let registry = super::lineup::registry(&game)?;
         let mut strategies = Vec::with_capacity(players.len());
         let mut teachers = Vec::with_capacity(players.len());
@@ -102,7 +103,7 @@ impl Run<'_> {
             let (entry, identity) = player.selection.resolve_mcts(&registry)?;
             let binding = entry.prepare(&game, player.model.as_ref().map(|m| &m.spec))?;
             strategies.push(Strategy::Mcts {
-                evaluator: binding.scorer(&game, port.clone(), k),
+                evaluator: binding.scorer(&game, port.clone(), k, utility.clone()),
                 tree: Box::default(),
             });
             teachers.push(identity);
@@ -208,7 +209,7 @@ impl Run<'_> {
             });
             position = next;
         }
-        record.complete(&game, &position)?;
+        record.complete(&game, &position, &utility)?;
         Ok(record)
     }
 }

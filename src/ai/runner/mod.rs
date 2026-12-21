@@ -121,7 +121,7 @@ struct Totals {
 }
 
 impl Totals {
-    fn add(&mut self, record: &record::Record, paired: bool) {
+    fn add(&mut self, record: &record::Record) -> Result<()> {
         self.samples += record.samples();
         self.plies += record.plies;
         for k in 0..record.teachers.len() {
@@ -129,11 +129,12 @@ impl Totals {
             self.searches[k] += record.searches[k];
             self.latency[k].extend(&record.latency_us[k]);
         }
-        if paired {
-            if let Some(winner) = record.values.iter().position(|&v| v == 1.) {
-                self.wins[record.seat_players[winner]] += 1;
+        if record.plan.paired() {
+            if let Some(winner) = record.winning_player()? {
+                self.wins[winner] += 1;
             }
         }
+        Ok(())
     }
 }
 
@@ -205,7 +206,7 @@ fn generate_into(
         let mut line = Vec::new();
         for reply in rx {
             let record = reply?;
-            stats.add(&record, o.plan.paired());
+            stats.add(&record)?;
             if let Some(writer) = &mut file {
                 line.clear();
                 serde_json::to_writer(&mut line, &record).map_err(|e| e.to_string())?;

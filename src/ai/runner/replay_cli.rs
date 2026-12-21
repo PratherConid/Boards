@@ -120,7 +120,8 @@ pub fn run(args: Args) -> Result<()> {
 
 /// Flatten only for consumers of the standalone JSON command.
 fn summary(r: &Record, decoded: Option<Decoded>, policies: Vec<Weights>) -> Value {
-    let mut summary = json!({"index":r.index,"samples":r.samples(),"setupDigest":r.setup_digest});
+    let mut summary = json!({"index":r.index,"samples":r.samples(),"setupDigest":r.setup_digest,
+        "utility":r.utility, "values":r.values});
     if let Some(decoded) = decoded {
         summary["policyTargets"] = json!(policies);
         summary["topology"] = json!(decoded.game.topology);
@@ -134,9 +135,9 @@ fn summary(r: &Record, decoded: Option<Decoded>, policies: Vec<Weights>) -> Valu
         let mut temporal = vec![vec![]; horizons().len()];
         for decision in &decoded.game.decisions {
             for row in &decision.rows {
-                values.push(&decision.utility);
+                values.push(&decision.outcomes);
                 features.push(&row.features);
-                let targets = decision.temporal.chunks_exact(decision.utility.len());
+                let targets = decision.temporal.chunks_exact(decision.outcomes.len());
                 for (rows, target) in temporal.iter_mut().zip(targets) {
                     rows.push(target);
                 }

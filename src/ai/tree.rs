@@ -1,4 +1,4 @@
-use super::{evaluation::utilities, scorer::Scorer, Evaluate};
+use super::{scorer::Scorer, Estimate, Evaluate, Utility};
 use crate::{
     game::{Position, Sampler, Status},
     moves::Choice,
@@ -17,7 +17,9 @@ pub enum Branch {
     },
     Automatic(Choice),
     Chance(ChanceTable),
-    Terminal,
+    Terminal {
+        winner: Option<usize>,
+    },
 }
 
 pub struct Edge {
@@ -31,7 +33,7 @@ pub struct Node {
     pub branch: Branch,
     pub edges: Vec<Edge>,
     pub visits: u32,
-    pub values: Vec<f32>,
+    pub estimate: Estimate,
 }
 
 impl Node {
@@ -41,19 +43,28 @@ impl Node {
         draft: &[usize],
         evaluator: &mut Scorer<G>,
     ) -> Result<Self> {
-        let seats = game.info().seats.len();
+        let neutral = || {
+            let values = G::Utility::neutral(game.info().seats.len());
+            evaluator.utility.predict(game, position, values)
+        };
         let mut node = Self {
-            branch: Branch::Terminal,
+            branch: Branch::Terminal { winner: None },
             edges: vec![],
             visits: 0,
-            values: vec![0.; seats],
+            estimate: Estimate::default(),
         };
         let actor = match game.status(position) {
             Status::Terminal { result } => {
-                node.values = utilities(result, seats);
+                if let [winner] = result.winners.as_slice() {
+                    node.branch = Branch::Terminal {
+                        winner: Some(winner.index()),
+                    };
+                }
+                node.estimate = evaluator.utility.terminal(game, position, result);
                 return Ok(node);
             }
             Status::Forced { choice, .. } => {
+                node.estimate = neutral()?;
                 node.branch = Branch::Automatic(choice);
                 node.edges.push(Edge {
                     action: 0,
@@ -63,6 +74,7 @@ impl Node {
                 return Ok(node);
             }
             Status::Chance { outcomes } => {
+                node.estimate = neutral()?;
                 let table = ChanceTable::new(outcomes)?;
                 // Chance uses the rules' exact weights, never PUCT priors.
                 node.edges = (0..table.ids().len())
@@ -88,6 +100,7 @@ impl Node {
             complete,
         };
         if actions.len() == 1 {
+            node.estimate = neutral()?;
             node.edges.push(Edge {
                 action: actions[0],
                 prior: 1.,
@@ -95,7 +108,9 @@ impl Node {
             });
         } else {
             let evaluation = evaluator.predict(game, position, draft, &actions).await?;
-            node.values = evaluation.values;
+            node.estimate = evaluator
+                .utility
+                .predict(game, position, evaluation.values)?;
             node.edges = actions
                 .into_iter()
                 .zip(evaluation.logits)
@@ -150,7 +165,7 @@ impl Node {
         Ok(())
     }
 
-    pub fn record(&mut self, values: &[f32]) {
+    pub fn record(&mut self, sample: &Estimate) {
         self.visits += 1;
         if let Branch::Decision {
             actor,
@@ -158,12 +173,10 @@ impl Node {
             ..
         } = &mut self.branch
         {
-            let delta = values[*actor] - self.values[*actor];
+            let delta = sample.utilities[*actor] - self.estimate.utilities[*actor];
             *sum += delta * delta * ((self.visits - 1) as f32 / self.visits as f32);
         }
-        for (mean, value) in self.values.iter_mut().zip(values) {
-            *mean += (value - *mean) / self.visits as f32;
-        }
+        self.estimate.update(sample, self.visits);
     }
 
     pub fn exploration_scale(&self, policy: &super::policy::Policy) -> f32 {
@@ -185,7 +198,7 @@ impl Node {
         let actor = match &self.branch {
             Branch::Decision { actor, .. } => *actor,
             Branch::Chance(table) => return table.draw(rng),
-            Branch::Terminal | Branch::Automatic(_) => unreachable!(),
+            Branch::Terminal { .. } | Branch::Automatic(_) => unreachable!(),
         };
         // First play urgency decreases with the prior mass already explored.
         // Values are always from the acting seat, even on consecutive turns.
@@ -195,14 +208,14 @@ impl Node {
             .filter(|e| e.child.is_some())
             .map(|e| e.prior)
             .sum();
-        let fpu = self.values[actor] - policy.urgency * mass.sqrt();
+        let fpu = self.estimate.utilities[actor] - policy.urgency * mass.sqrt();
         let scale = self.exploration_scale(policy);
         let mut best = f32::NEG_INFINITY;
         let mut chosen = 0;
         let mut ties = 0;
         for (i, edge) in self.edges.iter().enumerate() {
             let (q, n) = match edge.child {
-                Some(child) => (nodes[child].values[actor], nodes[child].visits),
+                Some(child) => (nodes[child].estimate.utilities[actor], nodes[child].visits),
                 None => (fpu, 0),
             };
             let score = q + scale * edge.prior / (1. + n as f32);

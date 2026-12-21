@@ -52,6 +52,7 @@ impl Othello {
         let outputs = OutputLayout {
             extras: vec!["finish".into()],
             values: vec!["actor".into()],
+            value_classes: vec![],
             ownership: vec![],
         };
         Ok(Codec::new(

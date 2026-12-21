@@ -135,7 +135,7 @@ impl Search {
                     }
                     Branch::Automatic(choice) => Some(choice),
                     Branch::Chance(_) => None,
-                    Branch::Terminal => unreachable!(),
+                    Branch::Terminal { .. } => unreachable!(),
                 };
                 let chance = match &node.branch {
                     Branch::Chance(table) => Some(&table.ids()[edge.action]),
@@ -172,7 +172,7 @@ impl Search {
                 let next = &self.nodes[i];
                 // A forced continuation costs no policy evaluation. Bound the
                 // length of forced runs in variants that can retry forever.
-                if matches!(next.branch, Branch::Terminal)
+                if matches!(next.branch, Branch::Terminal { .. })
                     || (advances > 0
                         && next.visits == 0
                         && matches!(next.branch, Branch::Decision { .. })
@@ -186,11 +186,14 @@ impl Search {
                     stats.record(colors);
                 }
             }
-            let values = self.nodes[i].values.clone();
-            rollouts.root.observe(first, &values);
-            self.nodes[i].record(&values);
+            // Expansion and promotion both place each parent before its
+            // children. Borrow the leaf's predictions throughout backup.
+            let (ancestors, leaves) = self.nodes.split_at_mut(i);
+            let leaf = &mut leaves[0];
+            leaf.visits += 1;
+            rollouts.root.observe(first, &leaf.estimate.utilities);
             for &ancestor in path.iter().rev() {
-                self.nodes[ancestor].record(&values);
+                ancestors[ancestor].record(&leaf.estimate);
             }
             if rollouts.budget.finished(previous + completed) {
                 return Ok(true);

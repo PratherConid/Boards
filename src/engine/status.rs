@@ -2,7 +2,7 @@ use crate::{moves::Choice, Id};
 use serde::Serialize;
 
 /// Recorded and Forfeit are also valid for outcomes imported by the host.
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, serde::Deserialize)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, Serialize, serde::Deserialize)]
 #[cfg_attr(feature = "view-types", derive(ts_rs::TS, strum::VariantArray))]
 #[serde(rename_all = "kebab-case")]
 pub enum Termination {
@@ -25,7 +25,8 @@ pub enum Termination {
     Recorded,
 }
 
-#[derive(Clone, Serialize, Debug)]
+#[derive(Clone, Serialize, serde::Deserialize, PartialEq, Debug)]
+#[serde(deny_unknown_fields)]
 #[cfg_attr(
     feature = "view-types",
     derive(ts_rs::TS),

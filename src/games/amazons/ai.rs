@@ -26,6 +26,8 @@ impl Amazons {
 }
 
 impl Evaluate for Amazons {
+    type Utility = crate::ai::WinLoss;
+
     fn evaluators(&self) -> Vec<Registration<Self>> {
         vec![Registration::builtin(
             "territory-distance",

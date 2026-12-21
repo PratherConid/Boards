@@ -12,8 +12,9 @@ bootstrap()
 
 import torch
 
-from architectures import create_model
+from architectures import create_model, resolve
 from batches import Batch
+from convolution import Residual, VertexMask, pooling_indices
 from networks import GraphNetwork
 from orientation import reorient
 from portable import probe, sample
@@ -47,7 +48,8 @@ class Training(RunnerCase):
     def test_grid_projects_board_context_only_at_vertices(self):
         cfg = small_go(cnn=True)
         cfg["grid"].update(sideLens=[4, 1])
-        cfg["network"].update(width=1, kernelSize=5, auxiliary=False, temporal=False)
+        cfg["network"] = resolve(dict(cfg["network"], width=1, kernelSize=5), cfg["grid"],
+                                 ownership=False, temporal=False)
         cfg["layout"] = {"inputs": {"vertex": ["x"], "global": ["turn"]},
                          "outputs": {"extras": ["finish"], "values": ["actor"], "ownership": []}}
         model = create_model(cfg)
@@ -68,16 +70,54 @@ class Training(RunnerCase):
         grid, _ = spatial_only.project_inputs(nodes, torch.empty(1, 0), slots, geometry)
         self.assertEqual(grid.flatten().tolist(), [2, 2, 2, 0])
 
+    def test_cnn_pooling_settings(self):
+        recipe = load(ROOT / "training/go-cnn-run.json")
+
+        def settings(**overrides):
+            return resolve(dict(recipe["network"], **overrides), recipe["grid"], ownership=False, temporal=False)
+
+        net = settings()
+        self.assertEqual((net["layers"], net["globalPoolingBlocks"], net["globalPoolingChannels"]), (9, 3, 8))
+        self.assertEqual(pooling_indices(9, 3), {1, 4, 7})
+        self.assertEqual(pooling_indices(10, 4), {1, 3, 6, 8})
+        self.assertEqual(pooling_indices(3, 3), {0, 1, 2})
+        self.assertEqual(pooling_indices(3, 0), set())
+        self.assertEqual(settings(layers=5)["globalPoolingBlocks"], 2)
+        for key, invalid in (("globalPoolingBlocks", [-1, 10, 1.5, True]),
+                             ("globalPoolingChannels", [0, 32, 1.5, False])):
+            for value in invalid:
+                with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
+                    settings(**{key: value})
+
+    def test_global_pooling_crosses_the_board_and_excludes_holes(self):
+        block = Residual(torch.nn.Conv2d, width=2, kernel=3, pooled=1)
+        with torch.no_grad():
+            for parameter in block.parameters():
+                parameter.zero_()
+            block.first.weight[1, 1, 1, 1] = block.second.weight[0, 0, 1, 1] = 1
+            block.projection.weight[0] = torch.tensor([2., 1., 3.])
+        mask = VertexMask(torch.tensor([[[1.], [0.], [1.], [1.], [1.]]]))
+        x = torch.tensor([[[[0., 0., 0., 0., 0.]], [[0., 99., 2., 2., 4.]]]], requires_grad=True)
+        output = block(x, mask)[0, 0, 0]
+        # Four vertices give mean 2, size-scaled mean -2.4 and maximum 4.
+        torch.testing.assert_close(output, torch.tensor([13.6, 0., 13.6, 13.6, 13.6]))
+        output[0].backward()
+        self.assertEqual(x.grad[0, 1, 0, 1].item(), 0)
+        self.assertAlmostEqual(x.grad[0, 1, 0, -1].item(), 3.2, places=5)
+
     def test_grid_slots_preserve_vertices_and_isolate_boards(self):
         recipe = load(ROOT / "training/go-cnn-run.json")
         layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
                   "outputs": {"extras": ["stone", "finish"], "values": ["a", "b"],
                               "ownership": ["empty", "a", "b"]}}
-        for sides in ([5, 3], [4, 2, 3]):
+        for sides in ([5, 3], [2, 3, 6]):
             with self.subTest(sides=sides):
-                spec = {"grid": dict(recipe["grid"], sideLens=sides, connPx=2),
-                        "network": dict(recipe["network"], auxiliary=True, temporal=True, width=8), "layout": layout}
+                grid = dict(recipe["grid"], sideLens=sides, connPx=2)
+                network = resolve(dict(recipe["network"], width=8), grid, ownership=True, temporal=True)
+                spec = {"grid": grid, "network": network, "layout": layout}
                 model = create_model(spec)
+                self.assertEqual(len(model.blocks), max(sides))
+                self.assertEqual(sum(b.projection is not None for b in model.blocks), 2)
                 x, context, slots, geometry = probe(spec, (1, 4))
                 sites, extras, values, owners = model(x, context, slots, geometry)[:4]
                 # Reverse the vertex IDs of just the second board.
@@ -101,11 +141,13 @@ class Training(RunnerCase):
 
     def test_cnn_replays_real_3d_geometry_and_exports(self):
         cfg = small_go(cnn=True)
+        cfg["network"].update(globalPoolingBlocks=1, globalPoolingChannels=3)
         cfg["sources"][0]["recipe"]["board"]["source"] = "cublatB(3, 2, 2);"
         cfg["gameConfigMatcher"]["cleg"] = ["cublatB(3, 2, 2);"]
         cfg["grid"] = dict(sideLens=[5, 3, 3], connPx=2, embedScale=2)
         run = self.train("cube", cfg, "--past-occu", 8, "--past-action", 4)
         spec = load(run / "run.json")["spec"]
+        self.assertEqual(spec["network"]["globalPoolingChannels"], 3)
         self.assertEqual(spec["encoderOptions"], {"nBound": 45, "pastOccu": 8, "pastAction": 4})
         obs = replay_inputs(self, run, next((run / "data/games").glob("*.jsonl")))
         nodes, context, slots, geometry = obs
@@ -120,18 +162,23 @@ class Training(RunnerCase):
     def test_sparse_policy_mask_and_temporal_gradients(self):
         cfg = small_go()
         layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
-                  "outputs": {"extras": ["finish"], "values": ["a", "b"], "ownership": ["empty", "a", "b"]}}
+                  "outputs": {"extras": ["finish"], "values": ["ab", "ac", "bc"],
+                              "valueClasses": ["ahead", "tied", "behind"], "ownership": ["empty", "a", "b"]}}
         spec = dict(layout=layout, network=dict(cfg["network"], auxiliary=True, temporal=True))
         model = create_model(spec)
         inputs = dict(zip(input_names(spec), probe(spec, (3, 4)), strict=True))
         batch = Batch(inputs, dict(legal=torch.tensor([0, 7, 4, 6]), sample=torch.tensor([0, 0, 1, 1]),
                                    target=torch.full((4,), 0.5), weight=torch.ones(2),
-                                   utility=torch.ones(2, 2), temporal=torch.ones(2, 3, 2),
+                                   outcomes=torch.eye(3).repeat(2, 1, 1), temporal=torch.full((2, 3, 3, 3), 1/3),
                                    owner=torch.zeros(7, dtype=torch.long)))
         output = model(*batch.inputs)
+        probabilities = output.outcomes()
+        torch.testing.assert_close(probabilities.sum(-1), torch.ones(2, 3))
+        expected = -probabilities.diagonal(dim1=1, dim2=2).log().mean(1)
+        torch.testing.assert_close(batch.losses(output)["value"], expected)
         output.temporal.retain_grad()
         batch.objective(output, "separate", 0.2).loss.backward()
-        self.assertTrue((output.temporal.grad.abs().sum(dim=(0, 2)) > 0).all())
+        self.assertTrue((output.temporal.grad.abs().sum(dim=(0, 2, 3)) > 0).all())
         serving = model(*batch.inputs, ownership=False, temporal=False)
         self.assertIsNone(serving.ownership)
         self.assertIsNone(serving.temporal)
@@ -196,6 +243,7 @@ class Training(RunnerCase):
 
     def test_latest_teacher_on_multiplayer_cnn(self):
         cfg = small_go(cnn=True)
+        cfg["network"]["layers"] = 3
         game = cfg["sources"][0]["recipe"]
         game["rules"].update(seatCount=3, stones=["#112233", "#334455", "#667788"], komi=[0, 0, 0],
                              turns=[{"player": i, "stones": [i + 1]} for i in range(3)])

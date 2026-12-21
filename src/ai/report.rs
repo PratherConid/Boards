@@ -145,16 +145,16 @@ impl Search {
                     choice: choice.clone(),
                     path: child,
                     // A sampled chance result is never a proof of a win.
-                    wins_now: matches!(next.branch, Branch::Terminal) && next.values[actor] == 1.,
+                    wins_now: matches!(next.branch, Branch::Terminal { winner: Some(seat) } if seat == actor),
                     visits: 0,
-                    values: vec![0.; next.values.len()],
+                    values: vec![0.; next.estimate.utilities.len()],
                 });
             if candidate.visits == 0 || next.visits > self.nodes[candidate.path].visits {
                 candidate.path = child;
                 candidate.choice.selections = path.iter().copied().map(Id::from).collect();
             }
             candidate.visits += next.visits;
-            for (mean, &value) in candidate.values.iter_mut().zip(&next.values) {
+            for (mean, &value) in candidate.values.iter_mut().zip(&next.estimate.utilities) {
                 *mean += (value - *mean) * next.visits as f32 / candidate.visits as f32;
             }
         });
@@ -211,7 +211,7 @@ impl Search {
                     };
                     index = next;
                 }
-                Branch::Chance(_) | Branch::Terminal => break,
+                Branch::Chance(_) | Branch::Terminal { .. } => break,
             }
         }
         line
@@ -245,7 +245,7 @@ impl Search {
             } else {
                 None
             },
-            values: root.values.clone(),
+            values: root.estimate.utilities.clone(),
             line: self.principal_line(finish, &candidates[0]),
             candidates,
             policy,

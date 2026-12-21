@@ -81,6 +81,7 @@ pub fn compare(
                 tasks: Tasks::Range(0..gate.pairs * 2),
                 max_events: cfg.search.max_events,
                 plan,
+                utility: cfg.utility.clone(),
                 seed,
                 model: PlayerSpec::checkpoint(candidate.clone()),
                 against: Some(opponent.player.clone()),

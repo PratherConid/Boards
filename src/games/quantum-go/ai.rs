@@ -1,7 +1,15 @@
 use super::*;
 use crate::ai::{Evaluate, Evaluation, Registration};
 
+impl crate::go::GoScores for Quantum {
+    fn final_scores(&self, p: &Position<State>) -> Vec<f64> {
+        self.go.score(&p.state.world).seats
+    }
+}
+
 impl Evaluate for Quantum {
+    type Utility = crate::go::GoUtility;
+
     fn evaluators(&self) -> Vec<Registration<Self>> {
         vec![Registration::builtin(
             "area-space",
@@ -50,8 +58,19 @@ impl Quantum {
             .collect();
         let mut values = self.go.estimate(&p.state.world);
         if p.state.pending.is_none() && p.state.retries > 0 {
+            // Mix the retrying actor's prediction halfway toward a loss
+            // against each opponent, preserving the other comparisons.
             let actor = p.actor.index();
-            values[actor] -= 0.5 * (1. + values[actor]);
+            for ((a, b), rank) in
+                crate::go::pairs(self.info().seats.len()).zip(values.as_chunks_mut::<3>().0)
+            {
+                if actor == a || actor == b {
+                    for v in rank.iter_mut() {
+                        *v *= 0.5;
+                    }
+                    rank[if actor == a { 2 } else { 0 }] += 0.5;
+                }
+            }
         }
         Evaluation { values, logits }
     }

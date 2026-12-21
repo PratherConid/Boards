@@ -29,8 +29,24 @@ pub struct InputLayout {
 #[serde(deny_unknown_fields)]
 pub struct OutputLayout {
     pub extras: Vec<String>,
+    /// One scalar per entry, or a distribution over the named classes.
     pub values: Vec<String>,
+    #[serde(
+        rename = "valueClasses",
+        default,
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub value_classes: Vec<String>,
     pub ownership: Vec<String>,
+}
+
+impl OutputLayout {
+    pub fn value_width(&self) -> Result<usize> {
+        self.values
+            .len()
+            .checked_mul(self.value_classes.len().max(1))
+            .ok_or_else(|| "Value head is too large.".into())
+    }
 }
 
 /// An encoder can describe the tensors for a game without claiming that a
@@ -94,9 +110,11 @@ impl ModelSpec {
             || contract.layout.inputs.vertex.is_empty()
             || contract.layout.outputs.extras.last().map(String::as_str) != Some("finish")
             || contract.layout.outputs.values.is_empty()
+            || contract.layout.outputs.value_classes.len() == 1
         {
             return Err("Unknown or incomplete model specification.".into());
         }
+        contract.layout.outputs.value_width()?;
         if let Some(grid) = &contract.grid {
             grid.shape()?;
         }

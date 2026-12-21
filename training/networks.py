@@ -3,7 +3,7 @@
 import torch
 from torch import Tensor, nn
 
-from outputs import Predictions, temporal_head
+from outputs import Predictions, value_head
 
 
 def sum_rows(rows: Tensor, index: Tensor, like: Tensor) -> Tensor:
@@ -15,13 +15,13 @@ def sum_rows(rows: Tensor, index: Tensor, like: Tensor) -> Tensor:
 class Pointwise(nn.Module):
     """Othello's original shared hidden layer and square-root value scaling."""
 
-    def __init__(self, channels: int, width: int, temporal: bool = False):
+    def __init__(self, layout: dict, width: int, temporal: bool = False):
         super().__init__()
-        self.hidden = nn.Linear(channels, width)
+        self.hidden = nn.Linear(len(layout["inputs"]["vertex"]), width)
         self.policy = nn.Linear(width, 1, bias=False)
         self.value = nn.Linear(width, 1, bias=False)
         self.value_bias = nn.Parameter(torch.zeros(()))
-        self.temporal = temporal_head(width, 1) if temporal else None
+        self.temporal = value_head(width, layout["outputs"], temporal=True) if temporal else None
 
     def forward(self, nodes, context, sources, targets, degree, graph, sizes, *, ownership=True, temporal=True):
         h = self.hidden(nodes).relu()
@@ -64,9 +64,9 @@ class GraphNetwork(nn.Module):
         self.blocks = nn.ModuleList(MessageBlock(width) for _ in range(layers))
         self.policy = nn.Linear(width, 1)
         self.extras = nn.Linear(width, len(outputs["extras"]))
-        self.values = nn.Linear(width, len(outputs["values"]))
+        self.values = value_head(width, outputs)
         self.ownership = nn.Linear(width, len(outputs["ownership"])) if auxiliary else None
-        self.temporal = temporal_head(width, len(outputs["values"])) if temporal else None
+        self.temporal = value_head(width, outputs, temporal=True) if temporal else None
 
     def forward(self, nodes, context, sources, targets, degree, graph, sizes, *, ownership=True, temporal=True):
         x = torch.cat((nodes, context.index_select(0, graph)), dim=1)
@@ -76,7 +76,7 @@ class GraphNetwork(nn.Module):
         board = pool(h, graph, sizes)
         labels = self.ownership(h) if ownership and self.ownership is not None else None
         horizons = self.temporal(board) if temporal and self.temporal is not None else None
-        return Predictions(self.policy(h).flatten(), self.extras(board), self.values(board).tanh(), labels, horizons)
+        return Predictions(self.policy(h).flatten(), self.extras(board), self.values(board), labels, horizons)
 
 
 class Inference(nn.Module):
@@ -86,4 +86,4 @@ class Inference(nn.Module):
 
     def forward(self, *inputs):
         prediction = self.model(*inputs, ownership=False, temporal=False)
-        return prediction.sites, prediction.extras, prediction.values
+        return prediction.sites, prediction.extras, prediction.outcomes()

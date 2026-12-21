@@ -7,16 +7,16 @@ use super::{
     Options,
 };
 use crate::{
-    ai::{evaluation::utilities, model::EncoderOptions, Evaluate},
+    ai::{model::EncoderOptions, Evaluate, Utility},
     event::RuleEvent,
-    game::Position,
+    game::{Outcome, Position},
     Id, Result,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v7";
-pub const TARGETS: &str = "search-targets-v2";
+pub const FORMAT: &str = "boards-selfplay-v8";
+pub const TARGETS: &str = "search-targets-v3";
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 #[serde(tag = "mode", rename_all = "camelCase", deny_unknown_fields)]
@@ -30,8 +30,8 @@ pub enum Decision {
         full: bool,
         inherited: u32,
         added: u32,
-        /// Root search mean in seat order, including cheap decisions.
-        values: Vec<f32>,
+        /// Mean outcome predictions in game order, including cheap decisions.
+        outcomes: Vec<f32>,
         /// Complete visits by ordered path, before equivalent moves merge.
         sampled: Vec<(Vec<Id>, u32)>,
     },
@@ -101,9 +101,12 @@ pub struct Record {
     pub teachers: Vec<Teacher>,
     pub seat_players: Vec<usize>,
     pub plan: SearchPlan,
+    pub utility: crate::ai::utility::Options,
     pub plies: usize,
     pub events: Vec<Event>,
-    pub result: Value,
+    pub result: Option<Outcome>,
+    /// Terminal utilities in seat order. Replaying the rules supplies the
+    /// underlying outcome targets, including any score comparisons.
     pub values: Vec<f32>,
     pub ownership: Option<Vec<usize>>,
     pub examples: Vec<Example>,
@@ -164,10 +167,11 @@ impl Record {
             encoder_options,
             teachers,
             plan: o.plan,
+            utility: Default::default(),
             events: vec![],
             examples: vec![],
             plies: 0,
-            result: Value::Null,
+            result: None,
             values: vec![],
             ownership: None,
             searches: vec![0; count],
@@ -176,10 +180,16 @@ impl Record {
         })
     }
 
-    pub fn complete<G: Evaluate>(&mut self, game: &G, p: &Position<G::State>) -> Result<()> {
+    pub fn complete<G: Evaluate>(
+        &mut self,
+        game: &G,
+        p: &Position<G::State>,
+        utility: &G::Utility,
+    ) -> Result<()> {
         let result = p.result.as_ref().ok_or("Incomplete game.")?;
-        self.result = json!(result);
-        self.values = utilities(result, game.info().seats.len());
+        self.result = Some(result.clone());
+        self.utility = utility.settings();
+        self.values = utility.terminal(game, p, result).utilities;
         self.ownership = game.terminal_labels(p);
         self.plies = p.ply;
         Ok(())
@@ -187,5 +197,17 @@ impl Record {
 
     pub fn samples(&self) -> usize {
         self.examples.len()
+    }
+
+    /// Match standings follow the rules even when search optimizes a different payoff.
+    pub fn winning_player(&self) -> Result<Option<usize>> {
+        let result = self.result.as_ref().ok_or("Missing match outcome.")?;
+        let [winner] = result.winners.as_slice() else {
+            return Ok(None);
+        };
+        let seat = winner
+            .checked(self.seat_players.len())
+            .ok_or("Invalid winning seat.")?;
+        Ok(Some(self.seat_players[seat]))
     }
 }

@@ -35,7 +35,7 @@ pub(super) fn append(
                     .extend(std::iter::repeat_n((i as i64).to_le_bytes(), policy.len()).flatten()),
                 "target" => buffer.extend(policy.iter().flat_map(|(_, p)| p.to_le_bytes())),
                 "weight" => buffer.extend(decision.weight().to_le_bytes()),
-                "utility" => super::pack::floats(buffer, &decision.utility),
+                "outcomes" => super::pack::floats(buffer, &decision.outcomes),
                 "temporal" => super::pack::floats(buffer, &decision.temporal),
                 "owner" => super::pack::indices(buffer, &pick.game.owner),
                 "graph" => {

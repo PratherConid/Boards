@@ -56,7 +56,7 @@ fn position<'a>(game: &Go, p: &'a Position<State>) -> (Vec<f32>, Vec<Option<Chai
     let scores = game.seat_scores(world, points);
     let magnitude = 0.36 + 0.54 * density;
     let scale = 0.9 * (n as f64).sqrt();
-    let values = super::relative_values(world, &scores, |lead| {
+    let values = super::utility::forecast(&scores, |lead| {
         (magnitude * libm::tanh(lead / scale)) as f32
     });
     (values, at)

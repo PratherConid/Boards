@@ -74,7 +74,7 @@ pub(super) async fn search<G: Evaluate>(
     };
 
     let added = tree.visits() - inherited;
-    let values = tree.nodes[0].values.clone();
+    let outcomes = tree.nodes[0].estimate.targets().to_vec();
     if !plan.paired() {
         // Only paired matches promote search statistics. Keep the evaluator
         // and its prediction cache alive in either mode.
@@ -90,7 +90,7 @@ pub(super) async fn search<G: Evaluate>(
             full,
             inherited,
             added,
-            values,
+            outcomes,
             sampled,
         },
     ))

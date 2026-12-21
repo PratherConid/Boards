@@ -16,6 +16,16 @@ class Objective:
     weights: torch.Tensor
 
 
+def outcome_loss(prediction, target, categorical):
+    """Return a loss per board and horizon, averaging over outcomes."""
+    if prediction.shape != target.shape:
+        raise ValueError(f"Value head {prediction.shape} and targets {target.shape} disagree")
+    if categorical:
+        # Temporal and blended targets are probability distributions.
+        return -(target * prediction.log_softmax(dim=-1)).sum(dim=-1).mean(dim=-1)
+    return (prediction - target).square().mean(dim=-1)
+
+
 class Batch:
     def __init__(self, inputs, labels):
         self.inputs = tuple(inputs.values())
@@ -27,7 +37,7 @@ class Batch:
         self.sample = labels["sample"]
         self.target = labels["target"]
         self.weight = labels["weight"]
-        self.utility = labels["utility"]
+        self.outcomes = labels["outcomes"]
         self.temporal = labels["temporal"]
         self.owner = labels["owner"]
 
@@ -45,22 +55,19 @@ class Batch:
 
     def losses(self, output: Predictions, *, compare_final=False):
         values, labels = output.values, output.ownership
-        if values.shape != self.utility.shape:
-            raise ValueError(f"Value head {values.shape} and targets {self.utility.shape} disagree")
         policy = self.reduce(-self.target * self.log_probs(output), self.sample)
-        utility = (values - self.utility).square().mean(dim=1)
-        ownership = torch.zeros_like(utility)
+        value = outcome_loss(values, self.outcomes, output.categorical)
+        ownership = torch.zeros_like(value)
         if labels is not None:
             loss = F.cross_entropy(labels, self.owner, reduction="none", ignore_index=-1)
             ownership = self.reduce(loss, self.graph) / self.sizes
-        losses = dict(policy=policy, value=utility, ownership=ownership)
+        losses = dict(policy=policy, value=value, ownership=ownership)
         if output.temporal is not None:
-            if output.temporal.shape != self.temporal.shape:
-                raise ValueError("Temporal predictions and targets disagree")
-            errors = (output.temporal - self.temporal).square().mean(dim=2)
+            errors = outcome_loss(output.temporal, self.temporal, output.categorical)
             losses.update(zip(HORIZONS, errors.unbind(1), strict=True))
             if compare_final:
-                final = (output.temporal - self.utility[:, None, :]).square().mean(dim=2)
+                targets = self.outcomes.unsqueeze(1).expand_as(output.temporal)
+                final = outcome_loss(output.temporal, targets, output.categorical)
                 losses.update((name + "Final", err) for name, err in zip(HORIZONS, final.unbind(1), strict=True))
         return losses
 
@@ -72,8 +79,8 @@ class Batch:
             # Keep the total scale of value supervision constant across modes.
             value_loss = (losses["value"] + sum(losses[key] for key in HORIZONS)) / (len(HORIZONS) + 1)
         elif value_targets == "blend":
-            target = (self.utility + self.temporal.sum(dim=1)) / (len(HORIZONS) + 1)
-            value_loss = (output.values - target).square().mean(dim=1)
+            target = (self.outcomes + self.temporal.sum(dim=1)) / (len(HORIZONS) + 1)
+            value_loss = outcome_loss(output.values, target, output.categorical)
         else:
             value_loss = losses["value"]
         losses["valueLoss"] = value_loss

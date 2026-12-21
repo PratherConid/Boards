@@ -236,6 +236,7 @@ pub fn collect(
                 branch: None,
                 tasks: missing,
                 plan: schedule.plan,
+                utility: cfg.utility.clone(),
                 max_events: search.max_events,
                 output: Some(path.clone()),
                 grid: contract.grid.clone(),

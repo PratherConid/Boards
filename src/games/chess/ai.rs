@@ -33,6 +33,8 @@ impl Chess {
 }
 
 impl Evaluate for Chess {
+    type Utility = crate::ai::WinLoss;
+
     fn evaluators(&self) -> Vec<Registration<Self>> {
         vec![
             Registration::prepared("positional", "Positional", Activity::new, Self::positional),

@@ -10,7 +10,7 @@ use super::{
 };
 use crate::ai::{selfplay::Weights, tensors::StaticInputs};
 use crate::{
-    ai::{evaluation::utilities, Codec, Contract, Evaluate, ModelSpec, Registry},
+    ai::{Codec, Contract, Evaluate, ModelSpec, Registry, Utility},
     GameOperation, Result,
 };
 use serde_json::json;
@@ -113,7 +113,11 @@ impl GameOperation for Replay<'_> {
             }
         }
         let encoding = self.codec(&game, &registry)?.zip(self.policy);
-        let mut audit = Audit::new(r);
+        let utility = G::Utility::read(&r.utility)?;
+        if r.utility != utility.settings() {
+            return Err("Incomplete game utility settings.".into());
+        }
+        let mut audit = Audit::<G>::new(r, &utility);
         let mut groups = vec![];
         let mut p = game.initial()?;
         for (node, event) in r.events.iter().enumerate() {
@@ -135,9 +139,10 @@ impl GameOperation for Replay<'_> {
         }
         audit.finish()?;
         let result = p.result.as_ref().ok_or("Unfinished record.")?;
+        let terminal = utility.terminal(&game, &p, result);
         if r.plies != p.ply
-            || r.result != json!(result)
-            || r.values != utilities(result, game.info().seats.len())
+            || r.result.as_ref() != Some(result)
+            || r.values != terminal.utilities
             || r.ownership != game.terminal_labels(&p)
         {
             return Err("Terminal result, utility or labels do not match the replay.".into());
@@ -150,6 +155,7 @@ impl GameOperation for Replay<'_> {
         Ok(Some(Decoded {
             game: GameRecord::finish(
                 r,
+                terminal.targets(),
                 &codec.head,
                 StaticInputs::new(board, codec.contract.grid.as_ref())?,
                 groups,

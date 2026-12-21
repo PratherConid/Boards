@@ -8,6 +8,8 @@ mod movement;
 pub(crate) use matcher::ModelMatcher;
 mod neural;
 mod regions;
+mod utility;
+pub(crate) use utility::{pairs, GoScores, GoUtility};
 #[cfg(test)]
 mod tests;
 

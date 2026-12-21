@@ -84,6 +84,16 @@ pub struct ExplorationArgs {
     move_temperature: Option<f64>,
 }
 
+#[derive(Args, serde::Serialize)]
+#[command(next_help_heading = "Game utility")]
+#[serde(rename_all = "camelCase")]
+pub struct UtilityArgs {
+    /// Go and Quantum Go only. Rank earlier resignations below later ones.
+    #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    punish_early_resign: Option<bool>,
+}
+
 #[derive(Args)]
 struct Games {
     #[command(flatten)]
@@ -117,6 +127,8 @@ struct Games {
     split: String,
     #[command(flatten)]
     runtime: Runtime,
+    #[command(flatten)]
+    utility: UtilityArgs,
 }
 
 impl Games {
@@ -147,6 +159,7 @@ impl Games {
             tasks,
             max_events: self.max_events,
             plan,
+            utility: super::fields(&self.utility),
             seed: self.seed,
             model: PlayerSpec::parse(&self.model),
             against: against.as_deref().map(PlayerSpec::parse),

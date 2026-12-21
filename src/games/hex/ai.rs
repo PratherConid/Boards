@@ -56,6 +56,8 @@ impl Hex {
 }
 
 impl Evaluate for Hex {
+    type Utility = crate::ai::WinLoss;
+
     fn evaluators(&self) -> Vec<Registration<Self>> {
         vec![Registration::builtin(
             "connection-distance",

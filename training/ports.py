@@ -35,7 +35,9 @@ def resolve(spec, *, training=False):
         widths["cells"], widths["channels"] = grid_shape(spec["grid"])
 
     def port(p):
-        return {"optional": False, **p, "dims": [widths[d] if isinstance(d, str) else d for d in p["dims"]]}
+        dims = [widths[d] if isinstance(d, str) else d for d in p["dims"]
+                if d != "outputs.valueClasses" or widths.get(d)]
+        return {"optional": False, **p, "dims": dims}
 
     ports = {"inputs": list(map(port, inputs("grid" in spec))),
              "outputs": list(map(port, _SCHEMA["outputs"]))}

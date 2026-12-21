@@ -74,6 +74,10 @@ impl Ports {
                         "inputs.global" => layout.inputs.global.len(),
                         "outputs.extras" => layout.outputs.extras.len(),
                         "outputs.values" => layout.outputs.values.len(),
+                        "outputs.valueClasses" if layout.outputs.value_classes.is_empty() => {
+                            continue
+                        }
+                        "outputs.valueClasses" => layout.outputs.value_classes.len(),
                         "horizons" => schema.horizons.len(),
                         "cells" => grid.as_ref().ok_or("Missing grid")?.cells,
                         "channels" => grid.as_ref().ok_or("Missing grid")?.channels,

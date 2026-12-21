@@ -86,7 +86,7 @@ export function showAnalysis(game: OpenGame, node: number, draft: readonly numbe
     result.append(label("p", "After repeated retries the AI will play " + report.recovery.label + ".", "panel-note"));
   }
   result.append(label("p", values.join(" · "), "ai-values"),
-    label("p", "Values range from −1 (loss) to +1 (win). Moves show the acting player's estimate.", "panel-note"),
+    label("p", "Values range from −1 to +1. Higher is better for that seat. Moves show the acting player's estimate.", "panel-note"),
     table(["Move", "Visits", "Value"], report.candidates.slice(0, 10)
       .map(c => [c.label, String(c.visits), c.winsNow ? "Win" : score(c.values[actor])])));
   const actions = game.actions(node, draft);

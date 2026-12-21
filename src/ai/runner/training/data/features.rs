@@ -4,7 +4,7 @@ use super::{
     super::{
         files::{self, Blob},
         runner::{game_record::GameRecord, record::Record, replay},
-        settings::Training,
+        settings::{Settings, Training},
         Result,
     },
     Locator,
@@ -22,18 +22,20 @@ pub struct Records<'a> {
     pub(super) data: &'a Path,
     pub model: &'a ModelSpec,
     pub(super) training: &'a Training,
+    pub(super) utility: &'a crate::ai::utility::Options,
     capacity: usize,
     used: usize,
     entries: LruCache<String, Entry>,
 }
 
 impl<'a> Records<'a> {
-    pub fn new(data: &'a Path, model: &'a ModelSpec, training: &'a Training) -> Self {
+    pub fn new(data: &'a Path, model: &'a ModelSpec, cfg: &'a Settings) -> Self {
         Self {
             data,
             model,
-            training,
-            capacity: training.cache_mib << 20,
+            training: &cfg.training,
+            utility: &cfg.utility,
+            capacity: cfg.training.cache_mib << 20,
             used: 0,
             // Evict by resident bytes. Record sizes vary with the game.
             entries: LruCache::new_unbounded(),

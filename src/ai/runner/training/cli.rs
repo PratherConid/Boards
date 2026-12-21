@@ -2,7 +2,7 @@
 //! the run's settings, including during a resume without the original config.
 use super::{
     runner::{
-        cli::{fields, ExplorationArgs},
+        cli::{fields, ExplorationArgs, UtilityArgs},
         encoding::GoInputs,
         game_record::PolicyTarget,
         python::ValueTargets,
@@ -47,6 +47,8 @@ pub struct Args {
     exploration: Option<ExplorationArgs>,
     #[command(flatten)]
     targets: Option<TargetArgs>,
+    #[command(flatten)]
+    utility: Option<UtilityArgs>,
 }
 
 #[derive(clap::Args, serde::Serialize)]
@@ -120,6 +122,7 @@ impl Args {
             Ok(())
         }
         apply_group(settings, "encoderOptions", &self.inputs)?;
+        apply_group(settings, "utility", &self.utility)?;
         apply_group(settings, "search", &self.search)?;
         apply_group(&mut settings["search"], "exploration", &self.exploration)?;
         apply_group(settings, "training", &self.targets)

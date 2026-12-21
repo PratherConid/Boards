@@ -26,6 +26,7 @@ mod tensors;
 #[cfg(test)]
 mod tests;
 mod tree;
+mod utility;
 
 pub(crate) use crate::game_model::GameConfigMatcher;
 pub(crate) use analysis::{Analysis, Settings};
@@ -39,3 +40,4 @@ pub(crate) use registry::{Descriptor, Registration, Registry};
 pub(crate) use scorer::{Codec, ValueHead};
 pub(crate) use search::Search;
 pub(crate) use tensors::{Features, Prediction};
+pub(crate) use utility::{check_probabilities, Estimate, Utility, WinLoss};

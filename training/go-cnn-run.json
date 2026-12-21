@@ -41,7 +41,8 @@
     "maxPlies": { "kind": "any" },
     "setup": { "kind": "any" }
   },
-  "encoder": "go-graph-v4",
+  "encoder": "go-graph-v5",
+  "utility": { "punishEarlyResign": false },
   "grid": {
     "sideLens": [
       9,
@@ -53,7 +54,6 @@
   "network": {
     "kind": "residual-cnn-v2",
     "width": 32,
-    "layers": 4,
     "kernelSize": 3
   },
   "search": {

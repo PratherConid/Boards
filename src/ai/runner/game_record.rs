@@ -33,7 +33,7 @@ pub struct GameRecord {
 #[derive(Serialize, Deserialize)]
 pub struct Decision {
     pub rows: Box<[Row]>,
-    pub utility: Box<[f32]>,
+    pub outcomes: Box<[f32]>,
     pub temporal: Box<[f32]>,
     pub phase: usize,
 }
@@ -104,6 +104,7 @@ impl GameRecord {
     /// A rule event or a second action in a move never advances a horizon.
     pub fn finish(
         record: &Record,
+        terminal: &[f32],
         head: &ValueHead,
         topology: StaticInputs,
         groups: Vec<(usize, usize, Vec<Row>)>,
@@ -113,7 +114,7 @@ impl GameRecord {
             .iter()
             .map(|(_, k)| Horizon {
                 now: 1. / (1. + sites as f64 * k),
-                future: record.values.iter().copied().map(f64::from).collect(),
+                future: terminal.iter().copied().map(f64::from).collect(),
             })
             .collect();
         let mut decisions = Vec::with_capacity(groups.len());
@@ -121,14 +122,14 @@ impl GameRecord {
         let total = record.searches.iter().sum::<u64>() as usize;
         let mut turn = total;
         for (node, event) in record.events.iter().enumerate().rev() {
-            let Some(SearchDecision::Search { values, .. }) =
+            let Some(SearchDecision::Search { outcomes, .. }) =
                 event.trace.as_ref().map(|t| &t.decision)
             else {
                 continue;
             };
             turn -= 1;
             for h in &mut horizons {
-                h.observe(values);
+                h.observe(outcomes);
             }
             if let Some((_, actor, rows)) = groups.next_if(|(index, ..)| *index == node) {
                 // Actor-relative heads pick a seat only after smoothing. All
@@ -140,7 +141,7 @@ impl GameRecord {
                     .collect();
                 decisions.push(Decision {
                     rows: rows.into_boxed_slice(),
-                    utility: head.target(&record.values, actor).into(),
+                    outcomes: head.target(terminal, actor).into(),
                     temporal,
                     // Center each decision in its third of the searched continuation.
                     phase: (2 * turn + 1) * 3 / (2 * total),
@@ -183,7 +184,7 @@ impl GameRecord {
             + allocated(&self.decisions);
         for decision in &self.decisions {
             bytes += size_of_val(&*decision.rows)
-                + size_of_val(&*decision.utility)
+                + size_of_val(&*decision.outcomes)
                 + size_of_val(&*decision.temporal);
             for row in &decision.rows {
                 bytes += allocated(&row.features.nodes)

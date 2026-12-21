@@ -20,41 +20,15 @@ impl Go {
         let size = world.cells().len() as f64;
         let density = world.board.occupied() as f64 / size;
         let scale = size.sqrt().max(1.);
-        relative_values(world, &scores, |lead| {
+        utility::forecast(&scores, |lead| {
             libm::tanh(lead / scale) as f32 * (0.12 + 0.8 * density as f32)
         })
     }
 }
 
-/// Compare each active seat with its strongest remaining rival. The leader
-/// faces the runner-up, including a tied leader when several seats share first.
-fn relative_values(world: &World, scores: &[f64], value: impl Fn(f64) -> f32) -> Vec<f32> {
-    let active = |i: usize| !world.resigned.contains(&Id::from(i));
-    let (mut best, mut second) = (f64::NEG_INFINITY, f64::NEG_INFINITY);
-    for (i, &s) in scores.iter().enumerate() {
-        if active(i) {
-            second = second.max(best.min(s));
-            best = best.max(s);
-        }
-    }
-    scores
-        .iter()
-        .enumerate()
-        .map(|(i, &s)| {
-            if !active(i) {
-                return -1.;
-            }
-            let rival = if s == best && second.is_finite() {
-                second
-            } else {
-                best
-            };
-            value(s - rival)
-        })
-        .collect()
-}
-
 impl Evaluate for Go {
+    type Utility = GoUtility;
+
     fn evaluators(&self) -> Vec<Registration<Self>> {
         vec![
             Registration::builtin("score-atari", "Score and atari", |_| {

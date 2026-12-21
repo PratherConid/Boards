@@ -76,6 +76,8 @@ impl Othello {
 }
 
 impl Evaluate for Othello {
+    type Utility = crate::ai::WinLoss;
+
     fn evaluators(&self) -> Vec<Registration<Self>> {
         vec![
             Registration::builtin("position-mobility", "Position and mobility", |_| {

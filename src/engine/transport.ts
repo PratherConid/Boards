@@ -37,7 +37,11 @@ interface Queries {
   sample: [Draft & { algorithm: string; seed: number }, MoveChoice];
   evaluator: [{ id: string; checkpoint?: object }, null];
   matchModels: [{ id: string; targets: readonly ModelTarget[] }, readonly boolean[]];
-  analyze: [Draft & { seed: number; visits: number; timeMs?: number; ownership?: boolean }, SearchReply];
+  analyze: [Draft & {
+    seed: number; visits: number; timeMs?: number; ownership?: boolean;
+    /** The selected game validates its utility settings independently of the evaluator. */
+    utility?: Readonly<Record<string, unknown>>;
+  }, SearchReply];
   resume: [{ ticket: Id64; prediction: Prediction }, SearchReply];
   cancel: [object, null];
 }

@@ -92,7 +92,7 @@ impl Config {
         Encoder::new(
             "go",
             REVISION,
-            "go-graph-v4",
+            "go-graph-v5",
             move |m| matches!(m, GameConfigMatcher::Go(filter) if filter.matches(&setup, graph.as_ref())),
             move |input| rules.codec(input),
         )
@@ -110,10 +110,19 @@ impl Config {
         let mut ownership = vec!["neutral".into()];
         color_fields(&mut ownership, "stone", c.stones.len());
         color_fields(&mut ownership, "territory", c.stones.len());
+        let (values, value_classes) = if c.seat_count == 1 {
+            (vec!["seat.0".into()], vec![])
+        } else {
+            let pairs = super::pairs(c.seat_count)
+                .map(|(a, b)| format!("pair.{a}.{b}"))
+                .collect();
+            (pairs, vec!["ahead".into(), "tied".into(), "behind".into()])
+        };
         let outputs = OutputLayout {
             extras,
             ownership,
-            values: (0..c.seat_count).map(|s| format!("seat.{s}")).collect(),
+            values,
+            value_classes,
         };
         Ok(Codec::new(
             encoding.contract(inputs, outputs),
@@ -145,7 +154,7 @@ impl Config {
                 }
                 Ok(features)
             },
-            ValueHead::Seats,
+            ValueHead::Absolute,
         ))
     }
 }

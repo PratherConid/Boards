@@ -39,6 +39,7 @@ pub struct Options {
     pub tasks: Tasks,
     pub max_events: usize,
     pub plan: SearchPlan,
+    pub utility: crate::ai::utility::Options,
     pub seed: u64,
     pub model: PlayerSpec,
     pub against: Option<PlayerSpec>,
@@ -50,6 +51,9 @@ pub struct Options {
 impl Options {
     pub fn prepare(&mut self) -> Result<()> {
         self.plan.validate()?;
+        for source in &self.pool.items {
+            crate::ai::utility::resolve(source.game()?, &self.utility)?;
+        }
         self.runtime.validate()?;
         let games = self.tasks.len();
         if games == 0 || self.max_events == 0 || self.run.is_empty() || self.split.is_empty() {

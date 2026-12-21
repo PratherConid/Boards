@@ -12,6 +12,61 @@ use crate::{
 use serde_json::json;
 
 #[test]
+fn go_compares_every_pair_and_preserves_known_resignations() {
+    use super::Utility;
+    use crate::{
+        go::{Go, GoUtility},
+        quantum::Quantum,
+    };
+
+    let go = Go::new(json!({
+        "board":crate::graph::Grid::square(3).graph().unwrap(),
+        "seatCount":3, "stones":["#000000"], "turns":[{"player":0,"stones":[1]}],
+        "komi":[1,0,2]
+    }))
+    .unwrap();
+    let objective = GoUtility::default();
+    let p = go
+        .play(&go.initial().unwrap(), &crate::moves::Choice::pass())
+        .unwrap();
+    let result = objective.terminal(&go, &p, p.result.as_ref().unwrap());
+    assert_eq!(result.utilities, [0., -1., 1.]);
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    assert_eq!(result.targets(), &[1., 0., 0., 0., 0., 1., 0., 0., 1.]);
+
+    let q = Quantum::new(json!({"players":3})).unwrap();
+    let p = q.resign(&q.initial().unwrap(), 2).unwrap();
+    // Seat 2 is out despite the evaluator predicting it wins both pairs.
+    let values = vec![0.6, 0.2, 0.2, 0., 0., 1., 0., 0., 1.];
+    let estimate = objective.predict(&q, &p, values).unwrap();
+    for (u, expected) in estimate.utilities.iter().zip([0.7, 0.3, -1.]) {
+        assert!((u - expected).abs() < 1e-6);
+    }
+    let p = q.timeout(&p, 0).unwrap();
+    let end = p.result.as_ref().unwrap();
+    assert_eq!(objective.terminal(&q, &p, end).utilities, [-0.5, 1., -0.5]);
+    let ordered = GoUtility {
+        punish_early_resign: true,
+    };
+    assert_eq!(ordered.terminal(&q, &p, end).utilities, [0., 1., -1.]);
+}
+
+#[test]
+fn analysis_reuses_only_the_same_resolved_utility() {
+    let mut session = crate::Session::default();
+    let mut send = |x: serde_json::Value| session.execute(&x.to_string());
+    let info = send(json!({"op":"init","config":{"game":"quantum-go","players":3}})).unwrap();
+    let mut start = json!({"op":"analyze","position":info["root"]["handle"],"seed":7,"visits":3});
+    assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 0);
+    start["utility"] = json!({"punishEarlyResign":false});
+    assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 3);
+    start["utility"] = json!({"punishEarlyResign":true});
+    assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 0);
+    start["utility"] = json!({"unknown":true});
+    assert!(send(start).is_err());
+}
+
+#[test]
 fn prepared_evaluator_initializes_once_per_registration() {
     use super::{Evaluation, Registration};
     use std::{cell::Cell, rc::Rc};
@@ -29,7 +84,7 @@ fn prepared_evaluator_initializes_once_per_registration() {
         assert_eq!(count.get(), expected - 1);
         let binding = entry.prepare(&game, None).unwrap();
         for _ in 0..2 {
-            binding.scorer(&game, Port::default(), 0);
+            binding.scorer(&game, Port::default(), 0, Default::default());
             assert_eq!(count.get(), expected);
         }
     }
@@ -106,13 +161,13 @@ fn chance_follows_rule_weights_even_when_values_favor_the_rare_event() {
             },
         ],
         visits: 0,
-        values: vec![0., 0.],
+        estimate: super::Estimate::seats(vec![0., 0.]),
     };
     let children = [1., -1.].map(|v| Node {
-        branch: Branch::Terminal,
+        branch: Branch::Terminal { winner: None },
         edges: vec![],
         visits: 1,
-        values: vec![v, -v],
+        estimate: super::Estimate::seats(vec![v, -v]),
     });
     let mut rng = Sampler(11);
     let rare = (0..10_000)
@@ -136,7 +191,7 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
                 .get(registry.default_id())
                 .unwrap()
                 .prepare(&game, None)?
-                .scorer(&game, port, 0);
+                .scorer(&game, port, 0, Default::default());
             let mut rng = Sampler(1350);
             tree.start(&game, 0usize.into(), &position, &[], &mut evaluator)
                 .await?;
@@ -175,6 +230,7 @@ fn saturated_onnx_utilities_allow_only_roundoff() {
     let outputs = super::OutputLayout {
         extras: vec![],
         values: vec!["a".into(), "b".into()],
+        value_classes: vec![],
         ownership: vec![],
     };
     let check = |x: f32| {

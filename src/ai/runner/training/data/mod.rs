@@ -22,7 +22,7 @@ use crate::Id;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const FORMAT: &str = "boards-dataset-v6";
+pub const FORMAT: &str = "boards-dataset-v7";
 pub type TaskKey = (String, String, usize);
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -69,7 +69,7 @@ pub struct Game {
     pub visits: u64,
     pub prefixes: BTreeMap<usize, stats::Prefix>,
     pub events: BTreeMap<String, usize>,
-    pub ending: String,
+    pub ending: crate::game::Termination,
 }
 
 impl Records<'_> {
@@ -80,6 +80,9 @@ impl Records<'_> {
         partition: Option<Partition>,
         teacher: Option<&Selection>,
     ) -> Result<Game> {
+        if r.utility != *self.utility {
+            return Err(format!("Task {} uses different game utility settings.", r.index).into());
+        }
         let mut prefixes = BTreeMap::<usize, stats::Prefix>::new();
         let replay::Decoded {
             game,
@@ -143,10 +146,7 @@ impl Records<'_> {
             visits: r.visits.iter().sum(),
             prefixes,
             events,
-            ending: r.result["kind"]
-                .as_str()
-                .ok_or("Missing ending kind.")?
-                .to_owned(),
+            ending: r.result.ok_or("Missing ending kind.")?.kind,
         })
     }
 }

@@ -62,23 +62,39 @@ trait GameOperation {
     fn apply<G: ai::Evaluate + 'static>(self, game: G) -> Result<Self::Output>;
 }
 
-fn with_game<T: GameOperation>(mut config: Value, operation: T) -> Result<T::Output> {
+/// Some operations need only the type, e.g. resolving AI preferences before
+/// a random board exists. Keep the game-to-type mapping in one place.
+trait GameKindOperation {
+    type Output;
+    fn apply<G: ai::Evaluate>(self, build: fn(Value) -> Result<G>) -> Result<Self::Output>;
+}
+
+fn with_game_kind<T: GameKindOperation>(id: &str, operation: T) -> Result<T::Output> {
     use game::GameId;
-    let game = config["game"]
-        .as_str()
-        .and_then(|id| id.parse().ok())
-        .ok_or("Unknown game.")?;
+    let game = id.parse().map_err(|_| "Unknown game.")?;
     match game {
-        GameId::Amazons => operation.apply(amazons::Amazons::new(config)?),
-        GameId::Checkers => operation.apply(checkers::Checkers::new(config)?),
-        GameId::Chess => operation.apply(chess::Chess::new(config)?),
-        GameId::Dots => operation.apply(dots::Dots::new(config)?),
-        GameId::Go => operation.apply(go::Go::new(config["rules"].take())?),
-        GameId::Gomoku => operation.apply(gomoku::Gomoku::new(&config)?),
-        GameId::Hex => operation.apply(hex::Hex::new(&config)?),
-        GameId::Othello => operation.apply(othello::Othello::new(&config)?),
-        GameId::QuantumGo => operation.apply(quantum::Quantum::new(config)?),
+        GameId::Amazons => operation.apply(amazons::Amazons::new),
+        GameId::Checkers => operation.apply(checkers::Checkers::new),
+        GameId::Chess => operation.apply(chess::Chess::new),
+        GameId::Dots => operation.apply(dots::Dots::new),
+        GameId::Go => operation.apply(|mut c| go::Go::new(c["rules"].take())),
+        GameId::Gomoku => operation.apply(|c| gomoku::Gomoku::new(&c)),
+        GameId::Hex => operation.apply(|c| hex::Hex::new(&c)),
+        GameId::Othello => operation.apply(|c| othello::Othello::new(&c)),
+        GameId::QuantumGo => operation.apply(quantum::Quantum::new),
     }
+}
+
+fn with_game<T: GameOperation>(config: Value, operation: T) -> Result<T::Output> {
+    struct Construct<T>(Value, T);
+    impl<T: GameOperation> GameKindOperation for Construct<T> {
+        type Output = T::Output;
+        fn apply<G: ai::Evaluate>(self, build: fn(Value) -> Result<G>) -> Result<Self::Output> {
+            self.1.apply(build(self.0)?)
+        }
+    }
+    let id = config["game"].as_str().ok_or("Unknown game.")?.to_owned();
+    with_game_kind(&id, Construct(config, operation))
 }
 
 #[cfg(not(target_arch = "wasm32"))]

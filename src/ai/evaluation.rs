@@ -1,21 +1,12 @@
 use super::registry::Registration;
-use crate::game::{Game, Outcome, Position, Sampler};
+use crate::game::{Game, Position, Sampler};
 use crate::moves::Choice;
 use crate::Result;
-
-/// Values have stable seat order. In a multiplayer tie, tied leaders get
-/// zero, other seats lose. A sole winner gets one. A draw is all zeroes.
-pub fn utilities(result: &Outcome, seats: usize) -> Vec<f32> {
-    let mut values = vec![if result.winners.is_empty() { 0. } else { -1. }; seats];
-    for winner in &result.winners {
-        values[winner.index()] = if result.winners.len() == 1 { 1. } else { 0. };
-    }
-    values
-}
 
 /// Logits are sparse, in the same order as the supplied legal actions.
 /// Only the adapter at the evaluator boundary applies the legal mask.
 pub struct Evaluation {
+    /// Game-specific outcome predictions in a fixed order across actors.
     pub values: Vec<f32>,
     pub logits: Vec<f32>,
 }
@@ -36,13 +27,9 @@ impl Evaluation {
         }
     }
 
-    pub fn normalize(&mut self, seats: usize, count: usize) -> Result<()> {
-        if self.values.len() != seats
-            || self.logits.len() != count
-            || !self.values.iter().all(|v| (-1.0..=1.0).contains(v))
-            || !self.logits.iter().all(|v| v.is_finite())
-        {
-            return Err("Invalid policy or seat values from evaluator.".into());
+    pub fn normalize(&mut self, count: usize) -> Result<()> {
+        if self.logits.len() != count || !self.logits.iter().all(|v| v.is_finite()) {
+            return Err("Invalid policy from evaluator.".into());
         }
         let max = self
             .logits
@@ -80,6 +67,8 @@ impl<G: Game> MoveSampler<G> {
 
 /// This interface depends on the rules. The rules never invoke search.
 pub trait Evaluate: Game + Sized + 'static {
+    type Utility: super::Utility<Self>;
+
     /// The first registration is the fallback and must work without a file.
     /// Games can condition the list on their actual board and rules.
     fn evaluators(&self) -> Vec<Registration<Self>>;

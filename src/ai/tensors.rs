@@ -295,10 +295,14 @@ impl Prediction {
     pub fn checked(mut self, outputs: &OutputLayout, vertices: usize) -> Result<Self> {
         if self.sites.len() != vertices
             || self.extras.len() != outputs.extras.len()
-            || self.values.len() != outputs.values.len()
+            || self.values.len() != outputs.value_width()?
             || !self.sites.iter().chain(&self.extras).all(|x| x.is_finite())
         {
             return Err("Invalid neural policy or output shape.".into());
+        }
+        if !outputs.value_classes.is_empty() {
+            super::utility::check_probabilities(&self.values, outputs.value_classes.len())?;
+            return Ok(self);
         }
         // ONNX Runtime's float32 tanh can overshoot ±1 by two ULPs.
         // Enforce the exact utility range before caching or backing up.

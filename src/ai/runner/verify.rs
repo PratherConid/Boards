@@ -5,7 +5,7 @@ use super::{
     targets,
 };
 use crate::{
-    ai::{selfplay::Weights, Evaluate},
+    ai::{selfplay::Weights, Evaluate, Utility},
     event::RuleEvent,
     game::Position,
     moves::Choice,
@@ -13,17 +13,19 @@ use crate::{
 };
 use std::collections::BTreeSet;
 
-pub struct Audit<'a> {
+pub struct Audit<'a, G: Evaluate> {
     record: &'a Record,
+    utility: &'a G::Utility,
     consumed: usize,
     searches: Vec<u64>,
     visits: Vec<u64>,
 }
 
-impl<'a> Audit<'a> {
-    pub fn new(record: &'a Record) -> Self {
+impl<'a, G: Evaluate> Audit<'a, G> {
+    pub fn new(record: &'a Record, utility: &'a G::Utility) -> Self {
         Self {
             record,
+            utility,
             consumed: 0,
             searches: vec![0; record.teachers.len()],
             visits: vec![0; record.teachers.len()],
@@ -40,7 +42,7 @@ impl<'a> Audit<'a> {
         Ok(())
     }
 
-    pub fn advance<G: Evaluate>(
+    pub fn advance(
         &mut self,
         game: &G,
         p: &Position<G::State>,
@@ -73,7 +75,7 @@ impl<'a> Audit<'a> {
         Ok(applied.position)
     }
 
-    fn decision<G: Evaluate>(
+    fn decision(
         &mut self,
         game: &G,
         p: &Position<G::State>,
@@ -106,7 +108,7 @@ impl<'a> Audit<'a> {
             let Decision::Search {
                 full,
                 inherited,
-                values,
+                outcomes,
                 added,
                 sampled,
             } = decision
@@ -120,10 +122,9 @@ impl<'a> Audit<'a> {
             {
                 return Err("Incorrect search budget.".into());
             }
-            if values.len() != game.info().seats.len()
-                || values.iter().any(|v| !(-1.0..=1.).contains(v))
-            {
-                return Err("Invalid root search values.".into());
+            let estimate = self.utility.predict(game, p, outcomes.clone())?;
+            if estimate.targets() != outcomes {
+                return Err("Search values contradict the recorded position.".into());
             }
             self.searches[k] += 1;
             self.visits[k] += u64::from(*added);
@@ -143,7 +144,7 @@ impl<'a> Audit<'a> {
         Ok(false)
     }
 
-    fn path<G: Evaluate>(
+    fn path(
         &mut self,
         game: &G,
         p: &Position<G::State>,

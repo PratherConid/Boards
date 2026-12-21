@@ -34,6 +34,8 @@ impl Dots {
 }
 
 impl Evaluate for Dots {
+    type Utility = crate::ai::WinLoss;
+
     fn evaluators(&self) -> Vec<Registration<Self>> {
         vec![Registration::builtin(
             "shape-completion",

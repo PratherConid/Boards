@@ -11,7 +11,7 @@ use super::{
         game_record::PolicyTarget,
         plan::{SearchPlan, SelfPlay},
         python::{Session, ValueTargets},
-        recipes::Declaration,
+        recipes::{game_id, Declaration},
     },
     Result,
 };
@@ -32,6 +32,8 @@ pub struct Settings {
     pub encoder_options: EncoderOptions,
     pub network: Value,
     pub grid: Option<GridSpec>,
+    #[serde(default)]
+    pub utility: crate::ai::utility::Options,
     pub search: Search,
     pub training: Training,
     pub evaluation: Option<Evaluation>,
@@ -168,6 +170,7 @@ impl Settings {
             }
         }
         cfg.validate(offline)?;
+        cfg.utility = crate::ai::utility::resolve(game_id(&cfg.sources[0].recipe)?, &cfg.utility)?;
         cfg.network = session.resolve(
             &cfg.network,
             cfg.grid.as_ref(),

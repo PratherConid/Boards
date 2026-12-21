@@ -266,7 +266,7 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
         let prediction = Prediction {
             sites,
             extras: vec![0.; 3],
-            values: vec![0.; 2],
+            values: vec![0., 1., 0.],
         };
         let leaf = analysis
             .resume(2usize.into(), prediction, 3usize.into())

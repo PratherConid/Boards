@@ -154,15 +154,19 @@ impl Declaration {
     }
 }
 
-impl Source {
-    fn config(&self) -> &Value {
-        self.input.get("config").unwrap_or(&self.input)
-    }
+fn configuration(recipe: &Value) -> &Value {
+    recipe.get("config").unwrap_or(recipe)
+}
 
+pub(super) fn game_id(recipe: &Value) -> Result<&str> {
+    configuration(recipe)["game"]
+        .as_str()
+        .ok_or_else(|| "Missing source game.".into())
+}
+
+impl Source {
     pub(super) fn game(&self) -> Result<&str> {
-        self.config()["game"]
-            .as_str()
-            .ok_or_else(|| "Missing source game.".into())
+        game_id(&self.input)
     }
 
     /// The catalog describes declared setups. It needs neither a branch
@@ -175,7 +179,7 @@ impl Source {
         let contract = if self.saved.is_none() && input["kind"] == "generated" {
             generated::describe(input, request)?
         } else {
-            crate::with_game(self.config().clone(), request)?
+            crate::with_game(configuration(input).clone(), request)?
         };
         let entry = Description {
             recipe: self.recipe.clone(),
@@ -203,7 +207,7 @@ impl Source {
             let (resolved, provenance) = generated::resolve(input, seeds[0], seeds[1])?;
             (resolved, None, vec![], Some(provenance))
         } else {
-            (self.config().clone(), None, vec![], None)
+            (configuration(input).clone(), None, vec![], None)
         };
         let origin = Origin {
             source,

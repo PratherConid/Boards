@@ -3,7 +3,7 @@ use super::{
     policy::Policy,
     task::Port,
     tensors::{Features, Input, Prediction, Topology},
-    Evaluation, Evaluator,
+    Evaluate, Evaluation, Evaluator,
 };
 use crate::{
     game::{Game, Position},
@@ -15,7 +15,8 @@ type State<G> = Position<<G as Game>::State>;
 type Encode<G> = dyn Fn(&G, &State<G>, &[usize]) -> Result<Features>;
 /// Inverse mappings used for training targets and search utilities.
 pub enum ValueHead {
-    Seats,
+    /// All game-specific outcomes in fixed order, independent of the actor.
+    Absolute,
     /// One scalar for the side to move in a two-seat zero-sum game.
     ActorZeroSum,
 }
@@ -24,7 +25,7 @@ impl ValueHead {
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     pub fn target<'a, T>(&self, values: &'a [T], actor: usize) -> &'a [T] {
         match self {
-            Self::Seats => values,
+            Self::Absolute => values,
             Self::ActorZeroSum => &values[actor..=actor],
         }
     }
@@ -36,7 +37,7 @@ impl ValueHead {
         prediction: &Prediction,
     ) -> Result<Evaluation> {
         let values = match self {
-            Self::Seats => prediction.values.clone(),
+            Self::Absolute => prediction.values.clone(),
             Self::ActorZeroSum => {
                 let value = prediction.values[0];
                 let first = if actor == 0 { value } else { -value };
@@ -97,7 +98,7 @@ pub(super) enum Binding<G: Game> {
     },
 }
 
-impl<G: Game> Binding<G> {
+impl<G: Evaluate> Binding<G> {
     pub fn output_layout(&self) -> Option<&OutputLayout> {
         match self {
             Self::Neural { codec, .. } => Some(&codec.contract.layout.outputs),
@@ -105,9 +106,10 @@ impl<G: Game> Binding<G> {
         }
     }
 
-    pub fn scorer(&self, game: &G, port: Port, player: usize) -> Scorer<G> {
+    pub fn scorer(&self, game: &G, port: Port, player: usize, utility: G::Utility) -> Scorer<G> {
         match self {
             Self::Builtin { policy, build } => Scorer {
+                utility,
                 policy: *policy,
                 backend: Backend::Builtin(build(game)),
             },
@@ -116,6 +118,7 @@ impl<G: Game> Binding<G> {
                 codec,
                 topology,
             } => Scorer {
+                utility,
                 policy: *policy,
                 backend: Backend::Neural {
                     codec: Rc::clone(codec),
@@ -128,7 +131,8 @@ impl<G: Game> Binding<G> {
     }
 }
 
-pub struct Scorer<G: Game> {
+pub struct Scorer<G: Evaluate> {
+    pub utility: G::Utility,
     pub policy: Policy,
     backend: Backend<G>,
 }
@@ -143,7 +147,7 @@ enum Backend<G: Game> {
     },
 }
 
-impl<G: Game> Scorer<G> {
+impl<G: Evaluate> Scorer<G> {
     pub async fn predict(
         &mut self,
         game: &G,
@@ -167,7 +171,7 @@ impl<G: Game> Scorer<G> {
                 codec.head.decode(position.actor.index(), actions, &raw)?
             }
         };
-        output.normalize(game.info().seats.len(), actions.len())?;
+        output.normalize(actions.len())?;
         Ok(output)
     }
 }

@@ -177,7 +177,8 @@ impl Trainer {
             .iter()
             .map(|s| json!({"family":s.family,"recipe":s.recipe}))
             .collect::<Vec<_>>();
-        let provenance = json!({"sources":sources,"drawsThisRun":self.state.sampler.exposure,
+        let provenance = json!({"sources":sources,"utility":run.settings.utility,
+        "drawsThisRun":self.state.sampler.exposure,
         "offline":!run.retrain.is_empty(),"warmStart":run.warm.is_some()});
         files::stage(&work.folder.join("candidate.pt"), |path| {
             Ok(self.learner.save_weights(

@@ -52,12 +52,13 @@ fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
     assert_eq!(teacher.policy, registry.get("neural").unwrap().policy);
     let binding = teacher.prepare(&game, None).unwrap();
     Task::new(|port| async move {
-        let mut scorer = binding.scorer(&game, port, 0);
+        let mut scorer = binding.scorer(&game, port, 0, Default::default());
         let position = game.initial()?;
         // Nine sites plus pass, then two color choices at the selected site.
         for (prefix, count) in [(&[][..], 10), (&[0][..], 2)] {
             let node = Node::expand(&game, &position, prefix, &mut scorer).await?;
-            assert_eq!(node.values, [0.; 3]);
+            assert_eq!(node.estimate.utilities, [0.; 3]);
+            assert_eq!(node.estimate.targets(), &[1. / 3.; 9]);
             assert_eq!(node.edges.len(), count);
             assert!(node.edges.iter().all(|e| e.prior == 1. / count as f32));
         }
@@ -76,6 +77,15 @@ fn othello_rejects_go_only_sampler() {
         error.ends_with("Unknown evaluator 'random-no-eye-fill' for this game."),
         "{error}"
     );
+}
+
+#[test]
+fn utility_flags_are_validated_by_the_source_game() {
+    let args = "match --sizes 4 --games 2 --against random --punish-early-resign";
+    assert!(game_options(args)
+        .prepare()
+        .unwrap_err()
+        .contains("punishEarlyResign"));
 }
 
 #[test]
@@ -139,7 +149,7 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
             .pop();
     });
     corrupt(&|r| {
-        r["events"][0]["trace"]["decision"]["values"][0] = json!(1.5);
+        r["events"][0]["trace"]["decision"]["outcomes"][0] = json!(1.5);
     });
     corrupt(&|r| {
         let rows = r["examples"].as_array_mut().unwrap();

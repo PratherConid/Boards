@@ -116,8 +116,9 @@ class Learner:
         counts = batch.reduce(torch.ones_like(logp), batch.sample)
         # Bring all diagnostics back in one device transfer per batch.
         fields = torch.stack([entropy / counts.log(), *losses.values()], dim=1)
-        width = output.values.shape[1]
-        data = torch.cat((output.values, fields), dim=1).cpu()
+        values = output.outcomes().flatten(1)
+        width = values.shape[1]
+        data = torch.cat((values, fields), dim=1).cpu()
         return {"values": data[:, :width].tolist(), "entropy": data[:, width].tolist(),
                 "losses": dict(zip(losses, data[:, width + 1:].T.tolist(), strict=True))}
 

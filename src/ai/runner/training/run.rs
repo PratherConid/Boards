@@ -24,7 +24,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const FORMAT: &str = "boards-run-v8";
+const FORMAT: &str = "boards-run-v9";
 
 #[derive(Serialize, Deserialize)]
 pub struct SourceFile {

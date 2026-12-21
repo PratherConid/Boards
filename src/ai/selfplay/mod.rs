@@ -94,7 +94,7 @@ impl TrainingRoot {
                 debug_assert_eq!(stats.count, tree.nodes[child].visits);
                 estimates.push(Estimate {
                     prior: edge.prior,
-                    mean: tree.nodes[child].values[self.actor],
+                    mean: tree.nodes[child].estimate.utilities[self.actor],
                     variance: (stats.deviations / f64::from(stats.count)) as f32,
                 });
             }

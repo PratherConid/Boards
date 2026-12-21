@@ -6,7 +6,7 @@ use super::{
     search::Rollouts,
     task::{Request, Step, Task},
     tensors::Batch,
-    Budget, Evaluate, ModelSpec, Prediction, Registry, Search,
+    Budget, Evaluate, ModelSpec, Prediction, Registry, Search, Utility,
 };
 use crate::{
     game::{Position, Sampler},
@@ -28,6 +28,8 @@ pub struct Settings {
     reset: bool,
     #[serde(default)]
     ownership: bool,
+    #[serde(default)]
+    utility: super::utility::Options,
 }
 
 type Job = Task<'static, (Search, Value)>;
@@ -42,6 +44,7 @@ pub struct Analysis<G: Evaluate> {
     pub tree: Search,
     pub registry: Registry<G>,
     binding: Binding<G>,
+    utility: G::Utility,
     cache: Cache,
     pending: Option<Pending>,
 }
@@ -51,6 +54,7 @@ impl<G: Evaluate> Analysis<G> {
         let registry = Registry::new(game)?;
         Ok(Self {
             binding: registry.get(registry.default_id())?.prepare(game, None)?,
+            utility: G::Utility::default(),
             registry,
             tree: Search::default(),
             cache: Cache::new(0),
@@ -85,14 +89,16 @@ impl<G: Evaluate> Analysis<G> {
     ) -> Result<Value> {
         let prefix = Id::checked_offsets(&settings.actions, game.info().finish() + 1)
             .ok_or("Invalid action ID.")?;
+        let utility = G::Utility::read(&settings.utility)?;
         let mut tree = std::mem::take(&mut self.tree);
-        if settings.reset {
+        if settings.reset || utility != self.utility {
             tree.clear();
         }
+        self.utility = utility;
         // Binding owns the prepared evaluator. No references to the registry
         // or the host session can escape into the suspended future.
         let job = Job::new(|port| {
-            let mut evaluator = self.binding.scorer(&game, port, 0);
+            let mut evaluator = self.binding.scorer(&game, port, 0, self.utility.clone());
             async move {
                 let p = &position;
                 let mut rng = Sampler(settings.seed.into());

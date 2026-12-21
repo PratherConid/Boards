@@ -30,7 +30,7 @@ fn root_temperatures_halve_the_gap_after_sqrt_area_and_cheap_roots_stay_clean() 
             complete: None,
         },
         edges: vec![edge(0, 0.1, None), edge(1, 0.8, None), edge(2, 0.1, None)],
-        values: vec![0.],
+        estimate: crate::ai::Estimate::seats(vec![0.]),
         visits: 0,
     });
     let mut rng = Sampler(19);
@@ -51,20 +51,20 @@ fn root_temperatures_halve_the_gap_after_sqrt_area_and_cheap_roots_stay_clean() 
     ];
     tree.nodes[0].visits = 10;
     tree.nodes.push(Node {
-        branch: Branch::Terminal,
+        branch: Branch::Terminal { winner: Some(0) },
         edges: vec![],
         visits: 10,
-        values: vec![1.],
+        estimate: crate::ai::Estimate::seats(vec![1.]),
     });
     let policy = Policy::default();
     assert_eq!(full.select(&tree.nodes, &mut rng, &policy), 1);
     tree.nodes[0].visits += 1;
     tree.nodes[0].edges[2].child = Some(2);
     tree.nodes.push(Node {
-        branch: Branch::Terminal,
+        branch: Branch::Terminal { winner: None },
         edges: vec![],
         visits: 1,
-        values: vec![-1.],
+        estimate: crate::ai::Estimate::seats(vec![-1.]),
     });
     assert_eq!(full.select(&tree.nodes, &mut rng, &policy), 2);
 }

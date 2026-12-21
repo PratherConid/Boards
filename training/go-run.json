@@ -41,7 +41,8 @@
     "maxPlies": { "kind": "any" },
     "setup": { "kind": "any" }
   },
-  "encoder": "go-graph-v4",
+  "encoder": "go-graph-v5",
+  "utility": { "punishEarlyResign": false },
   "encoderOptions": {
     "nBound": 81
   },

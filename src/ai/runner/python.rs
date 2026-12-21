@@ -84,7 +84,7 @@ impl Predictor {
         batch.inputs(&mut self.0.buffer, &model.ports)?;
         let outputs = &model.spec.contract.layout.outputs;
         let extras = outputs.extras.len();
-        let values = outputs.values.len();
+        let values = outputs.value_width()?;
         let expected = (n + b * (extras + values)) * 4;
         let payload = self.0.exchange(expected)?;
         if payload.len() != expected {

@@ -2,6 +2,8 @@ use super::*;
 use crate::ai::{Evaluate, Evaluation, Registration};
 
 impl Evaluate for Gomoku {
+    type Utility = crate::ai::WinLoss;
+
     fn evaluators(&self) -> Vec<Registration<Self>> {
         vec![Registration::builtin(
             "line-threats",

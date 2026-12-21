@@ -35,10 +35,10 @@ def _point(spec):
     from networks import Pointwise
     layout = spec["layout"]
     outputs = layout["outputs"]
-    if len(outputs["extras"]) != 1 or len(outputs["values"]) != 1:
+    if len(outputs["extras"]) != 1 or len(outputs["values"]) != 1 or outputs.get("valueClasses"):
         raise ValueError("Pointwise needs one Finish slot and one value")
     net = spec["network"]
-    return Pointwise(len(layout["inputs"]["vertex"]), net["width"], net["temporal"])
+    return Pointwise(layout, net["width"], net["temporal"])
 
 
 def _graph_settings(network, grid, auxiliary):
@@ -54,9 +54,22 @@ def _graph(spec):
 
 
 def _cnn_settings(network, grid, auxiliary):
-    sides = grid["sideLens"]
-    net = fields(network, ("kind",), width=64, layers=max(sides), kernelSize=3)
-    positive(layers=net["layers"], kernelSize=net["kernelSize"])
+    width = network.get("width", 64)
+    layers = network.get("layers", max(grid["sideLens"]))
+    positive(width=width, layers=layers)
+    blocks = network.get("globalPoolingBlocks", (layers + 1) // 3)
+    if type(blocks) is not int or not 0 <= blocks <= layers:
+        raise ValueError(f"Expected globalPoolingBlocks to be an integer from 0 to {layers}")
+    if blocks and width < 2:
+        raise ValueError("Global pooling needs width of at least 2. Set globalPoolingBlocks to 0 for width 1.")
+    default_channels = max(1, (width + 2) // 4) if blocks else 0
+    net = fields(network, ("kind",), width=width, layers=layers, kernelSize=3,
+                 globalPoolingBlocks=blocks, globalPoolingChannels=default_channels)
+    channels = net["globalPoolingChannels"]
+    minimum = 1 if blocks else 0
+    if type(channels) is not int or not minimum <= channels < width:
+        raise ValueError(f"Expected globalPoolingChannels to be an integer from {minimum} to {width - 1}")
+    positive(kernelSize=net["kernelSize"])
     if net["kernelSize"] < 3 or net["kernelSize"] % 2 == 0:
         raise ValueError("Expected an odd kernelSize of at least 3")
     return dict(net, auxiliary=auxiliary)

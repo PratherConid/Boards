@@ -61,26 +61,18 @@ impl Game {
                 opening = opening.min(i);
             }
         }
-        let winners = r.result["winners"]
-            .as_array()
-            .ok_or("Missing match outcome.")?;
         let candidate = r.seat_players[0]; // For a two-seat permutation the inverse equals itself.
-        let point = match winners.as_slice() {
-            [winner] if winner == 0 || winner == 1 => {
-                if winner == candidate {
-                    1.
-                } else {
-                    0.
-                }
-            }
-            [_] => return Err("Invalid winning seat.".into()),
-            _ => 0.5,
+        let point = match r.winning_player()? {
+            Some(0) => 1.,
+            Some(_) => 0.,
+            None => 0.5,
         };
         let context = recipes::digest(&json!([
             r.run,
             r.seed,
             r.split,
             r.plan,
+            r.utility,
             r.origin,
             r.setup_digest,
             r.events[..opening],

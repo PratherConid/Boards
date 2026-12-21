@@ -34,12 +34,15 @@ impl Calibration {
         }
     }
 
-    fn report(self) -> Value {
+    fn report(self, heads: usize) -> Value {
         let games = self.games as f64;
         let n = games * self.values.len() as f64;
+        // At most one class per distribution can exceed 0.95. Count that
+        // prediction once, with the same denominator as a scalar head.
+        let predictions = games * heads as f64;
         let mean = |values: Vec<f64>| values.into_iter().map(|v| v / games).collect::<Vec<_>>();
         json!({"games":self.games,"meanValue":mean(self.values),"meanTarget":mean(self.targets),
-            "meanSquaredError":self.error/n,"saturatedFraction":self.saturated as f64/n,
+            "meanSquaredError":self.error/n,"saturatedFraction":self.saturated as f64/predictions,
             "normalizedPolicyEntropy":self.entropy/games})
     }
 }
@@ -54,15 +57,16 @@ pub fn calibration(learner: &mut Learner, window: &mut Window, batch_size: usize
                 .or_default()
                 .add(
                     &measured.values[i],
-                    &pick.decision().utility,
+                    &pick.decision().outcomes,
                     measured.entropy[i],
                 );
         }
         Ok(())
     })?;
+    let heads = window.records.model.contract.layout.outputs.values.len();
     Ok(json!(by_size
         .into_iter()
-        .map(|(size, c)| (size, c.report()))
+        .map(|(size, c)| (size, c.report(heads)))
         .collect::<BTreeMap<_, _>>()))
 }
 

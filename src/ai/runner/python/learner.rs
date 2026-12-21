@@ -218,7 +218,7 @@ impl Learner {
                 .values
                 .iter()
                 .zip(rows)
-                .any(|(v, r)| v.len() != r.decision().utility.len())
+                .any(|(v, r)| v.len() != r.decision().outcomes.len())
             || !result.losses.contains_key("policy")
             || !result.losses.contains_key("value")
             || result.losses.values().any(|v| v.len() != rows.len())
