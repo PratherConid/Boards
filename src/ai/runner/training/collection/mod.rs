@@ -1,11 +1,12 @@
-//! Complete lines from interrupted attempts are verified under the pinned
+//! Complete lines from interrupted attempts are verified under the saved
 //! teacher and plan. Missing indices go back through the same native runner.
+mod assignment;
 mod retrain;
 mod teacher;
 
 use super::{
     data::{self, Game, Records, TaskKey},
-    files, identity,
+    files,
     run::Run,
     runner::{
         self, encoding::EncoderArgs, options::Tasks, plan::SearchPlan, record::Record,
@@ -87,7 +88,7 @@ impl Schedule<'_> {
         }
         index.insert(
             key,
-            records.verify(r, raw, None, Some(&self.teacher.binding))?,
+            records.verify(id, r, raw, None, Some(&self.teacher.binding))?,
         );
         Ok(id)
     }
@@ -159,54 +160,24 @@ pub fn collect(
     let contract = &records.model.contract;
     let search = &cfg.search;
     let offline = !run.retrain.is_empty();
-    let teacher = if offline {
-        None
-    } else {
-        Some(Teacher::select(run, contract, store, previous)?)
-    };
-    let binding = teacher.as_ref().map(|t| &t.binding);
-    let mut identity = json!({"run":run.id,"iteration":work.number,"teacher":binding,"teacherPolicy":search.teacher_policy});
-    let tasks = if offline {
-        0..0
-    } else {
-        search.indices(work.number)?
-    };
-    if let Some(t) = &teacher {
-        identity["startIndex"] = json!(tasks.start);
-        identity["games"] = json!(tasks.len());
-        identity["teacherIteration"] = json!(t.iteration);
-        identity["teacherAge"] = json!(previous.iteration - t.iteration);
-        println!(
-            "Iteration {}   games {}   teacher {}",
-            work.number,
-            tasks.len(),
-            t.binding
-                .model
-                .as_deref()
-                .unwrap_or(runner::lineup::UNIFORM)
-        );
-    } else {
-        println!("Iteration {}   offline replay", work.number);
-    }
-    let ledger = work.folder.join("collection.json");
-    if ledger.try_exists()? {
-        identity::compare(&files::read(&ledger)?, &identity, "collection")?;
-    } else {
-        files::save(&ledger, &identity)?;
-    }
-
     let mut index = Index::new();
     let mut attempts = vec![];
     let mut report = json!({"offline":offline});
     let mut missing_stats = 0;
-    if let Some(t) = &teacher {
-        let schedule = Schedule {
-            run,
-            tasks,
-            plan: SearchPlan::SelfPlay(search.plan),
-            teacher: t,
-        };
-        let pool = Pool::new(cfg.sources.iter().cloned())?;
+    if !offline {
+        let teacher = Teacher::select(run, contract, store, previous);
+        let schedule = Schedule::open(run, work, previous.games, &teacher)?;
+        println!(
+            "Iteration {}   games {}   teacher {}",
+            work.number,
+            schedule.tasks.len(),
+            teacher
+                .binding
+                .model
+                .as_deref()
+                .unwrap_or(runner::lineup::UNIFORM)
+        );
+        let pool = run.pool(schedule.plan.paired())?;
         let partials = work.attempts()?;
         for path in &partials {
             match schedule.recover(records, &mut index, path, &pool) {
@@ -231,7 +202,7 @@ pub fn collect(
                 run: run.id.clone(),
                 seed: cfg.seed,
                 split: "train".into(),
-                model: t.player.clone(),
+                model: teacher.player.clone(),
                 against: None,
                 branch: None,
                 tasks: missing,
@@ -263,11 +234,12 @@ pub fn collect(
             return Err("Incomplete scheduled iteration.".into());
         }
     } else {
+        println!("Iteration {}   offline replay", work.number);
         let mut reports = vec![];
         for input in &run.retrain {
             match retrain::read(input, &mut index, records) {
                 Ok(item) => reports.push(item),
-                Err(error) => return reject(work, &input.path, index.len(), error),
+                Err(error) => return reject(work, input, index.len(), error),
             }
         }
         report["imports"] = Value::Array(reports);

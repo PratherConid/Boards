@@ -57,7 +57,7 @@ See the [AI implementation review](#ai-implementation-review) for code structure
 
 - [ ] **14 · Check board families separately before promotion.** [Promotion](src/ai/runner/training/promotion.rs) currently checks the combined score for each opponent and budget. Allow explicit family thresholds and independent final holdouts. Report latency, peak memory and throughput alongside the [per-family scores](src/ai/runner/evaluate.rs).
 
-- [ ] **15 · Improve validation splits and sampling reports.** Extend [topology grouping](src/ai/runner/topology.rs) beyond transposed rectangles using game-defined equivalences. Distinguish unseen games, seeds, boards and families. The [coverage report](src/ai/runner/training/data/coverage.rs) already shows game counts and sampling probabilities. Compare those counts with requested quotas and report rejected inputs and time by family. Compare strength per training hour as well as retained examples per second.
+- [ ] **15 · Improve sampling reports.** The [coverage report](src/ai/runner/training/data/coverage.rs) already shows game counts and sampling probabilities. Compare those counts with requested quotas and report rejected inputs and time by family. Compare strength per training hour as well as retained examples per second.
 
 ### Training experiments
 
@@ -115,8 +115,6 @@ See [AI APIs](Architecture.md#ai-apis) for the current interfaces.
 
 - [ ] **30 · Resolve the project root once at runtime.** [Record output](src/ai/runner/mod.rs), [Python worker startup](src/ai/runner/python/pipe.rs) and [Cleg fonts](src/engine/generated.rs) use Cargo's build-time directory. [Python](training/runtime.py) uses the running source tree. A runner built in another checkout can reject valid output paths in the current one. Pass a validated project context to the runner and resolve outputs, scripts and assets against it. Keep the repository-only write rule and reject escaping paths.
 
-- [ ] **31 · Separate exact reproduction from compatible continuation.** [Resume](src/ai/runner/training/run.rs) demands the same device, runner binary, libraries and a [digest of every Rust source, chess move file and Cleg font](src/ai/runner/training/identity.rs). Unrelated game changes can block resume. Retain strict reproduction as an option. For compatible continuation, verify the game, encoder, targets, optimizer and saved state, record differences and start a new lineage if necessary. [Goes checks game and model compatibility](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L785-L801) and restores optimizer state. A warm start in Boards discards it.
-
 ### Interactive AI
 
 - [ ] **32 · Recover online AI turns when no engine returns a move.** [ServerAgents](src/server/agents.ts) already tries built-in MCTS once after an external engine failure and [records successful fallback turns](test/external-engines.test.ts). If a native search or the fallback fails, the scheduler logs the error and the match can stall until the next room commit. Add bounded retries for transient failures and show players a persistent error if recovery fails. Reload the request for each retry and preserve the [revision, seat and clock checks](src/server/room.ts). Cover both failure paths in the [online tests](test/ai-online.test.ts), including recovery after restart.
@@ -124,8 +122,6 @@ See [AI APIs](Architecture.md#ai-apis) for the current interfaces.
 ## Architecture review
 
 Use [one source of truth](Readme.md#boards) across [modules](Architecture.md#repository-layout-and-interfaces) and [input methods](Architecture.md#ui-design-principles). Keep validation at each trust boundary. A rule change should require editing its owner once, with each caller using the same decision.
-
-- [ ] **33 · Preserve one identity for each imported game.** When a saved tree lacks a lineage ID, [MatchSession](src/match/session.ts#L29) generates a random one. [Training](src/ai/runner/recipes.rs#L112-L123) defaults to a digest of the setup, tree and rules version. The import route can change which records stay together in a [validation split](src/ai/runner/training/data/mod.rs). Use the same fallback for imports, preserve explicit IDs and assign fresh IDs only to new games.
 
 - [ ] **34 · Bind each run to live play or a variation.** Playing a variation can revisit the live node. [Random play](src/match/self-play.ts#L19), [browser AI](src/web/ai-controller.ts#L149) and [terminal AI](src/cli.ts#L73) track that distinction separately. Clock budgeting and submission check it again. Let the match capture the destination when a sequence starts and carry it across decisions. Use that destination for eligibility, timing and submission. Controllers still schedule work and choose moves.
 

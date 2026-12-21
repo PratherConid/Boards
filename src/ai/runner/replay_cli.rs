@@ -12,7 +12,7 @@ use crate::{
 };
 use serde_json::{json, Value};
 use std::{
-    collections::HashSet,
+    collections::{hash_map::Entry, HashMap, HashSet},
     io::{self, BufRead, Write},
 };
 
@@ -27,7 +27,7 @@ pub struct Args {
     /// Write one game as a Boards save file.
     #[arg(long, value_names = ["INDEX", "FILE"], num_args = 2, action = clap::ArgAction::Set)]
     extract: Vec<String>,
-    /// Independently regenerate the starting position using this recipe.
+    /// Regenerate each start using a recipe, source list or saved run.json.
     #[arg(long, value_name = "FILE")]
     audit: Option<String>,
     /// Verify that the recorded teacher matches this player selection.
@@ -55,11 +55,7 @@ pub fn run(args: Args) -> Result<()> {
     } else {
         None
     };
-    let recipes = args
-        .audit
-        .as_deref()
-        .map(super::schedule::Pool::read)
-        .transpose()?;
+    let mut pools = HashMap::new();
     let input: Box<dyn BufRead> = match args.input {
         Some(path) => {
             let file =
@@ -85,7 +81,12 @@ pub fn run(args: Args) -> Result<()> {
                 return Err("Ambiguous game index.".into());
             }
         }
-        if let Some(pool) = &recipes {
+        if let Some(path) = &args.audit {
+            let paired = game.plan.paired();
+            let pool = match pools.entry(paired) {
+                Entry::Occupied(entry) => entry.into_mut(),
+                Entry::Vacant(entry) => entry.insert(super::cli::read_pool(path, paired)?),
+            };
             super::regenerate::check(pool, &game)
                 .map_err(|e| format!("Recipe audit of task {}: {e}", game.index))?;
         }
@@ -120,16 +121,12 @@ pub fn run(args: Args) -> Result<()> {
 
 /// Flatten only for consumers of the standalone JSON command.
 fn summary(r: &Record, decoded: Option<Decoded>, policies: Vec<Weights>) -> Value {
-    let mut summary = json!({"index":r.index,"samples":r.samples(),"setupDigest":r.setup_digest,
+    let mut summary = json!({"index":r.index,"samples":r.samples(),
         "utility":r.utility, "values":r.values});
     if let Some(decoded) = decoded {
         summary["policyTargets"] = json!(policies);
         summary["topology"] = json!(decoded.game.topology);
-        summary["topologyGroup"] = json!(decoded.topology_group);
         summary["contract"] = json!(decoded.contract);
-        summary["start"] = json!(decoded.start);
-        summary["trajectory"] = json!(decoded.trajectory);
-        summary["lineage"] = json!(r.lineage());
         let mut values = vec![];
         let mut features = vec![];
         let mut temporal = vec![vec![]; horizons().len()];

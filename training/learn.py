@@ -2,7 +2,6 @@
 
 import argparse
 import json
-import platform
 import struct
 import sys
 
@@ -11,22 +10,13 @@ from runtime import bootstrap
 if __name__ == "__main__":
     bootstrap()
 
-import numpy
-import onnx
-import onnxruntime
-import onnxscript
 import torch
 
 from architectures import resolve as architecture
 from batches import Batch
-from optimizer import Learner, OPTIMIZER, load
+from optimizer import Learner, load
 from ports import resolve
 from wire import read_batch, write
-
-
-def versions():
-    return {"python": platform.python_version(), "numpy": numpy.__version__, "torch": str(torch.__version__),
-            "onnx": onnx.__version__, "onnxruntime": onnxruntime.__version__, "onnxscript": onnxscript.__version__}
 
 
 class Session:
@@ -91,7 +81,7 @@ class Session:
 
 def serve(device, source, sink):
     session = Session(device, source)
-    hello = {"protocol": "boards-learner-v1", "device": device, "versions": versions(), "optimizer": OPTIMIZER}
+    hello = {"protocol": "boards-learner-v1", "device": device}
     write(sink, json.dumps(hello).encode())
     while header := source.read(8):
         size, = struct.unpack("<Q", header)

@@ -66,8 +66,7 @@ test("repeat play samples again and branches only at the first different chance 
   assert.equal(session.game.view(measured).pieces[1]?.color, 1);
   assert.equal(session.game.view(other).pieces[3]?.color, 1);
   const both = session.snapshot();
-  assert.ok(snapshot.lineage);
-  assert.equal(MatchSession.fromRecord(both).header().lineage, snapshot.lineage);
+  assert.deepEqual(MatchSession.fromRecord(both).snapshot().tree, both.tree);
   assert.equal(session.variation(first, [1, 3, finish]), other);
   assert.deepEqual(session.snapshot(), both);
   assert.equal(session.head, live);
@@ -85,7 +84,6 @@ test("full snapshots synchronize only against a matching resolved game definitio
   dimensions.height = 9;
   const snapshot = session.snapshot();
   assert.ok(session.synchronize(snapshot));
-  assert.notEqual(new MatchSession(snapshot.config, snapshot.title).header().lineage, snapshot.lineage);
   // @ts-expect-error A request without dimensions is invalid in a resolved snapshot.
   assert.equal(session.synchronize({ ...snapshot, config: { game: "othello" } }), false);
   assert.deepEqual(session.config, { game: "othello", dimensions: { width: 8, height: 8 } });

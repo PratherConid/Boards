@@ -6,7 +6,7 @@ use super::{
     runner::{
         self, evaluate, options::Tasks, plan::Limit, runtime::Runtime, service::PlayerSpec, Options,
     },
-    store::{Candidate, Iteration, Store},
+    store::{self, Iteration, Store},
     Result,
 };
 use serde_json::{json, Value};
@@ -15,7 +15,6 @@ use std::fs;
 struct Opponent<'a> {
     label: &'a str,
     player: PlayerSpec,
-    digest: Option<&'a str>,
     threshold: f64,
 }
 
@@ -24,7 +23,7 @@ pub fn compare(
     run: &Run,
     store: &Store,
     work: &Iteration,
-    incumbent: Option<&Candidate>,
+    incumbent: Option<usize>,
 ) -> Result<bool> {
     let cfg = &run.settings;
     let summary = work.folder.join("matches.json");
@@ -43,21 +42,17 @@ pub fn compare(
         .map(|(label, &threshold)| Opponent {
             label,
             player: PlayerSpec::parse(label),
-            digest: run.opponent_bindings[label].as_deref(),
             threshold,
         })
         .collect::<Vec<_>>();
     if let Some(model) = incumbent {
-        let path = store.candidate(model, true)?;
         opponents.push(Opponent {
             label: "incumbent",
-            player: PlayerSpec::checkpoint(path),
-            digest: Some(&model.onnx),
+            player: PlayerSpec::checkpoint(&store.root, store::candidate(model, "onnx")),
             threshold: gate.incumbent,
         });
     }
-    let candidate = work.folder.join("candidate.onnx");
-    let digest = files::hash(&candidate)?;
+    let candidate = PlayerSpec::checkpoint(&store.root, store::candidate(work.number, "onnx"));
     let mut results = vec![];
     let mut promoted = true;
     let stage = tempfile::tempdir_in(&work.folder)?;
@@ -74,7 +69,7 @@ pub fn compare(
                     device: "cpu".into(),
                     ..runtime.clone()
                 },
-                pool: runner::schedule::Pool::new(gate.sources(&cfg.sources)?)?,
+                pool: run.pool(plan.paired())?,
                 run: run.id.clone(),
                 split: "match".into(),
                 branch: None,
@@ -83,13 +78,13 @@ pub fn compare(
                 plan,
                 utility: cfg.utility.clone(),
                 seed,
-                model: PlayerSpec::checkpoint(candidate.clone()),
+                model: candidate.clone(),
                 against: Some(opponent.player.clone()),
                 output: Some(path.clone()),
                 encoder: Default::default(),
                 grid: None,
             })?;
-            let scores = evaluate::report(&path, Some([Some(&digest), opponent.digest]))?;
+            let scores = evaluate::report(&path)?;
             if scores.sources.len() != gate.pairs_by_source.len()
                 || gate
                     .pairs_by_source
@@ -114,7 +109,7 @@ pub fn compare(
             println!("{} at {amount} {key}   {status}", opponent.label);
             results.push(json!({"opponent":opponent.label,"budget":{(key):amount},"threshold":opponent.threshold,
                 "passed":passed,"adjustedScore":lower,"scores":scores,"runtime":stats,
-                "path":name,"records":files::hash(&path)?,"seed":seed}));
+                "path":name,"seed":seed}));
             fs::rename(path, work.folder.join(name))?;
         }
     }

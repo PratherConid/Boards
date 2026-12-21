@@ -24,7 +24,6 @@ mod streams;
 mod targets;
 #[cfg(test)]
 mod tests;
-mod topology;
 mod training;
 mod verify;
 mod worker;

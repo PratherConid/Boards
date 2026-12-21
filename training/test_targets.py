@@ -23,7 +23,7 @@ class Targets(RunnerCase):
         plan = record["plan"]
         self.assertEqual(plan["kind"], "selfPlay")
         self.assertEqual(plan["exploration"], search["exploration"])
-        self.train("settings", None, "--initial-games", 5, error="settings.search.initialGames")
+        self.train("settings", None, "--initial-games", 5, error="--initial-games")
         self.train("invalid", small_go(), "--root-noise-concentration", 0, error="concentration")
 
     def test_go_pair_order_and_resignation_history(self):

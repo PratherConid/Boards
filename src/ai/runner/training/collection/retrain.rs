@@ -5,20 +5,14 @@ use super::{
     files::{self, Blob},
     Index, Record, Result,
 };
-use crate::ai::runner::training::run::SourceFile;
 use serde_json::{json, Value};
 use std::{
     fs::File,
     io::{BufRead, BufReader},
+    path::Path,
 };
 
-pub(super) fn read(
-    input: &SourceFile,
-    index: &mut Index,
-    records: &mut data::Records,
-) -> Result<Value> {
-    let path = &input.path;
-    files::verify(path, &input.digest, "retraining input")?;
+pub(super) fn read(path: &Path, index: &mut Index, records: &mut data::Records) -> Result<Value> {
     let before = index.len();
     let mut count = 0;
     let mut add = |mut bytes: Vec<u8>, split: Option<Partition>| -> Result<()> {
@@ -31,7 +25,7 @@ pub(super) fn read(
             serde_json::from_slice(&bytes).map_err(|e| format!("Record {count}: {e}"))?;
         let task = (record.run.clone(), record.split.clone(), record.index);
         if let Some(existing) = index.get_mut(&task) {
-            if existing.loc.raw != files::digest(&bytes) {
+            if records.raw(existing.loc.id)? != bytes {
                 return Err(format!("Different records for task {task:?}.").into());
             }
             match (existing.partition, split) {
@@ -42,7 +36,10 @@ pub(super) fn read(
                 _ => (),
             }
         } else {
-            index.insert(task, records.verify(record, &bytes, split, None)?);
+            index.insert(
+                task,
+                records.verify(index.len(), record, &bytes, split, None)?,
+            );
         }
         Ok(())
     };
@@ -59,7 +56,7 @@ pub(super) fn read(
             .ok_or("Missing dataset directory.")?
             .join(snapshot.data);
         for item in snapshot.games {
-            add(Blob::Game.read(&data, &item.loc.raw)?, item.partition)?;
+            add(Blob::Game.read(&data, item.loc.id)?, item.partition)?;
         }
     } else {
         for line in BufReader::new(File::open(path)?).split(b'\n') {

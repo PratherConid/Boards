@@ -107,13 +107,10 @@ pub fn summarize(games: &[&Game]) -> Value {
         value["prunedFraction"] = json!(p.pruned_visits as f64 / p.visits as f64);
         prefixes[depth.to_string()] = value;
     }
-    let distinct = |f: fn(&Game) -> &String| games.iter().map(|g| f(g)).unique().count();
     let total = |f: fn(&Game) -> usize| games.iter().map(|g| f(g)).sum::<usize>();
     json!({
-        "games":games.len(),"setupDigests":distinct(|g|&g.setup),
+        "games":games.len(),"encoders":encoders,
         "boardSeeds":games.iter().filter_map(|g|g.board_seed).unique().count(),
-        "groups":distinct(|g|&g.group),"encoders":encoders,"starts":distinct(|g|&g.start),
-        "trajectories":distinct(|g|&g.trajectory),"topologies":distinct(|g|&g.topology),
         "prefixes":prefixes,"events":events,"endings":endings,"splits":splits,
         "decisions":total(|g|g.decisions),"rows":total(|g|g.rows),"bytes":total(|g|g.bytes),
         "featureBytes":total(|g|g.feature_bytes),"visits":games.iter().map(|g|g.visits).sum::<u64>()

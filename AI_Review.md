@@ -2,7 +2,7 @@
 
 The [open issues](Issues.md#go-network-playing-strength) list the experiments by priority. This review explains the evidence behind them. For settings and implementation details, see the [training guide](training/Readme.md) and [AI architecture](Architecture.md#ai-apis).
 
-[Model inputs and initialization](#model-inputs-and-initialization) · [Search targets](#search-targets) · [Openings and replay](#openings-and-replay) · [Evaluation](#evaluation) · [Scaling and recovery](#scaling-and-recovery)
+[Model inputs and initialization](#model-inputs-and-initialization) · [Search targets](#search-targets) · [Openings and replay](#openings-and-replay) · [Evaluation](#evaluation) · [Scaling](#scaling)
 
 **Evidence.** Historical checks used Boards `d6bc0f6`, before the current encoder and self-play changes. The comparisons refer to [Goes at d6cc22a](https://github.com/PratherConid/Goes/tree/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai) and [KataGo at d91ea85](https://github.com/lightvector/KataGo/tree/d91ea855110dae533f0aada947b2b7d78cc8a4e1), using its [synchronous example](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/selfplay/synchronous_loop.sh#L45-L71). The checks below isolate specific behaviors. Playing-strength gains remain unmeasured.
 
@@ -111,8 +111,6 @@ Consider two equally weighted families from the historical review. One has games
 
 The [Go starters](training/go-cnn-run.json) retain 128 training games. This can cover very different amounts of play. A collection larger than the [window](src/ai/runner/training/data/window.rs) can evict its earliest games before the first update on that collection. [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L444-L455) and [KataGo](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/shuffle.py#L414-L435) grow the window with usable rows. For Boards, compare a bounded window based on unique decisions with the fixed game window. Count the age and representation of each family after eviction.
 
-[Topology holdouts](src/ai/runner/topology.rs) can remove a family entirely. In a small example with random 3×4 or 4×4 boards and a fixed 4×4 source, holding out 4×4 left no training examples from the fixed source. The [family probabilities](src/ai/runner/training/data/coverage.rs) then normalize over the remaining families. Check the actual split before interpreting a validation result as performance on familiar boards.
-
 ## Evaluation
 
 ### Which distribution should decide promotion?
@@ -134,14 +132,8 @@ All variation in the first example comes from differences between sources. Four 
 
 [Evaluation](training/Readme.md#paired-evaluation) reuses openings by default. Reserve independent openings for the final estimate of the selected model’s strength. For [multiplayer matches](src/ai/runner/lineup.rs), define how to rotate seats, weight opponent lineups and score shared wins before interpreting a pooled score.
 
-## Scaling and recovery
+## Scaling
 
 ### What is the peak memory for one training batch?
 
 The [feature cache](src/ai/runner/training/data/features.rs) limits resident records. [Replay](src/ai/runner/replay.rs) still builds a whole game before verifying the result, serialization allocates a second buffer, and [batch entries](src/ai/runner/game_record.rs) can keep evicted games alive. Measure peak memory with a long game and a batch drawn from many different games. A bounded writer could stage records in chunks and publish them only after verification. [KataGo’s writer](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/dataio/trainingwrite.cpp#L1060-L1085) illustrates a row limit. Variable graphs also need a byte limit.
-
-### When can an interrupted run continue?
-
-An edit to an unrelated Chess rule changes the [source fingerprint](src/ai/runner/training/identity.rs) and can prevent a Go run from resuming. [Warm initialization](training/Readme.md#continue-initialize-or-reuse-data) starts a new optimizer. Neither option lets a user keep the optimizer state across that change.
-
-A compatibility check would need to identify which game rules, inputs, targets, optimizer state and assets affect this run. [Goes checks game and model compatibility](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L785-L815) before restoring. For Boards, test that an unrelated edit can be recorded and accepted while a changed encoding or incompatible optimizer state is caught before another update.

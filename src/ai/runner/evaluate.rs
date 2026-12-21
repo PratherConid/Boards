@@ -1,13 +1,9 @@
 //! Each reversed pair is one statistical observation. A pair can only
 //! contribute evidence if both games and both players had decisions.
-use super::{
-    recipes,
-    record::{Decision, Record, Teacher},
-};
+use super::record::{Decision, Record};
 use crate::{event::RuleEvent, Result};
 use average::{Estimate, Variance};
 use serde::Serialize;
-use serde_json::json;
 use std::{
     collections::BTreeMap,
     fs::File,
@@ -20,31 +16,16 @@ struct Game {
     candidate: usize,
     point: f64,
     decisions: [usize; 2],
-    context: String,
 }
 
 impl Game {
-    fn read(r: Record, expected: Option<[Option<&str>; 2]>) -> Result<Self> {
+    fn read(r: Record) -> Result<(Self, Vec<u8>)> {
         if !r.plan.paired()
             || !matches!(r.seat_players.as_slice(), [0, 1] | [1, 0])
             || r.teachers.len() != 2
             || !r.examples.is_empty()
         {
             return Err("Expected two match players with one seat each.".into());
-        }
-        if let Some(digests) = expected {
-            for (player, pinned) in r.teachers.iter().zip(digests) {
-                let actual = match player {
-                    Teacher::Mcts { model, .. } => model.as_deref(),
-                    Teacher::Sample { .. } => None,
-                };
-                if pinned != actual {
-                    return Err(format!(
-                        "Match {} differs from the pinned matchup.",
-                        r.index
-                    ));
-                }
-            }
         }
         let mut decisions = [0, 0];
         let mut opening = r.events.len();
@@ -67,24 +48,27 @@ impl Game {
             Some(_) => 0.,
             None => 0.5,
         };
-        let context = recipes::digest(&json!([
+        let context = serde_json::to_vec(&(
             r.run,
             r.seed,
             r.split,
             r.plan,
             r.utility,
-            r.origin,
-            r.setup_digest,
-            r.events[..opening],
-            r.teachers
-        ]));
-        Ok(Self {
-            source: r.origin.source,
-            candidate,
-            point,
-            decisions,
+            &r.origin,
+            r.config,
+            &r.events[..opening],
+            r.teachers,
+        ))
+        .map_err(|e| e.to_string())?;
+        Ok((
+            Self {
+                source: r.origin.source,
+                candidate,
+                point,
+                decisions,
+            },
             context,
-        })
+        ))
     }
 }
 
@@ -175,17 +159,25 @@ pub struct Overall {
     fixed_mix_se: Option<f64>,
 }
 
-pub fn report(path: &Path, models: Option<[Option<&str>; 2]>) -> Result<Report> {
+pub fn report(path: &Path) -> Result<Report> {
     let mut games = BTreeMap::new();
+    // Drop the full setup as soon as both halves arrive. Aggregate scores in index order.
+    let mut openings = BTreeMap::new();
     let stream = File::open(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
     for line in BufReader::new(stream).lines() {
         let record: Record =
             serde_json::from_str(&line.map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
-        if games
-            .insert(record.index, Game::read(record, models)?)
-            .is_some()
-        {
+        let i = record.index;
+        let (game, opening) = Game::read(record)?;
+        if games.insert(i, game).is_some() {
             return Err("Expected unique match indices.".into());
+        }
+        if let Some(other) = openings.remove(&(i ^ 1)) {
+            if opening != other {
+                return Err(format!("Pair {} changed setup, opening or teacher.", i / 2));
+            }
+        } else {
+            openings.insert(i, opening);
         }
     }
     if games.is_empty() || !games.len().is_multiple_of(2) {
@@ -197,8 +189,8 @@ pub fn report(path: &Path, models: Option<[Option<&str>; 2]>) -> Result<Report> 
         let b = games
             .remove(&(i ^ 1))
             .ok_or_else(|| format!("Missing partner for match {i}."))?;
-        if a.context != b.context || a.candidate == b.candidate {
-            return Err(format!("Pair {} changed setup, opening or teacher.", i / 2));
+        if a.candidate == b.candidate {
+            return Err(format!("Pair {} did not reverse seats.", i / 2));
         }
         groups.entry(a.source).or_default().add(&a, &b);
         all.add(&a, &b);

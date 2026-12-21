@@ -3,7 +3,6 @@
 use super::{
     encoding::EncoderArgs,
     game_record::{GameRecord, PolicyTarget, Row},
-    recipes::digest,
     record::{self, Record, Teacher},
     streams, targets,
     verify::Audit,
@@ -17,10 +16,7 @@ use serde_json::json;
 
 pub(super) struct Decoded {
     pub game: GameRecord,
-    pub topology_group: String,
     pub contract: Contract,
-    pub start: String,
-    pub trajectory: String,
 }
 
 pub(super) struct Replay<'a> {
@@ -151,7 +147,6 @@ impl GameOperation for Replay<'_> {
             return Ok(None);
         };
         let board = &game.info().board;
-        let (start, trajectory) = super::branch::identities(r, &game);
         Ok(Some(Decoded {
             game: GameRecord::finish(
                 r,
@@ -160,9 +155,6 @@ impl GameOperation for Replay<'_> {
                 StaticInputs::new(board, codec.contract.grid.as_ref())?,
                 groups,
             ),
-            topology_group: super::topology::group(board),
-            start,
-            trajectory,
             contract: codec.contract,
         }))
     }
@@ -175,7 +167,6 @@ fn check_header<G: Evaluate>(r: &Record, game: &G) -> Result<()> {
         || r.streams != streams::VERSION
         || r.rules_version != game.info().version
         || r.action_version != 1
-        || r.setup_digest != digest(&r.config)
         || r.config != json!(game.definition())
     {
         return Err("Record, rules, targets or resolved setup changed.".into());

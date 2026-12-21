@@ -20,7 +20,6 @@ pub fn groups(picks: &[Pick]) -> BTreeMap<&str, Vec<usize>> {
 
 #[derive(Clone, Copy)]
 pub enum Selection {
-    Calibration,
     Validation,
     Export,
 }
@@ -55,7 +54,6 @@ impl Window<'_, '_> {
         mut visit: impl FnMut(&[Pick]) -> Result<()>,
     ) -> Result<()> {
         let partition = match selection {
-            Selection::Calibration => Partition::Train,
             Selection::Export
                 if !self
                     .games
@@ -79,9 +77,6 @@ impl Window<'_, '_> {
                         return Ok(());
                     }
                     batch.clear();
-                }
-                if matches!(selection, Selection::Calibration) {
-                    break;
                 }
             }
         }

@@ -52,27 +52,6 @@ impl Evaluate for Go {
     }
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    fn opening_rules(&self, _: &Value) -> Value {
-        let c = &self.config;
-        let mut turns = c.turns.clone();
-        for turn in &mut turns {
-            turn.sort_sets();
-        }
-        let mut owners = c.stone_owners.clone();
-        for row in &mut owners {
-            row.sort_unstable();
-        }
-        json!({
-            "seatCount":c.seat_count, "stoneCount":c.stones.len(),
-            "turns":turns, "stoneOwners":owners,
-            "forcedPassOnly":c.forced_pass_only, "allowSuicide":c.allow_suicide,
-            "scoreRule":c.score_rule, "komi":c.komi, "koRule":c.ko_rule,
-            "playerLimits":c.player_limits, "globalLimits":c.global_limits,
-            "maxPlies":c.max_plies, "setup":c.setup,
-        })
-    }
-
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     fn terminal_labels(&self, p: &Position<State>) -> Option<Vec<usize>> {
         if !matches!(
             p.result.as_ref()?.kind,

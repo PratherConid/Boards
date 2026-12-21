@@ -83,13 +83,6 @@ pub trait Evaluate: Game + Sized + 'static {
         None
     }
 
-    /// Training coverage compares actual openings, independent of the learner.
-    /// The runner additionally includes the board adjacency and played path.
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    fn opening_rules(&self, resolved: &serde_json::Value) -> serde_json::Value {
-        resolved.clone()
-    }
-
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     fn terminal_labels(&self, _p: &Position<Self::State>) -> Option<Vec<usize>> {
         None

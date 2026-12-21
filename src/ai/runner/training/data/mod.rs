@@ -3,7 +3,7 @@
 pub mod coverage;
 mod features;
 pub use features::Records;
-pub mod splits;
+mod splits;
 mod stats;
 pub mod window;
 
@@ -15,22 +15,19 @@ use super::{
         record::{Record, Teacher},
         replay,
     },
-    settings::SplitBy,
     Result,
 };
 use crate::Id;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const FORMAT: &str = "boards-dataset-v7";
+pub const FORMAT: &str = "boards-dataset-v8";
 pub type TaskKey = (String, String, usize);
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Locator {
-    pub raw: String,
-    pub features: Option<String>,
+    pub id: usize,
     pub family: String,
-    pub recipe: String,
 }
 
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
@@ -48,19 +45,12 @@ pub struct Game {
     #[serde(flatten)]
     pub loc: Locator,
     pub partition: Option<Partition>,
-    pub group: String,
     pub rows: usize,
     pub decisions: usize,
     pub size: usize,
     pub bytes: usize,
     pub feature_bytes: usize,
     pub source: usize,
-    pub tree: bool,
-    pub lineage: String,
-    pub setup: String,
-    pub start: String,
-    pub trajectory: String,
-    pub topology: String,
     pub seed: Id,
     pub board_seed: Option<u64>,
     pub encoder: Option<String>,
@@ -75,6 +65,7 @@ pub struct Game {
 impl Records<'_> {
     pub fn verify(
         &mut self,
+        id: usize,
         r: Record,
         raw: &[u8],
         partition: Option<Partition>,
@@ -84,13 +75,7 @@ impl Records<'_> {
             return Err(format!("Task {} uses different game utility settings.", r.index).into());
         }
         let mut prefixes = BTreeMap::<usize, stats::Prefix>::new();
-        let replay::Decoded {
-            game,
-            topology_group,
-            start,
-            trajectory,
-            ..
-        } = replay::decode(
+        let replay::Decoded { game, .. } = replay::decode(
             &r,
             self.model,
             teacher,
@@ -104,36 +89,23 @@ impl Records<'_> {
         )?;
         let decisions = game.decisions.len();
         let size = game.topology.vertices();
-        let (features, feature_bytes) = self.store(game)?;
-        let lineage = r.lineage();
-        let group = match self.training.split_by {
-            SplitBy::Game => lineage.clone(),
-            SplitBy::Topology => topology_group.clone(),
-        };
+        Blob::Game.put(self.data, id, raw)?;
+        let feature_bytes = self.store(id, game)?;
         let events = stats::event_counts(&r);
         let loc = Locator {
-            raw: Blob::Game.put(self.data, raw)?,
-            features,
+            id,
             family: r.origin.family,
-            recipe: r.origin.recipe,
         };
         Ok(Game {
             key: (r.run, r.split, r.index),
             loc,
             partition,
-            group,
             decisions,
             rows: r.examples.len(),
             size,
             bytes: raw.len(),
             feature_bytes,
             source: r.origin.source,
-            tree: r.origin.head.is_some(),
-            lineage,
-            setup: r.setup_digest,
-            start,
-            trajectory,
-            topology: topology_group,
             seed: r.seed,
             board_seed: r
                 .origin

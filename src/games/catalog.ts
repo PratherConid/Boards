@@ -15,8 +15,6 @@ export type OpenGame = ReturnType<typeof openGame>;
 
 export interface SavedGame {
   readonly version: 1;
-  /** Shared by revisions and copies of one tree. External formats can omit it. */
-  readonly lineage?: string;
   readonly title: string;
   readonly config: GameDefinition;
   readonly tree: TreeRecord;

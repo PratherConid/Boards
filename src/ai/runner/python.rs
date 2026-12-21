@@ -24,7 +24,6 @@ struct Hello {
     protocol: String,
     ports: Value,
     spec: Value,
-    digest: String,
     runtime: String,
     device: String,
 }
@@ -32,7 +31,6 @@ struct Hello {
 pub struct Model {
     pub spec: ModelSpec,
     ports: crate::ai::ports::Ports,
-    pub digest: String,
     pub runtime: String,
     pub device: String,
 }
@@ -63,7 +61,6 @@ impl Predictor {
         let model = Model {
             spec,
             ports,
-            digest: hello.digest,
             runtime: hello.runtime,
             device: hello.device,
         };

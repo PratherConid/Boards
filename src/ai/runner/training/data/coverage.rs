@@ -20,26 +20,18 @@ impl Catalog {
         imports: &[Game],
         weights: &BTreeMap<String, f64>,
     ) -> Result<BTreeSet<String>> {
-        let mut names = BTreeMap::new();
-        let declared = self
+        let names = self
             .sources
             .iter()
-            .map(|s| (&s.family, &s.recipe, s.lineage.as_ref()));
-        let imported = imports
-            .iter()
-            .map(|g| (&g.loc.family, &g.loc.recipe, g.tree.then_some(&g.lineage)));
-        for (family, recipe, lineage) in declared.chain(imported) {
-            let id = (lineage.is_some(), lineage.unwrap_or(recipe));
-            if names.insert(family, id).is_some_and(|old| old != id) {
-                return Err(format!("Family '{family}' identifies unrelated recipes. Give them distinct family IDs.").into());
-            }
-        }
+            .map(|s| s.family.clone())
+            .chain(imports.iter().map(|g| g.loc.family.clone()))
+            .collect::<BTreeSet<_>>();
         for key in weights.keys() {
-            if !names.contains_key(key) {
+            if !names.contains(key) {
                 return Err(format!("Unknown weighted family '{key}'.").into());
             }
         }
-        Ok(names.into_keys().cloned().collect())
+        Ok(names)
     }
 }
 
@@ -48,7 +40,6 @@ struct Coverage<'a> {
     run: Option<&'a str>,
     source: usize,
     family: &'a str,
-    recipe: &'a str,
     fresh: usize,
     train: usize,
     valid: usize,
@@ -56,12 +47,11 @@ struct Coverage<'a> {
 }
 
 impl<'a> Coverage<'a> {
-    fn new(run: Option<&'a str>, source: usize, family: &'a str, recipe: &'a str) -> Self {
+    fn new(run: Option<&'a str>, source: usize, family: &'a str) -> Self {
         Self {
             run,
             source,
             family,
-            recipe,
             fresh: 0,
             train: 0,
             valid: 0,
@@ -96,15 +86,11 @@ pub fn index(
     let names = catalog.families(if offline { fresh } else { &[] }, &train.family_weights)?;
     let mut sources = BTreeMap::new();
     for (i, item) in catalog.sources.iter().enumerate() {
-        if offline
-            && fresh
-                .iter()
-                .any(|g| g.loc.family == item.family && g.loc.recipe == item.recipe)
-        {
+        if offline && fresh.iter().any(|g| g.loc.family == item.family) {
             continue;
         }
         let run = (!offline).then(|| fresh[0].key.0.as_str());
-        sources.insert((run, i), Coverage::new(run, i, &item.family, &item.recipe));
+        sources.insert((run, i), Coverage::new(run, i, &item.family));
     }
     let mut grouped = names
         .into_iter()
@@ -115,15 +101,15 @@ pub fn index(
         let loc = &g.loc;
         if !offline {
             let expected = catalog.sources.get(g.source).ok_or("Unknown source.")?;
-            if expected.family != loc.family || expected.recipe != loc.recipe {
+            if expected.family != loc.family {
                 return Err(format!("Game {:?} disagrees with its source.", g.key).into());
             }
         }
         let run = Some(g.key.0.as_str());
         let row = sources
             .entry((run, g.source))
-            .or_insert_with(|| Coverage::new(run, g.source, &loc.family, &loc.recipe));
-        if row.family != loc.family || row.recipe != loc.recipe {
+            .or_insert_with(|| Coverage::new(run, g.source, &loc.family));
+        if row.family != loc.family {
             return Err("A producer changed the identity of a source.".into());
         }
         let family = grouped.get_mut(&loc.family).ok_or("Unknown game family.")?;

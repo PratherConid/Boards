@@ -55,9 +55,12 @@ impl Trainer {
         }
     }
 
-    pub fn restore(mut learner: Learner, work: &Iteration, digest: &str) -> Result<Self> {
-        let state = files::read(&work.folder.join("state.json"))?;
-        learner.restore(&work.folder.join("state.pt"), digest)?;
+    pub fn restore(mut learner: Learner, work: &Iteration, lr: Option<f64>) -> Result<Self> {
+        let mut state: State = files::read(&work.folder.join("state.json"))?;
+        learner.restore(&work.folder.join("state.pt"))?;
+        if let Some(rate) = lr {
+            state.learning_rate = rate;
+        }
         Ok(Self { learner, state })
     }
 
@@ -79,7 +82,6 @@ impl Trainer {
         let start = Instant::now();
         let mut draws = Draws::new(&mut state.sampler, window.fresh_rows, cfg.samples_per_fresh)?;
         let lr = state.learning_rate;
-        let mut calibration = None;
         let mut steps = 0;
         while steps < cfg.steps {
             let batch = window.draw(&mut draws, cfg.batch)?;
@@ -89,12 +91,6 @@ impl Trainer {
             if steps == 0 && cfg.surprise {
                 learner.freeze(Some(weights))?;
             }
-            let measure = state.steps == 0;
-            let before = if measure {
-                Some(metrics::calibration(learner, window, cfg.batch)?)
-            } else {
-                None
-            };
             let orientation = if cfg.augment_grid {
                 Some(batches::orientation(
                     settings.grid.as_ref().ok_or("Missing orientation grid.")?,
@@ -104,7 +100,7 @@ impl Trainer {
             } else {
                 None
             };
-            let norm = learner.train_step(
+            learner.train_step(
                 &batch,
                 Step {
                     lr,
@@ -112,15 +108,10 @@ impl Trainer {
                     value_targets: cfg.value_targets,
                     groups: batches::groups(&batch),
                     orientation,
-                    measure,
                 },
             )?;
             steps += 1;
             state.steps += 1;
-            if let Some(before) = before {
-                let after = metrics::calibration(learner, window, cfg.batch)?;
-                calibration = Some(json!({"before":before,"after":after,"updateNorm":norm}));
-            }
         }
         let trained = steps > 0;
         if trained {
@@ -148,9 +139,6 @@ impl Trainer {
         training["learningRate"] = json!(lr);
         training["totalSteps"] = json!(state.steps);
         training["totalSamples"] = json!(state.samples);
-        if let Some(report) = calibration {
-            training["initialCalibration"] = report;
-        }
         let validation = if trained {
             metrics::validation(learner, weights, window, cfg.batch)?
         } else {
@@ -171,21 +159,13 @@ impl Trainer {
         window: &mut Window,
         weights: Weights,
     ) -> Result<()> {
-        let sources = run
-            .catalog
-            .sources
-            .iter()
-            .map(|s| json!({"family":s.family,"recipe":s.recipe}))
-            .collect::<Vec<_>>();
-        let provenance = json!({"sources":sources,"utility":run.settings.utility,
+        let provenance = json!({"sources":run.catalog.sources,"utility":run.settings.utility,
         "drawsThisRun":self.state.sampler.exposure,
-        "offline":!run.retrain.is_empty(),"warmStart":run.warm.is_some()});
+        "offline":!run.retrain.is_empty(),"warmStart":run.warm});
         files::stage(&work.folder.join("candidate.pt"), |path| {
-            Ok(self.learner.save_weights(
-                weights,
-                path,
-                json!({"splitHistory":window.history,"data":"../data","training":provenance}),
-            )?)
+            Ok(self
+                .learner
+                .save_weights(weights, path, json!({"training":provenance}))?)
         })?;
         window.visit(Selection::Export, 4, |batch| {
             files::stage(&work.folder.join("candidate.onnx"), |path| {

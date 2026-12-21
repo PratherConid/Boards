@@ -11,16 +11,6 @@ use std::{collections::BTreeMap, path::Path};
 
 pub struct Session {
     pipe: Pipe,
-    pub versions: Value,
-    pub optimizer: Value,
-}
-
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Measurements {
-    pub values: Vec<Vec<f64>>,
-    pub entropy: Vec<f64>,
-    pub losses: BTreeMap<String, Vec<f64>>,
 }
 
 /// The runner reconciles optimizer steps and maps opaque group IDs to its
@@ -63,7 +53,6 @@ pub struct Step<'a> {
     pub value_targets: ValueTargets,
     pub groups: BTreeMap<&'a str, Vec<usize>>,
     pub orientation: Option<Orientation>,
-    pub measure: bool,
 }
 
 pub struct Learner {
@@ -75,16 +64,12 @@ pub struct Learner {
 impl Session {
     pub fn start(python: &str, device: &str) -> Result<Self> {
         let mut pipe = Pipe::open(python, "learn.py", &["--device", device], None)?;
-        let mut hello: Value = serde_json::from_slice(pipe.exchange(1 << 20)?)
+        let hello: Value = serde_json::from_slice(pipe.exchange(1 << 20)?)
             .map_err(|e| format!("Invalid learner greeting: {e}"))?;
         if hello["protocol"] != "boards-learner-v1" || hello["device"] != device {
             return Err("Incompatible neural training worker.".into());
         }
-        Ok(Self {
-            pipe,
-            versions: hello["versions"].take(),
-            optimizer: hello["optimizer"].take(),
-        })
+        Ok(Self { pipe })
     }
 
     fn send(&mut self, command: Value) -> Result<()> {
@@ -150,18 +135,16 @@ impl Session {
 }
 
 impl Learner {
-    pub fn read_weights(&mut self, path: &Path, digest: &str) -> Result<Value> {
-        self.session
-            .call(json!({"op":"read_weights","path":path,"digest":digest}))
+    pub fn read_weights(&mut self, path: &Path) -> Result<Value> {
+        self.session.call(json!({"op":"read_weights","path":path}))
     }
 
     pub fn apply_weights(&mut self) -> Result<()> {
         self.session.call(json!({"op":"apply_weights"}))
     }
 
-    pub fn restore(&mut self, path: &Path, digest: &str) -> Result<()> {
-        self.session
-            .call(json!({"op":"restore","path":path,"digest":digest}))
+    pub fn restore(&mut self, path: &Path) -> Result<()> {
+        self.session.call(json!({"op":"restore","path":path}))
     }
 
     pub fn save_state(&mut self, path: &Path) -> Result<()> {
@@ -199,33 +182,26 @@ impl Learner {
         self.session.receive()
     }
 
-    pub fn train_step(&mut self, rows: &[Pick], step: Step) -> Result<Option<f64>> {
+    pub fn train_step(&mut self, rows: &[Pick], step: Step) -> Result<()> {
         let mut command = json!(step);
         command["op"] = json!("train_step");
-        let norm: Option<f64> = self.batch(command, rows, true)?;
-        if step.measure != norm.is_some() {
-            return Err("Learner returned an unexpected update measurement.".into());
-        }
-        Ok(norm)
+        self.batch(command, rows, true)
     }
 
-    pub fn evaluate(&mut self, weights: Weights, rows: &[Pick]) -> Result<Measurements> {
-        let result: Measurements =
+    pub fn evaluate(
+        &mut self,
+        weights: Weights,
+        rows: &[Pick],
+    ) -> Result<BTreeMap<String, Vec<f64>>> {
+        let losses: BTreeMap<String, Vec<f64>> =
             self.batch(json!({"op":"evaluate","weights":weights}), rows, true)?;
-        if result.entropy.len() != rows.len()
-            || result.values.len() != rows.len()
-            || result
-                .values
-                .iter()
-                .zip(rows)
-                .any(|(v, r)| v.len() != r.decision().outcomes.len())
-            || !result.losses.contains_key("policy")
-            || !result.losses.contains_key("value")
-            || result.losses.values().any(|v| v.len() != rows.len())
+        if !losses.contains_key("policy")
+            || !losses.contains_key("value")
+            || losses.values().any(|v| v.len() != rows.len())
         {
-            return Err("Learner measurements disagree with the validation batch.".into());
+            return Err("Learner losses disagree with the validation batch.".into());
         }
-        Ok(result)
+        Ok(losses)
     }
 
     pub fn save_weights(&mut self, weights: Weights, path: &Path, metadata: Value) -> Result<()> {

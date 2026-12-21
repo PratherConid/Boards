@@ -2,15 +2,13 @@
 //! catalog is derived solely from declarations, never from sampled boards.
 use super::{
     cli::Args,
-    data::{
-        coverage::Catalog,
-        splits::{History, Ledger},
-    },
+    data::coverage::Catalog,
     files,
-    identity::{self, compare, Bindings},
+    identity::compare,
     runner::{
         self,
         python::{Learner, Session, Weights},
+        schedule::Pool,
     },
     settings::Settings,
     store::{Store, Writer},
@@ -24,14 +22,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-const FORMAT: &str = "boards-run-v9";
-
-#[derive(Serialize, Deserialize)]
-pub struct SourceFile {
-    pub path: PathBuf,
-    pub digest: String,
-}
-
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Run {
@@ -40,27 +30,10 @@ pub struct Run {
     pub settings: Settings,
     pub spec: Value,
     pub catalog: Catalog,
-    pub versions: Value,
-    pub device: String,
-    pub opponent_bindings: Bindings,
-    pub initial_split: History,
-    optimizer: Value,
-    pub initial_weights: String,
-    pub warm: Option<String>,
-    pub retrain: Vec<SourceFile>,
+    pub warm: bool,
+    pub retrain: Vec<PathBuf>,
     streams: String,
     targets: String,
-}
-
-fn inputs(cfg: &Settings) -> Result<Vec<(&'static str, Value)>> {
-    let mut files = vec![("recipes.json", json!({"sources":cfg.sources}))];
-    if let Some(gate) = &cfg.evaluation {
-        files.push((
-            "evaluation.json",
-            json!({"sources":gate.sources(&cfg.sources)?}),
-        ));
-    }
-    Ok(files)
 }
 
 pub struct Opened<'a> {
@@ -92,48 +65,38 @@ pub fn open<'a>(store: &'a Store, args: &Args) -> Result<Opened<'a>> {
 }
 
 impl Run {
-    pub fn read(store: &Store) -> Result<Self> {
-        let run: Self = files::read(&store.root.join("run.json"))?;
-        if run.format != FORMAT {
-            return Err(format!("Expected a {FORMAT} run.").into());
+    pub const FORMAT: &'static str = "boards-run-v10";
+
+    pub fn read(store: &Store, overrides: Option<&Args>) -> Result<Self> {
+        let mut saved: Value = files::read(&store.root.join("run.json"))?;
+        if let Some(args) = overrides {
+            args.apply(saved.get_mut("settings").ok_or("Missing run settings.")?)?;
         }
-        for (name, value) in inputs(&run.settings)? {
-            compare(&files::read(&store.root.join(name))?, &value, name)?;
+        Self::parse(saved)
+    }
+
+    pub fn parse(saved: Value) -> Result<Self> {
+        let run: Self = serde_json::from_value(saved)?;
+        if run.format != Self::FORMAT {
+            return Err(format!("Expected a {} run.", Self::FORMAT).into());
         }
         Ok(run)
     }
 
-    fn resume(
-        store: &Store,
-        args: &Args,
-        mut session: Session,
-    ) -> Result<(Self, ModelSpec, Learner)> {
-        let run = Self::read(store)?;
-        args.check_offline(!run.retrain.is_empty())?;
-        let saved = json!(run.settings);
-        let requested = if let Some(config) = &args.config {
-            json!(Settings::load(
-                config,
-                args,
-                &mut session,
-                !run.retrain.is_empty()
-            )?)
-        } else {
-            let mut settings = saved.clone();
-            args.apply(&mut settings)?;
-            settings
-        };
-        compare(&saved, &requested, "settings")?;
-        compare(&json!(run.device), &json!(args.runtime.device), "device")?;
-        compare(
-            &json!(run.opponent_bindings),
-            &json!(identity::opponents(&run.settings)?),
-            "opponentBindings",
-        )?;
-        let mut versions = identity::versions(&session)?;
-        versions["commit"] = run.versions["commit"].clone();
-        compare(&run.versions, &versions, "versions")?;
-        compare(&run.optimizer, &session.optimizer, "optimizer")?;
+    /// Standalone commands use the same source weights as the trainer.
+    pub fn pool(&self, paired: bool) -> Result<Pool> {
+        let cfg = &self.settings;
+        if let (true, Some(evaluation)) = (paired, &cfg.evaluation) {
+            return Ok(Pool::new(evaluation.sources(&cfg.sources)?)?);
+        }
+        Ok(Pool::new(cfg.sources.iter().cloned())?)
+    }
+
+    fn resume(store: &Store, args: &Args, session: Session) -> Result<(Self, ModelSpec, Learner)> {
+        let mut run = Self::read(store, Some(args))?;
+        let offline = !run.retrain.is_empty();
+        args.check_offline(offline)?;
+        run.settings.validate(offline)?;
         let model = ModelSpec::read(run.spec.clone())?;
         let learner = create(session, &run.spec, &model.contract, &run.settings)?;
         Ok((run, model, learner))
@@ -150,13 +113,8 @@ fn create(session: Session, spec: &Value, contract: &Contract, cfg: &Settings) -
     )?)
 }
 
-pub fn load_weights(
-    learner: &mut Learner,
-    path: &Path,
-    digest: &str,
-    spec: &Value,
-) -> Result<Value> {
-    let metadata = learner.read_weights(path, digest)?;
+pub fn load_weights(learner: &mut Learner, path: &Path, spec: &Value) -> Result<()> {
+    let metadata = learner.read_weights(path)?;
     for name in [
         "game",
         "rulesRevision",
@@ -169,7 +127,7 @@ pub fn load_weights(
         compare(&metadata["spec"][name], &spec[name], name)?;
     }
     learner.apply_weights()?;
-    Ok(metadata)
+    Ok(())
 }
 
 fn initialize(
@@ -187,12 +145,9 @@ fn initialize(
         if fs::metadata(path)?.len() == 0 {
             return Err(format!("Empty retraining source {}", path.display()).into());
         }
-        retrain.push(SourceFile {
-            path: std::path::absolute(path)?,
-            digest: files::hash(path)?,
-        });
+        retrain.push(std::path::absolute(path)?);
     }
-    let pool = runner::schedule::Pool::new(cfg.sources.clone())?;
+    let pool = Pool::new(cfg.sources.iter().cloned())?;
     let (model, sources) = runner::describe_model(
         &pool,
         &cfg.encoder(),
@@ -210,11 +165,8 @@ fn initialize(
             &empty
         },
     )?;
-    let opponent_bindings = identity::opponents(&cfg)?;
     let mut spec = json!(model);
     spec["network"] = cfg.network.clone();
-    let versions = identity::versions(&session)?;
-    let optimizer = session.optimizer.clone();
     let mut learner = create(session, &spec, &model.contract, &cfg)?;
     let parent = store.root.parent().ok_or("Missing run parent.")?;
     let stage = tempfile::Builder::new()
@@ -230,47 +182,20 @@ fn initialize(
         .unwrap()
         .to_string_lossy()
         .into_owned();
-    let (warm, initial_split) = if let Some(path) = &args.warm_start {
-        let digest = files::hash(path)?;
-        let metadata = load_weights(&mut learner, path, &digest, &spec)?;
-        (
-            Some(digest),
-            Ledger::initial(
-                &staged.data(),
-                cfg.training.split_by,
-                Some((path, &metadata)),
-            )?,
-        )
-    } else {
-        (
-            None,
-            Ledger::initial(&staged.data(), cfg.training.split_by, None)?,
-        )
-    };
+    if let Some(path) = &args.warm_start {
+        load_weights(&mut learner, path, &spec)?;
+    }
     let initial = staged.root.join("initial.pt");
     files::stage(&initial, |p| {
-        Ok(learner.save_weights(
-            Weights::Live,
-            p,
-            json!({"splitHistory":initial_split,"data":"data"}),
-        )?)
+        Ok(learner.save_weights(Weights::Live, p, json!({}))?)
     })?;
-    for (name, data) in inputs(&cfg)? {
-        files::save(&staged.root.join(name), &data)?;
-    }
     let run = Run {
-        format: FORMAT.into(),
+        format: Run::FORMAT.into(),
         id,
         settings: cfg,
         spec,
         catalog,
-        initial_split,
-        versions,
-        device: args.runtime.device.clone(),
-        opponent_bindings,
-        optimizer,
-        initial_weights: files::hash(&initial)?,
-        warm,
+        warm: args.warm_start.is_some(),
         retrain,
         streams: runner::streams::VERSION.into(),
         targets: runner::record::TARGETS.into(),

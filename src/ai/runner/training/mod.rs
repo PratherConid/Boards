@@ -25,6 +25,7 @@ use data::{
 };
 use fit::Trainer;
 use run::Opened;
+pub(super) use run::Run;
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use store::Store;
@@ -68,22 +69,17 @@ pub(super) fn train(args: Args) -> Result<()> {
         let snapshot: Snapshot = files::read(&work.folder.join("dataset.json"))?;
         (
             commit.progress,
-            Trainer::restore(learner, &work, &commit.files["state.pt"])?,
-            ReplayBuffer::open(records, snapshot.split_history, snapshot.games)?,
+            Trainer::restore(learner, &work, args.learning_rate())?,
+            ReplayBuffer::open(records, snapshot.games),
         )
     } else {
         if args.resume {
-            run::load_weights(
-                &mut learner,
-                &store.root.join("initial.pt"),
-                &run.initial_weights,
-                &run.spec,
-            )?;
+            run::load_weights(&mut learner, &store.root.join("initial.pt"), &run.spec)?;
         }
         (
             Default::default(),
             Trainer::new(learner, cfg),
-            ReplayBuffer::open(records, run.initial_split.clone(), vec![])?,
+            ReplayBuffer::open(records, vec![]),
         )
     };
     if progress.iteration >= args.iterations.get() {
@@ -145,12 +141,12 @@ pub(super) fn train(args: Args) -> Result<()> {
                 &run,
                 &store,
                 &work,
-                progress.incumbent.as_ref(),
+                progress.incumbent,
             )?)
         } else {
             None
         };
-        progress = writer.publish(&run.id, &work, progress, promoted)?;
+        progress = writer.publish(&run.id, &work, progress, games, promoted)?;
         match promoted {
             Some(passed) => println!("Committed iteration {}   promoted {passed}", work.number),
             None => println!(

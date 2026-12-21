@@ -63,8 +63,7 @@
     "windowGames": 128,
     "samplesPerFresh": 3,
     "ownership": 0.2,
-    "valueTargets": "separate",
-    "splitBy": "game"
+    "valueTargets": "separate"
   },
   "evaluation": {
     "pairs": 8,

@@ -1,8 +1,8 @@
-//! The in-memory replay store and its rebuildable, content-addressed backing
+//! The in-memory replay store and its rebuildable backing
 //! files hold exactly the same GameRecord. A batch pins the games it uses.
 use super::{
     super::{
-        files::{self, Blob},
+        files::Blob,
         runner::{game_record::GameRecord, record::Record, replay},
         settings::{Settings, Training},
         Result,
@@ -25,7 +25,7 @@ pub struct Records<'a> {
     pub(super) utility: &'a crate::ai::utility::Options,
     capacity: usize,
     used: usize,
-    entries: LruCache<String, Entry>,
+    entries: LruCache<usize, Entry>,
 }
 
 impl<'a> Records<'a> {
@@ -42,38 +42,34 @@ impl<'a> Records<'a> {
         }
     }
 
-    fn persist(&self, game: &GameRecord, expected: Option<&str>) -> Result<(String, usize)> {
-        let bytes = rmp_serde::to_vec_named(game)?;
-        if let Some(key) = expected {
-            if files::digest(&bytes) != key {
-                return Err(format!("Rebuilt features disagree with {key}").into());
-            }
-        }
-        Ok((Blob::Features.put(self.data, &bytes)?, bytes.len()))
+    pub fn raw(&self, id: usize) -> Result<Vec<u8>> {
+        Blob::Game.read(self.data, id)
     }
 
-    pub(super) fn store(&mut self, game: GameRecord) -> Result<(Option<String>, usize)> {
+    fn persist(&self, id: usize, game: &GameRecord) -> Result<usize> {
+        let bytes = rmp_serde::to_vec_named(game)?;
+        Blob::Features.put(self.data, id, &bytes)?;
+        Ok(bytes.len())
+    }
+
+    pub(super) fn store(&mut self, id: usize, game: GameRecord) -> Result<usize> {
         if game.decisions.is_empty() {
-            return Ok((None, 0));
+            return Ok(0);
         }
-        let (key, size) = self.persist(&game, None)?;
-        self.keep(&key, game);
-        Ok((Some(key), size))
+        let size = self.persist(id, &game)?;
+        self.keep(id, game);
+        Ok(size)
     }
 
     pub fn get(&mut self, loc: &Locator) -> Result<Rc<GameRecord>> {
-        let key = loc
-            .features
-            .as_deref()
-            .ok_or("Missing training examples.")?;
-        if let Some(entry) = self.entries.get(key) {
+        let id = loc.id;
+        if let Some(entry) = self.entries.get(&id) {
             return Ok(Rc::clone(&entry.game));
         }
-        let path = Blob::Features.path(self.data, key)?;
-        let game = if path.try_exists()? {
-            rmp_serde::from_slice(&files::checked(&path, key)?)?
+        let game = if Blob::Features.path(self.data, id).try_exists()? {
+            rmp_serde::from_slice(&Blob::Features.read(self.data, id)?)?
         } else {
-            let raw: Record = serde_json::from_slice(&Blob::Game.read(self.data, &loc.raw)?)?;
+            let raw: Record = serde_json::from_slice(&self.raw(id)?)?;
             let decoded = replay::decode(
                 &raw,
                 self.model,
@@ -81,23 +77,23 @@ impl<'a> Records<'a> {
                 self.training.policy_target,
                 |_, _| {},
             )?;
-            self.persist(&decoded.game, Some(key))?;
+            self.persist(id, &decoded.game)?;
             decoded.game
         };
-        Ok(self.keep(key, game))
+        Ok(self.keep(id, game))
     }
 
-    fn keep(&mut self, key: &str, game: GameRecord) -> Rc<GameRecord> {
+    fn keep(&mut self, key: usize, game: GameRecord) -> Rc<GameRecord> {
         let bytes = game.bytes();
         let game = Rc::new(game);
-        if bytes <= self.capacity && !self.entries.contains_key(key) {
+        if bytes <= self.capacity && !self.entries.contains_key(&key) {
             while self.capacity - self.used < bytes {
                 let (_, oldest) = self.entries.remove_lru().unwrap();
                 self.used -= oldest.bytes;
             }
             self.used += bytes;
             self.entries.insert(
-                key.to_owned(),
+                key,
                 Entry {
                     bytes,
                     game: Rc::clone(&game),

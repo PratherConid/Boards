@@ -27,14 +27,16 @@ pub enum PlayerSpec {
     Network {
         evaluator: Option<String>,
         path: PathBuf,
+        label: String,
     },
 }
 
 impl PlayerSpec {
-    pub fn checkpoint(path: PathBuf) -> Self {
+    pub fn checkpoint(root: &std::path::Path, label: String) -> Self {
         Self::Network {
             evaluator: None,
-            path,
+            path: root.join(&label),
+            label,
         }
     }
 
@@ -43,8 +45,13 @@ impl PlayerSpec {
             Some((id, path)) if !id.contains(['/', '\\', ':']) => Self::Network {
                 evaluator: Some(id.into()),
                 path: path.into(),
+                label: path.into(),
             },
-            _ if name.ends_with(".pt") || name.ends_with(".onnx") => Self::checkpoint(name.into()),
+            _ if name.ends_with(".pt") || name.ends_with(".onnx") => Self::Network {
+                evaluator: None,
+                path: name.into(),
+                label: name.into(),
+            },
             _ => Self::Named(name.into()),
         }
     }
@@ -53,8 +60,12 @@ impl PlayerSpec {
 impl Service {
     pub fn new(player: &PlayerSpec, o: &Runtime) -> Result<Self> {
         use super::lineup::Selection;
-        let (id, path) = match player {
-            PlayerSpec::Network { evaluator, path } => (evaluator, path),
+        let (id, path, label) = match player {
+            PlayerSpec::Network {
+                evaluator,
+                path,
+                label,
+            } => (evaluator, path, label),
             PlayerSpec::Named(name) => {
                 return Ok(Self {
                     player: Player {
@@ -72,7 +83,7 @@ impl Service {
         let model = Arc::new(model);
         let selection = Selection {
             id: id.clone(),
-            model: Some(model.digest.clone()),
+            model: Some(label.clone()),
             encoder: Some(model.spec.contract.encoder.clone()),
         };
         let capacity = o.slots * o.workers;
@@ -104,7 +115,7 @@ impl Service {
         let stats = worker.join().map_err(|_| "Evaluator failed.")??;
         let model = self.player.model.as_ref().unwrap();
         let mut value = json!(stats);
-        value["model"] = json!(model.digest);
+        value["model"] = json!(self.player.selection.model);
         value["runtime"] = json!(model.runtime);
         value["device"] = json!(model.device);
         Ok(Some(value))

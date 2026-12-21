@@ -22,11 +22,12 @@ pub struct Args {
     /// Run directory inside Boards.
     #[arg(long, value_name = "DIR")]
     pub run: PathBuf,
-    /// Run JSON, required for a new run.
+    /// Settings file for a new run.
     #[arg(long, value_name = "FILE", required_unless_present = "resume")]
     pub config: Option<PathBuf>,
-    /// Continue with the saved settings and optimizer.
-    #[arg(long, conflicts_with_all = ["warm_start", "retrain"])]
+    /// Continue from run.json and the latest checkpoint in --run.
+    #[arg(long, conflicts_with_all = ["config", "warm_start", "retrain", "GoInputs",
+        "UtilityArgs", "TargetArgs", "initial_games"])]
     pub resume: bool,
     /// Initialize the learner and first teacher from supplied weights.
     #[arg(long, value_name = "WEIGHTS.pt")]
@@ -39,6 +40,8 @@ pub struct Args {
     pub iterations: std::num::NonZeroUsize,
     #[command(flatten)]
     pub runtime: Runtime,
+    #[command(flatten)]
+    optimizer: Option<OptimizerArgs>,
     #[command(flatten, next_help_heading = "Learner inputs")]
     inputs: Option<GoInputs>,
     #[command(flatten)]
@@ -49,6 +52,20 @@ pub struct Args {
     targets: Option<TargetArgs>,
     #[command(flatten)]
     utility: Option<UtilityArgs>,
+}
+
+#[derive(clap::Args, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[command(next_help_heading = "Optimization")]
+struct OptimizerArgs {
+    /// Learning rate for the next update. Decay continues from this rate.
+    #[arg(long = "lr", value_name = "RATE")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    learning_rate: Option<f64>,
+    /// Decisions per optimizer batch, independent of inference --batch-size.
+    #[arg(long = "training-batch", value_name = "N")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    batch: Option<std::num::NonZeroUsize>,
 }
 
 #[derive(clap::Args, serde::Serialize)]
@@ -69,7 +86,7 @@ struct TargetArgs {
 #[serde(rename_all = "camelCase")]
 #[command(next_help_heading = "Self-play")]
 struct SearchArgs {
-    /// Games before the first update. Defaults to the normal iteration size.
+    /// Games before the first update of a new run. Defaults to the normal iteration size.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     initial_games: Option<usize>,
@@ -92,6 +109,10 @@ struct SearchArgs {
 }
 
 impl Args {
+    pub fn learning_rate(&self) -> Option<f64> {
+        self.optimizer.as_ref()?.learning_rate
+    }
+
     pub fn check_offline(&self, offline: bool) -> Result<()> {
         if offline
             && (self.iterations.get() != 1 || self.search.is_some() || self.exploration.is_some())
@@ -121,10 +142,14 @@ impl Args {
             }
             Ok(())
         }
+        if !settings.is_object() {
+            return Err("Expected a settings object.".into());
+        }
         apply_group(settings, "encoderOptions", &self.inputs)?;
         apply_group(settings, "utility", &self.utility)?;
         apply_group(settings, "search", &self.search)?;
         apply_group(&mut settings["search"], "exploration", &self.exploration)?;
-        apply_group(settings, "training", &self.targets)
+        apply_group(settings, "training", &self.targets)?;
+        apply_group(settings, "training", &self.optimizer)
     }
 }

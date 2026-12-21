@@ -27,7 +27,7 @@ pub(super) fn registry<G: Evaluate>(game: &G) -> Result<Registry<G>> {
     Registry::with_extra(game, Some(baseline))
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Selection {
     pub id: Option<String>,

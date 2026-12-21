@@ -1,7 +1,6 @@
 """Neural operations and their use in a small native training run."""
 
 import copy
-import hashlib
 import json
 
 from runtime import ROOT, bootstrap, inside
@@ -206,7 +205,7 @@ class Training(RunnerCase):
         cfg["encoderOptions"]["pastAction"] = 5
         cfg["sources"].append(second)
         run = self.train("resident", cfg, "--past-occu", 3, "--initial-games", 6)
-        self.train("resident", None, "--past-occu", 2, error="encoderOptions.pastOccu")
+        self.train("resident", None, "--past-occu", 2, error="--past-occu")
         first = run / "i-000001"
         self.assertEqual(len(load(first / "dataset.json")["fresh"]), 6)
         self.assertFalse(load(first / "metrics.json")["collection"]["attempts"][0]["runtime"]["inference"])
@@ -220,7 +219,7 @@ class Training(RunnerCase):
         self.assertEqual(report["attempts"][0]["indices"], [6, 7, 8, 9])
         service, = report["attempts"][0]["runtime"]["inference"]
         self.assertEqual(service["runtime"], "PyTorch")
-        self.assertEqual(service["model"], hashlib.sha256((first / "candidate.pt").read_bytes()).hexdigest())
+        self.assertEqual(service["model"], "i-000001/candidate.pt")
         self.assertTrue(0 < service["batches"] <= service["evaluated"])
         self.assertLessEqual(service["largestBatch"], 3)
         self.assertEqual((service["waitUs"], service["cacheByteLimit"], service["batchByteLimit"]), (100, 0, 1 << 20))
@@ -229,7 +228,7 @@ class Training(RunnerCase):
         self.assertEqual(sum(service["batchSizes"].values()), service["batches"])
         positions = {}
         for game in load(second / "dataset.json")["fresh"]:
-            raw = run / "data/games" / (game["raw"] + ".jsonl")
+            raw = run / "data/games" / f"{game['id']}.jsonl"
             record = load(raw)
             self.assertEqual(record["encoderOptions"], {"nBound": 81, "pastOccu": 3, "pastAction": 5,
                                                         "includeSelection": True, "globalStoneBudget": [2, None]})
@@ -261,7 +260,7 @@ class Training(RunnerCase):
         second = load(run / "i-000002/dataset.json")
         self.assertEqual(len(second["fresh"]), 4)
         self.assertEqual([g["partition"] for g in second["games"]], ["train", "valid"])
-        self.assertEqual(load(run / "i-000002/collection.json")["teacher"]["model"], first["candidate"]["weights"])
+        self.assertEqual(load(run / "i-000002/collection.json")["teacher"]["model"], f"i-{first['candidate']:06}/candidate.pt")
 
     def test_match_coverage_is_independent_of_training_weights(self):
         cfg = load(ROOT / "training/othello-run.json")

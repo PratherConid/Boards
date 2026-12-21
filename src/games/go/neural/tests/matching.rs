@@ -94,14 +94,6 @@ fn placement_matchers_are_independent_of_the_models_budget_channels() {
     cfg["playerLimits"][0][0] = json!(2);
     cfg["globalLimits"] = json!([1, null]);
     let game = Go::new(cfg.clone()).unwrap();
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    {
-        use crate::ai::Evaluate;
-        assert_ne!(
-            source.opening_rules(&Value::Null),
-            game.opening_rules(&Value::Null)
-        );
-    }
     assert_eq!(context(&game), [1., 0., 0., 0.5, 1., 1., 0., 0.5]);
     let codec = game.encoder().bind(&game, &model).unwrap();
     let placed = play(&game, &game.initial().unwrap(), &[0]);

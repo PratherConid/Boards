@@ -1,7 +1,6 @@
 """Resident inference worker for boards-ai. Standard output is a binary pipe."""
 
 import argparse
-import hashlib
 import io
 import json
 import struct
@@ -66,7 +65,6 @@ def serve(path: Path, device: str):
     manifest = {
         "ports": ports,
         "protocol": "boards-batch-v2",
-        "digest": hashlib.sha256(data).hexdigest(),
         "spec": runtime.spec,
         "runtime": backend.__name__,
         "device": device,

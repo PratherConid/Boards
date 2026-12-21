@@ -34,7 +34,7 @@ impl Pool {
     fn add(&mut self, declaration: Declaration) -> Result<()> {
         let weight = declaration.weight;
         let source = declaration
-            .prepare()
+            .prepare(self.items.len())
             .map_err(|e| format!("Source {}: {e}", self.items.len()))?;
         let total = self.cumulative.last().copied().unwrap_or(0);
         self.cumulative.push(
@@ -45,13 +45,6 @@ impl Pool {
         );
         self.items.push(source);
         Ok(())
-    }
-
-    pub fn read(path: &str) -> Result<Self> {
-        let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {path}: {e}"))?;
-        let mut pool = Self::default();
-        pool.load(serde_json::from_slice(&bytes).map_err(|e| e.to_string())?)?;
-        Ok(pool)
     }
 
     pub fn load(&mut self, value: Value) -> Result<()> {

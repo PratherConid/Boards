@@ -1,7 +1,5 @@
 """Stateful PyTorch operations. The caller supplies one batch and one update at a time."""
 
-import hashlib
-import io
 from copy import deepcopy
 from pathlib import Path
 
@@ -16,14 +14,10 @@ from runtime import inside
 
 ADAMW = {"betas": [0.9, 0.999], "eps": 1e-8, "weight_decay": 0.01}
 CLIP_NORM = 2.0
-OPTIMIZER = {"kind": "AdamW", "group": "all parameters", "clipNorm": CLIP_NORM, **ADAMW}
 
 
-def load(path, digest):
-    data = Path(path).read_bytes()
-    if hashlib.sha256(data).hexdigest() != digest:
-        raise ValueError(f"Checkpoint changed at {path}")
-    return torch.load(io.BytesIO(data), weights_only=True, map_location="cpu")
+def load(path):
+    return torch.load(path, weights_only=True, map_location="cpu")
 
 
 def save(path, state):
@@ -53,19 +47,14 @@ class Learner:
         save(path, {
             "weights": self.model.state_dict(), "optimizer": self.optimizer.state_dict(),
             "average": self.average.state_dict() if self.average else None,
-            "torch": torch.get_rng_state(),
-            "cuda": torch.cuda.get_rng_state() if self.device == "cuda" else None,
         })
 
-    def restore(self, path, digest):
-        state = load(path, digest)
+    def restore(self, path):
+        state = load(path)
         self.model.load_state_dict(state["weights"])
         self.optimizer.load_state_dict(state["optimizer"])
         if self.average:
             self.average.load_state_dict(state["average"])
-        torch.set_rng_state(state["torch"])
-        if self.device == "cuda":
-            torch.cuda.set_rng_state(state["cuda"])
 
     def weights(self, name):
         if name == "live":
@@ -77,7 +66,7 @@ class Learner:
     def freeze(self, weights):
         self.reference = Inference(deepcopy(self.weights(weights))).eval() if weights else None
 
-    def train_step(self, batch, lr, ownership, value_targets, groups, orientation=None, measure=False):
+    def train_step(self, batch, lr, ownership, value_targets, groups, orientation=None):
         if orientation:
             grid = self.spec["grid"]
             sides = tuple(reversed(grid["sideLens"]))
@@ -91,15 +80,10 @@ class Learner:
         objective = batch.objective(output, value_targets, ownership, self.reference)
         objective.loss.backward()
         norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), CLIP_NORM, error_if_nonfinite=True)
-        if measure:
-            before = [p.detach().clone() for p in self.model.parameters()]
         self.optimizer.step()
         if self.average:
             self.average.update_parameters(self.model)
         self.stats.add(groups, batch, objective, norm, CLIP_NORM)
-        if measure:
-            delta = [((p.detach() - old)**2).sum() for p, old in zip(self.model.parameters(), before, strict=True)]
-            return torch.stack(delta).sum().sqrt().item()
 
     def metrics(self):
         report = self.stats.report()
@@ -111,16 +95,9 @@ class Learner:
     def evaluate(self, batch, weights):
         output = self.weights(weights).eval()(*batch.inputs)
         losses = batch.losses(output, compare_final=True)
-        logp = batch.log_probs(output)
-        entropy = batch.reduce(-logp.exp() * logp, batch.sample)
-        counts = batch.reduce(torch.ones_like(logp), batch.sample)
-        # Bring all diagnostics back in one device transfer per batch.
-        fields = torch.stack([entropy / counts.log(), *losses.values()], dim=1)
-        values = output.outcomes().flatten(1)
-        width = values.shape[1]
-        data = torch.cat((values, fields), dim=1).cpu()
-        return {"values": data[:, :width].tolist(), "entropy": data[:, width].tolist(),
-                "losses": dict(zip(losses, data[:, width + 1:].T.tolist(), strict=True))}
+        # Transfer all per-row validation losses together.
+        rows = torch.stack(tuple(losses.values())).cpu().tolist()
+        return dict(zip(losses, rows, strict=True))
 
     def export(self, weights, path, metadata, inputs=None):
         model = self.weights(weights)

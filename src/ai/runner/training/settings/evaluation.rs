@@ -22,7 +22,7 @@ pub struct Evaluation {
 }
 
 impl Evaluation {
-    /// Both the standalone recipe file and the live match use this schedule.
+    /// Each weight counts pairs assigned to this source in one evaluation cycle.
     pub fn sources(&self, sources: &[Declaration]) -> Result<Vec<Declaration>> {
         if self.pairs_by_source.len() != sources.len() {
             return Err("Expected one quota per evaluation source.".into());

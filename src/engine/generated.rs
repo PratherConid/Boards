@@ -7,7 +7,6 @@ use crate::{
 };
 use serde::Deserialize;
 use serde_json::{json, Map, Value};
-use sha2::{Digest, Sha256};
 use std::path::Path;
 
 #[derive(Deserialize)]
@@ -122,15 +121,15 @@ pub fn resolve(input: &Value, board_seed: u32, setup_seed: u32) -> Result<(Value
     }
 }
 
-pub fn generate(program: &cleg::Origin) -> Result<(Graph, Value)> {
+pub fn generate(program: &cleg::Origin) -> Result<(Graph, Vec<String>)> {
     let mut fonts = Fonts::default();
-    let mut assets = json!({});
+    let mut assets = vec![];
     loop {
         match cleg::compile(&program.source, program.seed, &mut fonts)? {
             Output::Graph(g) => return Ok((g, assets)),
             Output::Font(name) => {
                 if !name.bytes().all(|c| c.is_ascii_alphanumeric() || c == b'-')
-                    || assets.get(&name).is_some()
+                    || assets.contains(&name)
                 {
                     return Err("Invalid Cleg font.".into());
                 }
@@ -138,7 +137,7 @@ pub fn generate(program: &cleg::Origin) -> Result<(Graph, Value)> {
                     .join("public/fonts/cleg")
                     .join(format!("{name}.ttf"));
                 let bytes = std::fs::read(file).map_err(|e| format!("Cannot load {name}: {e}"))?;
-                assets[&name] = json!(format!("{:x}", Sha256::digest(&bytes)));
+                assets.push(name.clone());
                 fonts.register(name, bytes);
             }
         }

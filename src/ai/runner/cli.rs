@@ -2,7 +2,7 @@
 //! training loop constructs Options directly without going through clap.
 mod play;
 
-use super::{describe, evaluate, generate, grid, replay_cli, training};
+use super::{describe, evaluate, generate, grid, replay_cli, schedule::Pool, training};
 use crate::Result;
 use clap::{error::ErrorKind, Parser};
 use serde_json::{json, Map, Value};
@@ -22,13 +22,28 @@ pub(super) fn fields(group: &impl serde::Serialize) -> Map<String, Value> {
     fields
 }
 
+/// Only the command line interprets a file as a single game, a source list
+/// or a saved training run. The scheduler receives resolved declarations.
+pub(super) fn read_pool(path: &str, paired: bool) -> Result<Pool> {
+    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {path}: {e}"))?;
+    let value: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    if value["format"] == training::Run::FORMAT {
+        return training::Run::parse(value)
+            .and_then(|run| run.pool(paired))
+            .map_err(|e| e.to_string());
+    }
+    let mut pool = Pool::default();
+    pool.load(value)?;
+    Ok(pool)
+}
+
 /// Generate, verify and train on Boards games.
 #[derive(Parser)]
 #[command(bin_name = "boards-ai", no_binary_name = true)]
 pub(super) enum Command {
     /// Train from self-play or saved games, or continue an existing run.
     Train(training::Args),
-    /// Verify committed files and data for a training run.
+    /// List committed game and match counts and check for missing or empty files.
     Archive { run: PathBuf },
     /// Score a JSONL file of paired matches.
     Evaluate { matches: PathBuf },
@@ -69,7 +84,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
     match command {
         Command::Train(args) => training::train(args).map_err(|e| e.to_string())?,
         Command::Archive { run } => training::audit(run).map_err(|e| e.to_string())?,
-        Command::Evaluate { matches } => println!("{}", json!(evaluate::report(&matches, None)?)),
+        Command::Evaluate { matches } => println!("{}", json!(evaluate::report(&matches)?)),
         Command::Selfplay(args) => println!("{}", generate(args.options()?)?),
         Command::Match(args) => println!("{}", generate(args.options()?)?),
         Command::Replay(args) => replay_cli::run(args)?,
@@ -78,7 +93,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
             inputs,
             game_config_matcher,
         } => {
-            let pool = sources.pool()?;
+            let pool = sources.pool(false)?;
             let grid = inputs.grid.as_ref();
             let (spec, sources) = if let Some(raw) = game_config_matcher {
                 let (model, sources) = super::describe_model(&pool, &inputs.encoder, grid, raw)?;

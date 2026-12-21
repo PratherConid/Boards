@@ -19,7 +19,7 @@ use std::path::PathBuf;
 
 #[derive(Args)]
 pub struct Sources {
-    /// Game config, recipe pool or saved game.
+    /// Game config, recipe pool, saved game or training run.json.
     #[arg(long, value_name = "FILE", conflicts_with = "sizes")]
     config: Option<String>,
     /// Comma-separated Othello sizes, e.g. 6,8,6x8.
@@ -28,9 +28,9 @@ pub struct Sources {
 }
 
 impl Sources {
-    pub fn pool(self) -> Result<Pool> {
+    pub fn pool(self, paired: bool) -> Result<Pool> {
         if let Some(path) = self.config {
-            return Pool::read(&path);
+            return super::read_pool(&path, paired);
         }
         let mut pool = Pool::default();
         for size in self.sizes {
@@ -152,7 +152,7 @@ impl Games {
         };
         Ok(Options {
             runtime: self.runtime,
-            pool: self.sources.pool()?,
+            pool: self.sources.pool(plan.paired())?,
             run: self.run,
             split: self.split,
             branch: self.branch,

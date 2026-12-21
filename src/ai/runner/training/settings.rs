@@ -1,4 +1,4 @@
-//! Frozen training settings. Player search options use the runner's plan
+//! Resolved training settings. Player search options use the runner's plan
 //! directly. Only the network factory interprets architecture parameters.
 mod evaluation;
 use evaluation::Evaluation;
@@ -18,7 +18,7 @@ use super::{
 use crate::ai::{grid::GridSpec, model::EncoderOptions, selfplay::Exploration};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, ops::Range, path::Path};
+use std::{collections::BTreeMap, path::Path};
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -58,28 +58,6 @@ pub enum TeacherPolicy {
     Promoted,
 }
 
-impl Search {
-    pub fn indices(&self, iteration: usize) -> Result<Range<usize>> {
-        if iteration == 1 {
-            return Ok(0..self.initial_games);
-        }
-        let offset = |i: usize| {
-            self.games
-                .checked_mul(i)
-                .and_then(|x| self.initial_games.checked_add(x))
-                .ok_or("Task index overflow.")
-        };
-        Ok(offset(iteration - 2)?..offset(iteration - 1)?)
-    }
-}
-
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
-#[serde(rename_all = "lowercase")]
-pub enum SplitBy {
-    Game,
-    Topology,
-}
-
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq)]
 #[serde(rename_all = "lowercase")]
 pub enum SampleBy {
@@ -100,7 +78,6 @@ pub struct Training {
     pub ownership: f64,
     pub surprise: bool,
     pub validation: f64,
-    pub split_by: SplitBy,
     pub sample_by: SampleBy,
     pub family_weights: BTreeMap<String, f64>,
     #[serde(rename = "cacheMiB")]
@@ -142,7 +119,7 @@ impl Settings {
             &mut data["training"],
             json!({
                 "learningRate":0.002, "decay":1., "averageDecay":0.98, "ownership":0., "surprise":false,
-                "validation":0.15, "splitBy":"game", "sampleBy":"game", "familyWeights":{}, "cacheMiB":256,
+                "validation":0.15, "sampleBy":"game", "familyWeights":{}, "cacheMiB":256,
                 "policyTarget":"lcb", "valueTargets":"terminal", "augmentGrid":false
             }),
         )?;
@@ -180,7 +157,7 @@ impl Settings {
         Ok(cfg)
     }
 
-    fn validate(&mut self, offline: bool) -> Result<()> {
+    pub(super) fn validate(&mut self, offline: bool) -> Result<()> {
         let t = &self.training;
         let s = &self.search;
         SearchPlan::SelfPlay(s.plan).validate()?;

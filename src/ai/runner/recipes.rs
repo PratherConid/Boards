@@ -1,9 +1,7 @@
-//! A source supplies an auditable recipe, a sampling family and (for saved
-//! games) a lineage shared by related trees. None depends on pool order.
+//! A source is a declared setup or a starting path in a saved game.
 use crate::{event::RuleEvent, generated, Result};
 use serde::{Deserialize, Serialize};
-use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
+use serde_json::Value;
 
 #[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
@@ -12,17 +10,13 @@ pub struct Declaration {
     #[serde(default = "unit_weight")]
     pub weight: usize,
     family: Option<String>,
-    lineage: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Origin {
     pub source: usize,
-    pub recipe: String,
     pub family: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub lineage: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub head: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -31,9 +25,7 @@ pub struct Origin {
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Description {
-    pub recipe: String,
     pub family: String,
-    pub lineage: Option<String>,
 }
 
 pub struct Setup {
@@ -43,48 +35,23 @@ pub struct Setup {
     pub rules: Option<usize>,
 }
 
-pub fn digest(data: &Value) -> String {
-    format!("{:x}", Sha256::digest(data.to_string().as_bytes()))
-}
-
-fn label(s: &str) -> bool {
-    !s.is_empty() && s == s.trim()
+fn check_family(family: &str) -> Result<()> {
+    if family.is_empty() || family != family.trim() {
+        return Err("Choose a nonempty family name without surrounding whitespace.".into());
+    }
+    Ok(())
 }
 
 impl Origin {
     pub fn validate(&self) -> Result<()> {
-        if !label(&self.family)
-            || self
-                .family
-                .strip_prefix("recipe:")
-                .is_some_and(|id| id != self.recipe)
-            || self
-                .family
-                .strip_prefix("tree:")
-                .is_some_and(|id| Some(id) != self.lineage.as_deref())
-            || self.recipe.len() != 64
-            || !self.recipe.bytes().all(|b| b.is_ascii_hexdigit())
-            || self.lineage.is_some() != self.head.is_some()
-            || self.lineage.as_deref().is_some_and(|s| !label(s))
-        {
-            return Err("Invalid recipe, family or saved-game lineage.".into());
-        }
-        Ok(())
+        check_family(&self.family)
     }
 }
 
-struct Saved {
-    lineage: String,
-    rules: usize,
-}
-
-/// Compute identity once per pool. In particular, drawing a new continuation
-/// must never rehash all the unplayed branches of the saved game.
 pub struct Source {
     input: Value,
-    recipe: String,
     family: String,
-    saved: Option<Saved>,
+    saved_rules: Option<usize>,
 }
 
 fn unit_weight() -> usize {
@@ -97,59 +64,28 @@ impl Declaration {
             recipe,
             weight: unit_weight(),
             family: None,
-            lineage: None,
         }
     }
 
-    pub fn prepare(self) -> Result<Source> {
+    pub fn prepare(self, index: usize) -> Result<Source> {
         let input = self.recipe;
-        let (recipe, saved) = if input.get("tree").is_some() {
+        let saved_rules = if input.get("tree").is_some() {
             if input["version"] != 1 || input["actionVersion"] != 1 {
                 return Err("Unsupported Boards record or action version.".into());
             }
-            let rules = serde_json::from_value(input["rulesVersion"].clone())
-                .map_err(|_| "Missing rules version.")?;
-            let recipe = digest(&json!([input["config"], input["tree"], rules]));
-            let id = input
-                .get("lineage")
-                .map(|s| s.as_str().ok_or("Invalid game lineage."))
-                .transpose()?;
-            if let (Some(a), Some(b)) = (id, &self.lineage) {
-                if a != b {
-                    return Err("Source lineage conflicts with the saved game.".into());
-                }
-            }
-            // All heads of an imported tree stay together even if it lacks an ID.
-            let lineage = id.or(self.lineage.as_deref()).unwrap_or(&recipe);
-            if !label(lineage) {
-                return Err("Invalid game lineage.".into());
-            }
-            let saved = Saved {
-                lineage: lineage.into(),
-                rules,
-            };
-            (recipe, Some(saved))
+            Some(
+                serde_json::from_value(input["rulesVersion"].clone())
+                    .map_err(|_| "Missing rules version.")?,
+            )
         } else {
-            if self.lineage.is_some() {
-                return Err("A lineage needs a saved game tree.".into());
-            }
-            (digest(&input), None)
+            None
         };
-        let family = match self.family {
-            Some(id) if !label(&id) || id.starts_with("recipe:") || id.starts_with("tree:") => {
-                return Err("Choose a nonempty family ID without surrounding whitespace or reserved prefixes 'recipe:' and 'tree:'.".into());
-            }
-            Some(id) => id,
-            None => match &saved {
-                Some(saved) => format!("tree:{}", saved.lineage),
-                None => format!("recipe:{recipe}"),
-            },
-        };
+        let family = self.family.unwrap_or_else(|| format!("source:{index}"));
+        check_family(&family)?;
         Ok(Source {
             input,
-            recipe,
             family,
-            saved,
+            saved_rules,
         })
     }
 }
@@ -176,22 +112,20 @@ impl Source {
         request: crate::ai::ModelRequest<'_>,
     ) -> Result<(crate::ai::Contract, Description)> {
         let input = &self.input;
-        let contract = if self.saved.is_none() && input["kind"] == "generated" {
+        let contract = if self.saved_rules.is_none() && input["kind"] == "generated" {
             generated::describe(input, request)?
         } else {
             crate::with_game(configuration(input).clone(), request)?
         };
         let entry = Description {
-            recipe: self.recipe.clone(),
             family: self.family.clone(),
-            lineage: self.saved.as_ref().map(|s| s.lineage.clone()),
         };
         Ok((contract, entry))
     }
 
     pub fn resolve(&self, source: usize, seeds: [u32; 2], branch: Option<usize>) -> Result<Setup> {
         let input = &self.input;
-        let (config, head, events, generator) = if self.saved.is_some() {
+        let (config, head, events, generator) = if self.saved_rules.is_some() {
             let head = branch
                 .or_else(|| input["head"].as_u64().and_then(|n| n.try_into().ok()))
                 .ok_or("Choose a starting node.")?;
@@ -211,9 +145,7 @@ impl Source {
         };
         let origin = Origin {
             source,
-            recipe: self.recipe.clone(),
             family: self.family.clone(),
-            lineage: self.saved.as_ref().map(|s| s.lineage.clone()),
             head,
             generator,
         };
@@ -221,7 +153,7 @@ impl Source {
             config,
             origin,
             branch: events,
-            rules: self.saved.as_ref().map(|s| s.rules),
+            rules: self.saved_rules,
         })
     }
 }

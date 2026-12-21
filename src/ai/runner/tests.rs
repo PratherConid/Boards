@@ -13,9 +13,21 @@ fn game_options(command: &str) -> Options {
 }
 
 #[test]
-fn resume_overrides_only_explicit_settings_in_each_group() {
-    let args =
-        "train --run saved --resume --past-occu 2 --root-noise-weight 0 --value-targets blend";
+fn resume_only_accepts_training_and_search_controls() {
+    for option in [
+        "--config run.json",
+        "--past-occu 2",
+        "--value-targets blend",
+        "--punish-early-resign",
+        "--initial-games 10",
+    ] {
+        let command = format!("train --run saved --resume {option}");
+        assert!(
+            Command::try_parse_from(command.split_whitespace()).is_err(),
+            "{option}"
+        );
+    }
+    let args = "train --run saved --resume --training-batch 8 --lr 0.01 --root-noise-weight 0";
     let Command::Train(train) = Command::try_parse_from(args.split_whitespace()).unwrap() else {
         unreachable!()
     };
@@ -25,9 +37,9 @@ fn resume_overrides_only_explicit_settings_in_each_group() {
         "training":{"policyTarget":"raw","valueTargets":"terminal"}
     });
     let mut expected = settings.clone();
-    expected["encoderOptions"]["pastOccu"] = json!(2);
+    expected["training"]["batch"] = json!(8);
+    expected["training"]["learningRate"] = json!(0.01);
     expected["search"]["exploration"]["rootNoiseWeight"] = json!(0.);
-    expected["training"]["valueTargets"] = json!("blend");
     train.apply(&mut settings).unwrap();
     assert_eq!(settings, expected);
 }

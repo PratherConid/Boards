@@ -8,7 +8,6 @@ use crate::game::Sampler;
 use bigdecimal::{BigDecimal, ToPrimitive};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, HashSet};
 
 #[derive(Serialize, Deserialize)]
@@ -19,19 +18,12 @@ pub struct Draw {
 }
 
 #[derive(Serialize, Deserialize)]
-pub struct Exposure {
-    family: String,
-    recipe: String,
-    decisions: usize,
-}
-
-#[derive(Serialize, Deserialize)]
 pub struct State {
     rng: u64,
     fresh: usize,
     blocked: usize,
     pending: Option<Draw>,
-    pub exposure: Vec<Exposure>,
+    pub exposure: BTreeMap<String, usize>,
 }
 
 impl State {
@@ -41,24 +33,7 @@ impl State {
             fresh: 0,
             blocked: 0,
             pending: None,
-            exposure: vec![],
-        }
-    }
-
-    fn observe(&mut self, loc: &Locator) {
-        let index = self
-            .exposure
-            .binary_search_by(|x| (&x.family, &x.recipe).cmp(&(&loc.family, &loc.recipe)));
-        match index {
-            Ok(i) => self.exposure[i].decisions += 1,
-            Err(i) => self.exposure.insert(
-                i,
-                Exposure {
-                    family: loc.family.clone(),
-                    recipe: loc.recipe.clone(),
-                    decisions: 1,
-                },
-            ),
+            exposure: BTreeMap::new(),
         }
     }
 }
@@ -107,8 +82,7 @@ pub struct Draws<'a> {
     pub used: usize,
     decisions: BTreeMap<String, usize>,
     batches: BTreeMap<(usize, usize), usize>,
-    unique: HashSet<(String, usize)>,
-    trace: Sha256,
+    unique: HashSet<(usize, usize)>,
 }
 
 impl<'a> Draws<'a> {
@@ -131,7 +105,6 @@ impl<'a> Draws<'a> {
             decisions: BTreeMap::new(),
             batches: BTreeMap::new(),
             unique: HashSet::new(),
-            trace: Sha256::new(),
         })
     }
 
@@ -154,10 +127,12 @@ impl<'a> Draws<'a> {
             self.deferred = rows;
             return false;
         }
-        self.state.observe(&draw.loc);
-        let key = (draw.loc.raw, draw.index);
-        self.trace.update(serde_json::to_vec(&key).unwrap());
-        self.unique.insert(key);
+        *self
+            .state
+            .exposure
+            .entry(draw.loc.family.clone())
+            .or_default() += 1;
+        self.unique.insert((draw.loc.id, draw.index));
         *self.decisions.entry(draw.loc.family).or_default() += 1;
         self.used += rows;
         true
@@ -186,7 +161,7 @@ impl<'a> Draws<'a> {
         json!({"samples":self.used,"sampleLimit":self.limit,"unusedRows":unused,
             "carriedRows":self.state.blocked as f64+self.fraction,"deferredRows":self.deferred,
             "constraint":reason,"decisions":self.decisions,"uniqueDecisions":self.unique.len(),
-            "trace":format!("{:x}",self.trace.finalize()),"batches":batches})
+            "batches":batches})
     }
 }
 
