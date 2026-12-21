@@ -1,5 +1,6 @@
 import { recordKey } from "../core/record.js";
 import type { EvaluatorInfo } from "../core/rules.js";
+import type { AlgorithmCapabilities } from "./capabilities.js";
 import type { ExternalId } from "./external.js";
 import { describeExternal, externalAlgorithm, externalIssue, isExternalEngine } from "./external-settings.js";
 import type {
@@ -8,17 +9,11 @@ import type {
 
 type Input = Record<string, unknown>;
 type GameAlgorithms = { readonly id: string; readonly samplers: readonly string[] };
-export type Preview = "analysis" | "sample" | "suggestion";
-interface ReviewOptions {
-  readonly preview: Preview;
-  readonly draft: boolean;
-  readonly continuous: boolean;
-}
 
 function sampler<Id extends SamplingId>(algorithm: Id, label: string) {
   return {
     label,
-    review: (): ReviewOptions => ({ preview: "sample", draft: true, continuous: false }),
+    capabilities: (): AlgorithmCapabilities => ({ preview: "sample", continuous: false, settings: {} }),
     available: (game: GameAlgorithms) => game.samplers.includes(algorithm),
     read(input: Input) {
       if (Object.keys(input).some(key => key !== "algorithm")) {
@@ -29,23 +24,30 @@ function sampler<Id extends SamplingId>(algorithm: Id, label: string) {
   };
 }
 
-export const algorithms = {
+type Algorithms = {
+  [Id in AlgorithmId]: {
+    label: string;
+    capabilities(engines?: ExternalEngines, selection?: EngineSettings<Id>): AlgorithmCapabilities;
+    available(game: GameAlgorithms, host: EngineHost): boolean;
+    read(input: Input, host: EngineHost, available?: EngineOptions): EngineSettings<Id>;
+  };
+};
+
+export const algorithms: Algorithms = {
   mcts: {
     label: "MCTS", available: () => true, read: readMcts,
-    review: () => ({ preview: "analysis", draft: true, continuous: false }),
+    capabilities: () => ({ preview: "analysis", continuous: false, settings: { visits: true, temperature: true } }),
   },
   random: sampler("random", "Random"),
   "random-no-eye-fill": sampler("random-no-eye-fill", "Random no-eye-fill"),
   gtp: externalAlgorithm("gtp"),
   uci: externalAlgorithm("uci"),
-} satisfies {
-  [Id in AlgorithmId]: {
-    label: string;
-    review(engines?: ExternalEngines, engineId?: string): ReviewOptions;
-    available(game: GameAlgorithms, host: EngineHost): boolean;
-    read(input: Input, host: EngineHost, available?: EngineOptions): EngineSettings<Id>;
-  };
 };
+
+export function algorithmCapabilities<Id extends AlgorithmId>(settings: EngineSettings<Id>, engines?: ExternalEngines) {
+  const id: Id = settings.algorithm;
+  return algorithms[id].capabilities(engines, settings);
+}
 
 export function availableAlgorithms(game: GameAlgorithms, host: EngineHost): AlgorithmId[] {
   return (Object.keys(algorithms) as AlgorithmId[]).filter(id => algorithms[id].available(game, host));

@@ -7,13 +7,16 @@ export interface GameSetupSelection {
   readonly previewDetail?: string;
 }
 
-export interface GameSetup {
+/** Loading may outlive an edit. Only the dialog can run the synchronous
+ * commit that updates dependent fields and selects the game to preview. */
+export type SetupCommit = () => GameSetupSelection;
+
+export type GameSetup = {
   readonly fields?: HTMLFieldSetElement;
   /** Place the shared board preview here instead of after all game fields. */
   readonly previewAfter?: HTMLElement;
   begin?(): void;
-  read(): GameSetupSelection | Promise<GameSetupSelection>;
-}
+} & ({ read: SetupCommit } | { prepare(): Promise<SetupCommit> });
 
 export type SetupChanged = (delayMs?: number) => void;
 export type InstallGameSetup = (host: HTMLElement, changed: SetupChanged) => GameSetup;

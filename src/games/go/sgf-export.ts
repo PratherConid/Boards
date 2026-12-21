@@ -3,7 +3,7 @@ import { outcomeOf } from "../../core/rules.js";
 import type { BoardGraph } from "../../core/board.js";
 import type { OpenGame, SavedGame } from "../catalog.js";
 import { exchangeLines } from "../record-lines.js";
-import type { GoDefinition } from "./config.js";
+import { sgfRuleName } from "./sgf-rules.js";
 import { sgfCoordinates } from "./sgf.js";
 
 function sgfBoard(board: BoardGraph) {
@@ -20,23 +20,10 @@ function sgfBoard(board: BoardGraph) {
   return new Set(labels).size === labels.length ? { width, height, labels } : undefined;
 }
 
-function ruleName(rules: GoDefinition["rules"]): string | undefined {
-  if (rules.seatCount !== 2 || rules.stones.length !== 2 || rules.turns.length !== 2 || rules.turns[0].player === rules.turns[1].player
-      || rules.turns.some(turn => turn.stones.length !== 1 || turn.stones[0] !== turn.player + 1 || turn.friendly.length || turn.protected.length)
-      || rules.forcedPassOnly || rules.maxPlies != null || rules.globalLimits.some(limit => limit !== null)
-      || rules.playerLimits.some(row => row.some(limit => limit !== null))) return undefined;
-  if (!rules.stoneOwners.every((seats, color) => seats.length === 1 && seats[0] === color)) return undefined;
-  const { koRule, scoreRule, allowSuicide } = rules;
-  if (scoreRule === "territory" && koRule === "simple" && !allowSuicide) return "Japanese";
-  if (scoreRule !== "area") return undefined;
-  if (allowSuicide) return koRule === "positional" ? "Tromp-Taylor" : koRule === "situational" ? "New Zealand" : undefined;
-  return koRule === "positional" ? "Chinese" : koRule === "simple" ? "Boards simple ko" : "Boards situational superko";
-}
-
 function profile({ info, config }: OpenGame) {
   if (config.game !== "go" || info.board.vertices.length > 52 ** 2) return undefined;
   const board = sgfBoard(info.board);
-  const name = ruleName(config.rules);
+  const name = sgfRuleName(config.rules);
   const komi = config.rules.komi[1] - config.rules.komi[0];
   if (!board || !name || !/^-?\d+(\.\d+)?$/.test(String(komi))) return undefined;
   return { ...board, name, komi, rules: config.rules };

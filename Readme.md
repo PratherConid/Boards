@@ -65,14 +65,14 @@ In **New game → Players**, choose **AI** for any seat. The default MCTS budget
 - **Play AI moves.** Set **Moves to play** under **AI → Position analysis** and press **Play AI move**. The count includes player decisions only. Automatic passes and chance events do not use it up. Starting in review keeps the entire run on a variation even if it reaches the live node. Multi-move runs pause assigned local AI seats. Stop with **Stop AI moves**, Escape or `cancel`. Navigating away also stops the run. A live online move is a real submission, and the run stops at another player's turn.
 - **Go and Quantum Go.** Enable **Show estimated ownership** after analyzing. A square on an empty site means one stone color occupied or surrounded it in a majority of the sampled positions. The square grows with agreement. Pending Quantum Go resolutions are excluded. This is a search estimate and has no effect on scoring.
 
-The browser command bar and terminal share these commands. A reused search tree can contribute earlier visits to the displayed total.
+The browser command bar and terminal share these commands. MCTS and the random algorithms can continue a partial move. Finish or cancel the selection first for GTP and UCI. Only MCTS and GTP engines with a **Visits per move** setting accept a visit count. A reused search tree can contribute earlier visits to the displayed total.
 
 | Command | Example |
 | --- | --- |
 | `analyze [visits]` | After `play e2`, `analyze 200` evaluates continuations from e2. |
 | `ai [visits] [moves]` | `ai 200 5` plays up to five decisions at 200 visits each. |
-| `em [moves]` | `em 5` plays up to five decisions using the current browser budget or the terminal default. |
-| `temp value` | `temp 0.5` changes the temperature for manual AI moves. Each automated seat has its own setting. |
+| `em [moves]` | `em 5` plays up to five decisions using the current algorithm and settings. |
+| `temp value` | `temp 0.5` changes the temperature for manual MCTS moves. Each automated seat has its own setting. |
 
 ### Built-in evaluators
 
@@ -421,6 +421,17 @@ Run `npm run test:browser -- /path/to/chromium` for a browser smoke test using a
 ### Exchange Chess and Go records
 
 **Import game or preset** and the terminal `record` command accept one PGN or Go SGF game per file. PGN imports Chess and Chess960 moves, including FEN starts and nested variations. Go SGF imports rectangular boards, root setup stones, komi, passes, and variations. SGF coordinates support up to 52 points per side. Use Boards JSON for larger boards. Both import the declared main-line result. Comments and board markup are omitted. [PGN specification](https://www.saremba.de/chessgml/standards/pgn/pgn-complete.htm) · [SGF specification](https://www.red-bean.com/sgf/sgf4.html) · [Go SGF properties](https://www.red-bean.com/sgf/go.html)
+
+The SGF `RU` property selects one [Boards rule profile](src/games/go/sgf-rules.ts) for the whole game. Put it in the root node or omit it to use **Boards situational superko**. Matching ignores case and extra whitespace. An empty, unrecognized or misplaced name stops import and reports the value. Export uses the canonical name. These profiles cover scoring, ko and suicide. Komi comes from `KM` and defaults to zero.
+
+| Exported name | Other accepted names | Scoring | Ko | Suicide |
+| --- | --- | --- | --- | --- |
+| Boards situational superko | AGA | Area | Situational superko | No |
+| Boards simple ko | | Area | Simple | No |
+| Japanese | Korean | Territory | Simple | No |
+| Chinese | | Area | Positional superko | No |
+| New Zealand | NZ, NewZealand, New-Zealand, New_Zealand | Area | Situational superko | Yes |
+| Tromp-Taylor | Tromp Taylor, TrompTaylor, Tromp_Taylor | Area | Positional superko | Yes |
 
 Use **More** to export PGN from standard Chess or Chess960 and SGF from compatible two-color rectangular Go. The terminal `save` command chooses the format from the filename. Terminal saves and `import:goes` outputs must stay inside the Boards repository. You can read input files from other directories. Interchange files follow the live line and can extend it through a stored continuation. Boards JSON preserves the exact live position, each control and chance event, and clocks.
 

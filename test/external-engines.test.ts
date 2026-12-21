@@ -96,6 +96,14 @@ test("a fixed-rules GTP executable plays without any extensions, model or visit 
     { config: { ...config, rules: { ...config.rules, koRule: "positional" } } }, { operation: "continuous" }]) {
     await request("/ai", { ...body(), ...bad }, {}, 400);
   }
+  // Reject unsupported operations and settings before replaying even the first event.
+  const beforeReplay = async (overrides: object) => (await request<{ error: string }>("/ai", {
+    ...body(), line: [{ kind: "invalid" }], ...overrides,
+  }, {}, 400)).data.error;
+  assert.match(await beforeReplay({ operation: "play", prefix: [0] }), /Finish or cancel/);
+  assert.match(await beforeReplay({ settings: {
+    ...settings, engineId: "tunable", gnuGoMonteCarlo: false, gnuGoMcGamesPerLevel: 1,
+  } }), /Monte Carlo/);
 });
 
 test("an expired waiter cannot interrupt a running engine, cancellation retires it, and reuse is keyed", { timeout: 10_000 }, async t => {

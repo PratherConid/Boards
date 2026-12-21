@@ -11,11 +11,12 @@ import { uci } from "./browser/uci.mjs";
 import { selfPlay } from "./browser/self-play.mjs";
 import { online, rooms } from "./browser/online.mjs";
 import { workspace } from "./browser/workspace.mjs";
+import { setup } from "./browser/setup.mjs";
 
 const chrome = process.argv[2] ?? process.env.BOARDS_CHROMIUM;
 if (!chrome) throw new Error("Pass the path to Chromium or set BOARDS_CHROMIUM.");
 const scenarios = new Map([
-  desktop, mobile, workspace, touch, localHistory, projection, cleg, dots, variants, webgl, online, rooms, records, selfPlay, ai, uci,
+  desktop, mobile, workspace, touch, localHistory, projection, cleg, setup, dots, variants, webgl, online, rooms, records, selfPlay, ai, uci,
 ].map(run => [run.name, run]));
 const registries = new Map([[ai, registryAt], [uci, uciRegistry]]);
 const requested = process.argv.slice(3);

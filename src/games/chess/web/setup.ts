@@ -103,9 +103,8 @@ export const installChessSetup: InstallGameSetup = (host, changed) => {
     fields,
     previewAfter: editor.programField,
     begin() { editor.begin(); opening.begin(); },
-    async read() {
-      const { board: graph } = await editor.read();
-      const { board, key, name, custom: editingPosition, seed } = opening.read(graph);
+    prepare: editor.withBoard(({ board: graph }) => {
+      const { board, key, name, custom: editingPosition, seed } = opening.apply(graph);
       if (!editingPosition) fromXiangqi = name === "xiangqi";
       element("chess-xiangqi-help").hidden = name !== "xiangqi";
       element("chess-wrap-help").hidden = board.variant !== "cylinder";
@@ -123,6 +122,6 @@ export const installChessSetup: InstallGameSetup = (host, changed) => {
       return {
         config: { ...config, checkAttackOnKing: checkKing.checked, drawLimits, ...centers, ...extensions() },
       };
-    },
+    }),
   };
 };

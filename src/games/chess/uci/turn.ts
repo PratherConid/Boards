@@ -1,3 +1,4 @@
+import { wholeMoveIssue } from "../../../ai/capabilities.js";
 import type { ExternalPosition, ExternalRunner } from "../../../ai/external.js";
 import type { EngineReport, Evaluation, ReportProgress, SearchRequest } from "../../../ai/protocol.js";
 import type { MoveChoice } from "../../../core/move.js";
@@ -18,7 +19,8 @@ export async function uciMove({ config, board, line, input }: ExternalPosition,
   run: ExternalRunner<"uci">, progress?: ReportProgress): Promise<EngineReport<"uci">> {
   const { root, settings, operation, stopAt } = request;
   if (config.game !== "chess") throw new Error("UCI is only available for chess.");
-  if (root.prefix.length) throw new Error("Finish or cancel the current selection before requesting a UCI move.");
+  const issue = wholeMoveIssue(root.prefix);
+  if (issue) throw new Error(issue);
   const setup = inspectUciGame(config);
   if (!setup.position) throw new Error(setup.issue);
   const choices = new Map<string, MoveChoice>();

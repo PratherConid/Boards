@@ -25,8 +25,7 @@ export const installDotsSetup: InstallGameSetup = (host, changed) => {
   return {
     fields: panel,
     begin: constructor.begin,
-    async read() {
-      const { board, seed } = await constructor.read();
+    prepare: constructor.withBoard(({ board, seed }) => {
       const source = selector.value;
       if (selection?.board !== board || selection.source !== source) {
         const faces = selectClegFaces(board, source, seed);
@@ -35,6 +34,6 @@ export const installDotsSetup: InstallGameSetup = (host, changed) => {
       }
       const { faces } = selection;
       return { config: { game: "dots", board, faces }, previewDetail: `${faces.length} claimable ${faces.length === 1 ? "shape" : "shapes"}` };
-    },
+    }),
   };
 };

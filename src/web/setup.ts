@@ -68,6 +68,8 @@ export function installSetup(create: (request: SetupRequest, signal: AbortSignal
   }
 
   async function update(request: number) {
+    const current = () => request === generation && dialog.open;
+    if (!current()) return;
     const setup = setups.get(game.value)!;
     for (const item of setups.values()) {
       if (item.fields) item.fields.hidden = item.fields.disabled = item !== setup;
@@ -78,15 +80,16 @@ export function installSetup(create: (request: SetupRequest, signal: AbortSignal
     if (online.disabled && mode.value === "online") mode.value = "local";
     onlineFields.hidden = onlineFields.disabled = mode.value !== "online";
     try {
-      const { config, title, previewDetail } = await setup.read();
-      if (request !== generation) return;
+      const commit = "prepare" in setup ? await setup.prepare() : setup.read;
+      if (!current()) return;
+      const { config, title, previewDetail } = commit();
       const start = open(config);
       showPreview(start, previewDetail);
       error.textContent = "";
       prepared = { config: start.config, title: title || start.info.title };
       submit.disabled = !!submission;
     } catch (failure) {
-      if (request !== generation) return;
+      if (!current()) return;
       // Keep the preview's space while editing an incomplete board or rule.
       previewBoard.hidden = true;
       holder.append(error);
@@ -173,8 +176,8 @@ export function installSetup(create: (request: SetupRequest, signal: AbortSignal
     titleField.value = "";
     assignments.reset();
     for (const setup of setups.values()) setup.begin?.();
-    refresh();
     dialog.showModal();
+    refresh();
     game.focus();
   };
 }

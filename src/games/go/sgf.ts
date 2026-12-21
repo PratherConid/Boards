@@ -3,6 +3,7 @@ import { placeStone } from "./move.js";
 import type { GameResult } from "../../core/rules.js";
 import { gameRecordHeader, openGame, type SavedGame } from "../catalog.js";
 import { goRectangle, rectangleSource, standardGoOptions } from "./config.js";
+import { readSgfRules } from "./sgf-rules.js";
 import { readSgfTree, type SgfNode } from "./sgf-tree.js";
 
 export const sgfCoordinates = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ";
@@ -75,21 +76,20 @@ export function importSgf(source: string, fallbackTitle: string): SavedGame {
   if (first !== "B" && first !== "W") throw new Error("Starting SGF color must be B or W.");
   const komi = Number(single(root, "KM") ?? "0");
   if (!Number.isFinite(komi)) throw new Error("Invalid SGF komi.");
-  const rulesName = single(root, "RU") ?? "";
-  const territory = /japanese|korean/i.test(rulesName);
-  const suicide = /new zealand|tromp.taylor/i.test(rulesName);
+  const rules = readSgfRules(single(root, "RU"));
   const base = { ...standardGoOptions(), board: goRectangle(width, height), cleg: { source: rectangleSource(width, height), seed: 0 } };
   const game = openGame({ game: "go", rules: {
     ...base, setup: rootStones(root, width, height), turns: first === "W" ? [...base.turns].reverse() : base.turns,
-    komi: [Math.max(0, -komi), Math.max(0, komi)], scoreRule: territory ? "territory" : "area",
-    koRule: territory || rulesName === "Boards simple ko" ? "simple" : /chinese|tromp.taylor/i.test(rulesName) ? "positional" : "situational",
-    allowSuicide: suicide,
+    komi: [Math.max(0, -komi), Math.max(0, komi)], ...rules,
   } });
   const imported: number[] = [];
   for (const node of nodes) {
     const previous = node.parent === null ? 0 : imported[node.parent];
     const black = single(node, "B"), white = single(node, "W");
     if (black !== undefined && white !== undefined) throw new Error("An SGF node can record one move.");
+    if (node !== root && node.properties.has("RU")) {
+      throw new Error(`Specify SGF rules (RU) ${JSON.stringify(single(node, "RU"))} in the root node.`);
+    }
     if (node !== root && ["AB", "AW", "AE", "PL"].some(key => node.properties.has(key))) {
       throw new Error("Import SGF setup stones and the starting color in the root node.");
     }

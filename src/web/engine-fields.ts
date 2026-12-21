@@ -1,7 +1,8 @@
-import { algorithms, availableAlgorithms, defaultAlgorithm, readEngine } from "../ai/settings.js";
+import { algorithmCapabilities, algorithms, availableAlgorithms, defaultAlgorithm, readEngine } from "../ai/settings.js";
+import { requireSetting, type AlgorithmSetting, type CommandSetting } from "../ai/capabilities.js";
 import { engineOptions } from "../ai/options.js";
 import type { OpenGame } from "../games/catalog.js";
-import type { AlgorithmId, EngineChoice, EngineOptions, EngineSettings } from "../ai/types.js";
+import type { AlgorithmId, EngineChoice, EngineOptions, EngineSettings, ExternalEngines } from "../ai/types.js";
 import { label } from "./dom.js";
 import { browserModels } from "./browser-models.js";
 import { discoverServer, serverInfo } from "./inference.js";
@@ -11,9 +12,9 @@ import { uciFields } from "../games/chess/web/uci-fields.js";
 
 export type Field = <T extends HTMLInputElement | HTMLSelectElement>(title: string, name: string, control: T) => T;
 
-export interface AlgorithmEditor {
-  readonly engineId?: string;
+export interface AlgorithmEditor<Id extends AlgorithmId = AlgorithmId> {
   readonly note?: HTMLElement;
+  readonly controls: Partial<Record<AlgorithmSetting, HTMLInputElement | HTMLSelectElement>>;
   /** Return true when discovery changes the selected settings or model. */
   update(context: {
     host: EngineChoice["host"];
@@ -21,9 +22,7 @@ export interface AlgorithmEditor {
     serverChanged: boolean;
   }): boolean;
   enable(enabled: boolean): void;
-  read(): EngineSettings;
-  setTemperature?(value: number): void;
-  setVisits?(value: number): void;
+  selection(): EngineSettings<Id>;
 }
 
 const editors: Record<AlgorithmId, ((field: Field, initial?: EngineChoice) => AlgorithmEditor) | null> = {
@@ -59,6 +58,8 @@ export function engineFields(prefix: string, game: OpenGame, serverOnly = false,
   fields.append(options, note);
   const selectedHost = () => host.value === "server" ? "server" : "browser";
   let editor: AlgorithmEditor | undefined;
+  let available: EngineOptions | undefined;
+  let engines: ExternalEngines | undefined;
   const selectedAlgorithm = () => algorithm.value as AlgorithmId;
   const selections = new Map<EngineChoice["host"], AlgorithmId>();
   if (initial) selections.set(initial.host, initial.algorithm);
@@ -80,7 +81,8 @@ export function engineFields(prefix: string, game: OpenGame, serverOnly = false,
     const id = game.info.id;
     const server = remote ? serverInfo() : undefined;
     const files = remote ? server?.checkpoints[id] : browserModels.get(id);
-    const available = engineOptions(game, files, server ? server.engines[id] ?? {} : undefined);
+    engines = server ? server.engines[id] ?? {} : undefined;
+    available = engineOptions(game, files, engines);
     return editor.update({ available, host: activeHost, serverChanged });
   }
 
@@ -121,28 +123,29 @@ export function engineFields(prefix: string, game: OpenGame, serverOnly = false,
   host.onchange = chooseHost;
   algorithm.onchange = () => { selections.set(selectedHost(), selectedAlgorithm()); mount(); };
   chooseHost();
+  const capabilities = () => editor
+    ? algorithmCapabilities(editor.selection(), engines) : algorithms[selectedAlgorithm()].capabilities();
+  function commandControl(name: CommandSetting) {
+    requireSetting(capabilities(), name);
+    const control = editor?.controls[name];
+    if (!control) throw new Error(`Missing AI control for ${name}.`);
+    return control;
+  }
   return {
-    fields,
-    review() {
-      // Editing a visit budget or model must not hide the engine's controls.
-      const engines = selectedHost() === "server" ? serverInfo()?.engines[game.info.id] : undefined;
-      return algorithms[selectedAlgorithm()].review(engines, editor?.engineId);
-    },
+    fields, capabilities,
     setGame(next: OpenGame) { game = next; update(); },
     refreshBrowserModels() { return selectedHost() === "browser" && update(); },
     show(enabled: boolean) { fields.hidden = !enabled; enable(); },
     setTemperature(value: number) {
-      if (!editor?.setTemperature) throw new Error("This algorithm does not use temperature.");
-      editor.setTemperature(value);
+      commandControl("temperature").value = String(value);
       fields.dispatchEvent(new Event("change", { bubbles: true }));
     },
-    setVisits(value: number) {
-      if (!editor?.setVisits) throw new Error("This algorithm does not use visits.");
-      editor.setVisits(value);
-    },
-    read(): EngineChoice {
+    read(visits?: number): EngineChoice {
       const host = selectedHost();
-      const settings = editor?.read() ?? readEngine({ algorithm: algorithm.value }, host);
+      const budget = visits === undefined ? undefined : commandControl("visits");
+      const input = editor?.selection() ?? { algorithm: selectedAlgorithm() };
+      const settings = readEngine(budget ? { ...input, visits } : input, host, available);
+      if (budget) budget.value = String(visits);
       return { ...settings, host };
     },
   };

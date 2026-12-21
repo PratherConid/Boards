@@ -80,6 +80,31 @@ test("Boards JSON and PGN preserve custom Chess draw limits and the FEN counter"
   }
 });
 
+test("SGF rule names match whole aliases and round-trip through one canonical profile", () => {
+  for (const [input, name, score, ko, suicide] of [
+    [undefined, "Boards situational superko", "area", "situational", false],
+    ["AGA", "Boards situational superko", "area", "situational", false],
+    ["  BOARDS   Simple ko ", "Boards simple ko", "area", "simple", false],
+    ["Korean", "Japanese", "territory", "simple", false],
+    ["chinese", "Chinese", "area", "positional", false],
+    ["NZ", "New Zealand", "area", "situational", true],
+    ["Tromp Taylor", "Tromp-Taylor", "area", "positional", true],
+  ] as const) {
+    const session = readMatchFile("game.sgf", `(;SZ[3]${input === undefined ? "" : `RU[${input}]`})`);
+    const { config } = session;
+    assert.ok(config.game === "go");
+    const { scoreRule, koRule, allowSuicide } = config.rules;
+    assert.deepEqual([scoreRule, koRule, allowSuicide], [score, ko, suicide]);
+    const exported = writeMatchFile("game.sgf", session);
+    assert.ok(exported.includes(`RU[${name}]`));
+    assert.deepEqual(readMatchFile("game.sgf", exported).config, config);
+  }
+  for (const value of ["", "Not Japanese", "Chinese + Korean", "TrompXTaylor"]) {
+    assert.throws(() => readMatchFile("game.sgf", `(;RU[${value}])`), { message: `Unrecognized SGF rules (RU) "${value}".` });
+  }
+  assert.throws(() => readMatchFile("game.sgf", "(;SZ[3];B[aa](;W[ab])(;RU[Japanese]W[ba]))"), /RU.*Japanese.*root/);
+});
+
 test("SGF imports rectangular setup, both pass conventions, a variation, and the original result", () => {
   const source = String.raw`(;GM[1]FF[4]SZ[5:4]KM[-2.5]PL[W]AB[aa:ba]C[comment with \] bracket]RE[W+0.5]
     ;W[cc](;B[dd];W[];B[tt])(;B[ea]))`;

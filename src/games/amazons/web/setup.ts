@@ -76,9 +76,8 @@ export const installAmazonsSetup: InstallGameSetup = (host, changed) => {
     fields,
     previewAfter: editor.programField,
     begin() { editor.begin(); opening.begin(); },
-    async read() {
-      const { board: graph } = await editor.read();
-      const { board, key, custom, seed } = opening.read(graph);
+    prepare: editor.withBoard(({ board: graph }) => {
+      const { board, key, custom, seed } = opening.apply(graph);
       element("amazons-wrap-help").hidden = board.variant !== "cylinder";
       position.disabled = !custom;
       if (custom && editing !== key) {
@@ -87,6 +86,6 @@ export const installAmazonsSetup: InstallGameSetup = (host, changed) => {
       editing = custom ? key : undefined;
       const start = custom ? { position: position.value.trim() } : seed === undefined ? {} : { seed };
       return { config: { game: "amazons", ...board, ...start, programs: programs() } };
-    },
+    }),
   };
 };

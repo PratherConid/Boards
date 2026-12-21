@@ -42,7 +42,7 @@ export function installStartingPosition<Layout>(options: OpeningOptions<Layout>,
 
   return {
     begin() { random = undefined; },
-    read(graph: EmbeddedGraph) {
+    apply(graph: EmbeddedGraph) {
       if (previous?.graph !== graph) {
         const board = options.classify(graph);
         previous = { graph, board, key: JSON.stringify(board) };

@@ -1,26 +1,24 @@
+import type { AlgorithmSetting } from "../ai/capabilities.js";
 import type { ExternalAlgorithms, ExternalId, ProgramSelection } from "../ai/external.js";
 import { externalIssue } from "../ai/external-settings.js";
-import { readEngine } from "../ai/settings.js";
 import type { EngineOptions, EngineSettings } from "../ai/types.js";
 import { label } from "./dom.js";
 import type { AlgorithmEditor, Field } from "./engine-fields.js";
 import { modelChoices, resourceChoices } from "./engine-inputs.js";
 
 type Info<Id extends ExternalId> = ExternalAlgorithms[Id]["info"];
-type Controls<Id extends ExternalId> = Record<Exclude<keyof ExternalAlgorithms[Id]["settings"], keyof ProgramSelection>,
-  HTMLSelectElement | HTMLInputElement>;
+type Controls<Id extends ExternalId> = Record<AlgorithmSetting<Id>, HTMLSelectElement | HTMLInputElement>;
 
 interface ProtocolFields<Id extends ExternalId> {
   controls: Controls<Id>;
   select(program: ProgramSelection, engine?: Info<Id>): EngineSettings<Id>;
   configure?(engine?: Info<Id>): void;
-  setVisits?(value: number): void;
 }
 
 /** The program picker owns discovery, resource identity and form state.
  * Each protocol controls which of its settings belong to the selection. */
 export function externalFields<Id extends ExternalId>(id: Id, field: Field, saved: ProgramSelection | undefined,
-  build: () => ProtocolFields<Id>): AlgorithmEditor {
+  build: () => ProtocolFields<Id>): AlgorithmEditor<Id> {
   const engine = field("Engine", "engine", document.createElement("select"));
   const model = field("Model", "model", document.createElement("select"));
   engine.required = model.required = true;
@@ -69,9 +67,8 @@ export function externalFields<Id extends ExternalId>(id: Id, field: Field, save
   }
 
   return {
-    get engineId() { return engine.value; },
+    selection, controls: editor.controls, enable,
     note: issue,
-    enable, setVisits: editor.setVisits,
     update(context) {
       const previousEngine = engine.value, previousModel = model.value;
       available = context.available;
@@ -83,6 +80,5 @@ export function externalFields<Id extends ExternalId>(id: Id, field: Field, save
       return engine.value !== previousEngine || model.value !== previousModel
         || Boolean(engine.value && context.serverChanged);
     },
-    read() { return readEngine(selection(), "server", available); },
   };
 }

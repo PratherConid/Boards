@@ -2,7 +2,7 @@ import type { EngineChoice } from "../../../ai/types.js";
 import type { Field } from "../../../web/engine-fields.js";
 import { configureInteger, integerField } from "../../../web/engine-inputs.js";
 import { externalFields } from "../../../web/external-fields.js";
-import { uciLimits, type UciEngineInfo, type UciSettings } from "../uci/settings.js";
+import { activeUciSettings, uciLimits, type UciEngineInfo, type UciSettings } from "../uci/settings.js";
 
 export function uciFields(field: Field, initial?: EngineChoice) {
   const saved = initial?.algorithm === "uci" ? initial : undefined;
@@ -24,9 +24,10 @@ export function uciFields(field: Field, initial?: EngineChoice) {
     if (saved) drafts.set(saved.engineId, saved);
     let active: UciEngineInfo | undefined;
     function options(engine?: UciEngineInfo) {
+      const enabled = activeUciSettings(engine);
       return {
-        ...(engine?.capabilities.skillLevel && { skillLevel: skillLevel.valueAsNumber }),
-        ...(engine?.capabilities.multiPv && { multiPv: multiPv.valueAsNumber }),
+        ...(enabled.skillLevel && { skillLevel: skillLevel.valueAsNumber }),
+        ...(enabled.multiPv && { multiPv: multiPv.valueAsNumber }),
       };
     }
     return {

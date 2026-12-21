@@ -73,6 +73,11 @@ function controls({ send, evaluate, waitFor }) {
     await send("Emulation.setTouchEmulationEnabled", { enabled: true, maxTouchPoints: 2 });
     await waitFor("window.innerWidth === 320");
   };
+  const command = text => evaluate(`(() => {
+    document.getElementById("command-input").value = ${JSON.stringify(text)};
+    document.getElementById("command-form").requestSubmit();
+    return document.getElementById("command-output").textContent;
+  })()`);
   const setupFields = options => evaluate(`(() => {
     for (const [id, value] of Object.entries(${JSON.stringify(options)})) {
       const field = document.getElementById(id);
@@ -94,7 +99,7 @@ function controls({ send, evaluate, waitFor }) {
   return {
     click, square, historyNode, viewedNode, historyState, center, boardCenter, clearColor,
     mouseClickControl, mouseClick, tap, activate, boardBounds, focusedControlsAligned,
-    viewport, phone, setupFields, submitSetup, startGame,
+    viewport, phone, command, setupFields, submitSetup, startGame,
   };
 }
 

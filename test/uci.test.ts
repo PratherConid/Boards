@@ -38,7 +38,7 @@ test("UCI belongs to server chess and only offers options declared by the instal
   t.after(() => registry.close());
   const installed = registry.catalog.chess;
   const available = engineOptions(session.game, [], installed);
-  assert.equal(algorithms.uci.review(installed, "example").preview, "suggestion");
+  assert.equal(algorithms.uci.capabilities(installed, settings).preview, "suggestion");
   assert.deepEqual(readEngine(settings, "server", available), settings);
   for (const extra of [{ skillLevel: 0 }, { multiPv: 1 }, { modelId: "a" }, { limit: "nodes\nquit" },
     { budget: 0 }, { budget: 1.5 }, { args: ["quit"] }]) {

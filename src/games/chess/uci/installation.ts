@@ -1,3 +1,4 @@
+import { operationIssue } from "../../../ai/capabilities.js";
 import { programLaunch, type EngineProgram } from "../../../server/external-engines/program.js";
 import type { Installation } from "../../../server/external-engines/registry.js";
 import { resolveUciCapabilities } from "./capabilities.js";
@@ -10,11 +11,8 @@ export function installUci(program: EngineProgram, input: unknown): Installation
   return {
     game: "chess", algorithm: "uci", info,
     task(turn, progress) {
-      const issue = uciSettingsIssue(info, turn.settings, turn);
+      const issue = uciSettingsIssue(info, turn.settings, turn) ?? operationIssue(capabilities, turn.operation, []);
       if (issue) throw new Error(issue);
-      if (turn.operation === "continuous" && !capabilities.continuous) {
-        throw new Error("This UCI engine does not support live analysis.");
-      }
       return {
         ...programLaunch(program, turn),
         initialize: process => initializeUci(process, capabilities),

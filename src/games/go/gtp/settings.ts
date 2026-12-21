@@ -21,6 +21,17 @@ export const gnuGoLevelRange = { min: 0, max: 10, default: 10 } as const;
 // at most one million simulations at the highest supported level.
 export const gnuGoMcGamesPerLevelRange = { min: 1, max: 100_000, default: 8_000 } as const;
 
+export function activeGtpSettings(engine?: GtpEngineInfo, settings?: GtpSettings) {
+  const caps = engine?.capabilities;
+  const gnuGoMonteCarlo = !!caps?.gnuGoMonteCarlo;
+  return {
+    visits: !!caps?.visits,
+    gnuGoLevel: !!caps?.gnuGoLevel,
+    gnuGoMonteCarlo,
+    gnuGoMcGamesPerLevel: gnuGoMonteCarlo && !!settings?.gnuGoMonteCarlo && !!caps?.gnuGoMcGamesPerLevel,
+  };
+}
+
 export function describeGtp(settings: GtpSettings, engine?: GtpEngineInfo) {
   const parts = [programLabel(settings, engine)];
   if (settings.visits !== undefined) parts.push(`${settings.visits} visits`);
@@ -32,21 +43,20 @@ export function describeGtp(settings: GtpSettings, engine?: GtpEngineInfo) {
   return parts.join(" · ");
 }
 
-export function gtpSettingsIssue(engine: GtpEngineInfo, settings: GtpSettings, position: GtpPosition) {
+export function gtpSettingsIssue(engine: GtpEngineInfo, settings: GtpSettings, position?: GtpPosition) {
   const issue = programIssue(engine, settings);
   if (issue) return issue;
   const { visits, gnuGoLevel, gnuGoMonteCarlo, gnuGoMcGamesPerLevel } = settings;
-  const { capabilities } = engine;
-  if (capabilities.visits) {
+  const active = activeGtpSettings(engine, settings);
+  if (active.visits) {
     if (visits === undefined) return "Choose a GTP visit budget.";
   } else if (visits !== undefined) return "This engine has no visit setting.";
-  if (gnuGoLevel !== undefined && !capabilities.gnuGoLevel) return "This engine has no level setting.";
-  if (gnuGoMonteCarlo !== undefined && !capabilities.gnuGoMonteCarlo) return "This engine has no Monte Carlo setting.";
-  if (gnuGoMcGamesPerLevel !== undefined) {
-    if (!capabilities.gnuGoMcGamesPerLevel) return "This engine has no Monte Carlo games per level setting.";
-    if (!gnuGoMonteCarlo) return "Enable Monte Carlo before setting games per level.";
+  if (gnuGoLevel !== undefined && !active.gnuGoLevel) return "This engine has no level setting.";
+  if (gnuGoMonteCarlo !== undefined && !active.gnuGoMonteCarlo) return "This engine has no Monte Carlo setting.";
+  if (gnuGoMcGamesPerLevel !== undefined && !active.gnuGoMcGamesPerLevel) {
+    return "Monte Carlo games per level requires an engine with that setting and Monte Carlo enabled.";
   }
-  return gtpPositionIssue(position, capabilities, gnuGoMonteCarlo);
+  return position && gtpPositionIssue(position, engine.capabilities, gnuGoMonteCarlo);
 }
 
 function integer(value: unknown, label: string, { min, max }: { min: number; max: number }) {

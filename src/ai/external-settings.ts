@@ -1,9 +1,10 @@
 import type { BoardGraph } from "../core/board.js";
 import type { GameDefinition, GameId } from "../games/catalog.js";
 import { inspectUciGame } from "../games/chess/uci/position.js";
-import { describeUci, readUci, uciSettingsIssue } from "../games/chess/uci/settings.js";
+import { activeUciSettings, describeUci, readUci, uciSettingsIssue } from "../games/chess/uci/settings.js";
 import { inspectGtpGame } from "../games/go/gtp/compatibility.js";
-import { describeGtp, gtpSettingsIssue, readGtp } from "../games/go/gtp/settings.js";
+import { activeGtpSettings, describeGtp, gtpSettingsIssue, readGtp } from "../games/go/gtp/settings.js";
+import { wholeMoveIssue, type AlgorithmSetting } from "./capabilities.js";
 import type { Compatibility, ExternalAlgorithms, ExternalEngines, ExternalId, ExternalOptions, ProtocolOptions } from "./external.js";
 import type { EngineHost, EngineSettings } from "./types.js";
 
@@ -12,21 +13,23 @@ type Protocol<Id extends ExternalId> = {
   game: GameOf<Id>;
   inspect(config: GameDefinition<GameOf<Id>>, board: BoardGraph): Compatibility<Id>;
   read(input: Record<string, unknown>): EngineSettings<Id>;
+  active(engine?: ExternalAlgorithms[Id]["info"], selection?: ExternalAlgorithms[Id]["settings"]):
+    Record<AlgorithmSetting<Id>, boolean>;
   issue(engine: ExternalAlgorithms[Id]["info"], settings: ExternalAlgorithms[Id]["settings"],
-    position: ExternalAlgorithms[Id]["position"]): string | undefined;
+    position?: ExternalAlgorithms[Id]["position"]): string | undefined;
   describe(settings: ExternalAlgorithms[Id]["settings"], engine?: ExternalAlgorithms[Id]["info"]): string;
 };
 
 /** Public protocol contracts. Installation and process code stays on the server. */
 const protocols: { [Id in ExternalId]: Protocol<Id> } = {
   gtp: {
-    game: "go", read: readGtp, issue: gtpSettingsIssue, describe: describeGtp,
+    game: "go", read: readGtp, active: activeGtpSettings, issue: gtpSettingsIssue, describe: describeGtp,
     inspect(config, board) {
       const { position, error } = inspectGtpGame(config.rules, board);
       return position ? { position } : { issue: error };
     },
   },
-  uci: { game: "chess", read: readUci, issue: uciSettingsIssue, describe: describeUci, inspect: inspectUciGame },
+  uci: { game: "chess", read: readUci, active: activeUciSettings, issue: uciSettingsIssue, describe: describeUci, inspect: inspectUciGame },
 };
 
 export function isExternalEngine(settings: EngineSettings): settings is EngineSettings<ExternalId> {
@@ -60,13 +63,20 @@ export function describeExternal<Id extends ExternalId>(settings: EngineSettings
   return protocols[id].describe(settings, installed(id, engines, settings.engineId));
 }
 
+/** Check installation settings before replay. Once the host has a verified
+ * position, the same protocol also checks its board and rule requirements. */
+export function programSettingsIssue<Id extends ExternalId>(settings: EngineSettings<Id>,
+  engines?: readonly ExternalAlgorithms[Id]["info"][], position?: ExternalAlgorithms[Id]["position"]) {
+  const id: Id = settings.algorithm;
+  const engine = engines?.find(item => item.id === settings.engineId);
+  if (!engine) return `The selected ${id.toUpperCase()} engine is unavailable.`;
+  return protocols[id].issue(engine, settings, position);
+}
+
 export function externalIssue<Id extends ExternalId>(settings: EngineSettings<Id>, available: ExternalOptions) {
   const id: Id = settings.algorithm;
   const options: ProtocolOptions<Id> | undefined = available[id];
-  const engine = options?.engines.find(item => item.id === settings.engineId);
-  if (!engine || !options) return `The selected ${id.toUpperCase()} engine is unavailable.`;
-  if (!options.position) return options.issue;
-  return protocols[id].issue(engine, settings, options.position);
+  return options?.issue ?? programSettingsIssue(settings, options?.engines, options?.position);
 }
 
 export function externalAlgorithm<Id extends ExternalId>(id: Id) {
@@ -75,9 +85,13 @@ export function externalAlgorithm<Id extends ExternalId>(id: Id) {
   return {
     label,
     available: (game: { id: string }, host: EngineHost) => game.id === protocol.game && host === "server",
-    review(engines?: ExternalEngines, engineId?: string) {
-      const caps = installed(id, engines, engineId)?.capabilities;
-      return { preview: caps?.analysis ? "analysis" : "suggestion", draft: false, continuous: !!caps?.continuous } as const;
+    capabilities(engines?: ExternalEngines, selection?: EngineSettings<Id>) {
+      const engine = installed(id, engines, selection?.engineId);
+      return {
+        preview: engine?.capabilities.analysis ? "analysis" : "suggestion",
+        draftIssue: wholeMoveIssue, continuous: !!engine?.capabilities.continuous,
+        settings: protocol.active(engine, selection),
+      } as const;
     },
     read(input: Record<string, unknown>, host: EngineHost, available?: ExternalOptions) {
       if (host !== "server") throw new Error(`${label} run on the server.`);

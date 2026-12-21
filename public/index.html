@@ -361,10 +361,10 @@
         <dt>play e2 e4, play Nf3</dt><dd>Select chess squares or enter a move in algebraic notation.</dd>
         <dt>play D4</dt><dd>Select a Go vertex. Add a stone name when offered a choice.</dd>
         <dt>moves</dt><dd>List the selections available for the current draft.</dd>
-        <dt>analyze [visits]</dt><dd>Evaluate the viewed position or the rest of your selection. See AI → Position analysis for candidates.</dd>
-        <dt>ai [visits] [moves]</dt><dd>Play one or more AI moves. Escape or cancel stops the run.</dd>
-        <dt>em [moves]</dt><dd>Play AI moves using the current visit budget.</dd>
-        <dt>temp value</dt><dd>Set move temperature. Zero plays the top move. One samples by visits.</dd>
+        <dt>analyze [visits]</dt><dd>Review the position in AI → Position analysis. For GTP and UCI, finish or cancel a partial move first.</dd>
+        <dt>ai [visits] [moves]</dt><dd>Play one or more AI moves. Both ai and analyze accept visits only when the engine offers Visits per move.</dd>
+        <dt>em [moves]</dt><dd>Play AI moves with the current settings. Escape or cancel stops the run.</dd>
+        <dt>temp value</dt><dd>Set MCTS temperature. Zero plays the top move. One samples by visits.</dd>
         <dt>s</dt><dd>Start on a local human turn. Play random moves for human seats and wait for assigned AI players to reply. Random play resumes automatically. In review, moves stay on a variation. Enter s again or press Escape to stop.</dd>
         <dt>pass, finish, cancel</dt><dd>Pass where allowed, finish the draft, or clear it.</dd>
         <dt>back, next, goto 5, live</dt><dd>Navigate the tree or return to the live position.</dd>

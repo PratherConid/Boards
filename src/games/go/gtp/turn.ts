@@ -1,3 +1,4 @@
+import { wholeMoveIssue } from "../../../ai/capabilities.js";
 import type { ExternalPosition, ExternalRunner } from "../../../ai/external.js";
 import type { EngineReport, Evaluation, ReportProgress, SearchRequest } from "../../../ai/protocol.js";
 import { indexOfId } from "../../../core/id.js";
@@ -23,7 +24,8 @@ export async function gtpMove({ config, board, line, input }: ExternalPosition,
   run: ExternalRunner<"gtp">, progress?: ReportProgress): Promise<EngineReport<"gtp">> {
   const { root, settings, stopAt, operation, includeOwnership } = request;
   if (config.game !== "go") throw new Error("GTP is only available for Go.");
-  if (root.prefix.length) throw new Error("Finish or cancel the current selection before requesting a GTP move.");
+  const issue = wholeMoveIssue(root.prefix);
+  if (issue) throw new Error(issue);
   const setup = inspectGtpGame(config.rules, board);
   if (setup.error) throw new Error(setup.error);
   const { points, ownershipIndex } = setup.grid;

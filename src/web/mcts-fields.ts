@@ -1,9 +1,9 @@
-import { defaultEvaluator, mctsVisitLimit, readEngine } from "../ai/settings.js";
+import { defaultEvaluator, mctsVisitLimit } from "../ai/settings.js";
 import type { AvailableEvaluator, EngineChoice, Selection } from "../ai/types.js";
 import type { AlgorithmEditor, Field } from "./engine-fields.js";
 import { modelChoices, visitsField } from "./engine-inputs.js";
 
-export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEditor {
+export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEditor<"mcts"> {
   const mcts = initial?.algorithm === "mcts" ? initial : undefined;
   const evaluator = field("Evaluator", "evaluator", document.createElement("select"));
   const checkpoint = field("Checkpoint", "checkpoint", document.createElement("select"));
@@ -42,6 +42,7 @@ export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEdito
   checkpoint.onchange = () => selections.set(host, selection());
 
   return {
+    controls: { visits, temperature },
     enable(enabled) {
       evaluator.disabled = !enabled;
       updateControls();
@@ -60,12 +61,6 @@ export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEdito
       return before.evaluator !== evaluator.value || before.checkpointId !== selection().checkpointId
         || Boolean(checkpoint.value && context.serverChanged);
     },
-    setTemperature(value) { temperature.value = String(value); },
-    setVisits(value) { visits.value = String(value); },
-    read() {
-      return readEngine({
-        algorithm: "mcts", ...selection(), visits: visits.valueAsNumber, temperature: temperature.valueAsNumber,
-      }, host, { evaluators: entries });
-    },
+    selection: () => ({ algorithm: "mcts", ...selection(), visits: visits.valueAsNumber, temperature: temperature.valueAsNumber }),
   };
 }

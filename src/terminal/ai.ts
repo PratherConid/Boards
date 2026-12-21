@@ -1,5 +1,6 @@
 import { basename } from "node:path";
 import { availableEvaluators, checkpointFor } from "../ai/evaluators.js";
+import { operationIssue, requireSetting } from "../ai/capabilities.js";
 import type { AlgorithmId, Checkpoint, EngineSettings, Selection } from "../ai/types.js";
 import { readFile } from "node:fs/promises";
 import { nativeAgent } from "../ai/native.js";
@@ -30,7 +31,7 @@ export class TerminalAI {
   }
 
   setTemperature(value: number) {
-    if (this.algorithm !== "mcts") throw new Error("This algorithm does not use temperature.");
+    requireSetting(algorithms[this.algorithm].capabilities(), "temperature");
     this.temperature = value;
   }
 
@@ -79,20 +80,22 @@ export class TerminalAI {
 
   private optionsForMove(session: MatchSession, visits?: number): { settings: EngineSettings; model?: Checkpoint } {
     const algorithm = this.algorithm;
-    if (algorithm !== "mcts") {
-      if (visits !== undefined) throw new Error("This algorithm does not use visits.");
-      return { settings: readEngine({ algorithm }, "terminal") };
-    }
+    if (algorithm !== "mcts") return { settings: readEngine({ algorithm }, "terminal") };
     const settings = algorithms.mcts.read({ ...this.selection(session), temperature: this.temperature, visits: visits ?? defaultVisits }, "terminal");
     return { settings, model: this.choice?.model };
   }
 
   private async search(session: MatchSession, node: number, prefix: number[], visits: number | undefined, play: boolean) {
+    const capabilities = algorithms[this.algorithm].capabilities();
+    const operation = play ? "play" : "review";
+    const issue = operationIssue(capabilities, operation, prefix);
+    if (issue) throw new Error(issue);
+    if (visits !== undefined) requireSetting(capabilities, "visits");
     const { settings, model } = this.optionsForMove(session, visits);
     const key: AnalysisKey = { host: "terminal", game: session.game, node, prefix, settings };
     const cached = this.cache.reusable(key);
     if (cached) return { report: cached, cached: true, settings };
-    const request = requestSearch("terminal", session, node, settings, prefix, play ? "play" : "review", Date.now());
+    const request = requestSearch("terminal", session, node, settings, prefix, operation, Date.now());
     const report = await this.engine.search({ ...request, checkpoint: model });
     this.cache.put(key, report);
     return { report, cached: false, settings };

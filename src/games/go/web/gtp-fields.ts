@@ -2,7 +2,7 @@ import type { EngineChoice } from "../../../ai/types.js";
 import type { Field } from "../../../web/engine-fields.js";
 import { integerField, visitsField } from "../../../web/engine-inputs.js";
 import { externalFields } from "../../../web/external-fields.js";
-import { gnuGoLevelRange, gnuGoMcGamesPerLevelRange, gtpVisitLimit } from "../gtp/settings.js";
+import { activeGtpSettings, gnuGoLevelRange, gnuGoMcGamesPerLevelRange, gtpVisitLimit } from "../gtp/settings.js";
 
 export function gtpFields(field: Field, initial?: EngineChoice) {
   const saved = initial?.algorithm === "gtp" ? initial : undefined;
@@ -21,19 +21,14 @@ export function gtpFields(field: Field, initial?: EngineChoice) {
     return {
       controls: { visits, gnuGoLevel, gnuGoMonteCarlo, gnuGoMcGamesPerLevel },
       select(program, engine) {
-        const caps = engine?.capabilities;
+        const active = activeGtpSettings(engine, { ...program, gnuGoMonteCarlo: gnuGoMonteCarlo.checked });
         return {
           algorithm: "gtp", ...program,
-          ...(caps?.visits && { visits: visits.valueAsNumber }),
-          ...(caps?.gnuGoLevel && { gnuGoLevel: gnuGoLevel.valueAsNumber }),
-          ...(caps?.gnuGoMonteCarlo && { gnuGoMonteCarlo: gnuGoMonteCarlo.checked }),
-          ...(caps?.gnuGoMcGamesPerLevel && gnuGoMonteCarlo.checked
-            && { gnuGoMcGamesPerLevel: gnuGoMcGamesPerLevel.valueAsNumber }),
+          ...(active.visits && { visits: visits.valueAsNumber }),
+          ...(active.gnuGoLevel && { gnuGoLevel: gnuGoLevel.valueAsNumber }),
+          ...(active.gnuGoMonteCarlo && { gnuGoMonteCarlo: gnuGoMonteCarlo.checked }),
+          ...(active.gnuGoMcGamesPerLevel && { gnuGoMcGamesPerLevel: gnuGoMcGamesPerLevel.valueAsNumber }),
         };
-      },
-      setVisits(value) {
-        if (visits.disabled) throw new Error("This engine has no visit setting.");
-        visits.value = String(value);
       },
     };
   });

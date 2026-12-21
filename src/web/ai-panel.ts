@@ -1,5 +1,5 @@
 import { hasPolicy, type Evaluation } from "../ai/protocol.js";
-import type { Preview } from "../ai/settings.js";
+import { operationIssue, type AlgorithmCapabilities, type Preview } from "../ai/capabilities.js";
 import type { EngineChoice } from "../ai/types.js";
 import type { AiController } from "./ai-controller.js";
 import { AiPlayers } from "./ai-players.js";
@@ -11,7 +11,11 @@ import type { MatchAccess } from "./match-access.js";
 
 type Snapshot = ReturnType<AiController["snapshot"]>;
 
-function statusText(state: Snapshot, preview: Preview, draftAllowed: boolean) {
+function reviewOperation(options: AlgorithmCapabilities, live: boolean) {
+  return options.continuous && live ? "continuous" : "review";
+}
+
+function statusText(state: Snapshot, preview: Preview, issue?: string) {
   if (state.error) return state.error;
   if (state.remaining) return `AI moves remaining · ${state.remaining}`;
   const { report } = state;
@@ -28,8 +32,8 @@ function statusText(state: Snapshot, preview: Preview, draftAllowed: boolean) {
   if (!state.ready) return "Choose a playable position to analyze.";
   if (state.selfPlay) return state.paused ? "AI paused during self-play." : "Self-play in progress.";
   if (state.choice) return state.choice + (preview === "analysis" ? " · No estimates returned" : "");
+  if (issue) return issue;
   if (preview === "sample") return "Each play draws a fresh move without search.";
-  if (!draftAllowed && state.draft.length) return "Finish or cancel the current selection first.";
   if (preview === "suggestion") return "Ask for a move at the displayed position. Playing requests a fresh move.";
   return state.draft.length ? "Analyze the remaining selections in this move." : "Analyze the position shown on the board.";
 }
@@ -121,18 +125,21 @@ export class AiPanel {
     this.pauseButton.disabled = blocked || Boolean(draft.length || remaining);
     this.pauseButton.textContent = paused ? "Resume AI" : "Pause AI";
     this.players.block(manualBlocked || Boolean(draft.length));
-    const options = this.fields!.review();
+    const options = this.fields!.capabilities();
+    const review = reviewOperation(options, this.live.checked);
+    const issue = operationIssue(options, review, draft);
+    const disabled = !settings || !ready || manualBlocked;
     element("ai-live-option").hidden = !options.continuous;
-    this.live.disabled = !options.continuous || manualBlocked;
-    const preview = options.continuous && this.live.checked ? "analysis" : options.preview;
-    this.analyzeButton.disabled = !settings || !ready || manualBlocked || (!options.draft && draft.length > 0);
-    this.playButton.disabled = this.analyzeButton.disabled || !state.canPlay;
+    this.live.disabled = manualBlocked || !!operationIssue(options, "continuous", draft);
+    const preview = review === "continuous" ? "analysis" : options.preview;
+    this.analyzeButton.disabled = disabled || !!issue;
+    this.playButton.disabled = disabled || !state.canPlay || !!operationIssue(options, "play", draft);
     this.stopButton.hidden = !running || Boolean(state.automatic);
     element("stop-ai-run").hidden = !remaining;
     this.present(state);
     this.analyzeButton.textContent = preview === "sample" ? "Sample move" : preview === "suggestion" ? "Suggest move"
       : this.shown ? "Analyze again" : "Analyze";
-    this.status.textContent = statusText(state, preview, options.draft);
+    this.status.textContent = statusText(state, preview, issue);
   }
 
   temperature(value: number) {
@@ -142,10 +149,12 @@ export class AiPanel {
 
   request(play: boolean, visits?: number, count = 1, refresh = false) {
     try {
-      if (visits !== undefined) this.fields!.setVisits(visits);
-      const settings = this.fields!.read();
-      const live = this.live.checked && this.fields!.review().continuous;
-      this.controller.request(settings, play ? "play" : live ? "continuous" : "review", count, refresh);
+      const options = this.fields!.capabilities();
+      const operation = play ? "play" : reviewOperation(options, this.live.checked);
+      const issue = operationIssue(options, operation, this.controller.snapshot().draft);
+      if (issue) throw new Error(issue);
+      const settings = this.fields!.read(visits);
+      this.controller.request(settings, operation, count, refresh);
     } catch (error) {
       this.controller.fail(error);
     }

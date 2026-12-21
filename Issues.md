@@ -1,36 +1,42 @@
 # Boards open issues
 
-## Goes feature checklist
+[Games and controls](#games-and-controls) · [AI search and training](#ai-search-and-training) · [Go network playing strength](#go-network-playing-strength) · [AI implementation review](#ai-implementation-review) · [Architecture review](#architecture-review)
+
+## Games and controls
 
 Prioritize setup, position review and switching between games before further game generalizations.
 
-### Game setup
+- [ ] **01 · Inspect layers of a spatial board.** Add Goes’ adjustable depth fading and slice view so players can see interior vertices. Add controls for roll, numeric focus coordinates, distance, scale and field of view. [Goes depth controls](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/src/renderer.ts#L3068) · [Goes roll](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/src/camera.ts#L250) · [Boards camera](src/web/board/camera.ts)
 
-- **01 · Ignored · Choose a complete Goes preset in New game.** Boards lets players choose rule and board presets independently. [Goes presets](../Goes/public/game_presets/) · [Boards presets](src/games/go/presets.ts)
+- [ ] **02 · Handle perpetual check (长将) and perpetual chase (长捉) in Xiangqi.** Boards currently applies the ordinary Chess repetition rules to Xiangqi. Choose and document a rules standard, then use the move history on the active branch to distinguish repeated checks and chases from ordinary repetition. Cover one-sided and mutual cases, mixed check and chase sequences, and ordinary Chess repetition in tests. [Chess adjudication](src/games/chess/adjudication.rs) · [Xiangqi tests](test/xiangqi.test.ts)
 
-- **02 · Ignored · Save, edit and reuse a setup.** Let players save the board and rules together, reopen them in **New game**, and start a fresh local or online match. Test that editing a saved spatial preset leaves the original board reproducible. [Goes records](../Goes/shared/gameConfig.ts#L135) · [Boards setup](src/games/go/web/setup.ts)
+### Optional Goes features
 
-### Board controls and review
+- [ ] **03 · Offer color themes.** Let players change the board and interface colors while preserving the stone colors defined by the game.
 
-- [ ] **07 · Inspect layers of a spatial board.** Add Goes’ adjustable depth fading and slice view so players can see interior vertices. Add controls for roll, numeric focus coordinates, distance, scale and field of view. [Goes depth controls](../Goes/src/renderer.ts#L3068) · [Goes roll](../Goes/src/camera.ts#L250) · [Boards camera](src/web/board/camera.ts)
+- [ ] **04 · Show position thumbnails in the history panel.**
 
-## Chinese chess
+- [ ] **05 · Support additional Goes command aliases.** Reuse the corresponding Boards commands. [Goes commands](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/src/renderer.ts#L1807) · [Boards commands](src/core/commands.ts)
 
-- [ ] **08 · Handle perpetual check (长将) and perpetual chase (长捉).** Boards currently applies the ordinary Chess repetition rules to Xiangqi. Choose and document a rules standard, then use the move history on the active branch to distinguish repeated checks and chases from ordinary repetition. Cover one-sided and mutual cases, mixed check and chase sequences, and ordinary Chess repetition in tests. [Chess adjudication](src/games/chess/adjudication.rs) · [Xiangqi tests](test/xiangqi.test.ts)
+- [ ] **06 · Allow automatic play of forced moves in local Go.** Offer an opt-in setting to play the sole legal placement or pass when none is available. [Goes behavior](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/src/renderer.ts#L1616)
+
+**Ignored setup requests.** Keep [board and rule presets](src/games/go/web/setup.ts) independent. The combined Goes preset picker and an editor for saving and reusing setups are out of scope.
 
 ## AI search and training
 
 See the [AI implementation review](#ai-implementation-review) for code structure and correctness issues. Keep AI tests and benchmarks on this laptop within the [15-worker total](Architecture.md#contract-checks), including nested threads.
 
-- [ ] **09 · Test parallel search within one game.** Compare the current single-threaded search with workers sharing a tree and using virtual loss to discourage duplicate exploration. Measure playing strength at equal time as well as throughput. [Search](src/ai/search.rs)
+### Search and evaluation
 
-- [ ] **10 · Test pruning during search.** Measure the effect of skipping moves unlikely to catch the leading move in visits before the budget runs out. Keep this experiment separate from pruning training targets. [KataGo methods](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/docs/KataGoMethods.md)
+- [ ] **07 · Test parallel search within one game.** Compare the current single-threaded search with workers sharing a tree and using virtual loss to discourage duplicate exploration. Measure playing strength at equal time as well as throughput. [Search](src/ai/search.rs)
 
-- [ ] **11 · Compare time allocation strategies for live play.** Compare alternatives with the current share of remaining time and increment. Track playing strength and losses on time. [Live move budget](src/match/engine.ts)
+- [ ] **08 · Test pruning during search.** Measure the effect of skipping moves unlikely to catch the leading move in visits before the budget runs out. Keep this experiment separate from pruning training targets. [KataGo methods](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/docs/KataGoMethods.md)
 
-- [ ] **12 · Compare value targets and search corrections.** Test score margins and pairwise rankings alongside the [existing value targets](training/Readme.md#how-training-examples-are-formed). Test additional auxiliary heads, uncertainty weighting and correction of systematic errors in subtree values separately. [Existing losses](training/batches.py)
+- [ ] **09 · Compare time allocation strategies for live play.** Compare alternatives with the current share of remaining time and increment. Track playing strength and losses on time. [Live move budget](src/match/engine.ts)
 
-- [ ] **13 · Extend neural training beyond Go and Othello.** Reuse the [training loop](training/Readme.md) and [neural interface](Architecture.md#neural-evaluation). Give each game its own observation, action mapping, utility decoding and configuration match. Verify a replay, batched evaluation and exported model on the cases below.
+- [ ] **10 · Compare value targets and search corrections.** Test score margins and pairwise rankings alongside the [existing value targets](training/Readme.md#how-training-examples-are-formed). Test additional auxiliary heads, uncertainty weighting and correction of systematic errors in subtree values separately. [Existing losses](training/batches.py)
+
+- [ ] **11 · Extend neural training beyond Go and Othello.** Reuse the [training loop](training/Readme.md) and [neural interface](Architecture.md#neural-evaluation). Give each game its own observation, action mapping, utility decoding and configuration match. Verify a replay, batched evaluation and exported model on the cases below.
 
 | Game | What the encoder and tests must distinguish |
 | --- | --- |
@@ -44,41 +50,60 @@ See the [AI implementation review](#ai-implementation-review) for code structure
 
 ### Model selection and validation
 
-- [ ] **18 · Explain what a Boards checkpoint covers.** The [MCTS picker](src/web/mcts-fields.ts) lists compatible checkpoints by filename and short ID. Show why a model matches the current setup or why an imported model was filtered out. Reuse the [compatibility checks](src/ai/evaluators.ts) for rules, board programs and CNN embeddings. Distinguish training sources from accepted alternatives in [exported metadata](src/ai/model.rs) and show the selected model’s training and evaluation details. [Model discovery](Architecture.md#model-discovery-and-the-ui)
+- [ ] **12 · Explain what a Boards checkpoint covers.** The [MCTS picker](src/web/mcts-fields.ts) lists compatible checkpoints by filename and short ID. Show why a model matches the current setup or why an imported model was filtered out. Use the existing [game configuration matcher](src/ai/evaluators.ts) to explain discovery. Report [encoder and CNN grid errors](src/ai/encoder.rs) separately when the model is selected. Distinguish training sources from accepted alternatives in [exported metadata](src/ai/model.rs) and show the selected model’s training and evaluation details. [Model discovery](Architecture.md#model-discovery-and-the-ui)
   - For model authors, extend the [feature description](src/ai/model.rs) beyond ordered channel names. Include units, normalization, valid ranges and how the encoder represents missing values.
 
-- [ ] **19 · Support multiplayer evaluation and promotion.** Extend [paired evaluation](src/ai/runner/evaluate.rs) and promotion to games with more than two seats. Rotate players evenly across seats on the same setup and opening, record each lineup and account for shared wins.
+- [ ] **13 · Support multiplayer evaluation and promotion.** Extend [paired evaluation](src/ai/runner/evaluate.rs) and promotion to games with more than two seats. Rotate players evenly across seats on the same setup and opening, record each lineup and account for shared wins.
 
-- [ ] **20 · Check board families separately before promotion.** [Promotion](src/ai/runner/training/promotion.rs) currently checks the combined score for each opponent and budget. Allow explicit family thresholds and independent final holdouts. Report latency, peak memory and throughput alongside the [per-family scores](src/ai/runner/evaluate.rs).
+- [ ] **14 · Check board families separately before promotion.** [Promotion](src/ai/runner/training/promotion.rs) currently checks the combined score for each opponent and budget. Allow explicit family thresholds and independent final holdouts. Report latency, peak memory and throughput alongside the [per-family scores](src/ai/runner/evaluate.rs).
 
-- [ ] **21 · Improve validation splits and sampling reports.** Extend [topology grouping](src/ai/runner/topology.rs) beyond transposed rectangles using game-defined equivalences. Distinguish unseen games, seeds, boards and families. Compare requested quotas with the [observed game counts](src/ai/runner/training/data/coverage.rs) and report effective weights, rejected inputs and time by family. Compare strength per training hour as well as retained examples per second.
+- [ ] **15 · Improve validation splits and sampling reports.** Extend [topology grouping](src/ai/runner/topology.rs) beyond transposed rectangles using game-defined equivalences. Distinguish unseen games, seeds, boards and families. The [coverage report](src/ai/runner/training/data/coverage.rs) already shows game counts and sampling probabilities. Compare those counts with requested quotas and report rejected inputs and time by family. Compare strength per training hour as well as retained examples per second.
 
 ### Training experiments
 
-- [ ] **22 · Evaluate the effect of Go history depth.** Compare [configurable occupancy depths](training/Readme.md#go-occupancy-history) and full-history models under forced-pass-only superko. [Goes requires a history-aware Transformer](https://github.com/PratherConid/Goes/blob/ade2f858879f2aa22bf4f957d3133a77f6f62657/ai/src/train.cpp#L322-L329) for that pass rule. Use the [five-vertex counterexample](Architecture.md#go-observations-and-history) and keep exact rule history in Rust.
+- [ ] **16 · Evaluate the effect of Go history depth.** Compare [configurable occupancy depths](training/Readme.md#go-occupancy-history) and full-history models under forced-pass-only superko. [Goes requires a history-aware Transformer](https://github.com/PratherConid/Goes/blob/ade2f858879f2aa22bf4f957d3133a77f6f62657/ai/src/train.cpp#L322-L329) for that pass rule. Use the [five-vertex counterexample](Architecture.md#go-observations-and-history) and keep exact rule history in Rust.
 
-- [ ] **23 · Improve targets for later selections.** For choices within a move that received few visits, compare spending more search on them with reducing their weight in training. [Decision records](Architecture.md#self-play-records-and-replay)
+- [ ] **17 · Improve targets for later selections.** For choices within a move that received few visits, compare spending more search on them with reducing their weight in training. [Decision records](Architecture.md#self-play-records-and-replay)
 
-- [ ] **24 · Compare self-play strategies on Go.** Test policy-only openings, mixed budgets, reduced search in decided positions, surprise weighting and resignation separately at comparable cost. Compare fixed and growing replay windows. [Sampling and validation](training/Readme.md#sampling-and-validation)
+- [ ] **18 · Compare self-play strategies on Go.** Test policy-only openings, mixed budgets, reduced search in decided positions, surprise weighting and resignation separately at comparable cost. Compare fixed and growing replay windows. [Sampling and validation](training/Readme.md#sampling-and-validation)
 
-- [ ] **25 · Extend augmentation beyond Go grid orientations.** Let games define valid transformations for observations, histories, rules, seat assignments, selections, legal actions and labels. Keep transformed examples in the original validation group. [Current augmentation](training/Readme.md#training-orientations)
+- [ ] **19 · Extend augmentation beyond Go grid orientations.** Let games define valid transformations for observations, histories, rules, seat assignments, selections, legal actions and labels. Keep transformed examples in the original validation group. [Current augmentation](training/Readme.md#training-orientations)
 
-- [ ] **26 · Improve run diagnostics.** Record where each run stopped and resumed. Before optimization, report accepted and rejected retraining inputs by source and explain each rejection. [Collection](src/ai/runner/training/collection/mod.rs) · [Run state](src/ai/runner/training/run.rs)
+- [ ] **20 · Improve run diagnostics.** Record where each run stopped and resumed. Retraining stops at the first rejected input. Before optimization, report accepted and rejected inputs by source and explain each rejection. [Collection](src/ai/runner/training/collection/mod.rs) · [Run state](src/ai/runner/training/run.rs)
+
+### Deferred work
 
 **Future game types.** Hidden information and simultaneous decisions need explicit player observation and decision interfaces. Never expose hidden state to the acting player's evaluator.
 
-**Graph search remains deferred.** Keep statistics separate for each path. Reconsider sharing nodes only if measurements show substantial repeated work after prediction caching and subtree reuse. [Search tree](Architecture.md#search-tree)
+**Graph search.** Keep statistics separate for each path. Reconsider sharing nodes only if measurements show substantial repeated work after prediction caching and subtree reuse. [Search tree](Architecture.md#search-tree)
 
-## Optional Goes features
+## Go network playing strength
 
-- [ ] **14 · Offer color themes** for the board and interface while preserving the stone colors defined by the game.
-- [ ] **15 · Show position thumbnails** in the history panel.
-- [ ] **16 · Support additional Goes command aliases** where they map to existing Boards commands. [Goes commands](../Goes/src/renderer.ts#L1800) · [Boards commands](src/core/commands.ts)
-- [ ] **17 · Allow automatic play of forced moves in local Go.** Offer an opt-in setting to play the sole legal placement or pass when none is available. [Goes behavior](../Goes/src/renderer.ts#L1615)
+These priorities reflect how directly each issue could affect play. The [self-play review](AI_Review.md) did not measure win-rate gains. Compare one change at a time at equal training cost, using fresh paired openings and the same search budget for both players.
+
+### Highest priority
+
+- [ ] **21 · Test what the graph network and CNN can distinguish.** In the [review](AI_Review.md#where-features-mix), the three-layer graph network gave all nine central intersections of an empty 9×9 board the same policy logit. Test whether deeper message passing or counts of vertices at different distances resolve this limitation. Compare wider and deeper versions of both starter networks at equal cost.
+
+- [ ] **22 · Check value head initialization.** The [original initialization check](AI_Review.md#initial-scale-matters-before-the-first-update) found a second-seat prediction near +0.87 on three opening boards with seed 2301. Repeat it with the current encoder. Compare smaller output weights and zero biases across seeds. Check initial predictions, gradients and early learning while keeping the first self-play collection uniform.
+
+### Second priority
+
+These Go experiments expand the work on [self-play strategies](#training-experiments) and [prediction targets](#search-and-evaluation).
+
+- [ ] **23 · Compare replay sampling and window sizes.** Compare the existing [game and decision sampling modes](training/Readme.md#sampling-and-validation) within each board family. Uniform game sampling gives each decision in a short game more weight. Separately test the starters’ 128-game window against a growing window based on unique decisions. [Replay sampling](AI_Review.md#how-a-decision-gets-into-a-batch) · [Window size](AI_Review.md#how-long-examples-survive)
+
+- [ ] **24 · Isolate the effect of cheap searches on later targets.** Self-play now starts every search with fresh visits, disables exploration noise on cheap turns and uses their values in earlier temporal targets. In a future long training study, isolate the effect of cheap search quality on those labels. [Self-play exploration](training/Readme.md#self-play-exploration)
+
+- [ ] **25 · Test surprise weighting during self-play.** The current option reweights examples during training. Cheap searches have saved values and path counts but no policy rows. Investigate whether including unusually informative cheap turns improves learning. Check value calibration on an unbiased sample. [Surprise weighting](AI_Review.md#what-surprise-changes)
+
+- [ ] **26 · Diversify self-play openings.** Compare uniformly random placements with openings sampled from the network policy. Separately test playing alternative branches to completion, using each branch’s own result and ownership labels. Keep related branches together when splitting training and validation data. [Openings](AI_Review.md#starting-partway-through-play) · [Forks](AI_Review.md#forks-side-searches-and-reanalysis)
+
+- [ ] **27 · Test additional auxiliary predictions.** Alongside the existing ownership and temporal predictions, test score margin and the opponent’s next move distribution one at a time. Keep the search objective fixed so the comparison measures how these extra training signals affect play. [Prediction targets](AI_Review.md#whose-result-and-which-objective) · [Policy targets](AI_Review.md#six-policy-predictions-from-two-stored-targets)
 
 ## AI implementation review
 
-The remaining items came from the review of `5b3bf93`. See [AI APIs](Architecture.md#ai-apis) for the current interfaces and [AI search and training](#ai-search-and-training) for the research backlog.
+See [AI APIs](Architecture.md#ai-apis) for the current interfaces.
 
 ### Training data
 
@@ -94,50 +119,18 @@ The remaining items came from the review of `5b3bf93`. See [AI APIs](Architectur
 
 ### Interactive AI
 
-- [ ] **32 · Avoid duplicate replay in native server analysis.** The [review worker](src/server/ai-worker.ts) validates the branch in a fresh game, then [native MCTS and samplers](src/ai/native.ts) replay it again. Search the validated position directly or combine validation and search in one native operation. Preserve actor and chance checks, isolation between callers and the separate worker for live seats. [External engines](Architecture.md#external-engines) still need the validated branch to reconstruct their own position.
-
-- [ ] **33 · Recover online AI turns when no engine returns a move.** [ServerAgents](src/server/agents.ts) already tries built-in MCTS once after an external engine failure and [records successful fallback turns](test/external-engines.test.ts). If a native search or the fallback fails, the scheduler logs the error and the match can stall until the next room commit. Add bounded retries for transient failures and show players a persistent error if recovery fails. Reload the request for each retry and preserve the [revision, seat and clock checks](src/server/room.ts). Cover both failure paths in the [online tests](test/ai-online.test.ts), including recovery after restart.
-
-## Go network playing strength
-
-These priorities reflect how directly each issue could affect play. The [self-play review](AI_Review.md) did not measure win-rate gains. Compare one change at a time at equal training cost, using fresh paired openings and the same search budget for both players.
-
-Item 42 expands the Go experiments in [item 12](#ai-search-and-training). Items 38–41 expand [item 24](#training-experiments).
-
-### Highest priority
-
-- [ ] **36 · Test what the graph network and CNN can distinguish.** On an empty 9×9 board, the three-layer graph network gives the same policy logit to all nine central intersections. Test whether deeper message passing or counts of vertices at different distances resolve this limitation. Compare wider and deeper versions of both starter networks at equal cost. [Network architecture](AI_Review.md#where-features-mix)
-
-- [ ] **37 · Check value head initialization.** With seed 2301, the untrained Go graph network predicted about +0.87 for the second seat on three different opening boards. Compare smaller output weights and zero biases across seeds. Check initial predictions, gradients and early learning while keeping the first self-play collection uniform. [Initialization measurements](AI_Review.md#initial-scale-matters-before-the-first-update)
-
-### Second priority
-
-- [ ] **38 · Compare replay sampling and window sizes.** Sampling games uniformly gives each decision in a short game more weight. Compare this with uniform decision sampling within each board family. Separately test the starters’ 128-game window against a growing window based on unique decisions. [Replay sampling](AI_Review.md#how-a-decision-gets-into-a-batch) · [Window size](AI_Review.md#how-long-examples-survive)
-
-- [ ] **39 · Isolate the effect of cheap searches on later targets.** Self-play now starts every search with fresh visits, disables exploration noise on cheap turns and uses their values in earlier temporal targets. In a future long training study, isolate the effect of cheap search quality on those labels. [Self-play exploration](training/Readme.md#self-play-exploration)
-
-- [ ] **40 · Test surprise weighting during self-play.** The current option reweights examples during training. Cheap searches have saved values and path counts but no policy rows. Investigate whether including unusually informative cheap turns improves learning. Check value calibration on an unbiased sample. [Surprise weighting](AI_Review.md#what-surprise-changes)
-
-- [ ] **41 · Diversify self-play openings.** Compare uniformly random placements with openings sampled from the network policy. Separately test playing alternative branches to completion, using each branch’s own result and ownership labels. Keep related branches together when splitting training and validation data. [Openings](AI_Review.md#starting-partway-through-play) · [Forks](AI_Review.md#forks-side-searches-and-reanalysis)
-
-- [ ] **42 · Test additional auxiliary predictions.** Alongside the existing ownership and temporal predictions, test score margin and the opponent’s next move distribution one at a time. Keep the search objective fixed so the comparison measures how these extra training signals affect play. [Prediction targets](AI_Review.md#whose-result-and-which-objective) · [Policy targets](AI_Review.md#six-policy-predictions-from-two-stored-targets)
+- [ ] **32 · Recover online AI turns when no engine returns a move.** [ServerAgents](src/server/agents.ts) already tries built-in MCTS once after an external engine failure and [records successful fallback turns](test/external-engines.test.ts). If a native search or the fallback fails, the scheduler logs the error and the match can stall until the next room commit. Add bounded retries for transient failures and show players a persistent error if recovery fails. Reload the request for each retry and preserve the [revision, seat and clock checks](src/server/room.ts). Cover both failure paths in the [online tests](test/ai-online.test.ts), including recovery after restart.
 
 ## Architecture review
 
 Use [one source of truth](Readme.md#boards) across [modules](Architecture.md#repository-layout-and-interfaces) and [input methods](Architecture.md#ui-design-principles). Keep validation at each trust boundary. A rule change should require editing its owner once, with each caller using the same decision.
 
-- [ ] **51 · Preserve one identity for each imported game.** When a saved tree lacks a lineage ID, [MatchSession](src/match/session.ts#L29) generates a random one. [Training](src/ai/runner/recipes.rs#L100) defaults to a digest of the setup, tree and rules version. The import route can change which records stay together in a [validation split](src/ai/runner/training/data/mod.rs). Use the same fallback for imports, preserve explicit IDs and assign fresh IDs only to new games.
+- [ ] **33 · Preserve one identity for each imported game.** When a saved tree lacks a lineage ID, [MatchSession](src/match/session.ts#L29) generates a random one. [Training](src/ai/runner/recipes.rs#L112-L123) defaults to a digest of the setup, tree and rules version. The import route can change which records stay together in a [validation split](src/ai/runner/training/data/mod.rs). Use the same fallback for imports, preserve explicit IDs and assign fresh IDs only to new games.
 
-- [ ] **56 · Bind each run to live play or a variation.** Playing a variation can revisit the live node. [Random play](src/match/self-play.ts#L16), [browser AI](src/web/ai-controller.ts#L145) and [terminal AI](src/cli.ts#L73) track that distinction separately. Clock budgeting and submission check it again. Let the match capture the destination when a sequence starts and carry it across decisions. Use that destination for eligibility, timing and submission. Controllers still schedule work and choose moves.
+- [ ] **34 · Bind each run to live play or a variation.** Playing a variation can revisit the live node. [Random play](src/match/self-play.ts#L19), [browser AI](src/web/ai-controller.ts#L149) and [terminal AI](src/cli.ts#L73) track that distinction separately. Clock budgeting and submission check it again. Let the match capture the destination when a sequence starts and carry it across decisions. Use that destination for eligibility, timing and submission. Controllers still schedule work and choose moves.
 
-- [ ] **57 · Register each native move sampler once.** Go [registers](src/games/go/ai.rs#L107) `random-no-eye-fill`, then TypeScript needs its ID in [settings](src/ai/settings.ts#L38), [types](src/ai/types.ts#L50), [worker dispatch](src/ai/native.ts#L36) and an [empty editor entry](src/web/engine-fields.ts#L34). Publish the ID and label together in the game registration, as Go does for evaluators. Use one typed sampling operation for these registrations and keep each sampler visible as its own Algorithm option.
+- [ ] **35 · Register each native move sampler once.** Go [registers](src/games/go/ai.rs#L74) `random-no-eye-fill`, then TypeScript needs its ID in [settings](src/ai/settings.ts#L42), [types](src/ai/types.ts#L48), [worker dispatch](src/ai/native.ts#L36) and an [empty editor entry](src/web/engine-fields.ts#L33). Publish the ID and label together in the game registration, as Go does for evaluators. Use one typed sampling operation for these registrations and keep each sampler visible as its own Algorithm option.
 
-- [ ] **58 · Use algorithm capabilities across all input methods.** [GTP controls](src/games/go/web/gtp-fields.ts#L23) and [validation](src/games/go/gtp/settings.ts#L35) repeat the prerequisites for Monte Carlo settings. Accepting a visit count from `ai` or `analyze` depends on a field’s disabled state. For unsupported partial moves, the [AI panel](src/web/ai-panel.ts#L128) disables analysis while [commands](src/web/command-bar.ts#L47) can reach the [engine adapter](src/games/go/gtp/turn.ts#L26). Have each algorithm report active settings and allowed operations for the selected engine and draft. Reuse that policy in controls, commands and server checks.
+- [ ] **36 · Keep remote analysis tied to its connection.** The [lobby](src/web/lobby.ts#L75) owns the tab’s session, but [discovery](src/web/inference.ts#L14) and [analysis](src/web/inference.ts#L45) restore separate clients from optional browser storage. Pass the active client to both so they work when storage is unavailable and follow account changes. Keep using the [response’s server ID](src/web/ai-search.ts#L55) when caching a report.
 
-- [ ] **59 · Keep remote analysis tied to its connection.** The [lobby](src/web/lobby.ts#L76) owns the tab’s session. [Inference](src/web/inference.ts#L40) restores another client from optional browser storage, then separates each [report](src/ai/remote.ts#L25) from the server ID it came with. [Caching](src/web/ai-search.ts#L53) reads that ID back from mutable discovery state. Pass the active client into inference and use the response’s server ID when storing the report.
-
-- [ ] **61 · Commit setup results only for the current edit.** The [dialog](src/web/setup.ts#L81) checks for newer edits after awaiting `setup.read()`. [Chess](src/games/chess/web/setup.ts#L106) and [Amazons](src/games/amazons/web/setup.ts#L79) can already have changed the fields, opening choices and active draft by then. Capture inputs and seed together. Let game adapters prepare the next state without changing controls. Only the current request should update the fields, preview and Start button.
-
-- [ ] **62 · Let the board and AI panel read the same analysis.** [AI progress](src/web/ai-controller.ts#L168) triggers a [full playroom render](src/web/playroom.ts#L334). The board reads the [panel’s last displayed report](src/web/ai-panel.ts#L70), so the panel must render first. Take one controller snapshot before rendering either view. Give it to both and update only the regions whose inputs changed. Leave unrelated controls, focus and drafts intact.
-
-- [ ] **63 · Use one explicit mapping for SGF rule profiles.** The [reader](src/games/go/sgf.ts#L78) infers scoring, suicide and ko from fragments of the free-text rules tag. The [writer](src/games/go/sgf-export.ts#L23) has its own reverse mapping. Define supported profiles, canonical names and exact normalized aliases together. Keep a documented default for a missing tag and report unrecognized values.
+- [ ] **37 · Let the board and AI panel read the same analysis.** [AI progress](src/web/ai-controller.ts#L168) triggers a [full playroom render](src/web/playroom.ts#L332-L339). The board reads the [panel’s last displayed report](src/web/ai-panel.ts#L74), so the panel must render first. Take one controller snapshot before rendering either view. Give it to both and update only the regions whose inputs changed. Leave unrelated controls, focus and drafts intact.

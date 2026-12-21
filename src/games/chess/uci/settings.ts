@@ -21,6 +21,11 @@ export interface UciSettings extends ProgramSelection {
   readonly multiPv?: number;
 }
 
+export function activeUciSettings(engine?: UciEngineInfo) {
+  const caps = engine?.capabilities;
+  return { limit: true, budget: true, skillLevel: !!caps?.skillLevel, multiPv: !!caps?.multiPv };
+}
+
 export function describeUci(settings: UciSettings, engine?: UciEngineInfo) {
   const { limit, budget, skillLevel, multiPv } = settings;
   const parts = [programLabel(settings, engine), limit === "movetime" ? `${budget} ms`
@@ -49,10 +54,10 @@ function limitIssue({ limit, budget }: Pick<UciSettings, "limit" | "budget">) {
   return optionIssue(range.label, budget, range);
 }
 
-export function uciSettingsIssue(engine: UciEngineInfo, settings: UciSettings, position: UciPosition) {
+export function uciSettingsIssue(engine: UciEngineInfo, settings: UciSettings, position?: UciPosition) {
   const caps = engine.capabilities;
   return programIssue(engine, settings)
-    ?? uciPositionIssue(position, caps)
+    ?? (position && uciPositionIssue(position, caps))
     ?? limitIssue(settings)
     ?? optionIssue(uciOptions.skillLevel, settings.skillLevel, caps.skillLevel)
     ?? optionIssue(uciOptions.multiPv, settings.multiPv, caps.multiPv);

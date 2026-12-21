@@ -1,8 +1,9 @@
 import { uniformIndex } from "../../core/chance.js";
+import type { EmbeddedGraph } from "../../core/board.js";
 import { boardPresetNames, boardPresetUrl, type BoardPresetName } from "../../assets/cleg-presets.js";
 import { compileClegBoard } from "../../core/cleg/index.js";
 import { withBrowserClegFonts } from "../cleg-files.js";
-import type { SetupChanged } from "./fields.js";
+import type { GameSetupSelection, SetupChanged, SetupCommit } from "./fields.js";
 
 interface ConstructorOptions {
   readonly game: string;
@@ -10,9 +11,33 @@ interface ConstructorOptions {
   readonly source: string;
 }
 
+interface ConstructedBoard {
+  readonly board: EmbeddedGraph;
+  readonly source: string;
+  readonly seed: number;
+  readonly title: string;
+}
+
 function presetLabel(name: string): string {
   const rectangle = /^rect_(\d+)_(\d+)$/.exec(name);
   return rectangle ? `${rectangle[1]}×${rectangle[2]}` : name.replaceAll("_", " ");
+}
+
+async function loadPreset(name: string) {
+  const response = await fetch(boardPresetUrl(name));
+  if (!response.ok) throw new Error(`Could not load Cleg preset '${name}'.`);
+  return response.text();
+}
+
+async function buildBoard(input: string | Promise<string>, seed: number) {
+  const source = await input;
+  try {
+    const board = await withBrowserClegFonts(() => compileClegBoard(source, seed));
+    return { source, board };
+  } catch (error) {
+    // The current preset should still be editable if its program fails.
+    return { source, error };
+  }
 }
 
 export function installBoardConstructor(host: HTMLElement, options: ConstructorOptions, changed: SetupChanged) {
@@ -36,17 +61,11 @@ export function installBoardConstructor(host: HTMLElement, options: ConstructorO
   host.prepend(fields);
 
   let boardSeed: number | undefined;
-  let generation = 0;
-  let pendingPreset: Promise<void> | undefined;
-  let cached: { source: string; seed: number; board: ReturnType<typeof buildBoard> } | undefined;
-
-  function buildBoard(source: string, seed: number) {
-    return withBrowserClegFonts(() => compileClegBoard(source, seed));
-  }
+  let preset: Promise<string> | undefined;
+  let cached: { input: string | Promise<string>; seed: number; result: ReturnType<typeof buildBoard> } | undefined;
 
   function edit(delayMs: number) {
-    generation++;
-    pendingPreset = undefined;
+    preset = undefined;
     select.value = "";
     changed(delayMs);
   }
@@ -54,28 +73,28 @@ export function installBoardConstructor(host: HTMLElement, options: ConstructorO
   program.addEventListener("input", () => edit(220));
   program.addEventListener("change", () => edit(0));
   select.addEventListener("change", () => {
-    const request = ++generation;
-    const name = select.value;
-    pendingPreset = name ? fetch(boardPresetUrl(name)).then(async response => {
-      if (!response.ok) throw new Error(`Could not load Cleg preset '${name}'.`);
-      const source = await response.text();
-      if (request === generation) program.value = source;
-    }) : undefined;
+    preset = select.value ? loadPreset(select.value) : undefined;
     changed();
   });
 
   return {
     programField: program.parentElement!,
     begin() { boardSeed = undefined; },
-    async read() {
-      const seed = boardSeed ??= uniformIndex(2 ** 32);
-      await pendingPreset;
-      const source = program.value;
-      if (cached?.source !== source || cached.seed !== seed) {
-        cached = { source, seed, board: buildBoard(source, seed) };
-      }
-      return { board: await cached.board, source, seed };
+    withBoard(commit: (draft: ConstructedBoard) => GameSetupSelection) {
+      return async (): Promise<SetupCommit> => {
+        const input = preset ?? program.value;
+        const title = select.selectedOptions[0].text;
+        const seed = boardSeed ??= uniformIndex(2 ** 32);
+        if (cached?.input !== input || cached.seed !== seed) {
+          cached = { input, seed, result: buildBoard(input, seed) };
+        }
+        const result = await cached.result;
+        return () => {
+          if (program.value !== result.source) program.value = result.source;
+          if ("error" in result) throw result.error;
+          return commit({ board: result.board, source: result.source, seed, title });
+        };
+      };
     },
-    title: () => select.selectedOptions[0].text,
   };
 }

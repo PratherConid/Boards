@@ -96,13 +96,12 @@ export const installGoSetup: InstallGameSetup = (host, changed) => {
     fields,
     previewAfter: editor.programField,
     begin: editor.begin,
-    async read() {
+    prepare: editor.withBoard(({ board, source, seed, title: boardTitle }) => {
       const invalid = fields.querySelector<HTMLInputElement>("input:invalid");
       if (invalid) throw new Error(invalid.validationMessage);
-      const { board, source, seed } = await editor.read();
       const rules = settings();
-      const title = `${rulePreset.selectedOptions[0].text} · ${editor.title()}`;
+      const title = `${rulePreset.selectedOptions[0].text} · ${boardTitle}`;
       return { config: { game: "go", rules: { ...rules, board, cleg: { source, seed } } }, title };
-    },
+    }),
   };
 };

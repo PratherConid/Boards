@@ -139,6 +139,19 @@ export async function ai(page) {
   assert.equal(await evaluate('document.querySelector("#ai-seat-1-visits").value'), defaultVisits);
   await click("#ai-apply");
   await waitFor(`document.querySelector("#ai-players").textContent.includes("Score and atari · ${defaultVisits} visits")`);
+  await setupFields({ "ai-host": "server", "ai-algorithm": "gtp" });
+  await waitFor('document.querySelector("#ai-engine option[value=plain]")');
+  await setupFields({ "ai-engine": "plain" });
+  // Changing DOM presentation cannot grant or revoke a command capability.
+  await evaluate('document.getElementById("ai-visits").disabled = false');
+  assert.match(await page.command("analyze 8"), /visits/);
+  await setupFields({ "ai-engine": "cpu" });
+  await evaluate('document.getElementById("ai-visits").disabled = true');
+  await page.command("analyze 8");
+  await waitFor(`${status}.includes("Selected move")`);
+  assert.match(await page.command("analyze 513"), /512/);
+  assert.equal(await evaluate('document.getElementById("ai-visits").value'), "8");
+  await setupFields({ "ai-host": "browser" });
   await setupFields({ "ai-evaluator": "liberties", "ai-visits": 8 });
   await click("#ai-analyze");
   await waitFor(`${status}.includes("8 visits")`);
@@ -234,7 +247,7 @@ export async function ai(page) {
   await waitFor(`${status}.includes("cached")`);
   // Replaying a cached move can reach the live head. Further moves still
   // belong to the variation that started in review.
-  await evaluate('document.getElementById("command-input").value="em 3"; document.getElementById("command-form").requestSubmit()');
+  await page.command("em 3");
   await waitFor(`${idle} && Number(${viewedNode}) === ${Number(live) + 2}`);
   await click("#live-node");
   assert.equal(await evaluate(viewedNode), live);

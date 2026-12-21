@@ -1,8 +1,9 @@
 import { checkpointFor, publicInfo } from "../ai/evaluators.js";
-import { isExternalEngine } from "../ai/external-settings.js";
+import { isExternalEngine, programSettingsIssue } from "../ai/external-settings.js";
+import { operationIssue } from "../ai/capabilities.js";
 import type { ModelLibrary } from "../ai/model-library.js";
 import { randomUUID } from "node:crypto";
-import { algorithms, engineCheckpointId, readEngine } from "../ai/settings.js";
+import { algorithmCapabilities, engineCheckpointId, readEngine } from "../ai/settings.js";
 import type { ReportProgress, SearchRequest } from "../ai/protocol.js";
 import type { RemoteSearch, ServerInfo } from "../ai/remote.js";
 import { uniformIndex } from "../core/chance.js";
@@ -12,8 +13,12 @@ import { SearchQueue } from "./search-queue.js";
 import { HttpError } from "./errors.js";
 
 function serverRequest({ config, actor, line, operation, prefix, settings: input, timeMs }: RemoteSearch,
-  models: ModelLibrary): SearchRequest {
+  models: ModelLibrary, catalog: ServerInfo["engines"]): SearchRequest {
   const settings = readEngine(input, "server");
+  const engines = catalog[config.game];
+  const issue = operationIssue(algorithmCapabilities(settings, engines), operation, prefix)
+    ?? (isExternalEngine(settings) ? programSettingsIssue(settings, engines?.[settings.algorithm]) : undefined);
+  if (issue) throw new Error(issue);
   return {
     root: { match: randomUUID(), revision: 0, actor, node: line.length, prefix },
     config, settings, line, operation, seed: uniformIndex(2 ** 32), includeOwnership: true,
@@ -40,15 +45,7 @@ export class ServerAnalysis {
   async search(body: RemoteSearch, signal: AbortSignal, progress?: ReportProgress) {
     if (this.queue.size >= 8) throw new HttpError(429, "Server analysis is busy. Try again shortly.");
     try {
-      const request = serverRequest(body, this.models);
-      if (request.operation === "continuous") {
-        const { settings } = request;
-        const engineId = isExternalEngine(settings) ? settings.engineId : undefined;
-        const engines = this.info.engines[request.config.game];
-        if (!algorithms[settings.algorithm].review(engines, engineId).continuous) {
-          throw new Error("Live analysis is unavailable for this selection.");
-        }
-      }
+      const request = serverRequest(body, this.models, this.info.engines);
       return await this.queue.run(signal, async () => {
         if (!this.closed) return this.agent.search(request, progress);
       });

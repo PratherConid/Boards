@@ -54,10 +54,9 @@ export const installQuantumSetup: InstallGameSetup = (host, changed) => {
     fields: panel,
     previewAfter: editor.programField,
     begin: editor.begin,
-    async read() {
-      const { board } = await editor.read();
+    prepare: editor.withBoard(({ board, title }) => {
       return {
-        title: `Quantum Go · ${editor.title()}`,
+        title: `Quantum Go · ${title}`,
         config: {
           game: "quantum-go", board,
           players: Number(setting("quantum-players")),
@@ -69,6 +68,6 @@ export const installQuantumSetup: InstallGameSetup = (host, changed) => {
           failedPlacement: setting("quantum-failure") as FailedPlacement,
         },
       };
-    },
+    }),
   };
 };

@@ -11,6 +11,14 @@ export async function uci(page) {
   await waitFor('document.getElementById("ai-engine")?.value === "example"');
   assert.ok(await evaluate('document.getElementById("ai-model").disabled && !document.getElementById("ai-evaluator")'));
   await setupFields({ "ai-limit": "depth", "ai-budget": 8, "ai-multi-pv": 2, "ai-live": true });
+  await page.square("e2");
+  const blocked = await evaluate('document.getElementById("ai-status").textContent');
+  assert.match(blocked, /Finish or cancel/);
+  assert.ok(await evaluate('["ai-analyze", "ai-play", "ai-live"].every(id => document.getElementById(id).disabled)'));
+  // Both commands must give the panel's reason immediately, before any remote search.
+  for (const command of ["analyze", "ai", "em 2"]) assert.equal(await page.command(command), blocked);
+  await click("#cancel-move");
+  assert.match(await page.command("ai 10"), /visits/);
   await click("#ai-analyze");
   await waitFor('document.getElementById("ai-status").textContent.includes("Selected move")');
   assert.equal(await evaluate('document.querySelectorAll("#ai-result table tbody tr").length'), 2);
