@@ -26,18 +26,18 @@ test("only rectangular Chess grids offer a choice of board style", () => {
     const presenter = boardPresenter(game.info);
     const options = presenter.displayChoices![0].options.map(option => option.label);
     const rectangle = source.startsWith("rectB");
-    assert.deepEqual(options, rectangle ? ["Chess", "Chinese chess", "Graph"] : ["Graph"]);
+    assert.deepEqual(options, rectangle ? ["Chess", "Xiangqi", "Graph"] : ["Graph"]);
     const surface = presenter.prepare(game.info);
     assert.equal(surface.pointName, rectangle ? "squares" : "vertices");
     if (!rectangle) assert.equal(surface.base.filter(i => i.mesh === "rod").length, game.info.board.edges.length);
   }
 });
 
-test("Chinese chess draws the configured palaces and splits files only between ranks", () => {
+test("Xiangqi draws the configured palaces and splits files only between ranks", () => {
   for (const height of [9, 10]) {
     const { info } = openGame({ ...xiangqiBoard, dimensions: { width: 9, height }, palaceCenters: ["b2", "h8"] });
     const choice = boardPresenter(info).displayChoices![0];
-    const display = new Map([[choice, choice.options.findIndex(o => o.label === "Chinese chess")]]);
+    const display = new Map([[choice, choice.options.findIndex(o => o.label === "Xiangqi")]]);
     const scene = boardPresenter(info, { display }).prepare(info);
     const { points, spacing } = scene.layout;
     const ink = scene.base.filter(i => i.overlay && !i.graphic);

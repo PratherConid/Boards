@@ -1,9 +1,9 @@
 import { lift, shape } from "../../../web/board/primitives.js";
 import { displayOption, type BoardBitmap, type BoardInfo, type BoardPresenter, type DisplayPreferences } from "../../../web/board/scene.js";
-import { chineseChessBoard } from "./chinese-chess-board.js";
 import { chessArtworkSize } from "./piece-artwork.generated.js";
 import { pieceBoard } from "./piece-board.js";
 import { chessModel, chessPieceGraphics } from "./piece-meshes.js";
+import { xiangqiBoard } from "./xiangqi-board.js";
 
 const opaqueStop = .25, transparentStop = .89;
 
@@ -49,7 +49,7 @@ const rectangle = {
   label: "Board style",
   options: [
     { label: "Chess", prepare: pieces.tiles },
-    { label: "Chinese chess", prepare: (info: BoardInfo) => pieces.intersections(info, chineseChessBoard(info)) },
+    { label: "Xiangqi", prepare: (info: BoardInfo) => pieces.intersections(info, xiangqiBoard(info)) },
     graph,
   ],
 };

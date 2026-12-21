@@ -117,7 +117,7 @@ export async function variants(page) {
   await page.activate("#display-preferences summary");
   const style = 'document.querySelector("#display-preferences select")';
   assert.equal(await evaluate(`${style}.labels[0].firstChild.textContent`), "Board style");
-  assert.deepEqual(await evaluate(`Array.from(${style}.options, o => o.text)`), ["Chess", "Chinese chess", "Graph"]);
+  assert.deepEqual(await evaluate(`Array.from(${style}.options, o => o.text)`), ["Chess", "Xiangqi", "Graph"]);
   assert.equal(await evaluate(`${style}.value`), "Chess");
   const setStyle = async name => {
     await evaluate(`${style}.value = ${JSON.stringify(name)}; ${style}.dispatchEvent(new Event("change"))`);
@@ -127,7 +127,7 @@ export async function variants(page) {
   assert.equal(await evaluate('document.getElementById("board-projection").hidden'), false);
   await mouseClick("b3");
   await waitFor('document.querySelector("#board [data-label=b10]").getAttribute("aria-disabled") === "false"');
-  await setStyle("Chinese chess");
+  await setStyle("Xiangqi");
   assert.equal(await evaluate('document.getElementById("board-projection").hidden'), true);
   assert.match(await evaluate('document.getElementById("game-summary").textContent'), /90 intersections/);
   assert.equal(await evaluate('document.querySelector("#board [data-label=b3]").getAttribute("aria-pressed")'), "true");
