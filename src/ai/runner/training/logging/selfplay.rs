@@ -24,14 +24,14 @@ impl Log {
     ) -> SelfPlay<'_> {
         if let SearchPlan::SelfPlay(p) = plan {
             self.line(format_args!(
-                "Self-play   games={total}   teacher={model}   visits full={} cheap={} ({:.1}% cheap)",
+                "Self-play   target={total} games   teacher={model}   visits full={} cheap={} ({:.1}% cheap)",
                 p.visits, p.cheap_visits, 100. * p.cheap_probability
             ));
         }
         if recovered > 0 {
             self.line(format_args!(
-                "Recovered {recovered}/{total} games   remaining={}",
-                total - recovered
+                "Recovered {recovered} games   target={total}   remaining={}",
+                total.saturating_sub(recovered)
             ));
         }
         SelfPlay {
@@ -54,11 +54,26 @@ impl Log {
         for service in stats["inference"].as_array().into_iter().flatten() {
             let seconds = service["forwardUs"].as_f64().unwrap_or_default() * 1e-6;
             self.line(format_args!(
-                "Inference   model={}   runtime={}   device={}   rows={}   batches={}   mean batch={}   \
-                 forward={seconds:.3}s   cache hits={}   merged={}",
-                service["model"], service["runtime"], service["device"], service["evaluated"],
-                service["batches"], number(&service["meanBatch"], 2), service["hits"], service["merged"]
+                "Inference   model={}   runtime={}   rows={}   batches={}   mean batch={}   \
+                 total forward={seconds:.3}s",
+                service["model"],
+                service["runtime"],
+                service["evaluated"],
+                service["batches"],
+                number(&service["meanBatch"], 2)
             ));
+            for (index, worker) in service["workers"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .enumerate()
+            {
+                let forward = worker["forwardUs"].as_f64().unwrap_or_default() * 1e-6;
+                self.line(format_args!(
+                    "  Worker {index}   device={}   rows={}   batches={}   forward={forward:.3}s",
+                    worker["device"], worker["evaluated"], worker["batches"]
+                ));
+            }
         }
     }
 }
@@ -67,7 +82,7 @@ impl SelfPlay<'_> {
     pub fn idle(&self, fresh: usize) {
         let elapsed = self.start.elapsed().as_secs_f64();
         self.log.line(format_args!(
-            "Self-play in progress   games={}/{}   elapsed={elapsed:.1}s{}",
+            "Self-play in progress   games={}   target={}   elapsed={elapsed:.1}s{}",
             self.recovered + fresh,
             self.total,
             self.eta(elapsed, fresh)
@@ -76,6 +91,9 @@ impl SelfPlay<'_> {
 
     fn eta(&self, elapsed: f64, fresh: usize) -> String {
         // Resumed games took time in another process. Exclude them from the rate.
+        if self.recovered + fresh >= self.total {
+            return String::new();
+        }
         eta(elapsed, fresh as f64 / (self.total - self.recovered) as f64)
     }
 
@@ -109,18 +127,17 @@ impl SelfPlay<'_> {
             .map(|s| format!("   boardSeed={s}"))
             .unwrap_or_default();
         self.log.line(format_args!(
-            "Game {}/{}   task={}   model={}   family={}   vertices={}{}   {details}   rows={}   elapsed={elapsed:.1}s{}",
-            self.recovered + fresh, self.total, game.loc.id, self.model, json!(game.loc.family),
+            "Game {}   target={}   task={}   model={}   family={}   vertices={}{}   {details}   rows={}   elapsed={elapsed:.1}s{}",
+            self.recovered + fresh, self.total, game.key.2, self.model, json!(game.loc.family),
             game.size, seed, game.retained.rows, self.eta(elapsed, fresh)
         ));
     }
 
-    pub fn finish(&self, stats: &Value) {
+    pub fn finish(&self, games: usize, stats: &Value) {
         let seconds = self.start.elapsed().as_secs_f64();
-        let games = self.total - self.recovered;
         self.log.line(format_args!(
-            "Self-play complete   new games={games}   elapsed={seconds:.2}s   games/s={:.3}   visits/s={}",
-            games as f64 / seconds, number(&stats["visitsPerSecond"], 1)
+            "Self-play complete   new games={games}   carried in={}   in progress={}   elapsed={seconds:.2}s   games/s={:.3}   visits/s={}",
+            stats["carriedIn"], stats["inProgress"], games as f64 / seconds, number(&stats["visitsPerSecond"], 1)
         ));
         self.log.inference(stats);
     }

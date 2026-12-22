@@ -1,31 +1,25 @@
-//! A bounded queue for independent, sequential searches sharing one model.
-//! Only inputs, reply channels and worker-local slot numbers cross threads.
+//! One bounded FIFO per model. Searches enqueue at most one request per game.
+//! Workers take ready rows under the queue lock and evaluate outside it.
 mod metrics;
-use super::{
-    predictions::Cache,
-    tensors::{Input, Prediction},
-};
+#[cfg(test)]
+mod tests;
+
+use super::tensors::{Input, Prediction};
 use crate::Result;
 use metrics::{Metrics, Report};
 use std::{
-    collections::HashMap,
-    sync::{
-        mpsc::{sync_channel, Receiver, SyncSender},
-        Arc,
-    },
+    collections::VecDeque,
+    sync::{mpsc::SyncSender, Arc, Condvar, Mutex},
     thread::{self, JoinHandle},
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 type Output = Result<Arc<Prediction>>;
 pub type Reply = (usize, Output);
-pub type Worker = JoinHandle<Result<Report>>;
 
 pub struct Limits {
     pub capacity: usize,
     pub batch_size: usize,
-    pub wait: Duration,
-    pub cache_bytes: usize,
     pub batch_bytes: usize,
 }
 
@@ -52,200 +46,172 @@ impl Drop for Destination {
 
 struct Job {
     input: Arc<Input>,
+    bytes: usize,
     reply: Destination,
 }
 
-#[derive(Clone)]
-pub struct Client {
-    tx: SyncSender<Job>,
-    batch_bytes: usize,
+pub struct Queue {
+    limits: Limits,
+    jobs: Mutex<Option<VecDeque<Job>>>,
+    ready: Condvar,
 }
 
-impl Client {
-    pub fn submit(&self, slot: usize, input: Arc<Input>, tx: &SyncSender<Reply>) -> Result<()> {
-        if input.packed_bytes() > self.batch_bytes {
-            return Err("One input exceeds the inference memory budget. Raise --batch-mib.".into());
-        }
-        let reply = Destination {
-            slot,
-            tx: Some(tx.clone()),
-            queued: Instant::now(),
-        };
-        self.tx
-            .send(Job { input, reply })
-            .map_err(|_| "Inference queue closed.".into())
-    }
-}
-
+/// A row always has exactly one destination, even for identical inputs.
 struct Pending {
     inputs: Vec<Arc<Input>>,
-    slots: HashMap<Arc<Input>, usize>,
-    replies: Vec<Vec<Destination>>,
+    replies: Vec<Destination>,
     bytes: usize,
 }
 
-impl Pending {
-    fn gather(
-        rx: &Receiver<Job>,
-        first: Job,
-        limits: &Limits,
-        cache: &Cache,
-        stats: &mut Metrics,
-    ) -> (Self, Option<Job>) {
-        let mut batch = Self {
-            inputs: vec![],
-            slots: HashMap::new(),
-            replies: vec![],
-            bytes: 0,
-        };
-        let start = first.reply.queued;
-        let mut waiting = 0;
-        let mut job = Some(first);
-        while let Some(Job { input, reply }) = job {
-            if let Some(answer) = cache.get(&input) {
-                reply.send(Ok(answer));
-                stats.hits += 1;
-            } else if let Some(&slot) = batch.slots.get(&input) {
-                batch.replies[slot].push(reply);
-                stats.merged += 1;
-                waiting += 1;
-            } else {
-                let size = input.packed_bytes();
-                if size > limits.batch_bytes - batch.bytes {
-                    // This request fits in an empty batch. Keep its place in the queue.
-                    return (batch, Some(Job { input, reply }));
-                }
-                waiting += 1;
-                batch.bytes += size;
-                batch.slots.insert(Arc::clone(&input), batch.inputs.len());
-                batch.inputs.push(input);
-                batch.replies.push(vec![reply]);
-            }
-            if waiting == limits.capacity
-                || batch.inputs.len() == limits.batch_size
-                || batch.bytes == limits.batch_bytes
-            {
-                break;
-            }
-            job = match rx.try_recv() {
-                Ok(job) => Some(job),
-                Err(_) if batch.inputs.is_empty() => break,
-                Err(_) => limits
-                    .wait
-                    .checked_sub(start.elapsed())
-                    .and_then(|wait| rx.recv_timeout(wait).ok()),
-            };
+impl Queue {
+    fn new(limits: Limits) -> Self {
+        Self {
+            limits,
+            jobs: Mutex::new(Some(VecDeque::new())),
+            ready: Condvar::new(),
         }
-        (batch, None)
     }
 
-    fn fail(self, message: &str) {
-        for reply in self.replies.into_iter().flatten() {
-            reply.send(Err(message.into()));
+    pub fn submit(&self, slot: usize, input: Arc<Input>, tx: &SyncSender<Reply>) -> Result<()> {
+        let bytes = input.packed_bytes();
+        if bytes > self.limits.batch_bytes {
+            return Err("One input exceeds the inference memory budget. Raise --batch-mib.".into());
+        }
+        let mut lock = self.jobs.lock().unwrap();
+        let jobs = lock.as_mut().ok_or("Inference queue closed.")?;
+        // Each destination is a slot in a search worker's bounded reply channel.
+        debug_assert!(jobs.len() < self.limits.capacity);
+        jobs.push_back(Job {
+            input,
+            bytes,
+            reply: Destination {
+                slot,
+                tx: Some(tx.clone()),
+                queued: Instant::now(),
+            },
+        });
+        drop(lock);
+        self.ready.notify_one();
+        Ok(())
+    }
+
+    fn gather(&self) -> Option<Pending> {
+        let lock = self.jobs.lock().unwrap();
+        let mut lock = self
+            .ready
+            .wait_while(lock, |q| q.as_ref().is_some_and(VecDeque::is_empty))
+            .unwrap();
+        let jobs = lock.as_mut()?;
+        let size = self.limits.batch_size.min(jobs.len());
+        let mut batch = Pending {
+            inputs: Vec::with_capacity(size),
+            replies: Vec::with_capacity(size),
+            bytes: 0,
+        };
+        for _ in 0..size {
+            if jobs[0].bytes > self.limits.batch_bytes - batch.bytes {
+                break; // Leave the head in place for the next worker.
+            }
+            let job = jobs.pop_front().unwrap();
+            batch.bytes += job.bytes;
+            batch.inputs.push(job.input);
+            batch.replies.push(job.reply);
+        }
+        Some(batch)
+    }
+
+    fn close(&self) {
+        let pending = self.jobs.lock().unwrap().take();
+        self.ready.notify_all();
+        drop(pending); // Wake outstanding searches outside the queue lock.
+    }
+}
+
+pub struct Pool {
+    pub queue: Arc<Queue>,
+    threads: Vec<(String, JoinHandle<Result<Metrics>>)>,
+}
+
+impl Pool {
+    pub fn start<F>(limits: Limits, workers: impl IntoIterator<Item = (String, F)>) -> Result<Self>
+    where
+        F: FnMut(&[Arc<Input>]) -> Result<Vec<Arc<Prediction>>> + Send + 'static,
+    {
+        let mut pool = Self {
+            queue: Arc::new(Queue::new(limits)),
+            threads: Vec::new(),
+        };
+        for (device, forward) in workers {
+            let worker = Worker(pool.queue.clone());
+            let handle = thread::Builder::new()
+                .spawn(move || worker.run(forward))
+                .map_err(|e| format!("Cannot start inference worker: {e}"))?;
+            pool.threads.push((device, handle));
+        }
+        if pool.threads.is_empty() {
+            return Err("An inference pool needs at least one worker.".into());
+        }
+        Ok(pool)
+    }
+
+    pub fn finish(mut self) -> Result<Report> {
+        self.queue.close();
+        let mut stats = Vec::new();
+        while let Some((device, thread)) = self.threads.pop() {
+            stats.push((
+                device,
+                thread.join().map_err(|_| "Inference worker panicked.")??,
+            ));
+        }
+        stats.reverse();
+        Ok(Report::new(&self.queue.limits, stats))
+    }
+}
+
+impl Drop for Pool {
+    fn drop(&mut self) {
+        // Also reap every backend on a failed startup or an interrupted collection.
+        self.queue.close();
+        for (_, thread) in self.threads.drain(..) {
+            let _ = thread.join();
         }
     }
 }
 
-pub fn serve(
-    limits: Limits,
-    mut forward: impl FnMut(&[Arc<Input>]) -> Result<Vec<Arc<Prediction>>> + Send + 'static,
-) -> (Client, Worker) {
-    let (tx, rx) = sync_channel::<Job>(limits.capacity);
-    let client = Client {
-        tx,
-        batch_bytes: limits.batch_bytes,
-    };
-    let worker = thread::spawn(move || {
+struct Worker(Arc<Queue>);
+
+impl Drop for Worker {
+    fn drop(&mut self) {
+        // A failed or panicking worker stops the whole model, including idle peers.
+        self.0.close();
+    }
+}
+
+impl Worker {
+    fn run(
+        self,
+        mut forward: impl FnMut(&[Arc<Input>]) -> Result<Vec<Arc<Prediction>>>,
+    ) -> Result<Metrics> {
         let mut stats = Metrics::default();
-        let mut cache = Cache::new(limits.cache_bytes);
-        let mut pending = None;
-        while let Some(first) = pending.take().or_else(|| rx.recv().ok()) {
-            let (batch, next) = Pending::gather(&rx, first, &limits, &cache, &mut stats);
-            pending = next;
-            if batch.inputs.is_empty() {
-                continue;
-            }
-            let n = batch.inputs.len();
+        while let Some(batch) = self.0.gather() {
             let start = Instant::now();
             let outputs = match forward(&batch.inputs) {
-                Ok(values) if values.len() == n => values,
+                Ok(values) if values.len() == batch.inputs.len() => values,
                 result => {
                     let error = result
                         .err()
                         .unwrap_or_else(|| "Missing batch predictions.".into());
-                    batch.fail(&error);
+                    for reply in batch.replies {
+                        reply.send(Err(error.clone()));
+                    }
                     return Err(error);
                 }
             };
             stats.completed(&batch, start);
-            for ((input, replies), value) in
-                batch.inputs.into_iter().zip(batch.replies).zip(outputs)
-            {
-                cache.insert(input, Arc::clone(&value));
-                for reply in replies {
-                    reply.send(Ok(Arc::clone(&value)));
-                }
+            for (reply, value) in batch.replies.into_iter().zip(outputs) {
+                reply.send(Ok(value));
             }
         }
-        Ok(stats.report(&limits))
-    });
-    (client, worker)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::ai::tensors::{Features, StaticInputs, Topology};
-
-    fn input(n: usize) -> Arc<Input> {
-        Arc::new(Input {
-            features: Features {
-                nodes: vec![0.; n],
-                context: vec![],
-            },
-            topology: Topology::prepare(StaticInputs::Graph {
-                sources: vec![],
-                targets: vec![],
-                degree: vec![0; n],
-            }),
-        })
-    }
-
-    #[test]
-    fn merging_and_memory_limits_preserve_reply_slots() {
-        let (tx, rx) = sync_channel(3);
-        let (answer, replies) = sync_channel(3);
-        let limits = Limits {
-            capacity: 3,
-            batch_size: 3,
-            wait: Duration::ZERO,
-            cache_bytes: 0,
-            batch_bytes: input(3).packed_bytes(),
-        };
-        let client = Client {
-            tx,
-            batch_bytes: limits.batch_bytes,
-        };
-        let mut metrics = Metrics::default();
-        let cache = Cache::new(0);
-        for (k, count) in [2, 2, 3].into_iter().enumerate() {
-            client.submit(k, input(count), &answer).unwrap();
-        }
-        assert!(client.submit(3, input(4), &answer).is_err());
-        let first = rx.recv().unwrap();
-        let (batch, next) = Pending::gather(&rx, first, &limits, &cache, &mut metrics);
-        assert_eq!((batch.inputs.len(), metrics.merged), (1, 1));
-        assert_eq!(batch.bytes, input(2).packed_bytes());
-        batch.fail("simulated failure");
-        drop(next.unwrap());
-        drop(answer);
-        let responses = replies
-            .into_iter()
-            .map(|(i, r)| (i, r.unwrap_err()))
-            .collect::<Vec<_>>();
-        assert_eq!(responses.len(), 3);
-        assert_eq!(responses[0], (0, "simulated failure".into()));
-        assert_eq!(responses[1], (1, "simulated failure".into()));
-        assert_eq!(responses[2], (2, "Inference worker stopped.".into()));
+        Ok(stats)
     }
 }

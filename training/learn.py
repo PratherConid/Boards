@@ -81,7 +81,8 @@ class Session:
 
 def serve(device, source, sink):
     session = Session(device, source)
-    hello = {"protocol": "boards-learner-v1", "device": device}
+    hello = {"protocol": "boards-learner-v1", "device": device,
+             "cudaDevices": torch.cuda.device_count() if device == "cuda" else 0}
     write(sink, json.dumps(hello).encode())
     while header := source.read(8):
         size, = struct.unpack("<Q", header)

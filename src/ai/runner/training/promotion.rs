@@ -73,6 +73,7 @@ pub fn compare(
             let stats = runner::generate(Options {
                 runtime: Runtime {
                     device: "cpu".into(),
+                    selfplay_gpus: vec![],
                     ..runtime.clone()
                 },
                 pool: run.pool(plan.paired())?,

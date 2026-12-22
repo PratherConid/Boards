@@ -48,7 +48,7 @@ class RunnerCase(unittest.TestCase):
     def invoke(self, command, *args, error=None):
         options = []
         if command in ("train", "selfplay", "match"):
-            options = ["--python", sys.executable, "--workers", "1", "--games-per-worker", "2"]
+            options = ["--python", sys.executable, "--workers", "1"]
         result = subprocess.run([RUNNER, command, *options, *map(str, args)], cwd=ROOT,
                                 capture_output=True, text=True, encoding="utf-8")
         if error:

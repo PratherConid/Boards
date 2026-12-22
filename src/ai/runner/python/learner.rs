@@ -11,6 +11,7 @@ use std::{collections::BTreeMap, path::Path};
 
 pub struct Session {
     pipe: Pipe,
+    pub cuda_devices: u64,
 }
 
 /// The runner reconciles optimizer steps and maps opaque group IDs to its
@@ -78,7 +79,10 @@ impl Session {
         if hello["protocol"] != "boards-learner-v1" || hello["device"] != device {
             return Err("Incompatible neural training worker.".into());
         }
-        Ok(Self { pipe })
+        let cuda_devices = hello["cudaDevices"]
+            .as_u64()
+            .ok_or("Missing CUDA device count.")?;
+        Ok(Self { pipe, cuda_devices })
     }
 
     fn send(&mut self, command: Value) -> Result<()> {

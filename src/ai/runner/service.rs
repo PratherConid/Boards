@@ -2,21 +2,20 @@ use super::{
     python::{Model, Predictor},
     runtime::Runtime,
 };
-use crate::ai::batch;
+use crate::ai::{batch, tensors::Input};
 use crate::Result;
 use serde_json::{json, Value};
-use std::{path::PathBuf, sync::Arc, time::Duration};
+use std::{path::PathBuf, sync::Arc};
 
-#[derive(Clone)]
-pub(super) struct Player {
+/// Search threads borrow the same service. Only neural players own a pool.
+pub(super) struct Service {
     pub selection: super::lineup::Selection,
-    pub model: Option<Arc<Model>>,
-    pub client: Option<batch::Client>,
+    network: Option<Network>,
 }
 
-pub(super) struct Service {
-    pub player: Player,
-    worker: Option<batch::Worker>,
+struct Network {
+    model: Arc<Model>,
+    pool: batch::Pool,
 }
 
 /// Only user-supplied strings use the CLI syntax. Native callers already
@@ -68,18 +67,18 @@ impl Service {
             } => (evaluator, path, label),
             PlayerSpec::Named(name) => {
                 return Ok(Self {
-                    player: Player {
-                        selection: Selection::named(name),
-                        model: None,
-                        client: None,
-                    },
-                    worker: None,
+                    selection: Selection::named(name),
+                    network: None,
                 })
             }
         };
         let path = path.to_str().ok_or("Non-UTF-8 checkpoint path.")?;
-        let (mut runtime, model) =
-            Predictor::start(&o.python, path, &o.device, o.inference_timeout_ms)?;
+        let (predictors, model) = Predictor::start(
+            &o.python,
+            path,
+            o.inference_devices(),
+            o.inference_timeout_ms,
+        )?;
         let model = Arc::new(model);
         let selection = Selection {
             id: id.clone(),
@@ -90,44 +89,38 @@ impl Service {
         let limits = batch::Limits {
             capacity,
             batch_size: o.batch_size.min(capacity),
-            wait: Duration::from_micros(o.wait_us),
-            cache_bytes: o.cache_mib << 20,
             batch_bytes: o.batch_mib << 20,
         };
-        let backend = Arc::clone(&model);
-        let (client, worker) =
-            batch::serve(limits, move |inputs| runtime.forward(&backend, inputs));
+        let workers = predictors.into_iter().map(|(device, mut predictor)| {
+            let model = model.clone();
+            (device, move |inputs: &[Arc<Input>]| {
+                predictor.forward(&model, inputs)
+            })
+        });
+        let pool = batch::Pool::start(limits, workers)?;
         Ok(Self {
-            player: Player {
-                selection,
-                model: Some(model),
-                client: Some(client),
-            },
-            worker: Some(worker),
+            selection,
+            network: Some(Network { model, pool }),
         })
     }
 
-    pub fn finish(mut self) -> Result<Option<Value>> {
-        let Some(worker) = self.worker.take() else {
+    pub fn spec(&self) -> Option<&super::ModelSpec> {
+        self.network.as_ref().map(|n| &n.model.spec)
+    }
+
+    pub fn queue(&self) -> Result<&batch::Queue> {
+        let network = self.network.as_ref().ok_or("No inference worker.")?;
+        Ok(&network.pool.queue)
+    }
+
+    pub fn finish(self) -> Result<Option<Value>> {
+        let Some(Network { model, pool }) = self.network else {
             return Ok(None);
         };
-        self.player.client.take();
-        let stats = worker.join().map_err(|_| "Evaluator failed.")??;
-        let model = self.player.model.as_ref().unwrap();
+        let stats = pool.finish()?;
         let mut value = json!(stats);
-        value["model"] = json!(self.player.selection.model);
+        value["model"] = json!(self.selection.model);
         value["runtime"] = json!(model.runtime);
-        value["device"] = json!(model.device);
         Ok(Some(value))
-    }
-}
-
-impl Drop for Service {
-    fn drop(&mut self) {
-        // Also close Python when a worker, model selection or file creation failed.
-        if let Some(worker) = self.worker.take() {
-            self.player.client.take();
-            let _ = worker.join();
-        }
     }
 }

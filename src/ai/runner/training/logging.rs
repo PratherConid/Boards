@@ -9,6 +9,7 @@ use super::{
     store::{Iteration, Progress, Store},
     Args, Run,
 };
+use itertools::Itertools;
 use serde_json::{json, Value};
 use std::{
     fmt::Arguments,
@@ -96,8 +97,9 @@ impl Log {
         }
         if run.retrain.is_empty() {
             self.line(format_args!(
-                "Self-play   neural device={}   workers={}   games/worker={}   inference batch={}   wait={}us   min rows={}",
-                rt.device, rt.workers, rt.slots, rt.batch_size, rt.wait_us, cfg.training.min_rows
+                "Self-play   workers={}   games/worker={}   inference workers=[{}]   inference batch={}   min rows={}",
+                rt.workers, rt.slots, rt.inference_devices().join(", "),
+                rt.batch_size, cfg.training.min_rows
             ));
         }
         self.line(format_args!(
@@ -105,9 +107,16 @@ impl Log {
             cfg.training.batch, cfg.training.steps, cfg.training.samples_per_fresh,
             json!(cfg.training.value_targets), cfg.training.ownership
         ));
+        let gpus = if rt.selfplay_gpus.is_empty() {
+            String::new()
+        } else {
+            format!(" --selfplay-gpus {}", rt.selfplay_gpus.iter().join(","))
+        };
         self.line(format_args!(
-            "Resume with boards-ai train --run \"{}\" --resume --iterations {} --device {} --python \"{}\"",
-            args.run.display(), args.iterations, rt.device, rt.python
+            "Resume with boards-ai train --run \"{}\" --resume --iterations {} --device {} --python \"{}\" \
+             --workers {} --games-per-worker {} --batch-size {} --nn-server-threads {}{gpus}",
+            args.run.display(), args.iterations, rt.device, rt.python, rt.workers, rt.slots,
+            rt.batch_size, rt.nn_server_threads
         ));
     }
 

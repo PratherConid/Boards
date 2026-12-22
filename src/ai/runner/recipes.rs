@@ -43,6 +43,18 @@ fn check_family(family: &str) -> Result<()> {
 }
 
 impl Origin {
+    pub fn board_seed(&self) -> Option<u64> {
+        self.generator.as_ref()?["program"]["seed"].as_u64()
+    }
+
+    pub fn failure(&self, seed: u64, error: String) -> String {
+        let source = self.source;
+        match self.board_seed() {
+            Some(board) => format!("Source {source}, run seed {seed}, Cleg seed {board}: {error}"),
+            None => format!("Source {source}, run seed {seed}: {error}"),
+        }
+    }
+
     pub fn validate(&self) -> Result<()> {
         check_family(&self.family)
     }

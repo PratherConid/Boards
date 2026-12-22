@@ -1,8 +1,9 @@
 //! Self-play and paired evaluation. Each worker owns its rules,
-//! sampler and trees. The queue carries encoded vertices only.
+//! sampler and trees. Neural services queue one observation per request.
 mod branch;
 mod cli;
 mod decision;
+mod driver;
 mod encoding;
 mod evaluate;
 mod game_record;
@@ -17,6 +18,7 @@ mod record;
 mod regenerate;
 mod replay;
 mod replay_cli;
+mod report;
 mod runtime;
 mod schedule;
 mod service;
@@ -32,16 +34,9 @@ use super::{Contract, Evaluate, GameConfigMatcher, ModelSpec, Registry};
 use crate::{GameOperation, Result};
 pub use cli::run;
 use options::Options;
-use serde_json::{json, Value};
-use service::{Player, Service};
-use std::{
-    fs::File,
-    io::{BufWriter, Write},
-    sync::mpsc::{sync_channel, RecvTimeoutError},
-    thread,
-    time::{Duration, Instant},
-};
-
+use serde_json::Value;
+use service::Service;
+use std::{fs::File, io::BufWriter};
 impl GameOperation for crate::ai::ModelRequest<'_> {
     type Output = Contract;
 
@@ -109,34 +104,6 @@ fn describe(
     Ok((contract, sources))
 }
 
-#[derive(Default)]
-struct Totals {
-    samples: usize,
-    plies: usize,
-    visits: Vec<u64>,
-    searches: Vec<u64>,
-    wins: [usize; 2],
-    latency: Vec<Vec<u64>>,
-}
-
-impl Totals {
-    fn add(&mut self, record: &record::Record) -> Result<()> {
-        self.samples += record.samples();
-        self.plies += record.plies;
-        for k in 0..record.teachers.len() {
-            self.visits[k] += record.visits[k];
-            self.searches[k] += record.searches[k];
-            self.latency[k].extend(&record.latency_us[k]);
-        }
-        if record.plan.paired() {
-            if let Some(winner) = record.winning_player()? {
-                self.wins[winner] += 1;
-            }
-        }
-        Ok(())
-    }
-}
-
 fn output_directory(path: &std::path::Path) -> Result<std::path::PathBuf> {
     let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
     let root = project.canonicalize().map_err(|e| e.to_string())?;
@@ -158,112 +125,5 @@ fn create_records(path: &std::path::Path) -> Result<BufWriter<File>> {
 }
 
 fn generate(options: Options) -> Result<Value> {
-    generate_into(options, None, |_, _| Ok(()))
-}
-
-/// Publish each complete line for recovery before handing the same game to
-/// its consumer. The channel bounds the number of finished games in flight.
-fn generate_into(
-    mut options: Options,
-    idle: Option<(Duration, &dyn Fn(usize))>,
-    mut accept: impl FnMut(record::Record, &[u8]) -> Result<()>,
-) -> Result<Value> {
-    options.prepare()?;
-    let o = &options;
-    let started = Instant::now();
-    let first = o.pool.resolve(o, o.tasks.index(0))?;
-    let schedule = schedule::Schedule::new(first);
-    let services = std::iter::once(&o.model)
-        .chain(o.against.iter())
-        .map(|player| Service::new(player, &o.runtime))
-        .collect::<Result<Vec<_>>>()?;
-    let mut file = o.output.as_deref().map(create_records).transpose()?;
-    let count = services.len();
-    let mut stats = Totals {
-        visits: vec![0; count],
-        searches: vec![0; count],
-        latency: vec![vec![]; count],
-        ..Totals::default()
-    };
-    let ready = Instant::now();
-
-    thread::scope(|scope| -> Result<()> {
-        let (tx, rx) = sync_channel(o.runtime.workers);
-        for _ in 0..o.runtime.workers {
-            let send = tx.clone();
-            let players = services
-                .iter()
-                .map(|s| s.player.clone())
-                .collect::<Vec<_>>();
-            let schedule = &schedule;
-            scope.spawn(move || {
-                if let Err(e) = worker::run(o, &players, schedule, &send) {
-                    let _ = send.send(Err(e));
-                }
-            });
-        }
-        drop(tx);
-        let mut line = Vec::new();
-        let mut completed = 0;
-        loop {
-            let reply = if let Some((interval, report)) = idle {
-                match rx.recv_timeout(interval) {
-                    Ok(reply) => reply,
-                    Err(RecvTimeoutError::Timeout) => {
-                        report(completed);
-                        continue;
-                    }
-                    Err(RecvTimeoutError::Disconnected) => break,
-                }
-            } else {
-                let Ok(reply) = rx.recv() else { break };
-                reply
-            };
-            let record = reply?;
-            stats.add(&record)?;
-            if let Some(writer) = &mut file {
-                line.clear();
-                serde_json::to_writer(&mut line, &record).map_err(|e| e.to_string())?;
-                line.push(b'\n');
-                writer
-                    .write_all(&line)
-                    .and_then(|_| writer.flush())
-                    .map_err(|e| e.to_string())?;
-                accept(record, &line)?;
-            }
-            completed += 1;
-        }
-        Ok(())
-    })?;
-    if let Some(mut writer) = file {
-        writer.flush().map_err(|e| e.to_string())?;
-    }
-    let playing = ready.elapsed().as_secs_f64();
-    let mut metrics = vec![];
-    for service in services {
-        if let Some(report) = service.finish()? {
-            metrics.push(report);
-        }
-    }
-    let latency: Vec<_> = stats
-        .latency
-        .into_iter()
-        .map(|mut samples| {
-            samples.sort_unstable();
-            let quantile = |p| samples.get(samples.len() * p / 100).copied();
-            json!({"p50":quantile(50usize), "p95":quantile(95usize)})
-        })
-        .collect();
-    let seconds = started.elapsed().as_secs_f64();
-    // All terminal games, including automatic endings. The comparison layer
-    // decides which reversed pairs supply evidence for model selection.
-    let outcomes = o.plan.paired().then(|| json!({
-        "wins":stats.wins[0], "losses":stats.wins[1], "draws":o.tasks.len() - stats.wins.iter().sum::<usize>(),
-    }));
-    Ok(json!({
-        "games":o.tasks.len(),"plies":stats.plies,"samples":stats.samples,"seconds":seconds,
-        "visits":stats.visits,"searches":stats.searches,"workers":o.runtime.workers,
-        "visitsPerSecond":stats.visits.iter().sum::<u64>() as f64 / seconds,
-        "inference":metrics,"playingSeconds":playing, "gamesPerWorker":o.runtime.slots,"rawOutcomes":outcomes,"latencyUs":latency,
-    }))
+    driver::Driver::default().generate(options, None, |_, _| Ok(()))
 }

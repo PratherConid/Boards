@@ -8,7 +8,7 @@ use crate::{graph::Graph, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     hash::{DefaultHasher, Hash, Hasher},
-    sync::Arc,
+    sync::{Arc, OnceLock},
 };
 
 #[derive(PartialEq, Eq, Hash, Serialize, Deserialize, Debug)]
@@ -22,19 +22,31 @@ pub(super) enum StaticInputs {
     Grid(GridInput),
 }
 
-/// Immutable within a board/model binding. Cache the hash once, while keeping
-/// full array equality for matches between independently prepared boards.
-#[derive(PartialEq, Eq, Serialize, Debug)]
+/// The interactive prediction cache needs a hash. Self-play never requests one.
+#[derive(Serialize, Debug)]
 #[serde(transparent)]
 pub struct Topology {
     #[serde(skip)]
-    fingerprint: u64,
+    fingerprint: OnceLock<u64>,
     inputs: StaticInputs,
 }
 
+impl PartialEq for Topology {
+    fn eq(&self, other: &Self) -> bool {
+        self.inputs == other.inputs
+    }
+}
+impl Eq for Topology {}
+
 impl Hash for Topology {
     fn hash<H: Hasher>(&self, state: &mut H) {
-        self.fingerprint.hash(state);
+        self.fingerprint
+            .get_or_init(|| {
+                let mut h = DefaultHasher::new();
+                self.inputs.hash(&mut h);
+                h.finish()
+            })
+            .hash(state);
     }
 }
 
@@ -91,10 +103,8 @@ impl Topology {
     }
 
     pub(super) fn prepare(inputs: StaticInputs) -> Arc<Self> {
-        let mut state = DefaultHasher::new();
-        inputs.hash(&mut state);
         Arc::new(Self {
-            fingerprint: state.finish(),
+            fingerprint: OnceLock::new(),
             inputs,
         })
     }

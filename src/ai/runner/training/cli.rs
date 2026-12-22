@@ -14,10 +14,7 @@ use serde_json::{json, Value};
 use std::path::PathBuf;
 
 #[derive(clap::Args)]
-#[command(
-    mut_arg("slots", |a| a.default_value("3")),
-    mut_arg("batch_size", |a| a.default_value("16"))
-)]
+#[command(mut_arg("batch_size", |a| a.default_value("16")))]
 pub struct Args {
     /// Run directory inside Boards.
     #[arg(long, value_name = "DIR")]
@@ -116,7 +113,7 @@ struct TargetArgs {
 #[serde(rename_all = "camelCase")]
 #[command(next_help_heading = "Self-play")]
 struct SearchArgs {
-    /// Games per self-play iteration, including the first.
+    /// Target completions per iteration. Games finishing on the last ply count too.
     #[arg(long = "games-per-iteration", value_name = "N")]
     #[serde(skip_serializing_if = "Option::is_none")]
     games: Option<usize>,

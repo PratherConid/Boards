@@ -11,6 +11,9 @@ use std::{
 pub struct Progress {
     pub iteration: usize,
     pub games: usize,
+    /// First unused draw ID. Games can finish in a later iteration.
+    #[serde(rename = "nextTask")]
+    pub next_task: usize,
     pub candidate: Option<usize>,
     pub incumbent: Option<usize>,
 }
@@ -106,12 +109,14 @@ impl Writer<'_> {
         work: &Iteration,
         mut progress: Progress,
         games: usize,
+        next_task: usize,
         promoted: Option<bool>,
     ) -> Result<Progress> {
         if work.number != progress.iteration + 1 {
             return Err("Unexpected iteration number.".into());
         }
         progress.iteration = work.number;
+        progress.next_task = next_task;
         progress.games = progress
             .games
             .checked_add(games)

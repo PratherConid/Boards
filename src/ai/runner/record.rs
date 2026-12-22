@@ -124,7 +124,7 @@ impl Record {
         index: usize,
         setup: &Setup,
         game: &G,
-        teachers: Vec<Teacher>,
+        count: usize,
         encoder: Option<String>,
         encoder_options: EncoderOptions,
     ) -> Result<Self> {
@@ -135,7 +135,6 @@ impl Record {
             return Err("Recorded rules version does not match the game.".into());
         }
         let config = json!(game.definition());
-        let count = teachers.len();
         let seat_players = super::lineup::assignment(index, game.info().seats.len(), count)?;
         Ok(Self {
             seat_players,
@@ -153,7 +152,7 @@ impl Record {
             action_version: 1,
             encoder,
             encoder_options,
-            teachers,
+            teachers: Vec::new(),
             plan: o.plan,
             utility: Default::default(),
             events: vec![],

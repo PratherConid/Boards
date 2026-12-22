@@ -211,18 +211,27 @@ class Training(RunnerCase):
         for raw in (run / "data/games").glob("*.jsonl"):
             self.assertEqual(load(raw)["teachers"][0]["evaluator"], "uniform")
 
-        self.train("resident", None, "--iterations", 2, "--games-per-iteration", 4, "--batch-size", 3, "--wait-us", 100,
-                   "--cache-mib", 0, "--batch-mib", 1, "--inference-timeout-ms", 60000)
+        self.train("resident", None, "--iterations", 2, "--games-per-iteration", 4, "--batch-size", 3,
+                   "--nn-server-threads", 2, "--games-per-worker", 2, "--batch-mib", 1,
+                   "--inference-timeout-ms", 60000)
         second = run / "i-000002"
         report = load(second / "metrics.json")["collection"]
-        self.assertEqual(report["attempts"][0]["indices"], [6, 7, 8, 9])
-        service, = report["attempts"][0]["runtime"]["inference"]
+        attempt, = report["attempts"]
+        # Two slots can finish on the last ply or leave one more game live.
+        self.assertIn(len(attempt["indices"]), (4, 5))
+        self.assertEqual(len(set(attempt["indices"])), report["verifiedGames"])
+        self.assertTrue(set(attempt["indices"]) <= set(range(6, 11)))
+        self.assertEqual(report["verifiedGames"] + attempt["runtime"]["inProgress"], 5)
+        service, = attempt["runtime"]["inference"]
         self.assertEqual(service["runtime"], "PyTorch")
         self.assertEqual(service["model"], "i-000001/candidate.pt")
         self.assertTrue(0 < service["batches"] <= service["evaluated"])
         self.assertLessEqual(service["largestBatch"], 3)
-        self.assertEqual((service["waitUs"], service["cacheByteLimit"], service["batchByteLimit"]), (100, 0, 1 << 20))
-        self.assertEqual(service["requests"], service["evaluated"] + service["hits"] + service["merged"])
+        self.assertEqual(service["batchByteLimit"], 1 << 20)
+        self.assertEqual([worker["device"] for worker in service["workers"]], ["cpu", "cpu"])
+        for key in ("evaluated", "batches", "forwardUs"):
+            self.assertEqual(sum(worker[key] for worker in service["workers"]), service[key])
+        self.assertEqual(sum(int(k) * v for k, v in service["batchSizes"].items()), service["evaluated"])
         self.assertAlmostEqual(service["meanBatch"], service["evaluated"] / service["batches"])
         self.assertEqual(sum(service["batchSizes"].values()), service["batches"])
         positions = {}

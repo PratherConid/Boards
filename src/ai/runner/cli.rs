@@ -27,10 +27,11 @@ pub(super) fn fields(group: &impl serde::Serialize) -> Map<String, Value> {
 pub(super) fn read_pool(path: &str, paired: bool) -> Result<Pool> {
     let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {path}: {e}"))?;
     let value: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
-    if value["format"] == training::Run::FORMAT {
-        return training::Run::parse(value)
-            .and_then(|run| run.pool(paired))
-            .map_err(|e| e.to_string());
+    // A saved run nests its sources under settings. A recipe pool has them at the root.
+    if value.get("settings").is_some() {
+        let run: training::Run = serde_json::from_value(value)
+            .map_err(|e| format!("Invalid training run {path}: {e}"))?;
+        return run.pool(paired).map_err(|e| e.to_string());
     }
     let mut pool = Pool::default();
     pool.load(value)?;

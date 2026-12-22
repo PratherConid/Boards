@@ -2,13 +2,72 @@ use super::*;
 use crate::graph::Grid;
 use clap::Parser;
 use cli::Command;
-use serde_json::Value;
+use serde_json::{json, Value};
 
 fn game_options(command: &str) -> Options {
     match Command::try_parse_from(command.split_whitespace()).unwrap() {
         Command::Selfplay(args) => args.options().unwrap(),
         Command::Match(args) => args.options().unwrap(),
         _ => panic!("Expected a game command"),
+    }
+}
+
+fn run_builtin(round: &driver::Round) -> record::Record {
+    let (index, setup) = round.schedule.next(&round.options).unwrap().unwrap();
+    let end = play::start(round, index, &setup)
+        .unwrap()
+        .resume(round)
+        .run(|_, _| unreachable!())
+        .unwrap();
+    let play::End::Finished(record) = end else {
+        panic!("Unexpected pause")
+    };
+    record
+}
+
+#[test]
+fn training_uses_one_game_per_worker_unless_overridden() {
+    for (flags, expected) in [
+        ("--config run.json", 1),
+        ("--resume --games-per-worker 3", 3),
+    ] {
+        let args = format!("train --run saved {flags}");
+        let Command::Train(train) = Command::try_parse_from(args.split_whitespace()).unwrap()
+        else {
+            unreachable!()
+        };
+        assert_eq!(train.runtime.slots, expected);
+    }
+}
+
+#[test]
+fn inference_workers_use_visible_devices_in_list_order() {
+    let flags = "--device cuda --selfplay-gpus 2,0 --nn-server-threads 3";
+    for command in [
+        "train --run saved --resume",
+        "selfplay --output games.jsonl",
+        "match --against random",
+    ] {
+        let args = format!("{command} {flags}");
+        let runtime = match Command::try_parse_from(args.split_whitespace()).unwrap() {
+            Command::Train(args) => args.runtime,
+            Command::Selfplay(args) => args.options().unwrap().runtime,
+            Command::Match(args) => args.options().unwrap().runtime,
+            _ => unreachable!(),
+        };
+        runtime.validate().unwrap();
+        runtime.validate_visible_devices(3).unwrap();
+        assert!(runtime.validate_visible_devices(2).is_err());
+        assert_eq!(
+            runtime.inference_devices().collect::<Vec<_>>(),
+            ["cuda:2", "cuda:0", "cuda:2"]
+        );
+    }
+    for args in [
+        "selfplay --output games.jsonl --selfplay-gpus 0",
+        "selfplay --output games.jsonl --device cuda --selfplay-gpus 0,1",
+    ] {
+        assert!(game_options(args).runtime.validate().is_err());
     }
 }
 
@@ -117,19 +176,10 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     });
     options.pool = schedule::Pool::default();
     options.pool.load(config.clone()).unwrap();
-    let service = Service::new(&options.model, &options.runtime).unwrap();
-    let players = [service.player.clone()];
-    let record = play::play(
-        &options,
-        0,
-        options.pool.resolve(&options, 0).unwrap().into(),
-        &players,
-    )
-    .unwrap()
-    .run(|_, _| unreachable!())
-    .unwrap();
+    let round = driver::Round::new(options).unwrap();
+    let record = run_builtin(&round);
     replay::validate(&record).unwrap();
-    regenerate::check(&options.pool, &record).unwrap();
+    regenerate::check(&round.options.pool, &record).unwrap();
     let mut changed = schedule::Pool::default();
     let mut recipe = config;
     recipe["resolution"] = json!("owner");
@@ -210,7 +260,7 @@ fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
     o.pool
         .load(serde_json::from_str(include_str!("../../../training/go.json")).unwrap())
         .unwrap();
-    let schedule = schedule::Schedule::new(o.pool.resolve(&o, 2).unwrap());
+    let schedule = schedule::Schedule::new(&o).unwrap();
     for expected in [2, 4] {
         let (index, first) = schedule.next(&o).unwrap().unwrap();
         let (other, second) = schedule.next(&o).unwrap().unwrap();
@@ -223,17 +273,7 @@ fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
 #[test]
 fn archived_teachers_are_optional_but_sampled_paths_are_evidence() {
     let options = game_options("selfplay --output unused --sizes 6 --seed 1 --visits 6 --model default --cheap-probability 0");
-    let service = Service::new(&options.model, &options.runtime).unwrap();
-    let players = [service.player.clone()];
-    let mut r = play::play(
-        &options,
-        0,
-        options.pool.resolve(&options, 0).unwrap().into(),
-        &players,
-    )
-    .unwrap()
-    .run(|_, _| unreachable!())
-    .unwrap();
+    let mut r = run_builtin(&driver::Round::new(options).unwrap());
     let record::Teacher::Mcts { evaluator, .. } = &mut r.teachers[0] else {
         unreachable!()
     };

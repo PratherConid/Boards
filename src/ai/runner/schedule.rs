@@ -95,22 +95,29 @@ struct Cursor {
 pub struct Schedule(Mutex<Cursor>);
 
 impl Schedule {
-    pub fn new(first: Setup) -> Self {
-        Self(Mutex::new(Cursor {
+    pub fn new(o: &Options) -> Result<Self> {
+        // A training round may already have a game in every slot. Resolve
+        // new training boards only when a worker actually takes their draw.
+        let first = if matches!(o.tasks, super::options::Tasks::Training { .. }) {
+            None
+        } else {
+            let index = o.tasks.next(&mut 0)?.ok_or("Empty schedule.")?;
+            let setup = o.pool.resolve(o, index)?;
+            Some(Arc::new(OnceLock::from(Ok(Arc::new(setup)))))
+        };
+        Ok(Self(Mutex::new(Cursor {
             offset: 0,
-            next: Some(Arc::new(OnceLock::from(Ok(Arc::new(first))))),
-        }))
+            next: first,
+        })))
     }
 
     /// Reserve the index under the lock. Cleg and asset loading can run in
     /// parallel for unrelated games. Only reversed seats share a draw.
     pub fn next(&self, o: &Options) -> Result<Option<(usize, Arc<Setup>)>> {
         let mut cursor = self.0.lock().map_err(|_| "Setup scheduling failed.")?;
-        if cursor.offset >= o.tasks.len() {
+        let Some(index) = o.tasks.next(&mut cursor.offset)? else {
             return Ok(None);
-        }
-        let index = o.tasks.index(cursor.offset);
-        cursor.offset += 1;
+        };
         let mut draw = cursor.next.take();
         if o.plan.paired() && index.is_multiple_of(2) {
             cursor.next = Some(Arc::clone(draw.get_or_insert_default()));

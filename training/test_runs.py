@@ -93,11 +93,48 @@ class Runs(RunnerCase):
         (first / "metrics.json").unlink()
         self.invoke("archive", run, error="metrics.json")
 
+    def test_live_game_crosses_a_model_change_at_a_ply_boundary(self):
+        cfg = small_go()
+        long, = cfg["sources"]
+        long["recipe"]["rules"].update(forcedPassOnly=True, maxPlies=2)
+        cfg["gameConfigMatcher"]["forcedPassOnly"]["values"] = [True]
+        short = copy.deepcopy(long)
+        short["recipe"]["rules"]["maxPlies"] = 1
+        # Draw 0 trains the first network. Draw 2 finishes before draw 1,
+        # which then finishes its last ply alongside draw 3 on the next model.
+        cfg["sources"] = [short, long, short]
+        cfg["search"]["games"] = 1
+        cfg["training"].update(minRows=1, validation=0)
+        run = self.train("handoff", cfg, "--iterations", 3, "--games-per-worker", 2)
+        second, third = run / "i-000002", run / "i-000003"
+        for work, tasks, carried, live in [(second, [2], 0, 1), (third, [1, 3], 1, 0)]:
+            attempt, = load(work / "metrics.json")["collection"]["attempts"]
+            stats = attempt["runtime"]
+            self.assertEqual((attempt["indices"], stats["carriedIn"], stats["inProgress"]),
+                             (tasks, carried, live))
+            self.assertEqual((stats["plies"], stats["visits"], stats["samples"]), (2, [8], 2))
+        self.assertEqual(load(second / "manifest.json")["nextTask"], 3)
+        self.assertEqual(load(third / "manifest.json")["games"], 4)
+        raw = run / "data/games/2.jsonl"
+        game = load(raw)
+        self.assertEqual((game["index"], game["plies"], game["visits"]), (1, 2, [8]))
+        self.assertEqual(game["teachers"][0]["model"], "i-000002/candidate.pt")
+        self.invoke("replay", "--input", raw, "--audit", run / "run.json")
+
+        # A crash just before publication must preserve both completions,
+        # including the one that started before this collection.
+        save(run / "latest.json", {"iteration": 2})
+        (third / "selfplay-00000.partial").write_bytes(raw.read_bytes() + (raw.parent / "3.jsonl").read_bytes())
+        self.train("handoff", None, "--iterations", 3)
+        self.assertIn("Recovered 2 games   target=1   remaining=0", self.training_output)
+        self.assertEqual(load(third / "manifest.json")["nextTask"], 4)
+        self.assertEqual(load(raw), game)
+
     def test_repair_interrupted_out_of_order_collection(self):
         run = self.train("repair", small_go())
         (self.base / "repair.json").unlink()
         manifest = load(run / "run.json")
-        self.assertTrue({"versions", "device", "optimizer"}.isdisjoint(manifest))
+        self.assertTrue({"format", "versions", "device", "optimizer"}.isdisjoint(manifest))
         work = run / "i-000001"
         original = load(work / "dataset.json")["fresh"]
         self.assertEqual([r["id"] for r in original], list(range(4)))
@@ -108,11 +145,14 @@ class Runs(RunnerCase):
         partial = work / "selfplay-00000.partial"
         partial.write_bytes(games[3].read_bytes() + games[1].read_bytes() + games[0].read_bytes()[:10])
         self.train("repair", None, "--iterations", 2, "--full-visits", 7, "--games-per-iteration", 2,
-                   "--lr", 0.01, "--training-batch", 1)
-        self.assertIn("Recovered 2/4 games", self.training_output)
+                   "--lr", 0.01, "--training-batch", 1, "--games-per-worker", 2)
+        self.assertIn("Recovered 2 games   target=4   remaining=2", self.training_output)
         self.assertEqual(self.training_output.count("stones=["), 4)
         # The first collection keeps its original schedule, even across a change of options.
-        self.assertEqual(load(work / "dataset.json")["fresh"], original)
+        restored = load(work / "dataset.json")["fresh"]
+        self.assertEqual([r["id"] for r in restored], [r["id"] for r in original])
+        self.assertEqual([load(run / "data/games" / f"{r['id']}.jsonl")["index"] for r in restored],
+                         [3, 1, 0, 2])
         stats = load(work / "metrics.json")["collection"]
         self.assertEqual((stats["verifiedGames"], stats["gamesMissingTelemetry"]), (4, 2))
         self.assertEqual([a["indices"] for a in stats["attempts"]], [[1, 3], [0, 2]])
@@ -128,7 +168,9 @@ class Runs(RunnerCase):
         self.assertEqual(load(run / "latest.json"), {"iteration": 2})
         self.train("repair", None, "--iterations", 3)
         third = load(run / "i-000003/collection.json")
-        self.assertEqual((third["startIndex"], third["games"]), (6, 4))
+        # One unfinished game was in RAM when the process exited. Retire its draw ID.
+        self.assertEqual((third["startIndex"], third["games"]), (7, 4))
+        self.assertEqual(load(run / "data/games/6.jsonl")["index"], 7)
         self.assertEqual(json.loads(self.invoke("archive", run))["games"], 10)
 
     def test_deferred_move_survives_restart_and_eviction(self):
@@ -316,7 +358,8 @@ class Runs(RunnerCase):
         # Standalone play and audits read the appropriate source weights from the saved run.
         settings = run / "run.json"
         play = self.base / "play.jsonl"
-        self.invoke("selfplay", "--config", settings, "--output", play, "--games", 3, "--visits", 3)
+        self.invoke("selfplay", "--config", settings, "--output", play, "--games", 3, "--visits", 3,
+                    "--games-per-worker", 2)
         records = sorted(map(json.loads, play.read_bytes().splitlines()), key=lambda r: r["index"])
         self.assertEqual([r["origin"]["source"] for r in records], [0, 0, 1])
         self.invoke("replay", "--input", play, "--audit", settings)

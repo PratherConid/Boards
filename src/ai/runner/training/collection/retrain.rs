@@ -1,18 +1,53 @@
 //! Merge by original task identity. Import raw records even from snapshots,
 //! so changing the learner never trusts the producer's derived tensors.
 use super::{
-    data::{self, window::Snapshot, Partition},
+    super::data::{self, window::Snapshot, Partition, TaskKey},
     files::{self, Blob},
-    Index, Record, Result,
+    runner::record::Record,
+    Collection, Iteration, Log, Records, Result, Run,
 };
 use serde_json::{json, Value};
 use std::{
+    collections::BTreeMap,
     fs::File,
     io::{BufRead, BufReader},
     path::Path,
 };
 
-pub(super) fn read(path: &Path, index: &mut Index, records: &mut data::Records) -> Result<Value> {
+pub(super) fn collect(
+    run: &Run,
+    work: &Iteration,
+    records: &mut Records,
+    log: Log,
+) -> Result<Collection> {
+    log.line(format_args!(
+        "Offline replay   sources={}",
+        run.retrain.len()
+    ));
+    let mut index = BTreeMap::new();
+    let mut reports = vec![];
+    for input in &run.retrain {
+        match read(input, &mut index, records) {
+            Ok(item) => reports.push(item),
+            Err(error) => return super::reject(work, input, index.len(), error),
+        }
+    }
+    let report = json!({
+        "offline":true, "attempts":[], "verifiedGames":index.len(), "gamesMissingTelemetry":0,
+        "imports":reports, "learnerEncoder":records.model.contract.encoder
+    });
+    Ok(Collection {
+        games: index.into_values().collect(),
+        next_task: 0,
+        report,
+    })
+}
+
+fn read(
+    path: &Path,
+    index: &mut BTreeMap<TaskKey, data::Game>,
+    records: &mut data::Records,
+) -> Result<Value> {
     let before = index.len();
     let mut count = 0;
     let mut add =

@@ -76,8 +76,7 @@ pub(super) async fn search<G: Evaluate>(
     let added = tree.visits() - inherited;
     let outcomes = tree.nodes[0].estimate.targets().to_vec();
     if !plan.paired() {
-        // Only paired matches promote search statistics. Keep the evaluator
-        // and its prediction cache alive in either mode.
+        // Only paired matches promote search statistics across moves.
         tree.clear();
     }
     let k = record.seat_players[p.actor.index()];

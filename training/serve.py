@@ -17,11 +17,27 @@ import numpy as np
 from wire import read_batch, shape, write
 
 
+def cuda_index(device: str) -> int | None:
+    if device == "cpu":
+        return None
+    if device == "cuda":
+        return 0
+    kind, _, index = device.partition(":")
+    if kind != "cuda" or not index.isdecimal():
+        raise ValueError(f"Invalid inference device {device!r}")
+    return int(index)
+
+
 class PyTorch:
     def __init__(self, data: bytes, device: str):
         import torch
         from architectures import create_model
         from networks import Inference
+        index = cuda_index(device)
+        if index is not None:
+            if index >= torch.cuda.device_count():
+                raise ValueError(f"CUDA device {index} is not visible")
+            torch.cuda.set_device(index)
         self.device = device
         bundle = torch.load(io.BytesIO(data), weights_only=True, map_location="cpu")
         self.spec = bundle["spec"]
@@ -43,12 +59,17 @@ class Portable:
         import onnxruntime as ort
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = opts.inter_op_num_threads = 1
-        provider = "CUDAExecutionProvider" if device == "cuda" else "CPUExecutionProvider"
+        index = cuda_index(device)
+        provider = "CUDAExecutionProvider" if index is not None else "CPUExecutionProvider"
         if provider not in ort.get_available_providers():
             raise ValueError(f"{provider} unavailable. Choose a supported ONNX device.")
-        self.session = ort.InferenceSession(data, opts, providers=[provider])
+        options = {"device_id": index} if index is not None else {}
+        self.session = ort.InferenceSession(data, opts, providers=[(provider, options)])
+        self.session.disable_fallback()
         if self.session.get_providers()[0] != provider:
             raise ValueError(f"Failed to activate {provider}")
+        if index is not None and int(self.session.get_provider_options()[provider]["device_id"]) != index:
+            raise ValueError(f"Failed to select CUDA device {index}")
         self.keys = [i.name for i in self.session.get_inputs()]
         self.spec = json.loads(self.session.get_modelmeta().custom_metadata_map["boards"])
 
@@ -85,7 +106,7 @@ def serve(path: Path, device: str):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("model", type=Path)
-    parser.add_argument("--device", choices=("cpu", "cuda"), required=True)
+    parser.add_argument("--device", required=True)
     args = parser.parse_args()
     if args.model.suffix != ".onnx":
         configure_torch()

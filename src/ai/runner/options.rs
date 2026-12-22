@@ -7,26 +7,47 @@ use super::{
     service::PlayerSpec,
 };
 use crate::{ai::grid::GridSpec, Result};
-use std::{ops::Range, path::PathBuf};
+use std::{collections::BTreeSet, ops::Range, path::PathBuf};
 
 pub enum Tasks {
     Range(Range<usize>),
     Selected(Vec<usize>),
+    /// Training stops after this many completions. The next draw is independent
+    /// of the number of games that have finished.
+    Training {
+        target: usize,
+        first: usize,
+        recovered: BTreeSet<usize>,
+    },
 }
 
 impl Tasks {
-    pub fn len(&self) -> usize {
+    pub fn target(&self) -> usize {
         match self {
             Self::Range(r) => r.len(),
             Self::Selected(indices) => indices.len(),
+            Self::Training { target, .. } => *target,
         }
     }
 
-    pub fn index(&self, offset: usize) -> usize {
-        match self {
-            Self::Range(r) => r.start + offset,
-            Self::Selected(indices) => indices[offset],
+    pub fn next(&self, offset: &mut usize) -> Result<Option<usize>> {
+        let index = match self {
+            Self::Range(range) => range.clone().nth(*offset),
+            Self::Selected(indices) => indices.get(*offset).copied(),
+            Self::Training {
+                first, recovered, ..
+            } => loop {
+                let index = first.checked_add(*offset).ok_or("Task index overflow.")?;
+                if !recovered.contains(&index) {
+                    break Some(index);
+                }
+                *offset = offset.checked_add(1).ok_or("Task index overflow.")?;
+            },
+        };
+        if index.is_some() {
+            *offset = offset.checked_add(1).ok_or("Task index overflow.")?;
         }
+        Ok(index)
     }
 }
 
@@ -55,7 +76,7 @@ impl Options {
             crate::ai::utility::resolve(source.game()?, &self.utility)?;
         }
         self.runtime.validate()?;
-        let games = self.tasks.len();
+        let games = self.tasks.target();
         if games == 0 || self.max_events == 0 || self.run.is_empty() || self.split.is_empty() {
             return Err(
                 "Expected games, a positive event limit, run and split identifiers.".into(),
@@ -88,8 +109,10 @@ impl Options {
         ) {
             runtime.slots = 1;
         }
-        runtime.workers = runtime.workers.min(games);
-        runtime.slots = runtime.slots.min(games.div_ceil(runtime.workers));
+        if !matches!(self.tasks, Tasks::Training { .. }) {
+            runtime.workers = runtime.workers.min(games);
+            runtime.slots = runtime.slots.min(games.div_ceil(runtime.workers));
+        }
         Ok(())
     }
 }

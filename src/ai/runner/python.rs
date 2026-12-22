@@ -22,49 +22,68 @@ use std::{num::NonZeroU64, sync::Arc};
 #[derive(Deserialize)]
 struct Hello {
     protocol: String,
+    device: String,
+    #[serde(flatten)]
+    model: Manifest,
+}
+
+#[derive(Deserialize, PartialEq)]
+struct Manifest {
     ports: Value,
     spec: Value,
     runtime: String,
-    device: String,
 }
 
 pub struct Model {
     pub spec: ModelSpec,
     ports: crate::ai::ports::Ports,
     pub runtime: String,
-    pub device: String,
 }
 
 pub struct Predictor(Pipe);
 
 impl Predictor {
+    /// Start the processes together so model loading overlaps. Check every
+    /// greeting before publishing a shared queue or starting any games.
     pub fn start(
         python: &str,
         path: &str,
-        device: &str,
+        devices: impl Iterator<Item = String>,
         timeout: Option<NonZeroU64>,
-    ) -> Result<(Self, Model)> {
-        let mut server = Pipe::open(python, "serve.py", &[path, "--device", device], timeout)?;
-        let bytes = server
-            .exchange(16 << 20)
-            .map_err(|e| format!("Loading {path} failed. {e}"))?;
-        let hello: Hello =
-            serde_json::from_slice(bytes).map_err(|e| format!("Bad model header: {e}"))?;
-        if hello.protocol != "boards-batch-v2" || hello.device != device {
-            return Err("Incompatible inference worker.".into());
+    ) -> Result<(Vec<(String, Self)>, Model)> {
+        let mut workers = Vec::new();
+        for device in devices {
+            let pipe = Pipe::open(python, "serve.py", &[path, "--device", &device], timeout)?;
+            workers.push((device, Self(pipe)));
         }
-        let spec = ModelSpec::read(hello.spec)?;
+        let mut manifest = None;
+        for (device, worker) in &mut workers {
+            let bytes = worker
+                .0
+                .exchange(16 << 20)
+                .map_err(|e| format!("Loading {path} on {device} failed. {e}"))?;
+            let hello: Hello =
+                serde_json::from_slice(bytes).map_err(|e| format!("Bad model header: {e}"))?;
+            if hello.protocol != "boards-batch-v2" || hello.device != *device {
+                return Err("Incompatible inference worker.".into());
+            }
+            if manifest.as_ref().is_some_and(|m| *m != hello.model) {
+                return Err("Inference workers disagree on the model specification.".into());
+            }
+            manifest = Some(hello.model);
+        }
+        let manifest = manifest.ok_or("No inference workers.")?;
+        let spec = ModelSpec::read(manifest.spec)?;
         let ports = crate::ai::ports::Ports::new(&spec.contract)?;
-        if hello.ports != serde_json::json!(ports) {
+        if manifest.ports != serde_json::json!(ports) {
             return Err("Inference worker and runner disagree on tensor layout.".into());
         }
         let model = Model {
             spec,
             ports,
-            runtime: hello.runtime,
-            device: hello.device,
+            runtime: manifest.runtime,
         };
-        Ok((Self(server), model))
+        Ok((workers, model))
     }
 
     pub fn forward(

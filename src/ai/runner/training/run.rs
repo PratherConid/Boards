@@ -23,9 +23,8 @@ use std::{
 };
 
 #[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Run {
-    format: String,
     pub id: String,
     pub settings: Settings,
     pub spec: Value,
@@ -45,6 +44,9 @@ pub struct Opened<'a> {
 
 pub fn open<'a>(store: &'a Store, args: &Args) -> Result<Opened<'a>> {
     let session = Session::start(&args.runtime.python, &args.runtime.device)?;
+    // Check the learner's visible devices before collecting any uniform games.
+    args.runtime
+        .validate_visible_devices(session.cuda_devices)?;
     // A new run becomes lockable when its complete initial state is published.
     // On resume acquire the lock before reading any mutable state.
     let writer;
@@ -65,22 +67,12 @@ pub fn open<'a>(store: &'a Store, args: &Args) -> Result<Opened<'a>> {
 }
 
 impl Run {
-    pub const FORMAT: &'static str = "boards-run-v11";
-
     pub fn read(store: &Store, overrides: Option<&Args>) -> Result<Self> {
         let mut saved: Value = files::read(&store.root.join("run.json"))?;
         if let Some(args) = overrides {
             args.apply(saved.get_mut("settings").ok_or("Missing run settings.")?)?;
         }
-        Self::parse(saved)
-    }
-
-    pub fn parse(saved: Value) -> Result<Self> {
-        let run: Self = serde_json::from_value(saved)?;
-        if run.format != Self::FORMAT {
-            return Err(format!("Expected a {} run.", Self::FORMAT).into());
-        }
-        Ok(run)
+        Ok(serde_json::from_value(saved)?)
     }
 
     /// Standalone commands use the same source weights as the trainer.
@@ -190,7 +182,6 @@ fn initialize(
         Ok(learner.save_weights(Weights::Live, p, json!({}))?)
     })?;
     let run = Run {
-        format: Run::FORMAT.into(),
         id,
         settings: cfg,
         spec,

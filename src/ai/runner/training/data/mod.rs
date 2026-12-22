@@ -29,6 +29,7 @@ pub type TaskKey = (String, String, usize);
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Locator {
+    /// Run-local storage key. Online training appends in completion order.
     pub id: usize,
     pub family: String,
 }
@@ -114,6 +115,7 @@ impl Game {
         retained: Retained,
     ) -> Result<Self> {
         let events = stats::event_counts(&r);
+        let board_seed = r.origin.board_seed();
         let loc = Locator {
             id,
             family: r.origin.family,
@@ -128,11 +130,7 @@ impl Game {
             feature_bytes,
             source: r.origin.source,
             seed: r.seed,
-            board_seed: r
-                .origin
-                .generator
-                .as_ref()
-                .and_then(|g| g["program"]["seed"].as_u64()),
+            board_seed,
             encoder: r.encoder,
             plan: r.plan,
             teachers: r.teachers,

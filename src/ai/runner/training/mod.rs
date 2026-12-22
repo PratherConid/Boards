@@ -99,13 +99,13 @@ pub(super) fn train(args: Args) -> Result<()> {
         ));
         return Ok(());
     }
+    let mut collector = collection::Collector::new(&run, &store, rt);
     while progress.iteration < args.iterations.get() {
         let started = Instant::now();
         let work = store.iteration(progress.iteration + 1);
         let log = log.iteration(&work, args.iterations.get());
         files::directory(&work.folder)?;
-        let collected =
-            collection::collect(&run, &store, &work, &mut buffer.records, &progress, rt, log)?;
+        let collected = collector.collect(&work, &mut buffer.records, &progress, log)?;
         let games = collected.games.len();
         let mut window = buffer.freeze(
             &work,
@@ -145,7 +145,14 @@ pub(super) fn train(args: Args) -> Result<()> {
         } else {
             None
         };
-        progress = writer.publish(&run.id, &work, progress, games, promoted)?;
+        progress = writer.publish(
+            &run.id,
+            &work,
+            progress,
+            games,
+            collected.next_task,
+            promoted,
+        )?;
         let update = match promoted {
             Some(passed) if cfg.evaluation.is_some() => format!("   promoted={passed}"),
             Some(_) => String::new(),
