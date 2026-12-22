@@ -2,20 +2,21 @@
 //! tensors and the reference network remain in the learner process.
 use super::{
     batches::{self, Selection},
+    checkpoint,
     data::window::Window,
     files,
     logging::Log,
     metrics,
     run::Run,
-    runner::python::{Learner, Step, Weights},
+    runner::python::{Learner, Step},
     sampling::{self, Draws},
     settings::Settings,
-    store::Iteration,
+    store::{Progress, Store},
     Result,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::time::Instant;
+use std::{path::Path, time::Instant};
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -41,7 +42,6 @@ pub struct Fit {
     pub trained: bool,
     pub training: Value,
     pub validation: Value,
-    pub weights: Weights,
 }
 
 pub struct Trainer {
@@ -57,19 +57,42 @@ impl Trainer {
         }
     }
 
-    pub fn restore(mut learner: Learner, work: &Iteration, lr: Option<f64>) -> Result<Self> {
-        let mut state: State = files::read(&work.folder.join("state.json"))?;
-        learner.restore(&work.folder.join("state.pt"))?;
+    pub fn restore(
+        mut learner: Learner,
+        store: &Store,
+        progress: &Progress,
+        lr: Option<f64>,
+    ) -> Result<Self> {
+        let mut state: State =
+            files::read(&store.root.join(checkpoint::sampler(progress.iteration)))?;
+        if let Some(n) = progress.candidate {
+            learner.restore(
+                &store.root.join(checkpoint::optimizer(n)),
+                &store.root.join(checkpoint::model(n)),
+            )?;
+        }
         if let Some(rate) = lr {
             state.learning_rate = rate;
         }
         Ok(Self { learner, state })
     }
 
-    pub fn save(&mut self, work: &Iteration) -> Result<()> {
-        files::save(&work.folder.join("state.json"), &self.state)?;
-        files::stage(&work.folder.join("state.pt"), |path| {
-            Ok(self.learner.save_state(path)?)
+    fn provenance(&self, run: &Run) -> Value {
+        json!({"sources":run.catalog.sources,"utility":run.settings.utility,
+            "drawsThisRun":self.state.sampler.exposure,
+            "offline":!run.retrain.is_empty(),"warmStart":run.warm})
+    }
+
+    pub fn save(&mut self, store: &Store, n: usize, run: &Run, fit: &Fit) -> Result<()> {
+        files::save(&store.root.join(checkpoint::sampler(n)), &self.state)?;
+        if !fit.trained {
+            return Ok(());
+        }
+        let metadata = json!({"training":self.provenance(run)});
+        files::stage(&store.root.join(checkpoint::optimizer(n)), |optimizer| {
+            files::stage(&store.root.join(checkpoint::model(n)), |model| {
+                Ok(self.learner.save_state(optimizer, model, metadata)?)
+            })
         })
     }
 
@@ -77,14 +100,13 @@ impl Trainer {
         (self.state.steps, self.state.samples)
     }
 
-    pub fn optimize(&mut self, settings: &Settings, window: &mut Window, log: Log) -> Result<Fit> {
+    pub fn pending_game(&self) -> Option<usize> {
+        self.state.sampler.pending.as_ref().map(|draw| draw.loc.id)
+    }
+
+    pub fn optimize(&mut self, settings: &Settings, window: &Window, log: Log) -> Result<Fit> {
         let Self { learner, state } = self;
         let cfg = &settings.training;
-        let weights = if cfg.average_decay > 0. {
-            Weights::Averaged
-        } else {
-            Weights::Live
-        };
         let start = Instant::now();
         let mut draws = Draws::new(
             &mut state.sampler,
@@ -101,7 +123,7 @@ impl Trainer {
                 break;
             }
             if steps == 0 && cfg.surprise {
-                learner.freeze(Some(weights))?;
+                learner.freeze(true)?;
             }
             let orientation = if cfg.augment_grid {
                 Some(batches::orientation(
@@ -131,7 +153,7 @@ impl Trainer {
         let trained = steps > 0;
         if trained {
             if cfg.surprise {
-                learner.freeze(None)?;
+                learner.freeze(false)?;
             }
             state.learning_rate *= cfg.decay;
         }
@@ -156,7 +178,7 @@ impl Trainer {
         training["totalSteps"] = json!(state.steps);
         training["totalSamples"] = json!(state.samples);
         let validation = if trained {
-            let report = metrics::validation(learner, weights, window, cfg.batch)?;
+            let report = metrics::validation(learner, window, cfg.batch)?;
             if cfg.validation > 0. || report.get("overall").is_some() {
                 log.validation(&report, cfg.ownership > 0.);
             }
@@ -168,30 +190,14 @@ impl Trainer {
             trained,
             training,
             validation,
-            weights,
         })
     }
 
-    pub fn export(
-        &mut self,
-        run: &Run,
-        work: &Iteration,
-        window: &mut Window,
-        weights: Weights,
-    ) -> Result<()> {
-        let provenance = json!({"sources":run.catalog.sources,"utility":run.settings.utility,
-        "drawsThisRun":self.state.sampler.exposure,
-        "offline":!run.retrain.is_empty(),"warmStart":run.warm});
-        files::stage(&work.folder.join("candidate.pt"), |path| {
-            Ok(self
-                .learner
-                .save_weights(weights, path, json!({"training":provenance}))?)
-        })?;
+    pub fn export_onnx(&mut self, run: &Run, path: &Path, window: &Window) -> Result<()> {
+        let provenance = self.provenance(run);
         window.visit(Selection::Export, 4, |batch| {
-            files::stage(&work.folder.join("candidate.onnx"), |path| {
-                Ok(self
-                    .learner
-                    .export_onnx(weights, path, provenance.clone(), batch)?)
+            files::stage(path, |path| {
+                Ok(self.learner.export_onnx(path, provenance.clone(), batch)?)
             })
         })
     }

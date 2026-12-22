@@ -4,7 +4,6 @@ use super::{
     runner::{
         cli::{fields, ExplorationArgs, UtilityArgs},
         encoding::GoInputs,
-        game_record::PolicyTarget,
         python::ValueTargets,
         runtime::Runtime,
     },
@@ -44,7 +43,7 @@ pub struct Args {
     #[command(flatten)]
     pub runtime: Runtime,
     #[command(flatten)]
-    optimizer: Option<OptimizerArgs>,
+    training: Option<TrainingArgs>,
     #[command(flatten)]
     replay: Option<ReplayArgs>,
     #[command(flatten, next_help_heading = "Learner inputs")]
@@ -83,8 +82,12 @@ struct ReplayArgs {
 
 #[derive(clap::Args, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
-#[command(next_help_heading = "Optimization")]
-struct OptimizerArgs {
+#[command(next_help_heading = "Training and checkpoints")]
+struct TrainingArgs {
+    /// Keep a model every N iterations and at --iterations (default 8).
+    #[arg(long, value_name = "N")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    saves_every: Option<std::num::NonZeroUsize>,
     /// Learning rate for the next update. Decay continues from this rate.
     #[arg(long = "lr", value_name = "RATE")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -99,10 +102,6 @@ struct OptimizerArgs {
 #[serde(rename_all = "camelCase")]
 #[command(next_help_heading = "Training targets")]
 struct TargetArgs {
-    /// Policy supervision for full searches.
-    #[arg(long, value_enum)]
-    #[serde(skip_serializing_if = "Option::is_none")]
-    policy_target: Option<PolicyTarget>,
     /// Value supervision for the learner.
     #[arg(long, value_enum)]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -133,7 +132,7 @@ struct SearchArgs {
 
 impl Args {
     pub fn learning_rate(&self) -> Option<f64> {
-        self.optimizer.as_ref()?.learning_rate
+        self.training.as_ref()?.learning_rate
     }
 
     pub fn check_offline(&self, offline: bool) -> Result<()> {
@@ -177,6 +176,6 @@ impl Args {
         apply_group(&mut settings["search"], "exploration", &self.exploration)?;
         apply_group(settings, "training", &self.targets)?;
         apply_group(settings, "training", &self.replay)?;
-        apply_group(settings, "training", &self.optimizer)
+        apply_group(settings, "training", &self.training)
     }
 }

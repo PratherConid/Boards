@@ -1,31 +1,26 @@
-//! The in-memory replay store and its rebuildable backing
-//! files hold exactly the same GameRecord. A batch pins the games it uses.
+//! A game stays in memory for as long as the replay window needs it.
+//! Only collection and window maintenance can read or write trajectories.
 use super::{
     super::{
-        files::Blob,
+        files,
         runner::{game_record::GameRecord, record::Record, replay},
         settings::{Settings, Training},
         Result,
     },
-    Locator,
+    Game,
 };
 use crate::ai::ModelSpec;
-use hashlink::LruCache;
-use std::{path::Path, rc::Rc};
-
-struct Entry {
-    bytes: usize,
-    game: Rc<GameRecord>,
-}
+use std::{
+    collections::{btree_map::Entry, BTreeMap, BTreeSet},
+    path::Path,
+};
 
 pub struct Records<'a> {
     pub(super) data: &'a Path,
     pub model: &'a ModelSpec,
     pub(super) training: &'a Training,
     pub(super) utility: &'a crate::ai::utility::Options,
-    capacity: usize,
-    used: usize,
-    entries: LruCache<usize, Entry>,
+    pub(super) games: BTreeMap<usize, GameRecord>,
 }
 
 impl<'a> Records<'a> {
@@ -35,71 +30,44 @@ impl<'a> Records<'a> {
             model,
             training: &cfg.training,
             utility: &cfg.utility,
-            capacity: cfg.training.cache_mib << 20,
-            used: 0,
-            // Evict by resident bytes. Record sizes vary with the game.
-            entries: LruCache::new_unbounded(),
+            games: BTreeMap::new(),
         }
     }
 
     pub fn raw(&self, id: usize) -> Result<Vec<u8>> {
-        Blob::Game.read(self.data, id)
+        files::read_game(self.data, id)
     }
 
-    fn persist(&self, id: usize, game: &GameRecord) -> Result<usize> {
-        let bytes = rmp_serde::to_vec_named(game)?;
-        Blob::Features.put(self.data, id, &bytes)?;
-        Ok(bytes.len())
+    /// A deferred decision may outlive its window. Keep its game available
+    /// without making any of its other decisions eligible for sampling.
+    fn needed(window: &[Game], pending: Option<usize>) -> BTreeSet<usize> {
+        window
+            .iter()
+            .filter(|g| g.retained.rows != 0)
+            .map(|g| g.loc.id)
+            .chain(pending)
+            .collect()
     }
 
-    pub(super) fn store(&mut self, id: usize, game: GameRecord) -> Result<usize> {
-        if game.decisions.is_empty() {
-            return Ok(0);
+    pub fn restore(&mut self, window: &[Game], pending: Option<usize>) -> Result<()> {
+        for id in Self::needed(window, pending) {
+            self.load(id)?;
         }
-        let size = self.persist(id, &game)?;
-        self.keep(id, game);
-        Ok(size)
+        Ok(())
     }
 
-    pub fn get(&mut self, loc: &Locator) -> Result<Rc<GameRecord>> {
-        let id = loc.id;
-        if let Some(entry) = self.entries.get(&id) {
-            return Ok(Rc::clone(&entry.game));
-        }
-        let game = if Blob::Features.path(self.data, id).try_exists()? {
-            rmp_serde::from_slice(&Blob::Features.read(self.data, id)?)?
-        } else {
-            let raw: Record = serde_json::from_slice(&self.raw(id)?)?;
-            let decoded = replay::decode(
-                &raw,
-                self.model,
-                None,
-                self.training.policy_target,
-                |_, _| {},
-            )?;
-            self.persist(id, &decoded.game)?;
-            decoded.game
-        };
-        Ok(self.keep(id, game))
+    pub(super) fn trim(&mut self, window: &[Game], pending: Option<usize>) {
+        let needed = Self::needed(window, pending);
+        self.games.retain(|id, _| needed.contains(id));
     }
 
-    fn keep(&mut self, key: usize, game: GameRecord) -> Rc<GameRecord> {
-        let bytes = game.bytes();
-        let game = Rc::new(game);
-        if bytes <= self.capacity && !self.entries.contains_key(&key) {
-            while self.capacity - self.used < bytes {
-                let (_, oldest) = self.entries.remove_lru().unwrap();
-                self.used -= oldest.bytes;
-            }
-            self.used += bytes;
-            self.entries.insert(
-                key,
-                Entry {
-                    bytes,
-                    game: Rc::clone(&game),
-                },
-            );
+    /// Read trajectories only to rebuild games on resume or window growth.
+    pub(super) fn load(&mut self, id: usize) -> Result<(Record, usize)> {
+        let raw = self.raw(id)?;
+        let record: Record = serde_json::from_slice(&raw)?;
+        if let Entry::Vacant(slot) = self.games.entry(id) {
+            slot.insert(replay::decode(&record, self.model, None)?.game);
         }
-        game
+        Ok((record, raw.len()))
     }
 }

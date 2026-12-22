@@ -29,6 +29,24 @@ pub struct Edge {
     pub child: Option<usize>,
 }
 
+/// Match the children of a compacted node to the rules' full action order.
+/// Search restores child links, while self-play restores policy entries
+/// without recomputing priors. Unvisited actions keep their initial value.
+pub(super) fn restore_children<T>(
+    edges: &[Edge],
+    mut legal: impl Iterator<Item = (usize, T)>,
+    mut assign: impl FnMut(T, usize),
+) -> Result<()> {
+    for edge in edges {
+        let Some(child) = edge.child else { continue };
+        let (_, slot) = legal
+            .find(|(action, _)| *action == edge.action)
+            .ok_or("Legal action ordering changed during a search.")?;
+        assign(slot, child);
+    }
+    Ok(())
+}
+
 pub struct Node {
     pub branch: Branch,
     pub edges: Vec<Edge>,
@@ -148,16 +166,11 @@ impl Node {
                 return Ok(());
             }
             let mut expanded = Self::expand(game, position, draft, evaluator).await?;
-            let mut visited = self.edges.iter().peekable();
-            // Rules return their legal actions in a stable order.
-            for edge in &mut expanded.edges {
-                if let Some(saved) = visited.next_if(|old| old.action == edge.action) {
-                    edge.child = saved.child;
-                }
-            }
-            if visited.next().is_some() {
-                return Err("Legal action ordering changed during a search.".into());
-            }
+            restore_children(
+                &self.edges,
+                expanded.edges.iter_mut().map(|edge| (edge.action, edge)),
+                |edge, child| edge.child = Some(child),
+            )?;
             self.edges = expanded.edges;
             // Only the legal list was compacted. Keep the running variance.
             *sparse = false;

@@ -27,7 +27,7 @@ pub struct State {
     /// own allowance and does not contribute to the fractional balance.
     rated_rows: usize,
     blocked: usize,
-    pending: Option<Draw>,
+    pub(super) pending: Option<Draw>,
     pub exposure: BTreeMap<String, usize>,
 }
 
@@ -56,7 +56,7 @@ fn credit(fresh: usize, rate: f64) -> Result<(usize, f64)> {
     Ok((rows, fraction))
 }
 
-impl Window<'_, '_> {
+impl Window<'_> {
     fn pick(&self, rng: &mut Sampler) -> Option<Draw> {
         let last = self.families.last()?;
         let pick = rng.fraction() * last.end;

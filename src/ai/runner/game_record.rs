@@ -1,36 +1,16 @@
 //! Finalized supervision. Each game owns its static inputs and final labels,
-//! each searched decision owns its value targets, and each non-forced prefix
+//! each trained decision owns its value targets, and each non-forced prefix
 //! owns just its observation and sparse policy.
-use super::{
-    record::{Decision as SearchDecision, Record},
-    targets::Example,
-};
-use crate::{
-    ai::{
-        tensors::{allocated, StaticInputs},
-        Features, ValueHead,
-    },
-    Result,
-};
-use serde::{Deserialize, Serialize};
+use super::record::{Decision as SearchDecision, Record};
+use crate::ai::{tensors::StaticInputs, Features, ValueHead};
 use std::rc::Rc;
 
-#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, clap::ValueEnum)]
-#[serde(rename_all = "lowercase")]
-pub enum PolicyTarget {
-    Raw,
-    Pruned,
-    Lcb,
-}
-
-#[derive(Serialize, Deserialize)]
 pub struct GameRecord {
     pub topology: StaticInputs,
     pub owner: Vec<i64>,
     pub decisions: Vec<Decision>,
 }
 
-#[derive(Serialize, Deserialize)]
 pub struct Decision {
     pub rows: Box<[Row]>,
     pub outcomes: Box<[f32]>,
@@ -44,46 +24,10 @@ impl Decision {
     }
 }
 
-#[derive(Serialize, Deserialize)]
 pub struct Row {
     pub features: Features,
     pub prefix: usize,
     pub policy: Box<[(usize, f32)]>,
-}
-
-impl Row {
-    pub fn new(
-        features: Features,
-        example: &Example,
-        weights: &[(u32, f64)],
-        target: PolicyTarget,
-    ) -> Result<Self> {
-        let mut policy: Box<[_]> = example
-            .policy
-            .iter()
-            .zip(weights)
-            .map(|(&(action, raw), &(kept, lcb))| {
-                let weight = match target {
-                    PolicyTarget::Raw => raw as f32,
-                    PolicyTarget::Pruned => kept as f32,
-                    PolicyTarget::Lcb => lcb as f32,
-                };
-                (action.index(), weight)
-            })
-            .collect();
-        let sum = policy.iter().map(|(_, w)| w).sum::<f32>();
-        if !sum.is_finite() || sum <= 0. {
-            return Err("Empty policy supervision.".into());
-        }
-        for (_, weight) in &mut policy {
-            *weight /= sum;
-        }
-        Ok(Self {
-            features,
-            prefix: example.draft.len(),
-            policy,
-        })
-    }
 }
 
 struct Horizon {
@@ -165,47 +109,28 @@ impl GameRecord {
     /// A decision is sampled as a whole, even when its prefixes occupy
     /// several rows. Only these indices are copied into the minibatch.
     pub fn picks<'a>(
-        self: &'a Rc<Self>,
-        family: &'a Rc<str>,
+        &'a self,
+        family: Rc<str>,
         decision: usize,
-    ) -> impl ExactSizeIterator<Item = Pick> + 'a {
+    ) -> impl ExactSizeIterator<Item = Pick<'a>> + 'a {
         (0..self.decisions[decision].rows.len()).map(move |row| Pick {
-            game: self.clone(),
+            game: self,
             family: family.clone(),
             decision,
             row,
         })
     }
-
-    pub fn bytes(&self) -> usize {
-        let mut bytes = size_of::<Self>()
-            + self.topology.bytes()
-            + allocated(&self.owner)
-            + allocated(&self.decisions);
-        for decision in &self.decisions {
-            bytes += size_of_val(&*decision.rows)
-                + size_of_val(&*decision.outcomes)
-                + size_of_val(&*decision.temporal);
-            for row in &decision.rows {
-                bytes += allocated(&row.features.nodes)
-                    + allocated(&row.features.context)
-                    + size_of_val(&*row.policy);
-            }
-        }
-        bytes
-    }
 }
 
-/// One minibatch index. Owning the reference pins the source game even
-/// if a subsequent draw evicts it from the bounded replay store.
-pub struct Pick {
+/// A batch borrows finalized records for the duration of the fit.
+pub struct Pick<'a> {
     pub family: Rc<str>,
-    pub game: Rc<GameRecord>,
+    pub game: &'a GameRecord,
     decision: usize,
     row: usize,
 }
 
-impl Pick {
+impl Pick<'_> {
     pub fn decision(&self) -> &Decision {
         &self.game.decisions[self.decision]
     }

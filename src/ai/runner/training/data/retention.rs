@@ -1,9 +1,9 @@
 //! Keep the newest trainable rows in each split. Only the game straddling
 //! the cutoff needs its per-prefix statistics recomputed.
 use super::{
-    super::{files, runner::targets::Example, store::Store},
+    super::{files, runner::game_record::GameRecord, store::Store},
     stats::Prefix,
-    Game, Partition, Record, Records, Result,
+    Game, Partition, Records, Result,
 };
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -16,7 +16,6 @@ pub struct Reference {
     pub id: usize,
     partition: Partition,
     size: usize,
-    pub feature_bytes: usize,
 }
 
 impl From<&Game> for Reference {
@@ -25,14 +24,13 @@ impl From<&Game> for Reference {
             id: game.loc.id,
             partition: game.partition.expect("games have been split"),
             size: game.size,
-            feature_bytes: game.feature_bytes,
         }
     }
 }
 
 /// A suffix of a verified game. The underlying game stays intact, so
 /// sampler draws and deferred decisions use absolute decision indices.
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Retained {
     pub first_decision: usize,
@@ -44,44 +42,41 @@ pub struct Retained {
 impl Retained {
     /// A decision's trained prefixes share unit weight. Include the entire
     /// oldest decision when the cutoff falls between two of its prefixes.
-    pub fn tail(rows: &[Example], limit: usize) -> Result<Self> {
-        if limit == 0 || limit > rows.len() {
-            return Err("Invalid retained row count.".into());
+    pub(super) fn tail(game: &GameRecord, limit: usize) -> Self {
+        let mut rows = 0;
+        let mut first = game.decisions.len();
+        while rows < limit && first > 0 {
+            first -= 1;
+            rows += game.decisions[first].rows.len();
         }
-        let mut start = rows.len() - limit;
-        while start > 0 && rows[start - 1].node == rows[start].node {
-            start -= 1;
-        }
-        let count = |slice: &[Example]| slice.chunk_by(|a, b| a.node == b.node).count();
         let mut prefixes = BTreeMap::<usize, Prefix>::new();
-        for row in &rows[start..] {
-            prefixes
-                .entry(row.draft.len())
-                .or_default()
-                .observe(row, &row.targets()?);
+        for decision in &game.decisions[first..] {
+            for row in &decision.rows {
+                prefixes
+                    .entry(row.prefix)
+                    .or_default()
+                    .observe(row, decision.weight());
+            }
         }
-        Ok(Self {
-            first_decision: count(&rows[..start]),
-            decisions: count(&rows[start..]),
-            rows: rows.len() - start,
+        Self {
+            first_decision: first,
+            decisions: game.decisions.len() - first,
+            rows,
             prefixes,
-        })
+        }
     }
 }
 
 impl Records<'_> {
-    fn restore_game(&self, entry: Reference, limit: usize) -> Result<Game> {
-        let raw = self.raw(entry.id)?;
-        let record: Record = serde_json::from_slice(&raw)?;
-        let retained = Retained::tail(&record.examples, limit.min(record.examples.len()))?;
-        let mut game = Game::metadata(
-            entry.id,
-            record,
-            raw.len(),
-            entry.size,
-            entry.feature_bytes,
-            retained,
-        )?;
+    pub fn retained(&self, id: usize, rows: usize) -> Result<Retained> {
+        let game = self.games.get(&id).ok_or("Missing retained game.")?;
+        Ok(Retained::tail(game, rows))
+    }
+
+    fn restore_game(&mut self, entry: Reference, limit: usize) -> Result<Game> {
+        let (record, bytes) = self.load(entry.id)?;
+        let retained = self.retained(entry.id, limit)?;
+        let mut game = Game::metadata(entry.id, record, bytes, entry.size, retained)?;
         game.partition = Some(entry.partition);
         Ok(game)
     }
@@ -89,7 +84,7 @@ impl Records<'_> {
     /// Return indices so fresh coverage can still see each complete game.
     /// Only changed or missing entries need a new slot.
     pub(super) fn retain_tail(
-        &self,
+        &mut self,
         store: &Store,
         iteration: usize,
         games: &mut Vec<Game>,
@@ -109,7 +104,9 @@ impl Records<'_> {
             let index = if retained.rows > remaining
                 || (retained.first_decision > 0 && retained.rows < remaining)
             {
-                games.push(self.restore_game(Reference::from(game), remaining)?);
+                let mut cut = game.clone();
+                cut.retained = self.retained(game.loc.id, remaining)?;
+                games.push(cut);
                 games.len() - 1
             } else {
                 i

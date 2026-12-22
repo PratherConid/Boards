@@ -39,11 +39,11 @@ Compare smaller final weights and zero biases on fixed inputs. Measure gradients
 
 ### How much should a second selection teach?
 
-A **decision** chooses a complete move. A **row** teaches one choice along the path to that move. A Go turn offering two colors can produce a row for the site and another for the color at that site. [Forced selections](src/ai/runner/targets.rs) produce no row.
+A **decision** chooses a complete move. A **row** teaches one choice along the path to that move. A Go turn offering two colors can produce a row for the site and another for the color at that site. [Forced selections](src/ai/selfplay/targets.rs) produce no row.
 
 The [sampler](src/ai/selfplay/sampling.rs) chooses a complete move using pruned counts, then samples an ordered path for that move. [Replay](src/ai/runner/game_record.rs) divides one unit of weight equally among the trained rows. If the selected site received a single visit, that one visit can determine a color target worth half the decision’s weight.
 
-In a historical three-seat check with five simulations per move, 14 of 37 color targets had only one visit. Measure that frequency again with the current sampler, which now excludes paths with zero retained weight.
+In a historical three-seat check with five simulations per move, 14 of 37 color targets had only one visit. Measure that frequency in the live search tree before self-play normalizes the policy. A saved probability of one cannot distinguish a single visit from many identical visits.
 
 Two training goals lead to different weights.
 
@@ -54,7 +54,7 @@ In either case, keep the decision’s total value and ownership weights fixed. C
 
 ### How much does a cheap search affect earlier decisions?
 
-The [Go starters](training/go-run.json) use 600 visits for a full search and 100 for a cheap one. Cheap searches start fresh without root noise. They produce [values and path counts](src/ai/runner/decision.rs) but no policy rows. Their values still enter the [three temporal targets](src/ai/runner/game_record.rs) of earlier decisions.
+The [Go starters](training/go-run.json) use 600 visits for a full search and 100 for a cheap one. Cheap searches start fresh without root noise. They save [outcome predictions](src/ai/runner/decision.rs) without a policy row. Their values still enter the [three temporal targets](src/ai/runner/game_record.rs) of earlier decisions.
 
 For a [horizon](src/ai/tensors.json) with coefficient `c` and N sites, each searched decision takes a fraction `f = 1 / (1 + cN)` of the remaining weight. On 81 sites the shortest horizon gives the current search about 44% and the next search about 25%. That second search can be cheap. To isolate its effect, hold the trajectories and policy targets fixed and recompute the temporal labels with and without those estimates. Report the change in effective horizon as well as prediction error.
 
@@ -67,7 +67,7 @@ For a [horizon](src/ai/tensors.json) with coefficient `c` and N sites, each sear
 
 For example, take two full turns with policy surprise 0.10 each and one cheap turn with 0.35. With half the weight allocated to policy surprise and no value surprise, the Goes threshold is 1.5 × 0.10. The cheap turn contributes 0.20 above that threshold. The three weights become 0.75, 0.75 and 0.50 before stochastic rounding.
 
-Testing that admission rule requires the search-time prior or the measured surprise. The current [record](src/ai/runner/record.rs) cannot reconstruct that prior from visits alone. Keep an unbiased validation sample and check calibration by seat, especially if unexpected outcomes also influence admission.
+Testing that admission rule requires the search-time prior or the measured surprise. Measure surprise while the search tree is available. The [record](src/ai/runner/record.rs) omits the prior. Keep an unbiased validation sample and check calibration by seat, especially if unexpected outcomes also influence admission.
 
 ### Whose result and which objective?
 
@@ -134,6 +134,6 @@ All variation in the first example comes from differences between sources. Four 
 
 ## Scaling
 
-### What is the peak memory for one training batch?
+### How much RAM does the replay window require?
 
-The [feature cache](src/ai/runner/training/data/features.rs) limits resident records. [Replay](src/ai/runner/replay.rs) still builds a whole game before verifying the result, serialization allocates a second buffer, and [batch entries](src/ai/runner/game_record.rs) can keep evicted games alive. Measure peak memory with a long game and a batch drawn from many different games. A bounded writer could stage records in chunks and publish them only after verification. [KataGo’s writer](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/dataio/trainingwrite.cpp#L1060-L1085) illustrates a row limit. Variable graphs also need a byte limit.
+The [replay buffer](src/ai/runner/training/data/window.rs) holds whole games in RAM. The [sampler](src/ai/runner/training/batches.rs) borrows rows directly. A fixed number of rows can occupy different amounts of memory as graph sizes and encoder widths change. Measure peak usage during collection, when incoming games overlap the previous window, and during offline retraining, when the entire imported dataset is resident.

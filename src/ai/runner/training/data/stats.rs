@@ -1,54 +1,43 @@
-//! Coverage counts retain the difference between raw, pruned and LCB targets.
-use super::super::runner::record::{Decision, Record};
+//! Coverage is measured on the same finalized probabilities the learner sees.
+use super::super::runner::{
+    game_record::Row,
+    record::{Decision, Record},
+};
 use super::{Game, Partition};
-use crate::ai::runner::targets::Example;
 use itertools::Itertools;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::collections::{BTreeMap, HashSet};
+use std::collections::BTreeMap;
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Clone, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Prefix {
     rows: usize,
-    visits: u64,
     legal: usize,
-    visited: usize,
-    retained: usize,
-    raw_entropy_sum: f64,
-    pruned_visits: u64,
-    lcb_added_weight: f64,
+    positive: usize,
+    entropy_sum: f64,
     weight: f64,
 }
 
 impl Prefix {
     fn add(&mut self, other: &Self) {
         self.rows += other.rows;
-        self.visits += other.visits;
         self.legal += other.legal;
-        self.visited += other.visited;
-        self.retained += other.retained;
-        self.raw_entropy_sum += other.raw_entropy_sum;
-        self.pruned_visits += other.pruned_visits;
-        self.lcb_added_weight += other.lcb_added_weight;
+        self.positive += other.positive;
+        self.entropy_sum += other.entropy_sum;
         self.weight += other.weight;
     }
 
-    pub fn observe(&mut self, row: &Example, weights: &[(u32, f64)]) {
-        let total = row.policy.iter().map(|(_, n)| u64::from(*n)).sum::<u64>();
+    pub fn observe(&mut self, row: &Row, weight: f32) {
         self.rows += 1;
-        self.visits += total;
         self.legal += row.policy.len();
-        self.weight += f64::from(row.weight);
-        for (&(_, n), &(kept, w)) in row.policy.iter().zip(weights) {
-            if n > 0 {
-                self.visited += 1;
-                let p = f64::from(n) / total as f64;
-                self.raw_entropy_sum -= p * p.ln();
+        self.weight += f64::from(weight);
+        for &(_, probability) in &row.policy {
+            if probability > 0. {
+                self.positive += 1;
+                let p = f64::from(probability);
+                self.entropy_sum -= p * p.ln();
             }
-            self.retained += usize::from(kept > 0);
-            self.pruned_visits += u64::from(n - kept);
-            self.lcb_added_weight += w - f64::from(kept);
         }
     }
 }
@@ -56,14 +45,13 @@ impl Prefix {
 pub fn event_counts(game: &Record) -> BTreeMap<String, usize> {
     let mut counts = BTreeMap::new();
     let mut add = |name: &str| *counts.entry(name.to_owned()).or_default() += 1;
-    let labelled: HashSet<_> = game.examples.iter().map(|r| r.node.index()).collect();
     let mut cheap = false;
-    for (i, event) in game.events.iter().enumerate() {
+    for event in &game.events {
         match event.trace.as_ref().map(|t| &t.decision) {
-            Some(Decision::Search { full, .. }) => {
+            Some(Decision::Search { full, policies, .. }) => {
                 if *full {
                     add("full");
-                    if !labelled.contains(&i) {
+                    if policies.is_empty() {
                         add("fullWithoutRows");
                     }
                     if cheap {
@@ -102,9 +90,7 @@ pub fn summarize(games: &[&Game]) -> Value {
     let mut prefixes = json!({});
     for (depth, p) in by_prefix {
         let mut value = json!(p);
-        value["visitCoverage"] = json!(p.visited as f64 / p.legal as f64);
-        value["targetCoverage"] = json!(p.retained as f64 / p.legal as f64);
-        value["prunedFraction"] = json!(p.pruned_visits as f64 / p.visits as f64);
+        value["targetCoverage"] = json!(p.positive as f64 / p.legal as f64);
         prefixes[depth.to_string()] = value;
     }
     let total = |f: fn(&Game) -> usize| games.iter().map(|g| f(g)).sum::<usize>();
@@ -113,6 +99,6 @@ pub fn summarize(games: &[&Game]) -> Value {
         "boardSeeds":games.iter().filter_map(|g|g.board_seed).unique().count(),
         "prefixes":prefixes,"events":events,"endings":endings,"splits":splits,
         "decisions":total(|g|g.retained.decisions),"rows":total(|g|g.retained.rows),"bytes":total(|g|g.bytes),
-        "featureBytes":total(|g|g.feature_bytes),"visits":games.iter().map(|g|g.visits).sum::<u64>()
+        "visits":games.iter().map(|g|g.visits).sum::<u64>()
     })
 }

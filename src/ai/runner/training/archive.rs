@@ -2,7 +2,7 @@
 //! The replay command is responsible for verifying the games themselves.
 use super::{
     data::{self, window::Snapshot},
-    files::{self, Blob},
+    files,
     run::Run,
     store::Store,
     Result,
@@ -24,7 +24,7 @@ pub fn audit(store: &Store) -> Result<Value> {
     let pointer = store.pointer()?;
     let run = Run::read(store, None)?;
     require(&store.root.join("initial.pt"))?;
-    let (mut games, mut features, mut matches) = (0usize, 0usize, 0usize);
+    let (mut games, mut matches, mut exports) = (0usize, 0usize, 0usize);
     let data = store.data();
     for i in 1..=pointer.iteration {
         let work = store.iteration(i);
@@ -36,21 +36,23 @@ pub fn audit(store: &Store) -> Result<Value> {
         if run.retrain.is_empty() {
             require(&work.folder.join("collection.json"))?;
         }
-        for file in ["metrics.json", "state.json", "state.pt"] {
-            require(&work.folder.join(file))?;
-        }
-        for game in snapshot.fresh {
-            require(&Blob::Game.path(&data, game.id))?;
-            games += 1;
-            if game.feature_bytes > 0 {
-                require(&Blob::Features.path(&data, game.id))?;
-                features += 1;
+        require(&work.folder.join("metrics.json"))?;
+        if i == pointer.iteration {
+            for file in commit.progress.trainer_files() {
+                require(&store.root.join(file))?;
             }
         }
-        if commit.promoted.is_some() {
+        for game in snapshot.fresh {
+            require(&files::game_path(&data, game.id))?;
+            games += 1;
+        }
+        if commit.progress.exported == Some(i) {
             for file in ["candidate.pt", "candidate.onnx"] {
                 require(&work.folder.join(file))?;
             }
+            exports += 1;
+        }
+        if commit.promoted.is_some() {
             let reports: Vec<Value> = files::read(&work.folder.join("matches.json"))?;
             for report in reports {
                 let name = report["path"].as_str().ok_or("Missing match path.")?;
@@ -62,5 +64,5 @@ pub fn audit(store: &Store) -> Result<Value> {
             }
         }
     }
-    Ok(json!({"iterations":pointer.iteration,"games":games,"features":features,"matches":matches}))
+    Ok(json!({"iterations":pointer.iteration,"games":games,"matches":matches,"exports":exports}))
 }

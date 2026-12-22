@@ -1,6 +1,6 @@
 //! Apply temperature to complete moves, combining equivalent permutations.
 //! Then sample the actual ordered path used for conditional policy labels.
-use super::Weights;
+use super::policy::Weight;
 use crate::{ai::Search, game::Sampler, moves::Choice, Id, Result};
 use std::collections::BTreeMap;
 
@@ -30,58 +30,55 @@ fn draw(weights: &[f64], temperature: f64, rng: &mut Sampler) -> Result<usize> {
     Ok(last)
 }
 
-struct Candidate {
-    choice: Choice,
-    paths: Vec<usize>,
+struct Candidate<'a> {
+    choice: &'a Choice,
+    paths: Vec<Vec<Id>>,
     weights: Vec<f64>,
 }
-
-pub(super) type Samples = Vec<(Vec<Id>, u32)>;
 
 pub(super) fn choose(
     tree: &Search,
     finish: usize,
-    counts: &[(Id, u32)],
-    weights: &Weights,
+    weights: &[Weight],
     temperature: f64,
     rng: &mut Sampler,
-) -> Result<(Choice, Samples)> {
+) -> Result<Choice> {
     // Preserve the conditional distribution below each first action.
-    let factors: BTreeMap<_, _> = counts
+    let factors: BTreeMap<_, _> = tree.nodes[0]
+        .edges
         .iter()
         .zip(weights)
-        .filter(|((_, n), _)| *n > 0)
-        .map(|(&(action, n), &(kept, _))| (action, f64::from(kept) / f64::from(n)))
+        .filter_map(|(edge, weight)| {
+            let visits = tree.nodes[edge.child?].visits;
+            Some((edge.action, f64::from(weight.play) / f64::from(visits)))
+        })
         .collect();
-    let mut samples = vec![];
     let mut candidates = BTreeMap::new();
     tree.paths(0, finish, |choice, child, path| {
-        let mut steps: Vec<_> = path.iter().copied().map(Id::from).collect();
-        steps.push(finish.into());
-        let visits = tree.nodes[child].visits;
-        let weight = f64::from(visits) * factors[&steps[0]];
+        let action = path.first().copied().unwrap_or(finish);
+        let weight = f64::from(tree.nodes[child].visits) * factors[&action];
         if weight > 0. {
             let entry = candidates
                 .entry(&choice.r#move)
                 .or_insert_with(|| Candidate {
-                    choice: choice.clone(),
+                    choice,
                     paths: vec![],
                     weights: vec![],
                 });
-            entry.paths.push(samples.len());
+            entry
+                .paths
+                .push(path.iter().copied().map(Id::from).collect());
             entry.weights.push(weight);
         }
-        samples.push((steps, visits));
     });
     let totals: Vec<_> = candidates
         .values()
         .map(|c| c.weights.iter().sum())
         .collect();
     let index = draw(&totals, temperature, rng)?;
-    let chosen = candidates.into_values().nth(index).unwrap();
-    let selected = chosen.paths[draw(&chosen.weights, 1., rng)?];
-    let path = &samples[selected].0;
-    let mut choice = chosen.choice;
-    choice.selections = path[..path.len() - 1].to_vec();
-    Ok((choice, samples))
+    let mut chosen = candidates.into_values().nth(index).unwrap();
+    let selected = draw(&chosen.weights, 1., rng)?;
+    let mut choice = chosen.choice.clone();
+    choice.selections = chosen.paths.swap_remove(selected);
+    Ok(choice)
 }

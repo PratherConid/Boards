@@ -267,7 +267,7 @@ Use the Rust command `boards-ai train` with a Python environment containing PyTo
 
 Go graph networks and CNNs read the current board by default. Add [`--past-occu 8`](training/Readme.md#go-occupancy-history) for eight previous boards or [`--past-action 8`](training/Readme.md#go-action-history) for eight serialized actions, including every Finish. You can combine the options. Each model carries its own history depths. The [`go-graph-v5` encoder](Architecture.md#go-observations-and-history) can distinguish unlimited play from a finite placement budget of zero. Both games use [`boards-model-v3`](Architecture.md#the-inference-contract) exports.
 
-The Go starters train one value prediction against a [blend of three search horizons and the final result](training/Readme.md#how-training-examples-are-formed). See [self-play exploration](training/Readme.md#self-play-exploration) for root noise, forced visits and temperature settings.
+The Go starters train one value prediction against a [blend of three search horizons and the final result](training/Readme.md#how-training-examples-are-formed). See [self-play exploration](training/Readme.md#self-play-exploration) for root noise, forced visits and temperature settings. The trainer keeps [model exports](training/Readme.md#saving-models) every 8 iterations and at the final iteration by default. Use `--saves-every N` to change the interval.
 
 The [native runner](training/Readme.md#run-the-native-tools-directly) supports self-play and replay for all nine games and can start from a saved variation. The interactive `s` command below plays moves in the current game and does not train a model.
 

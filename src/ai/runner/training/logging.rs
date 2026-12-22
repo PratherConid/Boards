@@ -107,15 +107,19 @@ impl Log {
             cfg.training.batch, cfg.training.steps, cfg.training.samples_per_fresh,
             json!(cfg.training.value_targets), cfg.training.ownership
         ));
+        self.line(format_args!(
+            "Keep exports every {} iterations and at iteration {}",
+            cfg.training.saves_every, args.iterations
+        ));
         let gpus = if rt.selfplay_gpus.is_empty() {
             String::new()
         } else {
             format!(" --selfplay-gpus {}", rt.selfplay_gpus.iter().join(","))
         };
         self.line(format_args!(
-            "Resume with boards-ai train --run \"{}\" --resume --iterations {} --device {} --python \"{}\" \
+            "Resume with boards-ai train --run \"{}\" --resume --iterations {} --saves-every {} --device {} --python \"{}\" \
              --workers {} --games-per-worker {} --batch-size {} --nn-server-threads {}{gpus}",
-            args.run.display(), args.iterations, rt.device, rt.python, rt.workers, rt.slots,
+            args.run.display(), args.iterations, cfg.training.saves_every, rt.device, rt.python, rt.workers, rt.slots,
             rt.batch_size, rt.nn_server_threads
         ));
     }
@@ -131,7 +135,7 @@ impl Log {
 
     pub fn iteration(self, work: &Iteration, total: usize) -> Self {
         self.line(format_args!(
-            "Iteration {}/{total}   checkpoint={}",
+            "Iteration {}/{total}   directory={}",
             work.number,
             work.folder.display()
         ));
@@ -141,7 +145,7 @@ impl Log {
         }
     }
 
-    pub fn data(self, games: usize, window: &Window<'_, '_>, min_rows: usize) {
+    pub fn data(self, games: usize, window: &Window, min_rows: usize) {
         if !self.enabled() {
             return;
         }

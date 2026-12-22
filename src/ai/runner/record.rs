@@ -1,13 +1,11 @@
-//! Durable targets are independent of the transient feature cache.
+//! Trajectories save the played path, search outcomes and final policy labels.
 use super::{
     plan::SearchPlan,
     recipes::{self, Setup},
-    streams,
-    targets::Example,
-    Options,
+    streams, Options,
 };
 use crate::{
-    ai::{model::EncoderOptions, Evaluate, Utility},
+    ai::{model::EncoderOptions, selfplay::PolicyTargets, Evaluate, Utility},
     event::RuleEvent,
     game::{Outcome, Position},
     Id, Result,
@@ -15,8 +13,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v9";
-pub const TARGETS: &str = "search-targets-v3";
+pub const FORMAT: &str = "boards-selfplay-v10";
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 #[serde(tag = "mode", rename_all = "camelCase", deny_unknown_fields)]
@@ -32,9 +29,20 @@ pub enum Decision {
         added: u32,
         /// Mean outcome predictions in game order, including cheap decisions.
         outcomes: Vec<f32>,
-        /// Complete visits by ordered path, before equivalent moves merge.
-        sampled: Vec<(Vec<Id>, u32)>,
+        /// Final policy per genuine choice, in played order. Cheap searches
+        /// and paired matches supply outcomes without any training rows.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        policies: PolicyTargets,
     },
+}
+
+impl Decision {
+    pub fn policies(&self) -> &[Box<[f32]>] {
+        match self {
+            Self::Search { policies, .. } => policies,
+            _ => &[],
+        }
+    }
 }
 
 /// The rule event is exactly what the interactive game tree stores.
@@ -65,7 +73,7 @@ impl MoveTrace {
     }
 }
 
-#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Teacher {
     Mcts {
@@ -83,7 +91,6 @@ pub enum Teacher {
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Record {
     pub format: String,
-    pub targets: String,
     pub index: usize,
     pub run: String,
     pub split: String,
@@ -108,7 +115,6 @@ pub struct Record {
     /// underlying outcome targets, including any score comparisons.
     pub values: Vec<f32>,
     pub ownership: Option<Vec<usize>>,
-    pub examples: Vec<Example>,
     pub searches: Vec<u64>,
     pub visits: Vec<u64>,
     #[serde(skip)]
@@ -139,7 +145,6 @@ impl Record {
         Ok(Self {
             seat_players,
             format: FORMAT.into(),
-            targets: TARGETS.into(),
             run: o.run.clone(),
             index,
             split: o.split.clone(),
@@ -156,7 +161,6 @@ impl Record {
             plan: o.plan,
             utility: Default::default(),
             events: vec![],
-            examples: vec![],
             plies: 0,
             result: None,
             values: vec![],
@@ -186,7 +190,11 @@ impl Record {
     }
 
     pub fn samples(&self) -> usize {
-        self.examples.len()
+        self.events
+            .iter()
+            .filter_map(|e| e.trace.as_ref())
+            .map(|t| t.decision.policies().len())
+            .sum()
     }
 
     /// Match standings follow the rules even when search optimizes a different payoff.

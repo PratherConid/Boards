@@ -43,13 +43,6 @@ pub enum ValueTargets {
     Separate,
 }
 
-#[derive(Clone, Copy, Serialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Weights {
-    Live,
-    Averaged,
-}
-
 #[derive(Serialize)]
 pub struct Orientation {
     pub order: Vec<usize>,
@@ -156,16 +149,18 @@ impl Learner {
         self.session.call(json!({"op":"apply_weights"}))
     }
 
-    pub fn restore(&mut self, path: &Path) -> Result<()> {
-        self.session.call(json!({"op":"restore","path":path}))
+    pub fn restore(&mut self, path: &Path, model: &Path) -> Result<()> {
+        self.session
+            .call(json!({"op":"restore","path":path,"model":model}))
     }
 
-    pub fn save_state(&mut self, path: &Path) -> Result<()> {
-        self.session.call(json!({"op":"save_state","path":path}))
+    pub fn save_state(&mut self, path: &Path, model: &Path, metadata: Value) -> Result<()> {
+        self.session.call(json!({"op":"save_state","path":path,
+            "model":model,"metadata":metadata}))
     }
 
-    pub fn freeze(&mut self, weights: Option<Weights>) -> Result<()> {
-        self.session.call(json!({"op":"freeze","weights":weights}))
+    pub fn freeze(&mut self, enabled: bool) -> Result<()> {
+        self.session.call(json!({"op":"freeze","enabled":enabled}))
     }
 
     pub fn metrics(&mut self, reset: bool) -> Result<Diagnostics> {
@@ -201,13 +196,9 @@ impl Learner {
         self.batch(command, rows, true)
     }
 
-    pub fn evaluate(
-        &mut self,
-        weights: Weights,
-        rows: &[Pick],
-    ) -> Result<BTreeMap<String, Vec<f64>>> {
+    pub fn evaluate(&mut self, rows: &[Pick]) -> Result<BTreeMap<String, Vec<f64>>> {
         let losses: BTreeMap<String, Vec<f64>> =
-            self.batch(json!({"op":"evaluate","weights":weights}), rows, true)?;
+            self.batch(json!({"op":"evaluate"}), rows, true)?;
         if !losses.contains_key("policy")
             || !losses.contains_key("value")
             || losses.values().any(|v| v.len() != rows.len())
@@ -217,19 +208,16 @@ impl Learner {
         Ok(losses)
     }
 
-    pub fn save_weights(&mut self, weights: Weights, path: &Path, metadata: Value) -> Result<()> {
-        self.session.call(
-            json!({"op":"export","format":"pt","weights":weights,"path":path,"metadata":metadata}),
-        )
+    pub fn save_weights(&mut self, path: &Path, metadata: Value) -> Result<()> {
+        self.session
+            .call(json!({"op":"export","format":"pt","path":path,"metadata":metadata}))
     }
 
-    pub fn export_onnx(
-        &mut self,
-        weights: Weights,
-        path: &Path,
-        metadata: Value,
-        sample: &[Pick],
-    ) -> Result<()> {
-        self.batch(json!({"op":"export","format":"onnx","weights":weights,"path":path,"metadata":metadata}), sample, false)
+    pub fn export_onnx(&mut self, path: &Path, metadata: Value, sample: &[Pick]) -> Result<()> {
+        self.batch(
+            json!({"op":"export","format":"onnx","path":path,"metadata":metadata}),
+            sample,
+            false,
+        )
     }
 }

@@ -79,6 +79,7 @@ fn resume_only_accepts_training_and_search_controls() {
         "--value-targets blend",
         "--punish-early-resign",
         "--min-rows 0",
+        "--saves-every 0",
     ] {
         let command = format!("train --run saved --resume {option}");
         assert!(
@@ -86,7 +87,7 @@ fn resume_only_accepts_training_and_search_controls() {
             "{option}"
         );
     }
-    let args = "train --run saved --resume --training-batch 8 --lr 0.01 --root-noise-weight 0 \
+    let args = "train --run saved --resume --training-batch 8 --saves-every 3 --lr 0.01 --root-noise-weight 0 \
                 --min-rows 50 --taper-window-scale 300 --taper-window-exponent 0.5 --expand-window-per-row 0";
     let Command::Train(train) = Command::try_parse_from(args.split_whitespace()).unwrap() else {
         unreachable!()
@@ -94,10 +95,11 @@ fn resume_only_accepts_training_and_search_controls() {
     let mut settings = json!({
         "encoderOptions":{"pastOccu":4,"nBound":81},
         "search":{"visits":32,"exploration":{"rootNoiseWeight":0.25,"forcedPlayouts":2}},
-        "training":{"policyTarget":"raw","valueTargets":"terminal"}
+        "training":{"valueTargets":"terminal"}
     });
     let mut expected = settings.clone();
     expected["training"]["batch"] = json!(8);
+    expected["training"]["savesEvery"] = json!(3);
     expected["training"]["learningRate"] = json!(0.01);
     expected["training"]["minRows"] = json!(50);
     expected["training"]["taperWindowScale"] = json!(300.);
@@ -186,10 +188,15 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     changed.load(recipe).unwrap();
     assert!(regenerate::check(&changed, &record).is_err());
     let data = json!(record);
-    let rows = data["examples"].as_array().unwrap();
-    let draft = rows
+    let multi = data["events"]
+        .as_array()
+        .unwrap()
         .iter()
-        .position(|row| row["draft"].as_array().unwrap().len() == 1)
+        .position(|event| {
+            event["trace"]["decision"]["policies"]
+                .as_array()
+                .is_some_and(|p| p.len() > 1)
+        })
         .unwrap();
     let chance = data["events"]
         .as_array()
@@ -208,48 +215,32 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     corrupt(&|r| r["events"][0]["rule"]["automatic"] = json!(true));
     corrupt(&|r| r["events"][0]["trace"] = Value::Null);
     corrupt(&|r| r["events"][chance]["trace"] = r["events"][0]["trace"].clone());
-    corrupt(&|r| r["examples"][0]["selected"] = json!(999999));
+    corrupt(&|r| r["events"][multi]["trace"]["path"][0] = json!(999999));
     corrupt(&|r| r["values"][0] = json!(0.25));
+    corrupt(&|r| r["events"][multi]["trace"]["decision"]["outcomes"][0] = json!(1.5));
     corrupt(&|r| {
-        r["examples"][0]["root"]["estimates"]
+        r["events"][multi]["trace"]["decision"]["policies"]
             .as_array_mut()
             .unwrap()
             .pop();
     });
     corrupt(&|r| {
-        r["events"][0]["trace"]["decision"]["outcomes"][0] = json!(1.5);
-    });
-    corrupt(&|r| {
-        let rows = r["examples"].as_array_mut().unwrap();
-        let (policy, slot) = rows
-            .iter_mut()
-            .find_map(|row| {
-                let policy = row["policy"].as_array_mut()?;
-                let slot = policy.iter().position(|entry| entry[1] == 0)?;
-                Some((policy, slot))
-            })
-            .unwrap();
-        policy.remove(slot);
-    });
-    corrupt(&|r| {
-        let row = &mut r["examples"][0];
-        row["selected"] = row["policy"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|action| action[0] != row["selected"] && action[1] != 0)
-            .unwrap()[0]
-            .clone();
-    });
-    corrupt(&|r| {
-        let site = r["examples"][draft]["draft"][0].as_u64().unwrap();
-        r["examples"][draft]["draft"][0] = json!((site + 1) % 16);
-    });
-    corrupt(&|r| {
-        r["examples"]
+        r["events"][multi]["trace"]["decision"]["policies"][1]
             .as_array_mut()
             .unwrap()
-            .insert(0, rows[0].clone())
+            .pop();
+    });
+    corrupt(&|r| {
+        r["events"][multi]["trace"]["decision"]["policies"]
+            .as_array_mut()
+            .unwrap()
+            .push(json!([1.]));
+    });
+    corrupt(&|r| {
+        let policy = &mut r["events"][multi]["trace"]["decision"]["policies"][0];
+        for p in policy.as_array_mut().unwrap() {
+            *p = json!(0.);
+        }
     });
 }
 
@@ -271,7 +262,7 @@ fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
 }
 
 #[test]
-fn archived_teachers_are_optional_but_sampled_paths_are_evidence() {
+fn finalized_policies_replay_without_the_original_teacher() {
     let options = game_options("selfplay --output unused --sizes 6 --seed 1 --visits 6 --model default --cheap-probability 0");
     let mut r = run_builtin(&driver::Round::new(options).unwrap());
     let record::Teacher::Mcts { evaluator, .. } = &mut r.teachers[0] else {
@@ -279,27 +270,11 @@ fn archived_teachers_are_optional_but_sampled_paths_are_evidence() {
     };
     *evaluator = "retired".into();
     replay::validate(&r).unwrap();
-    let row = r
-        .examples
-        .iter_mut()
-        .find(|row| {
-            row.ply < 18
-                && row
-                    .policy
-                    .iter()
-                    .any(|a| a.1 > 0 && row.policy.iter().any(|b| b.1 > 0 && a.1 != b.1))
-        })
-        .unwrap();
-    let first = row.policy.iter().position(|x| x.1 > 0).unwrap();
-    let second = row
-        .policy
-        .iter()
-        .position(|x| x.1 > 0 && x.1 != row.policy[first].1)
-        .unwrap();
-    let (a, b) = (row.policy[first], row.policy[second]);
-    row.policy[first] = (a.0, b.1);
-    row.policy[second] = (b.0, a.1);
-    assert!(replay::validate(&r).unwrap_err().contains("sampled paths"));
+    let serialized = json!(r);
+    assert!(serialized.get("examples").is_none());
+    let decision = &serialized["events"][0]["trace"]["decision"];
+    assert!(decision.get("sampled").is_none());
+    assert_eq!(decision["policies"].as_array().unwrap().len(), 1);
 }
 
 #[test]

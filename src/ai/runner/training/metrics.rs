@@ -1,11 +1,6 @@
 //! Neural measurements are per row. Only the native trainer knows how
 //! examples are grouped or which rows form a validation population.
-use super::{
-    batches::Selection,
-    data::window::Window,
-    runner::python::{Learner, Weights},
-    Result,
-};
+use super::{batches::Selection, data::window::Window, runner::python::Learner, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 
@@ -26,15 +21,10 @@ impl Scores {
     }
 }
 
-pub fn validation(
-    learner: &mut Learner,
-    weights: Weights,
-    window: &mut Window,
-    batch_size: usize,
-) -> Result<Value> {
+pub fn validation(learner: &mut Learner, window: &Window, batch_size: usize) -> Result<Value> {
     let mut totals = BTreeMap::<String, Scores>::new();
     window.visit(Selection::Validation, batch_size, |batch| {
-        let losses = learner.evaluate(weights, batch)?;
+        let losses = learner.evaluate(batch)?;
         for (i, pick) in batch.iter().enumerate() {
             let row = pick.row();
             let weight = f64::from(pick.decision().weight());

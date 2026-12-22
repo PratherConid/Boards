@@ -153,7 +153,7 @@ impl Draft {
         }
     }
     /// Flatten the next selections and optional Finish into the action
-    /// order shared by search, recorded policy masks and replay.
+    /// order shared by search, saved policy probabilities and replay.
     pub fn into_actions(mut self, info: &Info) -> (Vec<usize>, Option<Choice>) {
         if self.complete.is_some() {
             self.next.push(info.finish());

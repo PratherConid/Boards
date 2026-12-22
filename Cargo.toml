@@ -11,8 +11,7 @@ crate-type = ["cdylib", "rlib"]
 [features]
 view-types = ["dep:ts-rs"]
 training = [
-    "dep:average", "dep:bigdecimal", "dep:clap", "dep:hashlink",
-    "dep:itertools", "dep:rmp-serde", "dep:tempfile",
+    "dep:average", "dep:bigdecimal", "dep:clap", "dep:itertools", "dep:tempfile",
 ]
 
 [[bin]]
@@ -42,9 +41,7 @@ wasm-bindgen = "0.2"
 average = { version = "0.17", default-features = false, features = ["std"], optional = true }
 bigdecimal = { version = "0.4", optional = true }
 clap = { version = "4.6", default-features = false, features = ["derive", "std", "help", "usage", "error-context", "suggestions"], optional = true }
-hashlink = { version = "0.12", optional = true }
 itertools = { version = "0.15", optional = true }
-rmp-serde = { version = "1", optional = true }
 tempfile = { version = "3", optional = true }
 napi = { version = "3", default-features = false, features = ["napi6", "dyn-symbols"] }
 napi-derive = "3"

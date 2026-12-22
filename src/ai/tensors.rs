@@ -11,7 +11,7 @@ use std::{
     sync::{Arc, OnceLock},
 };
 
-#[derive(PartialEq, Eq, Hash, Serialize, Deserialize, Debug)]
+#[derive(PartialEq, Eq, Hash, Serialize, Debug)]
 #[serde(untagged)]
 pub(super) enum StaticInputs {
     Graph {
@@ -52,7 +52,7 @@ impl Hash for Topology {
 
 /// Resident storage includes unused vector capacity. Wire sizes only count
 /// elements actually transmitted.
-pub(super) fn allocated<T>(values: &Vec<T>) -> usize {
+fn allocated<T>(values: &Vec<T>) -> usize {
     values.capacity() * size_of::<T>()
 }
 
@@ -122,7 +122,7 @@ impl Topology {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Default)]
+#[derive(Debug, Serialize, Default)]
 pub struct Features {
     pub nodes: Vec<f32>,
     pub context: Vec<f32>,

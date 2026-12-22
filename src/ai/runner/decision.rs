@@ -3,7 +3,6 @@ use super::{
     plan::SearchPlan,
     record::{Decision, Record},
     streams::Streams,
-    targets,
 };
 use crate::{
     ai::{scorer::Scorer, search::Rollouts, selfplay::TrainingRoot, Evaluate, Search},
@@ -35,7 +34,7 @@ pub(super) async fn search<G: Evaluate>(
 
     tree.start(game, id, p, &[], evaluator).await?;
     let inherited = tree.visits();
-    let (choice, sampled) = if let SearchPlan::SelfPlay(s) = plan {
+    let (choice, policies) = if let SearchPlan::SelfPlay(s) = plan {
         let root = TrainingRoot::start(
             tree,
             &s.exploration,
@@ -53,20 +52,11 @@ pub(super) async fn search<G: Evaluate>(
         let play = rollouts.root.finish(
             tree,
             &evaluator.policy,
-            finish,
+            game,
+            p,
             &mut streams.game("sampling", node),
         )?;
-        if full {
-            record.examples.extend(targets::examples(
-                game,
-                p,
-                id,
-                &play.choice,
-                &play.sampled,
-                play.evidence,
-            ));
-        }
-        (play.choice, play.sampled)
+        (play.choice, play.policies)
     } else {
         tree.run(game, p, &mut Rollouts::new(budget, &mut rng), evaluator)
             .await?;
@@ -90,7 +80,7 @@ pub(super) async fn search<G: Evaluate>(
             inherited,
             added,
             outcomes,
-            sampled,
+            policies,
         },
     ))
 }

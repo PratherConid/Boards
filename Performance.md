@@ -115,10 +115,10 @@ Treat these as single measurements. With one game per worker, the scheduler repl
 
 Each 60/10 variant reproduced at least 498 of the unmodified runner's 500 move sequences. I isolated task 917 and duplicated each input to hold batch size constant, taking the first prediction. With the same checkpoint, seed and 60 visits, batch size 64 chose vertex 26 and batch size 128 chose vertex 36. One visit shifted. Floating-point differences with batch shape can change a search.
 
-## The separate training replay cache
+## Replay storage in the original measurements
 
-[Verifying and storing](src/ai/runner/training/data/mod.rs#L67-L106) iteration 2 separately took 3.51 s including 0.83 s reading and parsing, with 214 MiB written. This work normally overlaps play.
+Verifying and storing iteration 2 took 3.51 s including 0.83 s reading and parsing, with 214 MiB written. This work normally overlapped play.
 
-[Replay sampling](src/ai/runner/training/batches.rs) draws decisions. [The loader](src/ai/runner/training/data/features.rs) caches whole decoded games. Iteration 3's window held 13,473 decisions in 474 games (91.2 MiB). After warming, the default 256 MiB cache missed zero times in 16,384 uniform draws.
+The measured version cached whole decoded games on disk and kept up to 256 MiB resident. Iteration 3’s window held 13,473 decisions in 474 games (91.2 MiB). After warming, the cache missed zero times in 16,384 uniform draws.
 
-Using all 44,246 decisions from three iterations (291.3 MiB) caused 2,162 misses and 411 MiB of reads in 0.55 s for the same draw count with a warm OS file cache. Raising `training.cacheMiB` to 1,024 eliminated those misses.
+Using all 44,246 decisions from three iterations (291.3 MiB) caused 2,162 misses and 411 MiB of reads in 0.55 s for the same draw count with a warm OS file cache. At 1,024 MiB the misses disappeared. [Current training](src/ai/runner/training/data/features.rs) keeps the full active window in RAM and rebuilds it from trajectories on resume.

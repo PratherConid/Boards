@@ -7,7 +7,7 @@ use super::{
     identity::compare,
     runner::{
         self,
-        python::{Learner, Session, Weights},
+        python::{Learner, Session},
         schedule::Pool,
     },
     settings::Settings,
@@ -32,7 +32,6 @@ pub struct Run {
     pub warm: bool,
     pub retrain: Vec<PathBuf>,
     streams: String,
-    targets: String,
 }
 
 pub struct Opened<'a> {
@@ -178,9 +177,7 @@ fn initialize(
         load_weights(&mut learner, path, &spec)?;
     }
     let initial = staged.root.join("initial.pt");
-    files::stage(&initial, |p| {
-        Ok(learner.save_weights(Weights::Live, p, json!({}))?)
-    })?;
+    files::stage(&initial, |p| Ok(learner.save_weights(p, json!({}))?))?;
     let run = Run {
         id,
         settings: cfg,
@@ -189,7 +186,6 @@ fn initialize(
         warm: args.warm_start.is_some(),
         retrain,
         streams: runner::streams::VERSION.into(),
-        targets: runner::record::TARGETS.into(),
     };
     files::save(&staged.root.join("run.json"), &run)?;
     staged.initialize()?;

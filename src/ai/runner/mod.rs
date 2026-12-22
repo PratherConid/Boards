@@ -23,7 +23,6 @@ mod runtime;
 mod schedule;
 mod service;
 mod streams;
-mod targets;
 #[cfg(test)]
 mod tests;
 mod training;

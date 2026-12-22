@@ -50,28 +50,30 @@ pub fn save(path: &Path, data: &impl Serialize) -> Result<()> {
     write(path, &bytes)
 }
 
-/// Raw games and derived features share the same run-local game number.
-#[derive(Clone, Copy)]
-pub enum Blob {
-    Game,
-    Features,
+pub fn copy(from: &Path, to: &Path) -> Result<()> {
+    stage(to, |tmp| {
+        fs::copy(from, tmp)?;
+        Ok(())
+    })
 }
 
-impl Blob {
-    pub fn path(self, data: &Path, id: usize) -> PathBuf {
-        let (dir, ext) = match self {
-            Self::Game => ("games", "jsonl"),
-            Self::Features => ("features", "msgpack"),
-        };
-        data.join(dir).join(format!("{id}.{ext}"))
+pub fn remove(path: &Path) -> Result<()> {
+    if path.try_exists()? {
+        super::runner::output_directory(path.parent().ok_or("Missing output parent.")?)?;
+        fs::remove_file(path)?;
     }
+    Ok(())
+}
 
-    pub fn read(self, data: &Path, id: usize) -> Result<Vec<u8>> {
-        let path = self.path(data, id);
-        Ok(fs::read(&path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?)
-    }
+pub fn game_path(data: &Path, id: usize) -> PathBuf {
+    data.join("games").join(format!("{id}.jsonl"))
+}
 
-    pub fn put(self, data: &Path, id: usize, bytes: &[u8]) -> Result<()> {
-        write(&self.path(data, id), bytes)
-    }
+pub fn read_game(data: &Path, id: usize) -> Result<Vec<u8>> {
+    let path = game_path(data, id);
+    Ok(fs::read(&path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?)
+}
+
+pub fn save_game(data: &Path, id: usize, bytes: &[u8]) -> Result<()> {
+    write(&game_path(data, id), bytes)
 }

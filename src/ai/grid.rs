@@ -173,7 +173,7 @@ fn quantize(positions: &[&[f64]], dim: usize, scale: f64) -> Result<Vec<[usize; 
 }
 
 /// Geometry is [cells, 1 + connPx^dimension]. Channel zero marks real vertices.
-#[derive(Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, PartialEq, Serialize)]
 pub struct GridInput {
     pub slots: Vec<i64>,
     pub geometry: Vec<f32>,

@@ -1,4 +1,4 @@
-//! Batch selection pins the game records. Optimization takes whole decisions,
+//! Batches borrow the frozen window. Optimization takes whole decisions,
 //! while measurement and export may visit a subset of their rows.
 use super::{
     data::{window::Window, Partition},
@@ -10,7 +10,7 @@ use crate::{ai::grid::GridSpec, game::Sampler};
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, rc::Rc};
 
-pub fn groups(picks: &[Pick]) -> BTreeMap<&str, Vec<usize>> {
+pub fn groups<'a>(picks: &'a [Pick<'_>]) -> BTreeMap<&'a str, Vec<usize>> {
     let mut groups = BTreeMap::<&str, Vec<usize>>::new();
     for (i, pick) in picks.iter().enumerate() {
         groups.entry(&pick.family).or_default().push(i);
@@ -24,17 +24,17 @@ pub enum Selection {
     Export,
 }
 
-impl Window<'_, '_> {
-    pub fn draw(&mut self, draws: &mut Draws, count: usize) -> Result<Vec<Pick>> {
+impl Window<'_> {
+    pub fn draw(&self, draws: &mut Draws, count: usize) -> Result<Vec<Pick<'_>>> {
         let mut picks = vec![];
         let mut decisions = 0;
         for _ in 0..count {
             let Some(draw) = draws.next(self) else {
                 break;
             };
-            let game = self.records.get(&draw.loc)?;
+            let game = self.record(&draw.loc)?;
             let family = Rc::from(draw.loc.family.as_str());
-            let rows = game.picks(&family, draw.index);
+            let rows = game.picks(family, draw.index);
             if !draws.accept(draw, rows.len()) {
                 break;
             }
@@ -48,7 +48,7 @@ impl Window<'_, '_> {
     }
 
     pub fn visit(
-        &mut self,
+        &self,
         selection: Selection,
         limit: usize,
         mut visit: impl FnMut(&[Pick]) -> Result<()>,
@@ -66,10 +66,10 @@ impl Window<'_, '_> {
         };
         let mut batch = vec![];
         for item in self.games.iter().filter(|g| g.partition == Some(partition)) {
-            let game = self.records.get(&item.loc)?;
+            let game = self.record(&item.loc)?;
             let family = Rc::from(item.loc.family.as_str());
             let rows = (item.retained.first_decision..game.decisions.len())
-                .flat_map(|i| game.picks(&family, i));
+                .flat_map(|i| game.picks(Rc::clone(&family), i));
             for pick in rows {
                 batch.push(pick);
                 if batch.len() == limit {

@@ -23,7 +23,7 @@ impl Game {
         if !r.plan.paired()
             || !matches!(r.seat_players.as_slice(), [0, 1] | [1, 0])
             || r.teachers.len() != 2
-            || !r.examples.is_empty()
+            || r.samples() != 0
         {
             return Err("Expected two match players with one seat each.".into());
         }

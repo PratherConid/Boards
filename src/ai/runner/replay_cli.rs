@@ -1,15 +1,11 @@
 //! Streaming JSON Lines interface for verification, feature extraction and review.
 use super::{
     encoding::EncoderArgs,
-    game_record::PolicyTarget,
     lineup::Selection,
     record::Record,
     replay::{Decoded, Replay},
 };
-use crate::{
-    ai::{ports::horizons, selfplay::Weights},
-    Result,
-};
+use crate::{ai::ports::horizons, Result};
 use serde_json::{json, Value};
 use std::{
     collections::{hash_map::Entry, HashMap, HashSet},
@@ -90,11 +86,9 @@ pub fn run(args: Args) -> Result<()> {
             super::regenerate::check(pool, &game)
                 .map_err(|e| format!("Recipe audit of task {}: {e}", game.index))?;
         }
-        let mut policies = vec![];
         let decoded = Replay {
             record: &game,
-            policy: args.features.then_some(PolicyTarget::Lcb),
-            observe: &mut |_, weights| policies.push(weights),
+            features: args.features,
             learner: learner.as_ref(),
             teacher: args.teacher.as_ref(),
             encoder: &args.encoder,
@@ -103,7 +97,7 @@ pub fn run(args: Args) -> Result<()> {
         if extract.is_some() {
             snapshot = Some(super::branch::snapshot(&game));
         } else {
-            let summary = summary(&game, decoded, policies);
+            let summary = summary(&game, decoded);
             writeln!(writer, "{summary}").map_err(|e| e.to_string())?;
         }
     }
@@ -120,11 +114,11 @@ pub fn run(args: Args) -> Result<()> {
 }
 
 /// Flatten only for consumers of the standalone JSON command.
-fn summary(r: &Record, decoded: Option<Decoded>, policies: Vec<Weights>) -> Value {
+fn summary(r: &Record, decoded: Option<Decoded>) -> Value {
     let mut summary = json!({"index":r.index,"samples":r.samples(),
         "utility":r.utility, "values":r.values});
     if let Some(decoded) = decoded {
-        summary["policyTargets"] = json!(policies);
+        let mut policies = vec![];
         summary["topology"] = json!(decoded.game.topology);
         summary["contract"] = json!(decoded.contract);
         let mut values = vec![];
@@ -134,12 +128,14 @@ fn summary(r: &Record, decoded: Option<Decoded>, policies: Vec<Weights>) -> Valu
             for row in &decision.rows {
                 values.push(&decision.outcomes);
                 features.push(&row.features);
+                policies.push(&row.policy);
                 let targets = decision.temporal.chunks_exact(decision.outcomes.len());
                 for (rows, target) in temporal.iter_mut().zip(targets) {
                     rows.push(target);
                 }
             }
         }
+        summary["policyTargets"] = json!(policies);
         summary["valueTargets"] = json!(values);
         for ((name, _), rows) in horizons().iter().zip(temporal) {
             summary["temporalTargets"][name] = json!(rows);

@@ -1,24 +1,7 @@
-//! Derive both play weights and training targets from the final root statistics.
-//! No need to guess which forced visits ordinary PUCT would have made anyway.
-use crate::{Id, Result};
-use serde::{Deserialize, Serialize};
-
-/// Only visited actions, in the order of the legal mask. The mean and
-/// population variance refer to the root actor, even after a change of turn.
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Evidence {
-    pub scale: f32,
-    pub estimates: Vec<Estimate>,
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Estimate {
-    pub prior: f32,
-    pub mean: f32,
-    pub variance: f32,
-}
+//! Finalize the root policy while the search tree is available. The lower
+//! confidence bound changes the training label only, never the played move.
+use super::{Moments, Policy, Search, TrainingRoot};
+use crate::Result;
 
 struct Child {
     slot: usize,
@@ -29,28 +12,21 @@ struct Child {
 }
 
 impl Child {
-    fn new(slot: usize, count: u32, e: &Estimate) -> Result<Self> {
-        if !(0.0..=1.).contains(&e.prior)
-            || !(-1.0..=1.).contains(&e.mean)
-            || !(0.0..=1.).contains(&e.variance)
-            || (count == 1 && e.variance != 0.)
-        {
-            return Err("Invalid root estimate.".into());
-        }
+    fn new(slot: usize, prior: f32, mean: f32, stats: &Moments) -> Self {
         // Goes and KataGo give small samples a max-variance prior. Each
         // Boards backup has unit weight and utilities are bounded by ±1.
-        let n = f64::from(count);
+        let n = f64::from(stats.count);
         let prior_weight = 1. / (n * n);
         let weight = n + prior_weight;
         let effective = weight * weight / (n + prior_weight * prior_weight);
-        let variance = f64::from(e.variance).max(1e-8) + prior_weight / weight;
-        Ok(Self {
+        let variance = (stats.deviations / n).max(1e-8) + prior_weight / weight;
+        Self {
             slot,
-            count,
-            prior: e.prior.into(),
-            mean: e.mean.into(),
+            count: stats.count,
+            prior: prior.into(),
+            mean: mean.into(),
             radius: 5. * (variance / effective).sqrt(),
-        })
+        }
     }
 
     fn lcb(&self) -> f64 {
@@ -62,63 +38,105 @@ impl Child {
     }
 }
 
-/// The pair is (retained visits, weight after the lower-confidence-bound
-/// adjustment). Only the first component influences move sampling.
-pub type Weights = Vec<(u32, f64)>;
+#[derive(Clone, Copy, Default)]
+pub(super) struct Weight {
+    pub play: u32,
+    pub target: f64,
+}
 
-impl Evidence {
-    pub fn weights(&self, policy: &[(Id, u32)]) -> Result<Weights> {
-        let mut stats = self.estimates.iter();
-        let mut children = Vec::with_capacity(self.estimates.len());
-        for (slot, &(_, count)) in policy.iter().enumerate() {
-            if count > 0 {
-                let e = stats.next().ok_or("Missing root estimate.")?;
-                children.push(Child::new(slot, count, e)?);
+impl TrainingRoot {
+    pub(super) fn weights(&self, tree: &Search, policy: &Policy) -> Result<Vec<Weight>> {
+        let root = &tree.nodes[0];
+        let mut children = vec![];
+        for (slot, (edge, stats)) in root.edges.iter().zip(&self.moments).enumerate() {
+            if let Some(index) = edge.child {
+                let child = &tree.nodes[index];
+                debug_assert_eq!(stats.count, child.visits);
+                children.push(Child::new(
+                    slot,
+                    edge.prior,
+                    child.estimate.utilities[self.actor],
+                    stats,
+                ));
             }
         }
-        if !self.scale.is_finite()
-            || self.scale < 0.
-            || stats.next().is_some()
-            || children.iter().map(|c| c.prior).sum::<f64>() > 1.00001
-        {
-            return Err("Invalid root evidence.".into());
-        }
-        let best = children
-            .iter()
-            .reduce(|a, b| if b.goodness() > a.goodness() { b } else { a })
-            .ok_or("Empty policy.")?;
-        let scale = f64::from(self.scale);
-        let score = best.mean + scale * best.prior / (1. + f64::from(best.count));
-        let mut weights = vec![(0, 0.); policy.len()];
-        for c in &children {
-            // Invert Q + scale * P / (1 + n) at the leader's final score.
-            let gap = score - c.mean;
-            let kept = if c.slot == best.slot || gap <= 0. {
-                c.count
-            } else {
-                (scale * c.prior / gap - 1.)
-                    .clamp(0., f64::from(c.count))
-                    .ceil() as u32
-            };
-            weights[c.slot] = (kept, f64::from(kept));
-        }
-
-        // LCB can raise one well-supported alternative for training. It
-        // never restores a pruned action or changes the played distribution.
-        let threshold = 0.15 * f64::from(best.count);
-        let winner = children
-            .iter()
-            .filter(|c| weights[c.slot].1 >= threshold)
-            .reduce(|a, b| if b.lcb() > a.lcb() { b } else { a })
-            .expect("The unpruned leader is eligible");
-        for c in &children {
-            let excess = winner.lcb() - c.lcb();
-            if excess > 0. && weights[c.slot].0 > 0 {
-                let factor = (c.radius + excess) / (c.radius + 0.2 * excess);
-                let adjusted = f64::from(weights[c.slot].0) * factor * factor;
-                weights[winner.slot].1 = weights[winner.slot].1.max(adjusted);
-            }
-        }
-        Ok(weights)
+        adjust(
+            &children,
+            root.edges.len(),
+            root.exploration_scale(policy).into(),
+            self.full,
+        )
     }
+}
+
+fn adjust(children: &[Child], actions: usize, scale: f64, full: bool) -> Result<Vec<Weight>> {
+    let best = children
+        .iter()
+        .reduce(|a, b| if b.goodness() > a.goodness() { b } else { a })
+        .ok_or("Empty policy.")?;
+    let score = best.mean + scale * best.prior / (1. + f64::from(best.count));
+    let mut weights = vec![Weight::default(); actions];
+    for c in children {
+        // Invert Q + scale * P / (1 + n) at the leader's final score.
+        let gap = score - c.mean;
+        let kept = if c.slot == best.slot || gap <= 0. {
+            c.count
+        } else {
+            (scale * c.prior / gap - 1.)
+                .clamp(0., f64::from(c.count))
+                .ceil() as u32
+        };
+        weights[c.slot] = Weight {
+            play: kept,
+            target: kept.into(),
+        };
+    }
+    if !full {
+        return Ok(weights);
+    }
+
+    // LCB raises at most one well-supported action. A pruned action stays zero.
+    let threshold = 0.15 * f64::from(best.count);
+    let winner = children
+        .iter()
+        .filter(|c| weights[c.slot].target >= threshold)
+        .reduce(|a, b| if b.lcb() > a.lcb() { b } else { a })
+        .expect("The unpruned leader is eligible");
+    for c in children {
+        let excess = winner.lcb() - c.lcb();
+        if excess >= 0. && weights[c.slot].play > 0 {
+            let factor = (c.radius + excess) / (c.radius + 0.2 * excess);
+            let adjusted = f64::from(weights[c.slot].play) * factor * factor;
+            weights[winner.slot].target = weights[winner.slot].target.max(adjusted);
+        }
+    }
+    Ok(weights)
+}
+
+#[test]
+fn root_weights_invert_puct_and_boost_only_the_training_label() {
+    let stats = |count, deviations| Moments {
+        count,
+        mean: 0.,
+        deviations,
+    };
+    let mut children = [
+        Child::new(0, 0.5, 0., &stats(4, 0.)),
+        Child::new(1, 0.25, 0., &stats(3, 0.)),
+        Child::new(2, 0.125, -1., &stats(1, 0.)),
+    ];
+    // Leader score 0.5 retains ceil(5*0.25/0.5 - 1) = 2 visits on action 1.
+    let w = adjust(&children, 4, 5., true).unwrap();
+    assert_eq!(
+        w.iter().map(|w| (w.play, w.target)).collect::<Vec<_>>(),
+        [(4, 4.), (2, 2.), (0, 0.), (0, 0.)]
+    );
+
+    children[0] = Child::new(0, 0.5, 0., &stats(4, 4.));
+    children[1].mean = 0.8;
+    let w = adjust(&children, 4, 5., true).unwrap();
+    assert_eq!(w[0].play, 4);
+    assert_eq!(w[1].play, 3);
+    assert!(w[1].target > 4.);
+    assert!(w[2..].iter().all(|w| w.play == 0 && w.target == 0.));
 }

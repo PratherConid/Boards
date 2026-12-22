@@ -8,14 +8,13 @@ from test_support import RunnerCase, load, save, small_go
 class Targets(RunnerCase):
     def test_search_settings_are_saved_and_checked(self):
         run = self.train("settings", small_go(), "--root-noise-weight", 0, "--full-visits", 21,
-                         "--forced-playouts", 1.5, "--value-targets", "blend", "--policy-target", "pruned",
+                         "--forced-playouts", 1.5, "--value-targets", "blend",
                          "--punish-early-resign")
         cfg = load(run / "run.json")["settings"]
         search = cfg["search"]
         self.assertEqual(search["visits"], 21)
         self.assertEqual(search["exploration"]["rootNoiseWeight"], 0)
         self.assertEqual(search["exploration"]["forcedPlayouts"], 1.5)
-        self.assertEqual(cfg["training"]["policyTarget"], "pruned")
         self.assertFalse(cfg["network"]["temporal"])
         record = load(next((run / "data/games").glob("*.jsonl")))
         self.assertEqual(record["utility"], {"punishEarlyResign": True})
@@ -65,24 +64,28 @@ class Targets(RunnerCase):
         cheap = {i for i, d in searched.items() if not d["full"]}
         self.assertTrue(cheap)
         self.assertTrue(all(d["inherited"] == 0 for d in searched.values()))
-        self.assertTrue(game["examples"])
-        self.assertTrue(cheap.isdisjoint(r["node"] for r in game["examples"]))
-        for i, row in enumerate(game["examples"]):
+        self.assertTrue(all("policies" not in searched[i] for i in cheap))
+        rows = [(node, policy) for node, decision in searched.items()
+                for policy in decision.get("policies", [])]
+        self.assertTrue(rows)
+        self.assertEqual(decoded["samples"], len(rows))
+        for i, (parent, policy) in enumerate(rows):
             # Independent forward expansion. Use this row's seat even as
             # later turns change actor. Terminal utility absorbs the tail.
-            actor = row["actor"]
+            actor = game["events"][parent]["rule"]["actor"]
             self.assertEqual(decoded["valueTargets"][i], [game["values"][actor]])
             for name, coeff in (("valueLong", .176), ("valueMedium", .056), ("valueShort", .016)):
                 factor = 1 / (1 + 16 * coeff)
                 total, rest = 0, 1
                 for node, decision in searched.items():
-                    if node >= row["node"]:
+                    if node >= parent:
                         total += rest * factor * decision["outcomes"][actor]
                         rest *= 1 - factor
                 expected = total + rest * game["values"][actor]
                 self.assertAlmostEqual(decoded["temporalTargets"][name][i][0], expected, places=6)
-            for raw, (kept, adjusted) in zip(row["policy"], decoded["policyTargets"][i], strict=True):
-                self.assertLessEqual(kept, raw[1])
-                self.assertGreaterEqual(adjusted, kept)
-                if kept == 0:
-                    self.assertEqual(adjusted, 0)
+            actions = decoded["policyTargets"][i]
+            for (_, p), saved in zip(actions, policy, strict=True):
+                self.assertAlmostEqual(p, saved, places=7)
+            self.assertAlmostEqual(sum(policy), 1., places=6)
+            selected = game["events"][parent]["trace"]["path"][0]
+            self.assertGreater(dict(actions)[selected], 0.)

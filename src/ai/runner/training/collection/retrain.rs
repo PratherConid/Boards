@@ -2,7 +2,7 @@
 //! so changing the learner never trusts the producer's derived tensors.
 use super::{
     super::data::{self, window::Snapshot, Partition, TaskKey},
-    files::{self, Blob},
+    files,
     runner::record::Record,
     Collection, Iteration, Log, Records, Result, Run,
 };
@@ -59,6 +59,10 @@ fn read(
             bytes.push(b'\n');
             let record: Record =
                 serde_json::from_slice(&bytes).map_err(|e| format!("Record {count}: {e}"))?;
+            let total = record.samples();
+            if rows.is_some_and(|n| n > total || n == 0 && total > 0) {
+                return Err("Invalid retained row count.".into());
+            }
             let task = (record.run.clone(), record.split.clone(), record.index);
             if let Some(existing) = index.get_mut(&task) {
                 if records.raw(existing.loc.id)? != bytes {
@@ -73,9 +77,9 @@ fn read(
                 }
                 // The union of two suffixes is the longer one. A raw game
                 // supplies all rows, even when a snapshot was imported first.
-                let rows = rows.unwrap_or(record.examples.len());
+                let rows = rows.unwrap_or(total);
                 if rows > existing.retained.rows {
-                    existing.retained = data::Retained::tail(&record.examples, rows)?;
+                    existing.retained = records.retained(existing.loc.id, rows)?;
                 }
             } else {
                 let mut game = records.verify(index.len(), record, &bytes, None, rows)?;
@@ -98,7 +102,7 @@ fn read(
             .join(snapshot.data);
         for item in snapshot.games {
             add(
-                Blob::Game.read(&data, item.loc.id)?,
+                files::read_game(&data, item.loc.id)?,
                 item.partition,
                 Some(item.retained.rows),
             )?;

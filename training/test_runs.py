@@ -19,6 +19,7 @@ class Runs(RunnerCase):
         self.assertEqual(load(first / "dataset.json")["windowRows"], 0)
         self.assertEqual(load(first / "metrics.json")["training"]["constraint"], "min rows")
         self.assertIsNone(load(first / "manifest.json")["candidate"])
+        self.assertEqual({p.name for p in (run / "trainer").iterdir()}, {"state-000001.json"})
 
         # Finish the entire second collection. All nine rows count for the
         # first allowance, even though only the latest four can be drawn.
@@ -58,7 +59,9 @@ class Runs(RunnerCase):
         self.assertEqual(load(third / "collection.json")["teacherIteration"], 2)
         self.assertEqual(data["windowRows"], 10)
         self.assertEqual([(g["id"], g["retained"]["rows"]) for g in data["games"]], [(0, 1), (1, 3), (2, 3), (3, 3)])
-        self.assertEqual(load(third / "metrics.json")["training"]["sampleLimit"], 9)
+        fit = load(third / "metrics.json")["training"]
+        self.assertEqual(fit["sampleLimit"], 9)
+        self.assertEqual(fit["averagedSteps"], fit["totalSteps"])
 
     def test_training_requires_an_explicit_match_for_every_source(self):
         cfg = small_go()
@@ -89,7 +92,12 @@ class Runs(RunnerCase):
         self.assertEqual(load(third / "collection.json")["teacherIteration"], 2)
         self.assertEqual(load(third / "metrics.json")["training"]["totalSteps"], 1)
         self.assertFalse((third / "matches.json").exists())
-        self.assertEqual(json.loads(self.invoke("archive", run))["games"], 3)
+        # The final iteration saves the latest trained model even when it
+        # earned no update. Collection 3 used it without an archived export.
+        self.assertFalse((second / "candidate.pt").exists())
+        self.assertEqual((third / "candidate.pt").read_bytes(), (run / "trainer/model-000002.pt").read_bytes())
+        inventory = json.loads(self.invoke("archive", run))
+        self.assertEqual((inventory["games"], inventory["exports"]), (3, 1))
         (first / "metrics.json").unlink()
         self.invoke("archive", run, error="metrics.json")
 
@@ -105,8 +113,17 @@ class Runs(RunnerCase):
         cfg["sources"] = [short, long, short]
         cfg["search"]["games"] = 1
         cfg["training"].update(minRows=1, validation=0)
-        run = self.train("handoff", cfg, "--iterations", 3, "--games-per-worker", 2)
+        run = self.train("handoff", cfg, "--games-per-worker", 2)
         second, third = run / "i-000002", run / "i-000003"
+        # Fail publication after writing iteration 3's checkpoint, while
+        # iteration 2 remains authoritative. Its model was never archived.
+        blocker = third / "manifest.json"
+        blocker.mkdir(parents=True)
+        self.train("handoff", None, "--iterations", 3, "--games-per-worker", 2, error="boards-ai")
+        blocker.rmdir()
+        self.assertEqual(load(run / "latest.json"), {"iteration": 2})
+        self.assertFalse((second / "candidate.pt").exists())
+        self.assertTrue((run / "trainer/optimizer-000002.pt").exists())
         for work, tasks, carried, live in [(second, [2], 0, 1), (third, [1, 3], 1, 0)]:
             attempt, = load(work / "metrics.json")["collection"]["attempts"]
             stats = attempt["runtime"]
@@ -114,26 +131,27 @@ class Runs(RunnerCase):
                              (tasks, carried, live))
             self.assertEqual((stats["plies"], stats["visits"], stats["samples"]), (2, [8], 2))
         self.assertEqual(load(second / "manifest.json")["nextTask"], 3)
-        self.assertEqual(load(third / "manifest.json")["games"], 4)
         raw = run / "data/games/2.jsonl"
         game = load(raw)
         self.assertEqual((game["index"], game["plies"], game["visits"]), (1, 2, [8]))
-        self.assertEqual(game["teachers"][0]["model"], "i-000002/candidate.pt")
+        self.assertEqual(game["teachers"][0]["model"], "trainer/model-000002.pt")
         self.invoke("replay", "--input", raw, "--audit", run / "run.json")
 
         # A crash just before publication must preserve both completions,
         # including the one that started before this collection.
-        save(run / "latest.json", {"iteration": 2})
-        (third / "selfplay-00000.partial").write_bytes(raw.read_bytes() + (raw.parent / "3.jsonl").read_bytes())
         self.train("handoff", None, "--iterations", 3)
         self.assertIn("Recovered 2 games   target=1   remaining=0", self.training_output)
+        self.assertEqual(load(third / "manifest.json")["games"], 4)
         self.assertEqual(load(third / "manifest.json")["nextTask"], 4)
         self.assertEqual(load(raw), game)
+        self.assertEqual({p.name for p in (run / "trainer").iterdir()},
+                         {"state-000003.json", "model-000003.pt", "optimizer-000003.pt"})
 
     def test_repair_interrupted_out_of_order_collection(self):
-        run = self.train("repair", small_go())
+        run = self.train("repair", small_go(), "--saves-every", 1)
         (self.base / "repair.json").unlink()
         manifest = load(run / "run.json")
+        self.assertEqual(manifest["settings"]["training"]["savesEvery"], 1)
         self.assertTrue({"format", "versions", "device", "optimizer"}.isdisjoint(manifest))
         work = run / "i-000001"
         original = load(work / "dataset.json")["fresh"]
@@ -144,8 +162,8 @@ class Runs(RunnerCase):
         save(run / "latest.json", {"iteration": 0})
         partial = work / "selfplay-00000.partial"
         partial.write_bytes(games[3].read_bytes() + games[1].read_bytes() + games[0].read_bytes()[:10])
-        self.train("repair", None, "--iterations", 2, "--full-visits", 7, "--games-per-iteration", 2,
-                   "--lr", 0.01, "--training-batch", 1, "--games-per-worker", 2)
+        self.train("repair", None, "--iterations", 2, "--saves-every", 8, "--full-visits", 7,
+                   "--games-per-iteration", 2, "--lr", 0.01, "--training-batch", 1, "--games-per-worker", 2)
         self.assertIn("Recovered 2 games   target=4   remaining=2", self.training_output)
         self.assertEqual(self.training_output.count("stones=["), 4)
         # The first collection keeps its original schedule, even across a change of options.
@@ -157,6 +175,8 @@ class Runs(RunnerCase):
         self.assertEqual((stats["verifiedGames"], stats["gamesMissingTelemetry"]), (4, 2))
         self.assertEqual([a["indices"] for a in stats["attempts"]], [[1, 3], [0, 2]])
         self.assertFalse(partial.exists())
+        self.assertFalse(list(work.glob("candidate.*")))
+        self.assertIsNone(load(work / "manifest.json")["exported"])
         second = run / "i-000002"
         plan = load(second / "collection.json")
         self.assertEqual((plan["startIndex"], plan["games"], plan["plan"]["visits"]), (4, 2, 7))
@@ -183,7 +203,8 @@ class Runs(RunnerCase):
         matcher["forcedPassOnly"]["values"] = [True]
         matcher["turns"][0]["values"] = [rules["turns"][0]]
         cfg["search"]["games"] = 1
-        cfg["training"].update(validation=0, minRows=2, expandWindowPerRow=0, samplesPerFresh=0.5, sampleBy="game")
+        cfg["training"].update(validation=0, minRows=2, expandWindowPerRow=0,
+                               samplesPerFresh=0.5, sampleBy="game", averageDecay=0)
         run = self.train("deferred", cfg, "--iterations", 2)
         second, third = run / "i-000002", run / "i-000003"
         dataset = load(second / "dataset.json")
@@ -191,11 +212,12 @@ class Runs(RunnerCase):
         self.assertEqual((dataset["windowRows"], dataset["games"][0]["retained"]["rows"]), (2, 3))
         self.assertEqual(load(second / "manifest.json")["candidate"], 1)
         self.assertEqual(load(second / "metrics.json")["training"]["deferredRows"], 2)
-        # Resuming must be able to regenerate the evicted game's features.
-        cache = run / "data/features/1.msgpack"
-        cache.unlink()
+        # Only trajectories persist. The deferred move must remain usable
+        # even after the next collection pushes its game out of the window.
+        self.assertEqual({p.name for p in (run / "data").iterdir()}, {"games"})
         self.train("deferred", None, "--iterations", 3)
-        self.assertTrue(cache.exists())
+        self.assertEqual([g["id"] for g in load(third / "dataset.json")["games"]], [2])
+        self.assertEqual({p.name for p in (run / "data").iterdir()}, {"games"})
         metrics = load(third / "metrics.json")["training"]
         self.assertEqual((metrics["steps"], metrics["samples"], metrics["effectiveWeight"]), (1, 3, 2))
         heads = metrics["headSums"]
@@ -255,10 +277,11 @@ class Runs(RunnerCase):
 
         original = head(first / "candidate.pt")
         self.assertTrue(original)
-        for artifact in ("state.pt", "candidate.pt"):
-            torch.testing.assert_close(head(child / "i-000001" / artifact), original, rtol=0, atol=0)
-        checkpoint = torch.load(child / "i-000001/state.pt", weights_only=True)
-        self.assertEqual(set(checkpoint), {"weights", "optimizer", "average"})
+        torch.testing.assert_close(head(child / "i-000001/candidate.pt"), original, rtol=0, atol=0)
+        checkpoint = torch.load(child / "trainer/optimizer-000001.pt", weights_only=True)
+        live = {k: v for k, v in checkpoint["live"].items() if k.startswith("ownership.")}
+        torch.testing.assert_close(live, original, rtol=0, atol=0)
+        self.assertEqual(set(checkpoint), {"live", "optimizer", "averagedSteps"})
 
     def test_offline_union_preserves_explicit_partitions_and_family_weights(self):
         cfg = small_go()
@@ -350,7 +373,9 @@ class Runs(RunnerCase):
         run = self.train("short", cfg)
         self.assertEqual({p.name for p in run.glob("*.json")}, {"run.json", "latest.json"})
         work = run / "i-000001"
-        self.assertIsNone(load(work / "manifest.json")["incumbent"])
+        manifest = load(work / "manifest.json")
+        self.assertIsNone(manifest["incumbent"])
+        self.assertIs(manifest["promoted"], False)
         result, = load(work / "matches.json")
         self.assertIsNone(result["adjustedScore"])
         score = result["scores"]["overall"]
@@ -390,8 +415,16 @@ class Runs(RunnerCase):
     def test_resume_loads_reference_from_configured_path(self):
         cfg = small_go()
         ref = self.train("reference", cfg) / "initial.pt"
-        cfg["evaluation"] = dict(pairs=1, visits=2, opponents={str(ref): 0.5}, incumbent=0.5)
-        run = self.train("against", cfg)
-        ref.write_bytes((run / "i-000001/candidate.pt").read_bytes())
-        self.train("against", None, "--iterations", 2)
-        self.assertEqual(load(run / "i-000002/matches.json")[0]["opponent"], str(ref))
+        cfg["search"]["teacherPolicy"] = "promoted"
+        cfg["evaluation"] = dict(pairs=1, visits=2, opening=0, opponents={str(ref): 0}, incumbent=0)
+        run = self.train("against", cfg, "--iterations", 2)
+        # An unarchived promotion is both the next teacher and an ONNX opponent.
+        self.assertFalse(list((run / "i-000001").glob("candidate.*")))
+        self.assertIs(load(run / "i-000001/manifest.json")["promoted"], True)
+        self.assertEqual(load(run / "i-000002/collection.json")["teacherIteration"], 1)
+        self.assertEqual(load(run / "i-000002/matches.json")[1]["opponent"], "incumbent")
+        self.assertFalse((run / "trainer/model-000001.onnx").exists())
+        ref.write_bytes((run / "i-000002/candidate.pt").read_bytes())
+        self.train("against", None, "--iterations", 3)
+        self.assertEqual(load(run / "i-000003/matches.json")[0]["opponent"], str(ref))
+        self.assertEqual(json.loads(self.invoke("archive", run))["exports"], 2)

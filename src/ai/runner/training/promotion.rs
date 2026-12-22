@@ -1,13 +1,14 @@
 //! Promotion is optional and independent of teacher selection. Compare the
 //! exact portable artifact using the native paired schedule on CPU.
 use super::{
-    files,
+    checkpoint, files,
     logging::Log,
     run::Run,
     runner::{
         self, evaluate, options::Tasks, plan::Limit, runtime::Runtime, service::PlayerSpec, Options,
     },
-    store::{self, Iteration, Store},
+    settings::Evaluation,
+    store::{Iteration, Store},
     Result,
 };
 use serde_json::{json, Value};
@@ -20,6 +21,7 @@ struct Opponent<'a> {
 }
 
 pub fn compare(
+    gate: &Evaluation,
     runtime: &Runtime,
     run: &Run,
     store: &Store,
@@ -29,10 +31,6 @@ pub fn compare(
 ) -> Result<bool> {
     let cfg = &run.settings;
     let summary = work.folder.join("matches.json");
-    let Some(gate) = &cfg.evaluation else {
-        files::save(&summary, &json!([]))?;
-        return Ok(false);
-    };
     let seed = if gate.reuse_openings {
         cfg.seed
     } else {
@@ -50,11 +48,11 @@ pub fn compare(
     if let Some(model) = incumbent {
         opponents.push(Opponent {
             label: "incumbent",
-            player: PlayerSpec::checkpoint(&store.root, store::candidate(model, "onnx")),
+            player: PlayerSpec::checkpoint(&store.root, checkpoint::portable(model)),
             threshold: gate.incumbent,
         });
     }
-    let candidate = PlayerSpec::checkpoint(&store.root, store::candidate(work.number, "onnx"));
+    let candidate = PlayerSpec::checkpoint(&store.root, checkpoint::portable(work.number));
     let mut results = vec![];
     let mut promoted = true;
     let stage = tempfile::tempdir_in(&work.folder)?;

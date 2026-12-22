@@ -1,5 +1,6 @@
 use super::super::{
     files,
+    runner::game_record::GameRecord,
     store::{Iteration, Store},
     Result,
 };
@@ -7,11 +8,12 @@ use super::{
     coverage::{self, Catalog, Family},
     retention::Reference,
     schedule::Totals,
-    splits, stats, Game, Partition, Records, FORMAT,
+    splits, stats, Game, Locator, Partition, Records, FORMAT,
 };
 use crate::game::Sampler;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::collections::BTreeMap;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,14 +45,22 @@ pub enum Mode {
     Offline,
 }
 
-pub struct Window<'w, 'a> {
-    pub records: &'w mut Records<'a>,
+pub struct Window<'w> {
+    records: &'w BTreeMap<usize, GameRecord>,
     pub games: &'w [Game],
     pub fresh_rows: usize,
     pub total_rows: usize,
     pub coverage: Value,
     pub mode: Mode,
     pub families: Vec<Family>,
+}
+
+impl Window<'_> {
+    pub fn record(&self, loc: &Locator) -> Result<&GameRecord> {
+        self.records
+            .get(&loc.id)
+            .ok_or_else(|| format!("Game {} is outside the replay window.", loc.id).into())
+    }
 }
 
 pub fn training_rows(games: &[Game]) -> usize {
@@ -79,7 +89,8 @@ impl<'a> ReplayBuffer<'a> {
         catalog: &Catalog,
         mut fresh: Vec<Game>,
         offline: bool,
-    ) -> Result<Window<'_, 'a>> {
+        pending: Option<usize>,
+    ) -> Result<Window<'_>> {
         let train = self.records.training;
         splits::assign(
             &mut fresh,
@@ -132,10 +143,11 @@ impl<'a> ReplayBuffer<'a> {
             totals: self.totals,
             window_rows,
         };
+        self.records.trim(&snapshot.games, pending);
         files::save(&work.folder.join("dataset.json"), &snapshot)?;
         self.games = snapshot.games;
         Ok(Window {
-            records: &mut self.records,
+            records: &self.records.games,
             games: &self.games,
             fresh_rows: fresh_training_rows,
             total_rows: self.totals.training,

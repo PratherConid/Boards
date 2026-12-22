@@ -224,7 +224,7 @@ class Training(RunnerCase):
         self.assertEqual(report["verifiedGames"] + attempt["runtime"]["inProgress"], 5)
         service, = attempt["runtime"]["inference"]
         self.assertEqual(service["runtime"], "PyTorch")
-        self.assertEqual(service["model"], "i-000001/candidate.pt")
+        self.assertEqual(service["model"], "trainer/model-000001.pt")
         self.assertTrue(0 < service["batches"] <= service["evaluated"])
         self.assertLessEqual(service["largestBatch"], 3)
         self.assertEqual(service["batchByteLimit"], 1 << 20)
@@ -260,15 +260,20 @@ class Training(RunnerCase):
         cfg["gameConfigMatcher"].update(cleg=["rectB(4, 5);", "rectB(randInt(4, 8), 5);"],
                                         turns=slots, stoneOwners=slots, komi=slots,
                                         playerLimits=[slots] * 3, globalLimits=slots)
-        cfg["training"].update(minRows=1, expandWindowPerRow=0)
-        run = self.train("multi", cfg, "--iterations", 2)
+        cfg["training"].update(minRows=1, expandWindowPerRow=0, savesEvery=2, averageDecay=0)
+        run = self.train("multi", cfg, "--iterations", 3)
         first = load(run / "i-000001/manifest.json")
         self.assertIsNone(first["incumbent"])
+        self.assertIsNone(first["promoted"])
+        self.assertFalse((run / "i-000001/matches.json").exists())
         self.assertFalse(list((run / "i-000001").glob("*.partial")))
         second = load(run / "i-000002/dataset.json")
         self.assertEqual(len(second["fresh"]), 4)
         self.assertEqual([g["partition"] for g in second["games"]], ["train", "valid"])
-        self.assertEqual(load(run / "i-000002/collection.json")["teacher"]["model"], f"i-{first['candidate']:06}/candidate.pt")
+        self.assertEqual(load(run / "i-000002/collection.json")["teacher"]["model"], f"trainer/model-{first['candidate']:06}.pt")
+        for name in ("candidate.pt", "candidate.onnx"):
+            self.assertEqual(sorted(p.parent.name for p in run.glob(f"i-*/{name}")), ["i-000002", "i-000003"])
+        self.assertEqual(set(torch.load(run / "trainer/optimizer-000003.pt", weights_only=True)), {"optimizer"})
 
     def test_match_coverage_is_independent_of_training_weights(self):
         cfg = load(ROOT / "training/othello-run.json")

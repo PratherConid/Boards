@@ -95,7 +95,7 @@ These Go experiments expand the work on [self-play strategies](#training-experim
 
 - [ ] **24 · Isolate the effect of cheap searches on later targets.** Self-play now starts every search with fresh visits, disables exploration noise on cheap turns and uses their values in earlier temporal targets. In a future long training study, isolate the effect of cheap search quality on those labels. [Self-play exploration](training/Readme.md#self-play-exploration)
 
-- [ ] **25 · Test surprise weighting during self-play.** The current option reweights examples during training. Cheap searches have saved values and path counts but no policy rows. Investigate whether including unusually informative cheap turns improves learning. Check value calibration on an unbiased sample. [Surprise weighting](AI_Review.md#what-surprise-changes)
+- [ ] **25 · Test surprise weighting during self-play.** The current option reweights examples during training. Cheap searches have saved values but no policy rows. Investigate whether including unusually informative cheap turns improves learning. Check value calibration on an unbiased sample. [Surprise weighting](AI_Review.md#what-surprise-changes)
 
 - [ ] **26 · Diversify self-play openings.** Compare uniformly random placements with openings sampled from the network policy. Separately test playing alternative branches to completion, using each branch’s own result and ownership labels. Keep related branches together when splitting training and validation data. [Openings](AI_Review.md#starting-partway-through-play) · [Forks](AI_Review.md#forks-side-searches-and-reanalysis)
 
@@ -109,7 +109,7 @@ See [AI APIs](Architecture.md#ai-apis) for the current interfaces.
 
 - [ ] **28 · Send static board inputs once per binding.** Rust [shares the topology](src/ai/tensors.rs) internally, then [repacks it](src/ai/analysis.rs) for each uncached prediction. [TypeScript](src/ai/inference.ts) rebuilds the tensors. Cache tensors by model and resolved board, distinguishing different draws of the same Cleg program. [Goes board inputs](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/include/model/model_output.h#L32-L41)
 
-- [ ] **29 · Stream replay features in bounded chunks.** [Replay](src/ai/runner/replay.rs) holds each game's reconstructed observations until it verifies the terminal result. The [feature cache](src/ai/runner/training/data/features.rs) then serializes the entire game in memory. Stream typed blocks to a temporary file and publish it only after verification. Preserve shared topology and decision boundaries. [KataGo's bounded writer](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/dataio/trainingwrite.cpp#L1060-L1085)
+- [x] **29 · Remove feature serialization from replay.** The [trainer](src/ai/runner/training/data/features.rs) now retains encoded games in RAM and rebuilds the window from trajectories on resume. This supersedes the proposal to stream encoded features to temporary files.
 
 ### Run storage and recovery
 

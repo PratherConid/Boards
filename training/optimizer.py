@@ -43,28 +43,34 @@ class Learner:
         if self.average:
             self.average.module.load_state_dict(self.model.state_dict())
 
-    def save_state(self, path):
-        save(path, {
-            "weights": self.model.state_dict(), "optimizer": self.optimizer.state_dict(),
-            "average": self.average.state_dict() if self.average else None,
-        })
+    @property
+    def inference_model(self):
+        """Validation, self-play and exports share the same network."""
+        return self.average.module if self.average else self.model
 
-    def restore(self, path):
-        state = load(path)
-        self.model.load_state_dict(state["weights"])
-        self.optimizer.load_state_dict(state["optimizer"])
+    def save_state(self, path, model, metadata):
+        # The predictor can open its part of the checkpoint directly. Keep
+        # each tensor once, including the live weights when averaging is off.
+        state = {"optimizer": self.optimizer.state_dict()}
         if self.average:
-            self.average.load_state_dict(state["average"])
+            state["live"] = self.model.state_dict()
+            state["averagedSteps"] = self.average.n_averaged
+        self.export(model, metadata)
+        save(path, state)
 
-    def weights(self, name):
-        if name == "live":
-            return self.model
-        if name == "averaged" and self.average:
-            return self.average.module
-        raise ValueError(f"Unavailable weights {name}")
+    def restore(self, path, model):
+        state = load(path)
+        weights = load(model)["weights"]
+        if self.average:
+            self.model.load_state_dict(state["live"])
+            self.average.module.load_state_dict(weights)
+            self.average.n_averaged.copy_(state["averagedSteps"])
+        else:
+            self.model.load_state_dict(weights)
+        self.optimizer.load_state_dict(state["optimizer"])
 
-    def freeze(self, weights):
-        self.reference = Inference(deepcopy(self.weights(weights))).eval() if weights else None
+    def freeze(self, enabled):
+        self.reference = Inference(deepcopy(self.inference_model)).eval() if enabled else None
 
     def train_step(self, batch, lr, ownership, value_targets, groups, orientation=None):
         if orientation:
@@ -93,15 +99,15 @@ class Learner:
         return report
 
     @torch.inference_mode()
-    def evaluate(self, batch, weights):
-        output = self.weights(weights).eval()(*batch.inputs)
+    def evaluate(self, batch):
+        output = self.inference_model.eval()(*batch.inputs)
         losses = batch.losses(output, compare_final=True)
         # Transfer all per-row validation losses together.
         rows = torch.stack(tuple(losses.values())).cpu().tolist()
         return dict(zip(losses, rows, strict=True))
 
-    def export(self, weights, path, metadata, inputs=None):
-        model = self.weights(weights)
+    def export(self, path, metadata, inputs=None):
+        model = self.inference_model
         if inputs is None:
             save(path, {**metadata, "spec": self.spec, "weights": model.state_dict()})
         else:

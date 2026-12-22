@@ -2,10 +2,7 @@ use super::{Run, Store};
 use crate::ai::runner::{
     lineup::{Selection, UNIFORM},
     service::PlayerSpec,
-    training::{
-        settings::TeacherPolicy,
-        store::{candidate, Progress},
-    },
+    training::{checkpoint, settings::TeacherPolicy, store::Progress},
 };
 use crate::ai::Contract;
 
@@ -23,7 +20,7 @@ impl Teacher {
             TeacherPolicy::Fixed => None,
         };
         let (label, iteration) = if let Some(n) = selected {
-            (candidate(n, "pt"), n)
+            (checkpoint::model(n), n)
         } else if run.warm {
             ("initial.pt".to_owned(), 0)
         } else {

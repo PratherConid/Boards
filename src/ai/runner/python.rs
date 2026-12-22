@@ -2,7 +2,7 @@
 mod labels;
 mod learner;
 mod pack;
-pub use learner::{Diagnostics, Learner, Orientation, Session, Step, ValueTargets, Weights};
+pub use learner::{Diagnostics, Learner, Orientation, Session, Step, ValueTargets};
 mod pipe;
 mod process;
 

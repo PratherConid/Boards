@@ -1,6 +1,6 @@
 //! There is one writer and one commit point. A collection that cannot train
 //! still commits its dataset and sampler state, retaining both model numbers.
-use super::{files, Result};
+use super::{checkpoint, files, Result};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File},
@@ -16,6 +16,16 @@ pub struct Progress {
     pub next_task: usize,
     pub candidate: Option<usize>,
     pub incumbent: Option<usize>,
+    /// Most recent permanent export, independent of the self-play teacher.
+    pub exported: Option<usize>,
+}
+
+pub struct Completion {
+    pub games: usize,
+    pub next_task: usize,
+    pub candidate: Option<usize>,
+    pub promoted: Option<bool>,
+    pub exported: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -43,10 +53,6 @@ pub struct Writer<'a> {
 
 fn iteration_name(n: usize) -> String {
     format!("i-{n:06}")
-}
-
-pub fn candidate(n: usize, extension: &str) -> String {
-    format!("{}/candidate.{extension}", iteration_name(n))
 }
 
 impl Store {
@@ -95,42 +101,54 @@ impl Store {
 }
 
 impl Writer<'_> {
-    pub fn latest(&self, id: &str) -> Result<Option<Commit>> {
+    pub fn latest(&self, id: &str) -> Result<Progress> {
         let n = self.store.pointer()?.iteration;
         if n == 0 {
-            return Ok(None);
+            return Ok(Progress::default());
         }
-        self.store.iteration(n).read(id).map(Some)
+        let work = self.store.iteration(n);
+        let commit = work.read(id)?;
+        // Finish cleanup if the process exited just after updating latest.json.
+        let previous = if n > 1 {
+            self.store.iteration(n - 1).read(id)?.progress
+        } else {
+            Progress::default()
+        };
+        checkpoint::retire(self.store, &previous, &commit.progress)?;
+        work.retire_attempts()?;
+        Ok(commit.progress)
     }
 
     pub fn publish(
         &mut self,
         id: &str,
         work: &Iteration,
-        mut progress: Progress,
-        games: usize,
-        next_task: usize,
-        promoted: Option<bool>,
+        previous: &Progress,
+        done: Completion,
     ) -> Result<Progress> {
-        if work.number != progress.iteration + 1 {
+        if work.number != previous.iteration + 1 {
             return Err("Unexpected iteration number.".into());
         }
-        progress.iteration = work.number;
-        progress.next_task = next_task;
-        progress.games = progress
-            .games
-            .checked_add(games)
-            .ok_or("Task index overflow.")?;
-        if promoted.is_some() {
-            progress.candidate = Some(work.number);
+        let mut progress = Progress {
+            iteration: work.number,
+            games: previous
+                .games
+                .checked_add(done.games)
+                .ok_or("Game count overflow.")?,
+            next_task: done.next_task,
+            candidate: done.candidate,
+            ..*previous
+        };
+        if done.promoted == Some(true) {
+            progress.incumbent = done.candidate;
         }
-        if promoted == Some(true) {
-            progress.incumbent = Some(work.number);
+        if done.exported {
+            progress.exported = Some(work.number);
         }
         let commit = Commit {
             progress,
             run: id.into(),
-            promoted,
+            promoted: done.promoted,
         };
         files::save(&work.folder.join("manifest.json"), &commit)?;
         files::save(
@@ -139,6 +157,7 @@ impl Writer<'_> {
                 iteration: work.number,
             },
         )?;
+        checkpoint::retire(self.store, previous, &commit.progress)?;
         work.retire_attempts()?;
         Ok(commit.progress)
     }
@@ -176,11 +195,8 @@ impl Iteration {
 
     fn retire_attempts(&self) -> Result<()> {
         for path in self.attempts()? {
-            let stats = path.with_extension("stats");
-            if stats.try_exists()? {
-                fs::remove_file(stats)?;
-            }
-            fs::remove_file(path)?;
+            files::remove(&path.with_extension("stats"))?;
+            files::remove(&path)?;
         }
         Ok(())
     }

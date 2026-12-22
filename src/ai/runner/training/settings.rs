@@ -1,14 +1,13 @@
 //! Resolved training settings. Player search options use the runner's plan
 //! directly. Only the network factory interprets architecture parameters.
 mod evaluation;
-use evaluation::Evaluation;
+pub(super) use evaluation::Evaluation;
 
 use super::{
     cli::Args,
     files,
     runner::{
         encoding::EncoderArgs,
-        game_record::PolicyTarget,
         plan::{SearchPlan, SelfPlay},
         python::{Session, ValueTargets},
         recipes::{game_id, Declaration},
@@ -69,6 +68,7 @@ pub enum SampleBy {
 pub struct Training {
     pub steps: usize,
     pub batch: usize,
+    pub saves_every: std::num::NonZeroUsize,
     pub min_rows: usize,
     pub taper_window_scale: f64,
     pub taper_window_exponent: f64,
@@ -82,9 +82,6 @@ pub struct Training {
     pub validation: f64,
     pub sample_by: SampleBy,
     pub family_weights: BTreeMap<String, f64>,
-    #[serde(rename = "cacheMiB")]
-    pub cache_mib: usize,
-    pub policy_target: PolicyTarget,
     pub value_targets: ValueTargets,
     pub augment_grid: bool,
 }
@@ -123,11 +120,12 @@ impl Settings {
         defaults(
             &mut data["training"],
             json!({
+                "savesEvery":8,
                 "minRows":2048, "taperWindowScale":50000., "taperWindowExponent":0.65,
                 "expandWindowPerRow":0.4,
                 "learningRate":0.001, "decay":0.998, "averageDecay":0.98, "ownership":1., "surprise":false,
-                "validation":0.15, "sampleBy":"decision", "familyWeights":{}, "cacheMiB":256,
-                "policyTarget":"lcb", "valueTargets":"blend", "augmentGrid":false
+                "validation":0.15, "sampleBy":"decision", "familyWeights":{},
+                "valueTargets":"blend", "augmentGrid":false
             }),
         )?;
         if !data["grid"].is_null() {
@@ -176,14 +174,8 @@ impl Settings {
         if s.plan.cheap_probability == 1. {
             return Err("Training needs a nonzero probability of full searches.".into());
         }
-        if self.sources.is_empty()
-            || [s.games, s.max_events, t.steps, t.batch, t.cache_mib].contains(&0)
-            || t.cache_mib > usize::MAX >> 20
-        {
-            return Err(
-                "Expected sources, positive game counts, limits, batch and training cache size."
-                    .into(),
-            );
+        if self.sources.is_empty() || [s.games, s.max_events, t.steps, t.batch].contains(&0) {
+            return Err("Expected sources, positive game counts, limits and batch size.".into());
         }
         if t.min_rows == 0
             || t.taper_window_scale <= 0.
@@ -232,6 +224,7 @@ fn training_defaults_do_not_depend_on_iteration_size() {
     assert_eq!(cfg.search.plan.cheap_visits, 100);
     assert_eq!(cfg.search.plan.cheap_probability, 0.75);
     let t = cfg.training;
+    assert_eq!(t.saves_every.get(), 8);
     assert_eq!(t.min_rows, 2048);
     assert_eq!(
         (

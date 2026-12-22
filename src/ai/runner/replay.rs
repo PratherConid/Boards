@@ -2,12 +2,12 @@
 //! number generator nor the board compiler is involved.
 use super::{
     encoding::EncoderArgs,
-    game_record::{GameRecord, PolicyTarget, Row},
+    game_record::{GameRecord, Row},
     record::{self, Record, Teacher},
-    streams, targets,
+    streams,
     verify::Audit,
 };
-use crate::ai::{selfplay::Weights, tensors::StaticInputs};
+use crate::ai::tensors::StaticInputs;
 use crate::{
     ai::{Codec, Contract, Evaluate, ModelSpec, Registry, Utility},
     GameOperation, Result,
@@ -21,10 +21,8 @@ pub(super) struct Decoded {
 
 pub(super) struct Replay<'a> {
     pub record: &'a Record,
-    /// None checks the trajectory without collecting training observations.
-    pub policy: Option<PolicyTarget>,
-    /// Diagnostics can consume the original weights before normalization.
-    pub observe: &'a mut dyn FnMut(&targets::Example, Weights),
+    /// Inspect the trajectory without collecting observations when false.
+    pub features: bool,
     pub encoder: &'a EncoderArgs,
     pub learner: Option<&'a ModelSpec>,
     pub teacher: Option<&'a super::lineup::Selection>,
@@ -39,14 +37,14 @@ impl Replay<'_> {
                 .training_encoder(Some(&spec.contract.encoder))?
                 .ok_or("No encoder for this learner.")?;
             let codec = encoder.bind(game, spec)?;
-            if self.policy.is_none() {
+            if !self.features {
                 if let Some(grid) = &codec.contract.grid {
                     grid.check(&game.info().board)?;
                 }
             }
             return Ok(Some(codec));
         }
-        if self.policy.is_none() && !self.encoder.specified() {
+        if !self.features && !self.encoder.specified() {
             return Ok(None);
         }
         let saved = self
@@ -67,13 +65,10 @@ pub(super) fn decode(
     record: &Record,
     learner: &ModelSpec,
     teacher: Option<&super::lineup::Selection>,
-    target: PolicyTarget,
-    mut observe: impl FnMut(&targets::Example, Weights),
 ) -> Result<Decoded> {
     Replay {
         record,
-        policy: Some(target),
-        observe: &mut observe,
+        features: true,
         encoder: &EncoderArgs::default(),
         learner: Some(learner),
         teacher,
@@ -86,8 +81,7 @@ pub(super) fn decode(
 pub fn validate(record: &Record) -> Result<()> {
     Replay {
         record,
-        policy: None,
-        observe: &mut |_, _| {},
+        features: false,
         encoder: &EncoderArgs::default(),
         learner: None,
         teacher: None,
@@ -108,7 +102,7 @@ impl GameOperation for Replay<'_> {
                 return Err("Unexpected teacher for scheduled game.".into());
             }
         }
-        let encoding = self.codec(&game, &registry)?.zip(self.policy);
+        let encoding = self.codec(&game, &registry)?.filter(|_| self.features);
         let utility = G::Utility::read(&r.utility)?;
         if r.utility != utility.settings() {
             return Err("Incomplete game utility settings.".into());
@@ -119,11 +113,13 @@ impl GameOperation for Replay<'_> {
         for (node, event) in r.events.iter().enumerate() {
             let mut rows = vec![];
             let next = audit
-                .advance(&game, &p, node, event, |example, weights, draft| {
-                    if let Some((codec, target)) = &encoding {
-                        let features = codec.features(&game, &p, draft)?;
-                        rows.push(Row::new(features, example, &weights, *target)?);
-                        (self.observe)(example, weights);
+                .advance(&game, &p, node, event, |draft, legal, policy| {
+                    if let Some(codec) = &encoding {
+                        rows.push(Row {
+                            features: codec.features(&game, &p, draft)?,
+                            prefix: draft.len(),
+                            policy: legal.into_iter().zip(policy.iter().copied()).collect(),
+                        });
                     }
                     Ok(())
                 })
@@ -143,7 +139,7 @@ impl GameOperation for Replay<'_> {
         {
             return Err("Terminal result, utility or labels do not match the replay.".into());
         }
-        let Some((codec, _)) = encoding else {
+        let Some(codec) = encoding else {
             return Ok(None);
         };
         let board = &game.info().board;
@@ -163,13 +159,12 @@ impl GameOperation for Replay<'_> {
 fn check_header<G: Evaluate>(r: &Record, game: &G) -> Result<()> {
     r.origin.validate()?;
     if r.format != record::FORMAT
-        || r.targets != record::TARGETS
         || r.streams != streams::VERSION
         || r.rules_version != game.info().version
         || r.action_version != 1
         || r.config != json!(game.definition())
     {
-        return Err("Record, rules, targets or resolved setup changed.".into());
+        return Err("Incompatible record, rules, action version or resolved setup.".into());
     }
     // Historical records carry their own seat assignments. The current
     // pairing schedule only governs new draws.

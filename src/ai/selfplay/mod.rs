@@ -4,11 +4,12 @@ mod noise;
 mod policy;
 mod sampling;
 mod settings;
+mod targets;
 #[cfg(test)]
 mod tests;
 
-pub use policy::{Evidence, Weights};
 pub use settings::Exploration;
+pub use targets::PolicyTargets;
 
 use super::{
     policy::Policy,
@@ -16,13 +17,15 @@ use super::{
     tree::{Branch, Node},
     Search,
 };
-use crate::{game::Sampler, moves::Choice, Id, Result};
-use policy::Estimate;
+use crate::{
+    game::{Game, Position, Sampler},
+    moves::Choice,
+    Result,
+};
 
 pub struct Play {
     pub choice: Choice,
-    pub sampled: Vec<(Vec<Id>, u32)>,
-    pub evidence: Evidence,
+    pub policies: PolicyTargets,
 }
 
 #[derive(Clone, Default)]
@@ -78,39 +81,22 @@ impl TrainingRoot {
         }
     }
 
-    pub fn finish(
+    pub fn finish<G: Game>(
         self,
         tree: &Search,
         policy: &Policy,
-        finish: usize,
+        game: &G,
+        position: &Position<G::State>,
         rng: &mut Sampler,
     ) -> Result<Play> {
-        let root = &tree.nodes[0];
-        let mut counts = Vec::with_capacity(root.edges.len());
-        let mut estimates = Vec::new();
-        for (edge, stats) in root.edges.iter().zip(self.moments) {
-            counts.push((Id::from(edge.action), stats.count));
-            if let Some(child) = edge.child {
-                debug_assert_eq!(stats.count, tree.nodes[child].visits);
-                estimates.push(Estimate {
-                    prior: edge.prior,
-                    mean: tree.nodes[child].estimate.utilities[self.actor],
-                    variance: (stats.deviations / f64::from(stats.count)) as f32,
-                });
-            }
-        }
-        let evidence = Evidence {
-            scale: root.exploration_scale(policy),
-            estimates,
+        let weights = self.weights(tree, policy)?;
+        let choice = sampling::choose(tree, game.info().finish(), &weights, self.temperature, rng)?;
+        let policies = if self.full {
+            targets::finalize(tree, &weights, &choice, game, position)?
+        } else {
+            vec![]
         };
-        let weights = evidence.weights(&counts)?;
-        let (choice, sampled) =
-            sampling::choose(tree, finish, &counts, &weights, self.temperature, rng)?;
-        Ok(Play {
-            choice,
-            sampled,
-            evidence,
-        })
+        Ok(Play { choice, policies })
     }
 }
 
