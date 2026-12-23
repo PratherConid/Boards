@@ -149,6 +149,7 @@ impl Settings {
         let mut data = read_config(path)?;
         args.apply(&mut data)?;
         let mut cfg = Self::from_config(data)?;
+        args.generation.apply(&mut cfg.sources)?;
         cfg.validate(offline)?;
         cfg.network = session.resolve(
             &cfg.network,

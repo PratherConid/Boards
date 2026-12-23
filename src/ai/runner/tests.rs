@@ -4,6 +4,10 @@ use clap::Parser;
 use cli::Command;
 use serde_json::{json, Value};
 
+fn parse_pool(config: Value) -> crate::Result<schedule::Pool> {
+    cli::GeneratorArgs::default().parse_pool(config)
+}
+
 fn game_options(command: &str) -> Options {
     match Command::try_parse_from(command.split_whitespace()).unwrap() {
         Command::Selfplay(args) => args.options().unwrap(),
@@ -75,6 +79,7 @@ fn inference_workers_use_visible_devices_in_list_order() {
 fn resume_only_accepts_training_and_search_controls() {
     for option in [
         "--config run.json",
+        "--ply-bound-by-num-node 2.5 3.5",
         "--past-occu 2",
         "--value-targets blend",
         "--punish-early-resign",
@@ -176,14 +181,14 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
         "resolution":"random", "resolutionOrder":"opponents-first", "resolveSameColor":true,
         "touchAutocollapse":false, "failedPlacement":"restore", "groupSizes":[1,2,3],
     });
-    options.pool = cli::parse_pool(config.clone()).unwrap();
+    options.pool = parse_pool(config.clone()).unwrap();
     let round = driver::Round::new(options).unwrap();
     let record = run_builtin(&round);
     replay::validate(&record).unwrap();
     regenerate::check(&round.options.pool, &record).unwrap();
     let mut changed_config = config;
     changed_config["resolution"] = json!("owner");
-    let changed = cli::parse_pool(changed_config).unwrap();
+    let changed = parse_pool(changed_config).unwrap();
     assert!(regenerate::check(&changed, &record).is_err());
     let data = json!(record);
     let multi = data["events"]
@@ -265,7 +270,7 @@ fn standalone_games_replay_the_resolved_fields_and_audit_the_draw() {
         let mut options = game_options(
             "selfplay --output unused --games 1 --workers 1 --visits 2 --cheap-probability 0",
         );
-        options.pool = cli::parse_pool(source).unwrap();
+        options.pool = parse_pool(source).unwrap();
         let round = driver::Round::new(options).unwrap();
         let record = run_builtin(&round);
         replay::validate(&record).unwrap();

@@ -13,6 +13,7 @@ use std::{
 };
 
 #[derive(clap::Args)]
+#[command(mut_arg("ply_bound_by_num_node", |a| a.requires("audit")))]
 pub struct Args {
     /// JSONL game records. Reads standard input when omitted.
     #[arg(long, value_name = "FILE")]
@@ -26,6 +27,8 @@ pub struct Args {
     /// Regenerate each start using a generator, source list or saved run.json.
     #[arg(long, value_name = "FILE")]
     audit: Option<String>,
+    #[command(flatten)]
+    generation: super::cli::GeneratorArgs,
     /// Verify that the recorded teacher matches this player selection.
     #[arg(long, value_name = "JSON", value_parser = super::cli::parse_json::<Selection>)]
     teacher: Option<Selection>,
@@ -54,7 +57,7 @@ pub fn run(args: Args) -> Result<()> {
     let pool = args
         .audit
         .as_deref()
-        .map(super::cli::read_pool)
+        .map(|path| args.generation.read_pool(path))
         .transpose()?;
     let input: Box<dyn BufRead> = match args.input {
         Some(path) => {

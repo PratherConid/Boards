@@ -8,6 +8,9 @@
   },
   "rules": {
     "seatCount": 2,
+    "moveBounds": {
+      "plyBoundByNumNode": { "kind": "uniform", "min": 2.5, "max": 3.5 }
+    },
     "stones": [
       "#282929",
       "#f9f5e8"

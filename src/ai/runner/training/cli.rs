@@ -2,7 +2,7 @@
 //! the run's settings, including during a resume without the original config.
 use super::{
     runner::{
-        cli::{fields, ExplorationArgs, UtilityArgs},
+        cli::{fields, ExplorationArgs, GeneratorArgs, UtilityArgs},
         encoding::GoInputs,
         learner::ValueTargets,
         runtime::Runtime,
@@ -23,13 +23,13 @@ pub struct Args {
     pub config: Option<PathBuf>,
     /// Continue from run.json and the latest checkpoint in --run.
     #[arg(long, conflicts_with_all = ["config", "warm_start", "retrain", "GoInputs",
-        "UtilityArgs", "TargetArgs"])]
+        "UtilityArgs", "TargetArgs", "GeneratorArgs"])]
     pub resume: bool,
     /// Initialize the learner and first teacher from supplied weights.
     #[arg(long, value_name = "WEIGHTS.pt")]
     pub warm_start: Option<PathBuf>,
     /// Train once on a frozen dataset of JSONL files or dataset snapshots.
-    #[arg(long, num_args = 1.., value_name = "DATA")]
+    #[arg(long, num_args = 1.., value_name = "DATA", conflicts_with = "GeneratorArgs")]
     pub retrain: Vec<PathBuf>,
     /// Total iterations to complete, including any previously committed.
     #[arg(long, default_value = "1", value_name = "N")]
@@ -42,6 +42,8 @@ pub struct Args {
     pub progress_seconds: std::num::NonZeroU64,
     #[command(flatten)]
     pub runtime: Runtime,
+    #[command(flatten)]
+    pub(super) generation: GeneratorArgs,
     #[command(flatten)]
     training: Option<TrainingArgs>,
     #[command(flatten)]

@@ -24,7 +24,7 @@ fn fixed_generators_agree_with_interactive_openings() -> crate::Result<()> {
 
     let o = game_options("selfplay --output unused");
     let check = |input: Value, source: Value| -> crate::Result<()> {
-        let pool = cli::parse_pool(source)?;
+        let pool = parse_pool(source)?;
         let opening = pool.resolve(&o, 0)?;
         assert_eq!(
             opening.config.apply(Definition)?,
@@ -61,7 +61,7 @@ fn othello_checks_all_sizes_and_shares_both_draws_in_a_pair() {
         "width":{"kind":"weightedChoice","values":[5,8],"weights":[1,2]},
         "height":{"kind":"discreteUniform","min":4,"max":9,"step":2}
     }});
-    let pool = cli::parse_pool(source.clone()).unwrap();
+    let pool = parse_pool(source.clone()).unwrap();
     let check = |m: Value| describe_model(&pool, &Default::default(), None, m);
     let mut matcher = json!({"width":{"kind":"range","min":5,"max":8},
         "height":{"kind":"oneOf","values":[4,6,8]}});
@@ -74,7 +74,7 @@ fn othello_checks_all_sizes_and_shares_both_draws_in_a_pair() {
 
     let mut fixed = source;
     fixed["dimensions"]["width"] = json!({"kind":"fixed","value":7});
-    let other = cli::parse_pool(fixed).unwrap();
+    let other = parse_pool(fixed).unwrap();
     let options = game_options("match --against corners --games 32 --seed 9");
     let dimensions = |pool: &schedule::Pool, i| {
         let GameConfig::Othello(grid) = pool.resolve(&options, i).unwrap().config else {
@@ -94,7 +94,7 @@ fn othello_checks_all_sizes_and_shares_both_draws_in_a_pair() {
     // More than three pairs of sides requires independent variation of both.
     assert!(sizes.len() > 3);
 
-    let correlated = cli::parse_pool(json!({"game":"othello","dimensions":{
+    let correlated = parse_pool(json!({"game":"othello","dimensions":{
         "kind":"weightedChoice","weights":[1, 2],
         "values":[{"width":5,"height":4},{"width":8,"height":8}]
     }}))
@@ -107,7 +107,7 @@ fn othello_checks_all_sizes_and_shares_both_draws_in_a_pair() {
 #[test]
 fn a_fresh_source_has_one_complete_generator() {
     let valid = go_source();
-    let parse = |source: Value| cli::parse_pool(json!({"sources":[source]}));
+    let parse = |source: Value| parse_pool(json!({"sources":[source]}));
     parse(valid.clone()).unwrap();
     let mut mixed = valid.clone();
     mixed["savedGame"] = json!({});
@@ -124,6 +124,8 @@ fn a_fresh_source_has_one_complete_generator() {
     parse(shorthand).unwrap();
     for (name, invalid) in [
         ("koRule", json!("unknown")),
+        ("maxPlies", json!(100)),
+        ("moveBounds", json!({"plyBoundByNumNode":-0.01})),
         (
             "scoreRule",
             json!({"kind":"weightedChoice","values":["area","invalid"],"weights":[100,1]}),
@@ -141,8 +143,8 @@ fn a_fresh_source_has_one_complete_generator() {
             json!([[null,null],{"kind":"weightedChoice","values":[[1,null],[1]],"weights":[10,1]}]),
         ),
         (
-            "maxPlies",
-            json!({"kind":"discreteUniform","min":null,"max":9,"step":1}),
+            "moveBounds",
+            json!({"maxPlies":{"kind":"discreteUniform","min":null,"max":9,"step":1}}),
         ),
         (
             "allowSuicide",
@@ -160,11 +162,11 @@ fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
     let mut o = game_options("match --against random-no-eye-fill --games 4 --start-index 2");
     let mut source = go_source();
     source["gameConfigGenerator"]["rules"]["komi"][0] = json!({"kind":"uniform","min":2,"max":4});
-    o.pool = cli::parse_pool(json!({"sources":[source]})).unwrap();
+    o.pool = parse_pool(json!({"sources":[source]})).unwrap();
     source["gameConfigGenerator"]["rules"]["komi"] = json!([
         {"kind":"fixed","value":1}, {"kind":"fixed","value":7.5}
     ]);
-    let fixed_komi = cli::parse_pool(json!({"sources":[source]})).unwrap();
+    let fixed_komi = parse_pool(json!({"sources":[source]})).unwrap();
     let schedule = schedule::Schedule::new(&o).unwrap();
     for expected in [2, 4] {
         let (index, first) = schedule.next(&o).unwrap().unwrap();
@@ -175,6 +177,8 @@ fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
             unreachable!()
         };
         let rules = &config.rules;
+        let n = board.len() as u64;
+        assert!((5 * n / 2..=7 * n / 2).contains(&rules.max_plies.unwrap()));
         assert!((2.0..=4.0).contains(&rules.komi[0]));
         assert!([0.1, 0.2, 0.3].contains(&rules.komi[1]));
         let GameConfig::Go((_, restarted)) = o.pool.resolve(&o, other).unwrap().config else {
@@ -186,6 +190,7 @@ fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
             unreachable!()
         };
         assert_eq!(fixed.rules.komi, vec![1., 7.5]);
+        assert_eq!(fixed.rules.max_plies, rules.max_plies);
         assert!(fixed.rules.ko_rule == rules.ko_rule);
         assert!(fixed.rules.score_rule == rules.score_rule);
         assert_eq!(fixed.rules.allow_suicide, rules.allow_suicide);
@@ -194,8 +199,37 @@ fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
 }
 
 #[test]
+fn go_scores_the_tighter_ply_limit_and_replays_the_absolute_rule() {
+    let mut g = go_source()["gameConfigGenerator"].take();
+    g["board"]["source"] = json!("rectB(3, 3);");
+    g["rules"]["scoreRule"] = json!("area");
+    g["rules"]["forcedPassOnly"] = json!(true);
+    // Black plays once and owns all nine vertices. Komi decides who wins.
+    for (absolute, factor, komi, winner) in [(2, 0.2, 10, 1usize), (1, 3.5, 0, 0)] {
+        g["rules"]["komi"] = json!([0, komi]);
+        g["rules"]["moveBounds"] = json!({"maxPlies":absolute, "plyBoundByNumNode":factor});
+        let mut options =
+            game_options("selfplay --output unused --workers 1 --visits 2 --cheap-probability 0");
+        options.pool = parse_pool(g.clone()).unwrap();
+        let round = driver::Round::new(options).unwrap();
+        let record = run_builtin(&round);
+        assert_eq!(record.plies, 1);
+        assert_eq!(record.config["rules"]["maxPlies"], 1);
+        assert!(record.config["rules"].get("moveBounds").is_none());
+        let result = record.result.as_ref().unwrap();
+        assert_eq!(result.kind, crate::game::Termination::MoveLimit);
+        assert_eq!(result.winners, [crate::Id::from(winner)]);
+        assert_eq!(record.values[winner], 1.);
+        assert_eq!(record.values[1 - winner], -1.);
+        assert_eq!(record.ownership.as_ref().unwrap().len(), 9);
+        replay::validate(&record).unwrap();
+        regenerate::check(&round.options.pool, &record).unwrap();
+    }
+}
+
+#[test]
 fn generated_rules_require_full_matcher_coverage() {
-    let pool = cli::parse_pool(json!({"sources":[go_source()]})).unwrap();
+    let pool = parse_pool(json!({"sources":[go_source()]})).unwrap();
     let mut config: Value =
         serde_json::from_str(include_str!("../../../../training/go-run.json")).unwrap();
     let mut matcher = config["gameConfigMatcher"].take();
@@ -208,6 +242,11 @@ fn generated_rules_require_full_matcher_coverage() {
     assert!(check(&matcher).err().unwrap().contains("komi[1]"));
     matcher["komi"][1]["values"] = json!([0.1, 0.2, 0.3]);
     let spec = check(&matcher).unwrap();
+    let mut limited = matcher.clone();
+    limited["maxPlies"] = json!({"kind":"range","min":0,"max":591});
+    check(&limited).unwrap();
+    limited["maxPlies"]["max"] = json!(590);
+    assert!(check(&limited).err().unwrap().contains("maxPlies"));
     let saved = json!(spec.game_config_matcher);
     assert_eq!(saved["komi"][1], matcher["komi"][1]);
     for (field, value) in [
@@ -224,9 +263,39 @@ fn generated_rules_require_full_matcher_coverage() {
     let mut source = go_source();
     source["gameConfigGenerator"]["rules"]["komi"][0] =
         json!({"kind":"uniform","min":0,"max":1e64});
-    let pool = cli::parse_pool(json!({"sources":[source]})).unwrap();
+    let pool = parse_pool(json!({"sources":[source]})).unwrap();
     let error = describe(&pool, &inputs, None, None).err().unwrap();
     assert!(error.contains("komi[0] exceeds the neural input range"));
+}
+
+#[test]
+fn move_bounds_match_only_reachable_caps_on_a_fixed_board() {
+    let mut g: Value =
+        serde_json::from_str(include_str!("../../../../training/go-9x9.json")).unwrap();
+    let mut m = serde_json::from_str::<Value>(include_str!("../../../../training/go-run.json"))
+        .unwrap()["gameConfigMatcher"]
+        .take();
+    g["rules"]["moveBounds"] = json!({
+        "maxPlies":{"kind":"weightedChoice","values":[null, 4],"weights":[1,1]},
+        "plyBoundByNumNode":{"kind":"discreteUniform","min":0.04,"max":0.08,"step":0.02}
+    });
+    let check = |g: &Value, m: &Value| {
+        describe_model(
+            &parse_pool(g.clone())?,
+            &Default::default(),
+            None,
+            m.clone(),
+        )
+    };
+    // The factors produce 3, 4 and 6 on 81 vertices. A continuous
+    // interval with the same endpoints could also produce 5.
+    m["maxPlies"] = json!({"kind":"oneOf","values":[3,4,6]});
+    check(&g, &m).unwrap();
+    g["rules"]["moveBounds"]["plyBoundByNumNode"] = json!({"kind":"uniform","min":0.04,"max":0.08});
+    assert!(check(&g, &m).err().unwrap().contains("maxPlies"));
+    g["rules"]["moveBounds"]["maxPlies"] = json!(4);
+    m["maxPlies"]["values"] = json!([3, 4]);
+    check(&g, &m).unwrap();
 }
 
 #[test]
@@ -251,7 +320,7 @@ fn nested_limits_and_turns_keep_joint_choices_and_check_every_combination() {
     m["turns"][0]["values"] = json!([first,{"player":1, "stones":[1,2]}]);
     m["playerLimits"][1][1]["values"] = json!([null, 4]);
     let check = |g: &Value, m: &Value| {
-        let pool = cli::parse_pool(g.clone())?;
+        let pool = parse_pool(g.clone())?;
         describe_model(&pool, &inputs, None, m.clone())
     };
     m["playerLimits"][0][0]["values"] = json!([null, 1, 5]);
@@ -278,7 +347,7 @@ fn model_description_does_not_execute_a_resampled_program() {
             ["gameConfigMatcher"]
             .take();
     matcher["cleg"] = json!([generator["board"]["source"]]);
-    let pool = cli::parse_pool(generator).unwrap();
+    let pool = parse_pool(generator).unwrap();
     let Command::Describe { inputs, .. } =
         Command::try_parse_from(["describe", "--n-bound", "25"]).unwrap()
     else {

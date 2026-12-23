@@ -205,6 +205,38 @@ impl Interval<f64> for RealRange {
     }
 }
 
+impl Generator<f64> {
+    /// Check every distinct result of rounding a monotone continuous
+    /// expression to an integer. A discrete range can skip integers or
+    /// have many steps that round to the same value.
+    pub fn all_rounded(&self, project: impl Fn(f64) -> u64, accepts: impl Fn(u64) -> bool) -> bool {
+        match self {
+            Self::Range(RealRange::Uniform { min, max }) => {
+                (project(*min)..=project(*max)).all(accepts)
+            }
+            Self::Range(RealRange::Discrete { min, step, count }) => {
+                // Whole spans that round to a single value need one check,
+                // even when the generator has trillions of tiny steps.
+                fn check(
+                    lo: u64,
+                    hi: u64,
+                    at: &impl Fn(u64) -> u64,
+                    ok: &impl Fn(u64) -> bool,
+                ) -> bool {
+                    let first = at(lo);
+                    if first == at(hi) {
+                        return ok(first);
+                    }
+                    let mid = lo + (hi - lo) / 2;
+                    check(lo, mid, at, ok) && check(mid + 1, hi, at, ok)
+                }
+                check(0, count - 1, &|i| project(point(min, step, i)), &accepts)
+            }
+            _ => self.within(|v| accepts(project(v))),
+        }
+    }
+}
+
 impl Numeric<f64> for RealRange {
     fn bounds(&self) -> (f64, f64) {
         match self {

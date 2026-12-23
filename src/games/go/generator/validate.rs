@@ -114,7 +114,14 @@ impl RuleGenerator {
             length(row, colors, "globalLimits")?;
             row.iter().try_for_each(limit)?;
         }
-        limit(&self.max_plies)?;
+        for bounds in self.move_bounds.alternatives() {
+            limit(&bounds.max_plies)?;
+            if let Some(factor) = &bounds.ply_bound_by_num_node {
+                if !factor.within(|k| k.is_finite() && k >= 0.) {
+                    return Err("plyBoundByNumNode must be finite and nonnegative.".into());
+                }
+            }
+        }
         for row in self.komi.alternatives() {
             length(row, seats, "komi")?;
             if row.iter().any(|k| !k.within(valid_komi)) {

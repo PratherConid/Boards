@@ -3,7 +3,10 @@
 mod play;
 
 use super::{
-    describe, evaluate, generate, grid, replay_cli, schedule::Pool, sources::Declaration, training,
+    describe, evaluate, generate, grid, replay_cli,
+    schedule::Pool,
+    sources::{Declaration, Input},
+    training,
 };
 use crate::Result;
 use clap::{error::ErrorKind, Parser};
@@ -24,26 +27,49 @@ pub(super) fn fields(group: &impl serde::Serialize) -> Map<String, Value> {
     fields
 }
 
-/// Only the command line interprets a file as a single game, a source list
-/// or a saved training run. The scheduler receives resolved declarations.
-pub(super) fn read_pool(path: &str) -> Result<Pool> {
-    parse_pool(super::sources::read_config(path.as_ref())?)
-        .map_err(|e| format!("Invalid game sources in {path}: {e}"))
+#[derive(clap::Args, Default)]
+pub(super) struct GeneratorArgs {
+    /// Fresh Go games only. Multiply the node count by a uniform draw, round down and keep the tighter ply limit.
+    #[arg(long, help_heading = "Game generation", num_args = 2, value_names = ["MIN", "MAX"], action = clap::ArgAction::Set)]
+    ply_bound_by_num_node: Vec<f64>,
 }
 
-pub(super) fn parse_pool(mut value: Value) -> Result<Pool> {
-    // A saved run nests its sources under settings. A source pool has them at the root.
-    if value.get("settings").is_some() {
-        let run: training::Run =
-            serde_json::from_value(value).map_err(|e| format!("Invalid training run: {e}"))?;
-        return run.settings.pool();
+impl GeneratorArgs {
+    pub fn apply(&self, entries: &mut [Declaration]) -> Result<()> {
+        let [min, max] = self.ply_bound_by_num_node.as_slice() else {
+            return Ok(());
+        };
+        for source in entries {
+            let Input::GameConfigGenerator(g) = &mut source.input else {
+                return Err("--ply-bound-by-num-node requires fresh Go games.".into());
+            };
+            crate::go::ConfigGenerator::set_ply_bound(g, *min, *max)?;
+        }
+        Ok(())
     }
-    let entries = if let Some(sources) = value.get_mut("sources") {
-        serde_json::from_value::<Vec<Declaration>>(sources.take()).map_err(|e| e.to_string())?
-    } else {
-        vec![Declaration::single(value)]
-    };
-    Pool::new(&entries, None)
+
+    pub fn read_pool(&self, path: &str) -> Result<Pool> {
+        self.parse_pool(super::sources::read_config(path.as_ref())?)
+            .map_err(|e| format!("Invalid game sources in {path}: {e}"))
+    }
+
+    // The scheduler receives the same resolved declarations for a single
+    // generator, a list of sources or the settings in a saved run.
+    pub fn parse_pool(&self, mut value: Value) -> Result<Pool> {
+        if value.get("settings").is_some() {
+            let mut run: training::Run =
+                serde_json::from_value(value).map_err(|e| format!("Invalid training run: {e}"))?;
+            self.apply(&mut run.settings.sources)?;
+            return run.settings.pool();
+        }
+        let mut entries = if let Some(sources) = value.get_mut("sources") {
+            serde_json::from_value::<Vec<Declaration>>(sources.take()).map_err(|e| e.to_string())?
+        } else {
+            vec![Declaration::single(value)]
+        };
+        self.apply(&mut entries)?;
+        Pool::new(&entries, None)
+    }
 }
 
 /// Generate, verify and train on Boards games.

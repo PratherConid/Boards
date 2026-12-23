@@ -105,6 +105,20 @@ enum Spec {
     },
 }
 
+/// Edit a compound field before saving a generator declaration. Preserve
+/// the selected form and weights. Normal typed parsing still validates it.
+pub(crate) fn templates_mut(value: &mut Value) -> Result<&mut [Value]> {
+    match value["kind"].as_str() {
+        None => Ok(std::slice::from_mut(value)),
+        Some("fixed") => Ok(std::slice::from_mut(&mut value["value"])),
+        Some("weightedChoice") => value["values"]
+            .as_array_mut()
+            .map(Vec::as_mut_slice)
+            .ok_or_else(|| "Expected weightedChoice values.".into()),
+        _ => Err("Expected a fixed object or weightedChoice.".into()),
+    }
+}
+
 impl<T: Resolve> Generator<T> {
     pub fn read(value: Value) -> Result<Self>
     where

@@ -49,6 +49,7 @@ If you use [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453f
 | Previous Go boards | `--past-occu N` | [`--past-occu N`](#go-occupancy-history) or `encoderOptions.pastOccu` |
 | Previous Go actions | — | [`--past-action N`](#go-action-history) or `encoderOptions.pastAction` |
 | Order resigned Go seats | — | [`--punish-early-resign`](#game-utility) or `utility.punishEarlyResign` |
+| Go ply limit by board size | `--linear-move-bound MIN MAX` | [`--ply-bound-by-num-node MIN MAX`](#go-move-bounds) or `rules.moveBounds.plyBoundByNumNode` in the generator |
 | Go vertex bound | `--n-bound N` | [`--n-bound N`](#go-vertex-bound) or `encoderOptions.nBound` |
 | Full search budget | `--full-visits` | `--full-visits` or `search.visits` |
 | Concurrent games | `--gamegen-batch-size` | Up to `--workers` × `--games-per-worker` (default 1 game per worker) |
@@ -89,7 +90,7 @@ The reported `loss` combines `policy`, `valueLoss` for the configured value targ
 
 Othello can also use the graph or CNN architectures. Keep the Othello encoder and generator, choose the corresponding `network` settings, and supply a `grid` covering your boards for a CNN. Othello has no ownership labels, so its starter explicitly sets `training.ownership` to zero.
 
-The two Go starters alternate seats, give each seat one color and allow passing. Each game independently draws one of three ko rules, one of four scoring rules and whether to allow suicide. Each of the 24 combinations has probability 1/24, and both model matchers accept all 24.
+The two Go starters alternate seats, give each seat one color and allow passing. Each game independently draws one of three ko rules, one of four scoring rules and whether to allow suicide. Each of the 24 combinations has probability 1/24, and both model matchers accept all 24. The [ply limit](#go-move-bounds) scales with the actual board size. Each game draws a multiplier uniformly from 2.5 to 3.5.
 
 The same encoder also supports multiplayer Go, multiple color choices and finite budgets. For more than two seats set `evaluation` to `null`. Automatic comparisons require two seats. The other seven games support search and replay with their built-in evaluators.
 
@@ -297,7 +298,7 @@ All nine games use the same generator forms. A field can be a number, flag, stri
 | --- | --- | --- |
 | Weighted choice | `{"kind":"weightedChoice","values":[false,true],"weights":[1,3]}` | Choose one alternative. Each value needs a positive integer weight. Here `true` has probability ¾. |
 | Discrete uniform | `{"kind":"discreteUniform","min":5,"max":10,"step":2}` | Draw 5, 7 or 9 with equal probability. Use ordered bounds and a positive step. The last value is at most `max`. |
-| Continuous uniform | `{"kind":"uniform","min":5,"max":8}` | Draw a real value in this interval. Only Go komi supports this form. |
+| Continuous uniform | `{"kind":"uniform","min":5,"max":8}` | Draw a real value in this interval. Go komi and `plyBoundByNumNode` support this form. |
 
 Use `discreteUniform` on numeric fields. Integer fields require integer bounds and steps. For a nullable limit, use `null` for unlimited, or include it among the values of a weighted choice. A numeric range always gives a finite value. Enum names, text and flags accept literals, `fixed` and `weightedChoice`.
 
@@ -350,7 +351,7 @@ The starter matchers already cover this example. To narrow eligibility to these 
 ```
 
 - **Boards.** Cleg can generate a new board per game or use a fixed seed. The [9×9 generator](go-9x9.json) fixes the board and uses the same rule and komi distributions as [go.json](go.json). For an explicit graph, use `"board": {"kind": "graph", "graph": {"vertices": [...], "edges": [...]}}` and declare its ordered adjacency in the matcher’s `graphs` field.
-- **Rules.** You can choose a complete `rules` template or vary `stones`, `turns`, `stoneOwners`, `komi`, `playerLimits`, `globalLimits`, `koRule`, `scoreRule`, `forcedPassOnly`, `allowSuicide`, `maxPlies` and `setup`. Lists allow choices of the whole list and its elements. Each turn also allows choices of `player`, `stones`, `friendly` and `protected`. The seat count is a fixed integer.
+- **Rules.** You can choose a complete `rules` template or vary `stones`, `turns`, `stoneOwners`, `komi`, `playerLimits`, `globalLimits`, `koRule`, `scoreRule`, `forcedPassOnly`, `allowSuicide`, `moveBounds` and `setup`. Lists allow choices of the whole list and its elements. Each turn also allows choices of `player`, `stones`, `friendly` and `protected`. The seat count is a fixed integer.
 - **Indexing.** Seat IDs start at 0. Stone IDs start at 1. Rows of `playerLimits` follow the stone array and columns follow seat order. A nonempty `setup` needs one entry per vertex of the generated board. Use 0 for an empty vertex.
 - **Validation.** Every possible value must satisfy the [model matcher](#game-configuration-matchers), including every combination of independent choices inside a single matched turn. The trainer checks this before play. The generator stays in `run.json`, the model carries the matcher, and each trajectory records its concrete rules. Ordinary replay uses those rules directly. `replay --audit` also repeats the draws.
 
@@ -384,6 +385,25 @@ For this example set `gameConfigMatcher.playerLimits[0][0]` to `{"kind":"oneOf",
 Every Go graph network and CNN receives [global rule channels](../Architecture.md#go-observations-and-history), even for fixed rules. After the turn and pass channels, the encoder supplies each seat’s komi divided by 20, then one-hot blocks for `koRule` and `scoreRule`. The ko order is `simple`, `positional`, `situational`. The scoring order is `stone`, `territoryonly`, `area`, `territory`. The next channel, `allowSuicide`, is 1 when the rules allow self-capture and 0 otherwise. For example, komi `[0, 7.5]`, situational superko, area scoring and no suicide give `[0, 0.375, 0, 0, 1, 0, 0, 1, 0, 0]`.
 
 The wider input requires a new model. You can [retrain from existing trajectories](#continue-initialize-or-reuse-data) to regenerate the inputs from each recorded game's settings.
+
+#### Go move bounds
+
+Set `moveBounds` inside the generator’s `rules`. Both fields are optional. The Go starters share [go.json](go.json) and use only the multiplier. This example also sets an absolute cap.
+
+```json
+{
+  "moveBounds": {
+    "maxPlies": 250,
+    "plyBoundByNumNode": { "kind": "uniform", "min": 2.5, "max": 3.5 }
+  }
+}
+```
+
+- `maxPlies` is an absolute ply limit. Omit it or set it to `null` for no absolute cap.
+- `plyBoundByNumNode` is a nonnegative multiplier. After constructing the board, Go draws it once and takes `floor(multiplier × vertex count)`. On 9×9 this gives 202–283 plies. The smaller cap wins, so the example allows 202–250. A match pair shares the draw.
+- The limit counts completed plies, including passes and opening moves. At the limit Go scores the current position using the game’s scoring rule and komi. Training gets the normal outcome and ownership targets. The separate `search.maxEvents` safety check (`--max-events` in standalone play) reports an error if there is still no result.
+
+`--ply-bound-by-num-node MIN MAX` overrides the multiplier in every fresh Go source and keeps its absolute cap. Use it with a new training run or with `describe`, `selfplay` or `match` and `--config`. A new run saves the override in `run.json`. Resume uses those settings. For `replay --audit`, use the saved run or repeat the override alongside the original source.
 
 #### Othello dimensions
 
@@ -463,6 +483,7 @@ Every training JSON must declare `gameConfigMatcher`. The [Go](go-run.json) and 
 - `turns` has one predicate per turn in order. A listed turn includes `player`, `stones` and optional `friendly` and `protected` sets. Seat IDs start at 0 and stone IDs at 1. `stoneOwners` has one predicate per color on its set of scoring seats. `stones` matches the whole display palette. `setup` matches initial occupancy in vertex order. Use `{"kind":"oneOf","values":[[]]}` for an empty board of any size.
 - `komi` has one numeric predicate per seat. `koRule`, `scoreRule`, `allowSuicide` and `forcedPassOnly` accept `any` or `oneOf`. Komi, the ko rule, the scoring rule and `allowSuicide` have dedicated global inputs.
 - `playerLimits[color][seat]`, `globalLimits[color]` and `maxPlies` each accept a separate predicate. Array indices start at 0. `{"kind":"oneOf","values":[null,0,10]}` accepts unlimited, zero or ten. Use `[null]` in the list for unlimited alone, `{"kind":"range","min":0}` for every finite limit, or `{"kind":"any"}` for both.
+- `maxPlies` matches the resolved integer or `null` stored in the game. For a size-dependent limit, generator validation uses the exact size of a fixed board. For a per-game Cleg program it checks the range of possible vertex counts from 1 through `nBound` without sampling the program. Both starters use `any` so the exported model also plays unlimited games.
 - Array lengths fix seat, color and turn counts across the model. When any accepted turn can offer several colors, the encoder saves `includeSelection: true` so that all sources use the same pending-site channel.
 
 ### Go placement budget inputs

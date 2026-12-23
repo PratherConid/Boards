@@ -13,7 +13,12 @@ class Runs(RunnerCase):
         cfg["training"].update(validation=0, steps=2)
         cfg["sources"][0]["gameConfigGenerator"]["rules"]["forcedPassOnly"] = True
         cfg["gameConfigMatcher"]["forcedPassOnly"]["values"] = [True]
-        run = self.train("threshold", cfg, "--min-rows", 4, "--verbosity", 0)
+        run = self.train("threshold", cfg, "--min-rows", 4, "--verbosity", 0,
+                         "--ply-bound-by-num-node", 2.5, 3.5)
+        source, = load(run / "run.json")["settings"]["sources"]
+        self.assertEqual(source["gameConfigGenerator"]["rules"]["moveBounds"], {
+            "maxPlies": 3, "plyBoundByNumNode": {"kind": "uniform", "min": 2.5, "max": 3.5},
+        })
         self.assertEqual(self.training_output, "")
         first = run / "i-000001"
         self.assertEqual(load(first / "dataset.json")["windowRows"], 0)
@@ -75,7 +80,7 @@ class Runs(RunnerCase):
     def test_empty_collections_keep_teacher_and_advance_schedule(self):
         cfg = small_go()
         short = copy.deepcopy(cfg["sources"][0])
-        short["gameConfigGenerator"]["rules"]["maxPlies"] = 1
+        short["gameConfigGenerator"]["rules"]["moveBounds"]["maxPlies"] = 1
         cfg["sources"].insert(0, short)
         cfg["training"].update(validation=0, minRows=1)
         cfg["search"].update(games=1, opening=1)
@@ -103,10 +108,10 @@ class Runs(RunnerCase):
     def test_live_game_crosses_a_model_change_at_a_ply_boundary(self):
         cfg = small_go()
         long, = cfg["sources"]
-        long["gameConfigGenerator"]["rules"].update(forcedPassOnly=True, maxPlies=2)
+        long["gameConfigGenerator"]["rules"].update(forcedPassOnly=True, moveBounds={"maxPlies": 2})
         cfg["gameConfigMatcher"]["forcedPassOnly"]["values"] = [True]
         short = copy.deepcopy(long)
-        short["gameConfigGenerator"]["rules"]["maxPlies"] = 1
+        short["gameConfigGenerator"]["rules"]["moveBounds"]["maxPlies"] = 1
         # Draw 0 trains the first network. Draw 2 finishes before draw 1,
         # which then finishes its last ply alongside draw 3 on the next model.
         cfg["sources"] = [short, long, short]
@@ -196,7 +201,7 @@ class Runs(RunnerCase):
         cfg = small_go()
         cfg["seed"] = 5  # After the first fit, draw the two-prefix move, then the one-prefix move.
         rules = cfg["sources"][0]["gameConfigGenerator"]["rules"]
-        rules.update(forcedPassOnly=True, maxPlies=2)
+        rules.update(forcedPassOnly=True, moveBounds={"maxPlies": 2})
         rules["turns"][0]["stones"] = [1, 2]
         matcher = cfg["gameConfigMatcher"]
         matcher["forcedPassOnly"]["values"] = [True]
@@ -294,7 +299,7 @@ class Runs(RunnerCase):
         restricted = copy.deepcopy(cfg)
         restricted["gameConfigMatcher"]["maxPlies"] = {"kind": "oneOf", "values": [7]}
         for item in restricted["sources"]:
-            item["gameConfigGenerator"]["rules"]["maxPlies"] = 7
+            item["gameConfigGenerator"]["rules"]["moveBounds"]["maxPlies"] = 7
         self.train("outside-import", restricted, "--retrain", raw[0], error="does not match this go setup")
         # Only the producer's source indices have meaning for imported games.
         cfg["sources"] = [source]

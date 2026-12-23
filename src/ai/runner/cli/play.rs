@@ -19,6 +19,7 @@ use clap::Args;
 use std::path::PathBuf;
 
 #[derive(Args)]
+#[command(mut_arg("ply_bound_by_num_node", |a| a.requires("config")))]
 pub struct Sources {
     /// Game configuration generator, source pool, saved game or training run.json.
     #[arg(long, value_name = "FILE", conflicts_with = "sizes")]
@@ -26,12 +27,14 @@ pub struct Sources {
     /// Comma-separated Othello sizes, e.g. 6,8,6x8.
     #[arg(long, value_delimiter = ',', default_value = "8", action = clap::ArgAction::Set)]
     sizes: Vec<String>,
+    #[command(flatten)]
+    generation: super::GeneratorArgs,
 }
 
 impl Sources {
     pub fn pool(self) -> Result<Pool> {
         if let Some(path) = self.config {
-            return super::read_pool(&path);
+            return self.generation.read_pool(&path);
         }
         let sources = self
             .sizes
@@ -112,7 +115,7 @@ struct Games {
     /// Saved game node from which to start.
     #[arg(long)]
     branch: Option<usize>,
-    /// Maximum number of rule events in each game.
+    /// Fail if a game still has no result after this many rule events.
     #[arg(long, default_value_t = 10_000)]
     max_events: usize,
     /// Run seed for reproducible setup and search streams.

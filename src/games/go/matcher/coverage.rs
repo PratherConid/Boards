@@ -9,7 +9,7 @@ use crate::{
     Id,
 };
 use itertools::Itertools;
-use std::collections::BTreeSet;
+use std::{collections::BTreeSet, ops::RangeInclusive};
 
 fn check(field: &str, covered: bool) -> Result<()> {
     covered
@@ -37,6 +37,7 @@ impl ModelMatcher {
         &self,
         board: &Board,
         rules: &Generator<RuleGenerator>,
+        sizes: RangeInclusive<u64>,
     ) -> Result<()> {
         let covered = match board {
             Board::Cleg { identity, .. } => self.matches_board(Some(identity), None),
@@ -44,12 +45,12 @@ impl ModelMatcher {
         };
         check("board", covered)?;
         for r in rules.alternatives() {
-            self.covers_rules(r)?;
+            self.covers_rules(r, &sizes)?;
         }
         Ok(())
     }
 
-    fn covers_rules(&self, r: &RuleGenerator) -> Result<()> {
+    fn covers_rules(&self, r: &RuleGenerator, sizes: &RangeInclusive<u64>) -> Result<()> {
         for row in r.komi.alternatives() {
             check("komi", row.len() == self.komi.len())?;
             for (seat, (k, m)) in row.iter().zip(&self.komi).enumerate() {
@@ -66,7 +67,9 @@ impl ModelMatcher {
             "allowSuicide",
             choices(&r.allow_suicide, &self.allow_suicide),
         )?;
-        check("maxPlies", r.max_plies.covered_by(&self.max_plies))?;
+        for bounds in r.move_bounds.alternatives() {
+            check("maxPlies", bounds.covered_by(&self.max_plies, sizes))?;
+        }
         check(
             "playerLimits",
             rows(&r.player_limits, &self.player_limits, |limits, row| {
