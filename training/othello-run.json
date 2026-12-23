@@ -55,14 +55,5 @@
     "averageDecay": 0.98,
     "decay": 0.94
   },
-  "evaluation": {
-    "pairs": 36,
-    "visits": 64,
-    "opening": 6,
-    "opponents": {
-      "position-mobility": 0.55
-    },
-    "incumbent": 0.51,
-    "confidencePenalty": 0.5
-  }
+  "evaluation": null
 }

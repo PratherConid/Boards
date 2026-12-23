@@ -198,7 +198,7 @@ impl Hash for Input {
     }
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 pub struct Batch {
     pub nodes: Vec<f32>,
     pub context: Vec<f32>,
@@ -206,7 +206,7 @@ pub struct Batch {
     pub structure: Structure,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum Structure {
     Graph {
@@ -293,7 +293,7 @@ impl Batch {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Prediction {
     pub sites: Vec<f32>,

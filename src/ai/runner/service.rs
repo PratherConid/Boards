@@ -1,9 +1,12 @@
-use super::{
-    python::{Model, Predictor},
-    runtime::Runtime,
+use super::runtime::Runtime;
+use crate::{
+    ai::{
+        batch,
+        python::{Model, Predictor},
+        tensors::Input,
+    },
+    Result,
 };
-use crate::ai::{batch, tensors::Input};
-use crate::Result;
 use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc};
 
@@ -75,6 +78,7 @@ impl Service {
         let path = path.to_str().ok_or("Non-UTF-8 checkpoint path.")?;
         let (predictors, model) = Predictor::start(
             &o.python,
+            &super::project_root().join("training/serve.py"),
             path,
             o.inference_devices(),
             o.inference_timeout_ms,

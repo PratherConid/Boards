@@ -1,23 +1,25 @@
 //! Binary float32 and int64 planes, in the order of the common port schema.
+#[cfg(feature = "training")]
+use crate::ai::tensors::{Features, StaticInputs};
 use crate::{
     ai::{
         ports::{Ports, Tensor},
-        tensors::{Batch, Features, StaticInputs, Structure},
+        tensors::{Batch, Structure},
     },
     Result,
 };
 use serde::Serialize;
 
-pub(super) fn floats(dest: &mut Vec<u8>, values: &[f32]) {
+pub(in crate::ai) fn floats(dest: &mut Vec<u8>, values: &[f32]) {
     dest.extend(values.iter().copied().flat_map(f32::to_le_bytes));
 }
 
-pub(super) fn indices(dest: &mut Vec<u8>, values: &[i64]) {
+pub(in crate::ai) fn indices(dest: &mut Vec<u8>, values: &[i64]) {
     dest.extend(values.iter().copied().flat_map(i64::to_le_bytes));
 }
 
 #[derive(Serialize)]
-pub(super) struct Counts {
+pub(in crate::ai) struct Counts {
     pub boards: usize,
     pub vertices: usize,
     pub edges: usize,
@@ -53,23 +55,31 @@ impl Counts {
     }
 }
 
-pub(super) struct Packed {
+pub(in crate::ai) struct Packed {
     pub counts: Counts,
     data: Batch,
 }
 
 impl Packed {
+    #[cfg(feature = "training")]
     pub fn new<'a>(inputs: impl Iterator<Item = (&'a StaticInputs, &'a Features)>) -> Result<Self> {
-        let (mut boards, mut vertices) = (0, 0);
-        let data = Batch::pack(inputs.inspect(|(topology, _)| {
-            boards += 1;
-            vertices += topology.vertices();
-        }))?;
-        let edges = match &data.structure {
-            Structure::Graph { sources, .. } => sources.len(),
-            Structure::Grid { .. } => 0,
+        let mut boards = 0;
+        let data = Batch::pack(inputs.inspect(|_| boards += 1))?;
+        Ok(Self::from_batch(data, boards))
+    }
+
+    pub(super) fn single(data: Batch) -> Self {
+        Self::from_batch(data, 1)
+    }
+
+    fn from_batch(data: Batch, boards: usize) -> Self {
+        let (vertices, edges) = match &data.structure {
+            Structure::Graph {
+                degree, sources, ..
+            } => (degree.len(), sources.len()),
+            Structure::Grid { slots, .. } => (slots.len(), 0),
         };
-        Ok(Self {
+        Self {
             data,
             counts: Counts {
                 boards,
@@ -77,7 +87,7 @@ impl Packed {
                 edges,
                 actions: 0,
             },
-        })
+        }
     }
 
     pub fn inputs(&self, buffer: &mut Vec<u8>, ports: &Ports) -> Result<()> {

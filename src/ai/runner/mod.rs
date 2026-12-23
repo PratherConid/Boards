@@ -8,11 +8,11 @@ mod encoding;
 mod evaluate;
 mod game_record;
 mod grid;
+mod learner;
 mod lineup;
 mod options;
 mod plan;
 mod play;
-mod python;
 mod recipes;
 mod record;
 mod regenerate;
@@ -35,7 +35,8 @@ pub use cli::run;
 use options::Options;
 use serde_json::Value;
 use service::Service;
-use std::{fs::File, io::BufWriter};
+use std::{fs::File, io::BufWriter, path::Path};
+
 impl GameOperation for crate::ai::ModelRequest<'_> {
     type Output = Contract;
 
@@ -103,8 +104,12 @@ fn describe(
     Ok((contract, sources))
 }
 
-fn output_directory(path: &std::path::Path) -> Result<std::path::PathBuf> {
-    let project = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+fn project_root() -> &'static Path {
+    Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn output_directory(path: &Path) -> Result<std::path::PathBuf> {
+    let project = project_root();
     let root = project.canonicalize().map_err(|e| e.to_string())?;
     let dir = path.canonicalize().map_err(|e| e.to_string())?;
     // Compare resolved paths, then use the project's spelling across the pipe.
@@ -115,7 +120,7 @@ fn output_directory(path: &std::path::Path) -> Result<std::path::PathBuf> {
     Ok(project.join(relative))
 }
 
-fn create_records(path: &std::path::Path) -> Result<BufWriter<File>> {
+fn create_records(path: &Path) -> Result<BufWriter<File>> {
     let path = std::path::absolute(path).map_err(|e| e.to_string())?;
     let parent = output_directory(path.parent().ok_or("Invalid recording path.")?)?;
     File::create_new(parent.join(path.file_name().ok_or("Invalid file name.")?))

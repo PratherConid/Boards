@@ -7,7 +7,7 @@ use super::{
     identity::compare,
     runner::{
         self,
-        python::{Learner, Session},
+        learner::{Learner, Session},
         schedule::Pool,
     },
     settings::Settings,

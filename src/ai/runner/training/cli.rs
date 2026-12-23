@@ -4,7 +4,7 @@ use super::{
     runner::{
         cli::{fields, ExplorationArgs, UtilityArgs},
         encoding::GoInputs,
-        python::ValueTargets,
+        learner::ValueTargets,
         runtime::Runtime,
     },
     Result,

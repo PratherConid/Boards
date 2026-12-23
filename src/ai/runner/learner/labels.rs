@@ -1,7 +1,13 @@
 //! The loss sees a sparse list of legal logits per row. Site logits from
 //! every board precede all extra logits in the flattened policy.
-use super::{super::game_record::Pick, pack::Packed};
-use crate::{ai::ports::Ports, Result};
+use crate::{
+    ai::{
+        ports::Ports,
+        python::pack::{floats, indices, Packed},
+        runner::game_record::Pick,
+    },
+    Result,
+};
 
 pub(super) fn append(
     buffer: &mut Vec<u8>,
@@ -35,9 +41,9 @@ pub(super) fn append(
                     .extend(std::iter::repeat_n((i as i64).to_le_bytes(), policy.len()).flatten()),
                 "target" => buffer.extend(policy.iter().flat_map(|(_, p)| p.to_le_bytes())),
                 "weight" => buffer.extend(decision.weight().to_le_bytes()),
-                "outcomes" => super::pack::floats(buffer, &decision.outcomes),
-                "temporal" => super::pack::floats(buffer, &decision.temporal),
-                "owner" => super::pack::indices(buffer, &pick.game.owner),
+                "outcomes" => floats(buffer, &decision.outcomes),
+                "temporal" => floats(buffer, &decision.temporal),
+                "owner" => indices(buffer, &pick.game.owner),
                 "graph" => {
                     buffer.extend(std::iter::repeat_n((i as i64).to_le_bytes(), n).flatten())
                 }

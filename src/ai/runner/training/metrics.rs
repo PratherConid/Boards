@@ -1,6 +1,6 @@
 //! Neural measurements are per row. Only the native trainer knows how
 //! examples are grouped or which rows form a validation population.
-use super::{batches::Selection, data::window::Window, runner::python::Learner, Result};
+use super::{batches::Selection, data::window::Window, runner::learner::Learner, Result};
 use serde_json::{json, Value};
 use std::collections::BTreeMap;
 

@@ -2,7 +2,7 @@
 //! while measurement and export may visit a subset of their rows.
 use super::{
     data::{window::Window, Partition},
-    runner::{game_record::Pick, python::Orientation},
+    runner::{game_record::Pick, learner::Orientation},
     sampling::Draws,
     Result,
 };

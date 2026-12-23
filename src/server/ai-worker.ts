@@ -6,8 +6,9 @@ import type { Response, SearchRequest } from "../ai/protocol.js";
 import { uciMove } from "../games/chess/uci/turn.js";
 import { gtpMove } from "../games/go/gtp/turn.js";
 import type { ExternalReply, WorkerContext } from "./engine-worker.js";
+import { serverNetworks } from "./inference-channel.js";
 
-const { external } = workerData as WorkerContext;
+const { external, inference } = workerData as WorkerContext;
 
 // AgentClient permits one outstanding request on this worker.
 function runExternal<Id extends ExternalId>(turn: ExternalTurn<Id>, progress: (update: ExternalUpdate<Id>) => void) {
@@ -34,7 +35,7 @@ function runExternal<Id extends ExternalId>(turn: ExternalTurn<Id>, progress: (u
 
 const game = new WorkerGame();
 const agent = new SearchAgent({
-  ...nativeAlgorithms(game),
+  ...nativeAlgorithms(game, inference && serverNetworks(inference)),
   gtp: { search: (task, progress) => gtpMove(game.sync(task).turn(), task, runExternal<"gtp">, progress) },
   uci: { search: (task, progress) => uciMove(game.sync(task).turn(), task, runExternal<"uci">, progress) },
 });

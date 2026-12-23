@@ -107,13 +107,13 @@ See [AI APIs](Architecture.md#ai-apis) for the current interfaces.
 
 ### Training data
 
-- [ ] **28 · Send static board inputs once per binding.** Rust [shares the topology](src/ai/tensors.rs) internally, then [repacks it](src/ai/analysis.rs) for each uncached prediction. [TypeScript](src/ai/inference.ts) rebuilds the tensors. Cache tensors by model and resolved board, distinguishing different draws of the same Cleg program. [Goes board inputs](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/include/model/model_output.h#L32-L41)
+- [ ] **28 · Send static board inputs once per binding.** Rust [shares the topology](src/ai/tensors.rs) internally, then [repacks it](src/ai/analysis.rs) for each uncached prediction. [TypeScript](src/ai/onnx-runtime.ts) rebuilds the tensors. Cache tensors by model and resolved board, distinguishing different draws of the same Cleg program. [Goes board inputs](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/include/model/model_output.h#L32-L41)
 
 - [x] **29 · Remove feature serialization from replay.** The [trainer](src/ai/runner/training/data/features.rs) now retains encoded games in RAM and rebuilds the window from trajectories on resume. This supersedes the proposal to stream encoded features to temporary files.
 
 ### Run storage and recovery
 
-- [ ] **30 · Resolve the project root once at runtime.** [Record output](src/ai/runner/mod.rs), [Python worker startup](src/ai/runner/python/pipe.rs) and [Cleg fonts](src/engine/generated.rs) use Cargo's build-time directory. [Python](training/runtime.py) uses the running source tree. A runner built in another checkout can reject valid output paths in the current one. Pass a validated project context to the runner and resolve outputs, scripts and assets against it. Keep the repository-only write rule and reject escaping paths.
+- [ ] **30 · Resolve the project root once at runtime.** The [native runner](src/ai/runner/mod.rs) resolves record outputs and Python worker scripts against Cargo's build-time directory. [Cleg fonts](src/engine/generated.rs) use that directory too. The [Node host](src/engine/node.ts) and [Python](training/runtime.py) use the running source tree. A runner built in another checkout can reject valid output paths in the current one. Pass a validated project context to the runner and resolve outputs, scripts and assets against it. Keep the repository-only write rule and reject escaping paths.
 
 ### Interactive AI
 

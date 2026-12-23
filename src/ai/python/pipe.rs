@@ -8,7 +8,7 @@ use std::{
     process::{ChildStdin, ChildStdout, Command, Stdio},
 };
 
-pub(super) struct Pipe {
+pub(in crate::ai) struct Pipe {
     process: Process,
     input: ChildStdin,
     output: BufReader<ChildStdout>,
@@ -18,16 +18,19 @@ pub(super) struct Pipe {
 impl Pipe {
     pub fn open(
         python: &str,
-        script: &str,
+        script: &Path,
         args: &[&str],
         timeout: Option<NonZeroU64>,
     ) -> Result<Self> {
-        let script = Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("training")
-            .join(script);
-        let mut child = Command::new(python)
+        let mut command = Command::new(python);
+        #[cfg(windows)]
+        {
+            use std::os::windows::process::CommandExt;
+            command.creation_flags(0x08000000); // CREATE_NO_WINDOW
+        }
+        let mut child = command
             .arg("-B")
-            .arg(&script)
+            .arg(script)
             .args(args)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
@@ -43,10 +46,14 @@ impl Pipe {
     }
 
     pub fn exchange(&mut self, limit: usize) -> Result<&[u8]> {
+        self.exchange_with(limit, &[])
+    }
+
+    pub(super) fn exchange_with(&mut self, limit: usize, payload: &[u8]) -> Result<&[u8]> {
         self.process.exchange(|| {
-            // The worker sends its hello before waiting for an input batch.
             self.input
                 .write_all(&self.buffer)
+                .and_then(|_| self.input.write_all(payload))
                 .map_err(|e| format!("Cannot send tensor batch: {e}"))?;
             let mut size = [0; 8];
             self.output

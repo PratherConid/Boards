@@ -1,4 +1,4 @@
-//! Own and reap exactly one inference worker. The optional deadline covers a
+//! Own and reap exactly one Python worker. The optional deadline covers a
 //! whole pipe exchange, including a blocked write, but never an idle service.
 use crate::Result;
 use std::{

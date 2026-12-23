@@ -1,6 +1,7 @@
 import { recordKey } from "../core/record.js";
 import { SearchAgent } from "./agent.js";
-import type { InferenceBackend } from "./inference.js";
+import type { Inference } from "./inference.js";
+import { Networks, type InferenceBackend } from "./onnx-runtime.js";
 import { NativeMcts } from "./mcts.js";
 import type { ChosenMove, SearchRequest } from "./protocol.js";
 import type { SamplingId } from "./types.js";
@@ -22,7 +23,7 @@ export class WorkerGame {
   }
 }
 
-export function nativeAlgorithms(line: WorkerGame, backend?: InferenceBackend) {
+export function nativeAlgorithms(line: WorkerGame, inference: Inference = new Networks()) {
   const sampling = {
     async search(request: SearchRequest<SamplingId>): Promise<ChosenMove> {
       const choice = line.sync(request).sample({ algorithm: request.settings.algorithm,
@@ -31,12 +32,12 @@ export function nativeAlgorithms(line: WorkerGame, backend?: InferenceBackend) {
     },
   };
   return {
-    mcts: new NativeMcts(line, backend),
+    mcts: new NativeMcts(line, inference),
     random: sampling,
     "random-no-eye-fill": sampling,
   };
 }
 
 export function nativeAgent(backend?: InferenceBackend) {
-  return new SearchAgent(nativeAlgorithms(new WorkerGame(), backend));
+  return new SearchAgent(nativeAlgorithms(new WorkerGame(), new Networks(backend)));
 }

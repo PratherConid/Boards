@@ -1,6 +1,6 @@
 // Run the same TypeScript tensor adapter and WASM backend as a Boards client.
 import { readFileSync } from "node:fs";
-import { Network } from "../src/ai/inference.ts";
+import { Network } from "../src/ai/onnx-runtime.ts";
 
 const { inputs, positions } = JSON.parse(readFileSync(0, "utf8"));
 const network = await Network.load({ bytes: readFileSync(process.argv[2]), inputs }, "wasm");

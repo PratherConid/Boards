@@ -1,9 +1,9 @@
 import { Engine } from "#engine";
 import type { RecordEvent } from "../core/game-tree.js";
 import { freezeRecord, recordKey } from "../core/record.js";
-import type { Checkpoint, Selection } from "../ai/types.js";
+import type { Selection } from "../ai/types.js";
 import type { Analysis } from "../ai/protocol.js";
-import type { Observation } from "../ai/inference.js";
+import type { Observation, Prediction, Predictor } from "../ai/inference.js";
 import type { BoardGraph, EmbeddedGraph } from "../core/board.js";
 import type { GridDimensions } from "../core/grid.js";
 import type { Id64 } from "../core/id.js";
@@ -20,7 +20,6 @@ export type { StoredPosition };
 
 type At = { position: Id64 };
 type Draft = At & { actions: readonly ActionId[] };
-type Prediction = { sites: number[]; extras: number[]; values: number[] };
 type SearchReply = Analysis | { ticket: Id64; evaluation: Observation };
 type GameInitialization<K extends GameId> = Initialization<unknown> & GameDetails<K>;
 
@@ -105,7 +104,7 @@ export function lineClient(config: GameRequest, binding?: Binding) {
   const entries: { key: string; point: StoredPosition; event: RuleEvent }[] = [];
   let selected: Selection | undefined;
   return {
-    select(evaluator: string, model?: Checkpoint) {
+    select(evaluator: string, model?: Predictor["model"]) {
       if (selected?.evaluator === evaluator && selected.checkpointId === model?.id) return;
       client.query("evaluator", { id: evaluator, checkpoint: model?.spec });
       selected = { evaluator, checkpointId: model?.id };

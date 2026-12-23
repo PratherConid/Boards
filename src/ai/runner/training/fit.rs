@@ -8,7 +8,7 @@ use super::{
     logging::Log,
     metrics,
     run::Run,
-    runner::python::{Learner, Step},
+    runner::learner::{Learner, Step},
     sampling::{self, Draws},
     settings::Settings,
     store::{Progress, Store},

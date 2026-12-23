@@ -36,6 +36,8 @@ mod info;
 mod moves;
 #[path = "../games/othello/mod.rs"]
 mod othello;
+#[cfg(not(target_arch = "wasm32"))]
+pub mod predictor;
 #[path = "../games/quantum-go/mod.rs"]
 mod quantum;
 mod runtime;

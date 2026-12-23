@@ -11,6 +11,7 @@ import { spawnAgent } from "./engine-worker.js";
 import type { EngineRegistry } from "./external-engines/registry.js";
 import { SearchQueue } from "./search-queue.js";
 import { HttpError } from "./errors.js";
+import type { ServerInference } from "./inference.js";
 
 function serverRequest({ config, actor, line, operation, prefix, settings: input, timeMs }: RemoteSearch,
   models: ModelLibrary, catalog: ServerInfo["engines"]): SearchRequest {
@@ -35,8 +36,8 @@ export class ServerAnalysis {
   private closed = false;
   readonly info: ServerInfo;
 
-  constructor(engines: EngineRegistry, private readonly models: ModelLibrary = new Map()) {
-    this.agent = spawnAgent(engines);
+  constructor(engines: EngineRegistry, private readonly models: ModelLibrary = new Map(), inference?: ServerInference) {
+    this.agent = spawnAgent(engines, inference);
     const checkpoints = Object.fromEntries(Array.from(models, ([game, files]) =>
       [game, files.map(publicInfo)]));
     this.info = { version: randomUUID(), checkpoints, engines: engines.catalog };

@@ -1,8 +1,14 @@
 //! The learner never sees a search plan, replay file, or iteration schedule.
 //! Only complete minibatches and neural operations cross this boundary.
-use super::{super::game_record::Pick, labels, Packed, Pipe};
+mod labels;
+use super::game_record::Pick;
 use crate::{
-    ai::{grid::GridSpec, ports::Ports, Contract},
+    ai::{
+        grid::GridSpec,
+        ports::Ports,
+        python::{pack::Packed, Pipe},
+        Contract,
+    },
     Result,
 };
 use serde::{de::DeserializeOwned, Deserialize, Serialize};
@@ -66,7 +72,8 @@ pub struct Learner {
 
 impl Session {
     pub fn start(python: &str, device: &str) -> Result<Self> {
-        let mut pipe = Pipe::open(python, "learn.py", &["--device", device], None)?;
+        let script = super::project_root().join("training/learn.py");
+        let mut pipe = Pipe::open(python, &script, &["--device", device], None)?;
         let hello: Value = serde_json::from_slice(pipe.exchange(1 << 20)?)
             .map_err(|e| format!("Invalid learner greeting: {e}"))?;
         if hello["protocol"] != "boards-learner-v1" || hello["device"] != device {

@@ -1,6 +1,6 @@
 use super::{eta, number, Log};
 use crate::ai::runner::{
-    python::Diagnostics,
+    learner::Diagnostics,
     training::{sampling::Draws, settings::Training},
 };
 use serde_json::Value;

@@ -8,8 +8,8 @@ use super::{
     files,
     runner::{
         encoding::EncoderArgs,
+        learner::{Session, ValueTargets},
         plan::{SearchPlan, SelfPlay},
-        python::{Session, ValueTargets},
         recipes::{game_id, Declaration},
     },
     Result,

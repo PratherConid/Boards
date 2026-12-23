@@ -1,6 +1,6 @@
 # Self-play and training
 
-Use [the play instructions](../Readme.md#using-a-neural-model) if you already have a Boards ONNX model. Python is needed for training and native neural self-play. Browser, terminal and server play use the exported model directly.
+Use [the play instructions](../Readme.md#using-a-neural-model) if you already have a Boards ONNX model. Python is needed for training, native neural self-play and optional [native server inference](../Readme.md#server-gpu-inference). Browser, terminal and default server play use ONNX Runtime Web.
 
 Start training with `boards-ai train`. The [Rust trainer](../src/ai/runner/training/mod.rs) owns configuration, generation, replay, sampling, validation, checkpoint publication and promotion. It keeps a [PyTorch learner](learn.py) alive across iterations for neural operations. Each [prediction worker](serve.py) runs one forward pass per inference batch. Self-play loads PyTorch weights into the [same network](architectures.py) that the optimizer trains. Promotion matches load the ONNX export. See [the inference contract](../Architecture.md#the-inference-contract) and [open issues](../Issues.md#ai-search-and-training).
 
@@ -21,7 +21,9 @@ $run = ".\checkpoints\go\trial"
 & $runner train --python $python --config training/go-run.json --run $run --min-rows 8 --games-per-iteration 2 --full-visits 4 --cheap-visits 1
 ```
 
-To train Othello, use `--config training/othello-run.json` and a different run directory. The [Othello starter](othello-run.json) evaluates candidates against Position and mobility on 6×6, 8×8 and 8×10. Start with CPU. Pass `--device cuda` with a CUDA-enabled PyTorch installation to use a GPU for training and PyTorch self-play. Export checks and automatic promotion matches use CPU ONNX Runtime. No download of a trained model is required. The tests check exported models against real replay data. With Node 24 and `npm ci` they also exercise the [WASM client](../src/ai/inference.ts).
+To train Othello, use `--config training/othello-run.json` and a different run directory. The [Othello starter](othello-run.json) trains on 6×6, 8×8 and 8×10 boards. It uses the latest candidate for self-play and disables [promotion matches](#paired-evaluation) by default.
+
+Start with CPU. Pass `--device cuda` with a CUDA-enabled PyTorch installation to use a GPU for training and PyTorch self-play. Export checks and optional promotion matches use CPU ONNX Runtime. No download of a trained model is required. The tests check exported models against real replay data. With Node 24 and `npm ci` they also exercise the [WASM client](../src/ai/onnx-runtime.ts).
 
 The command above targets two completed games in a smoke test on the [graph network](go-run.json) with an eight-row training threshold. For the full schedule, start a new run with a different directory and omit the four overrides after `--run $run`. Both Go starters target 500 completed games per iteration. They use uniform MCTS until a completed collection brings the total to at least 2,048 training rows, then train and switch to the latest candidate. Full searches use 600 visits. Cheap searches use 100 visits and occur with probability 0.75. Neither starter holds out validation games or runs promotion matches.
 

@@ -4,6 +4,7 @@ import { engineMove } from "../ai/decision.js";
 import type { SearchRoot } from "../ai/protocol.js";
 import type { Matches } from "./matches.js";
 import { HttpError } from "./errors.js";
+import type { ServerInference } from "./inference.js";
 
 /** One FIFO for the server. A long game gets one turn at a time, and a
  * queued match costs only an ID. Search never runs inside a transaction. */
@@ -14,8 +15,8 @@ export class ServerAgents {
   private closed = false;
   private readonly unsubscribe: () => void;
 
-  constructor(private readonly matches: Matches, engines = new EngineRegistry()) {
-    this.client = spawnAgent(engines);
+  constructor(private readonly matches: Matches, engines = new EngineRegistry(), inference?: ServerInference) {
+    this.client = spawnAgent(engines, inference);
     this.queue = new Set(matches.engineTurns());
     this.unsubscribe = matches.onCommit(room => {
       if (this.active?.match === room.id) {

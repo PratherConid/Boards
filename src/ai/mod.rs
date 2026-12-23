@@ -13,6 +13,8 @@ pub(crate) mod onnx;
 mod policy;
 mod ports;
 mod predictions;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod python;
 mod registry;
 mod report;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]

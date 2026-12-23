@@ -1,10 +1,11 @@
-"""Resident inference worker for boards-ai. Standard output is a binary pipe."""
+"""Resident inference worker for the server and boards-ai. Stdout is a binary pipe."""
 
 import argparse
 import io
 import json
 import struct
 import sys
+from contextlib import redirect_stdout
 from pathlib import Path
 
 from runtime import configure, configure_torch
@@ -53,23 +54,32 @@ class PyTorch:
 
 
 class Portable:
-    """Run the actual deployment export during promotion matches."""
+    """Run an exported ONNX network without importing the training stack."""
 
-    def __init__(self, data: bytes, device: str):
+    def __init__(self, data: bytes, device: str, *, disable_tf32=False):
         import onnxruntime as ort
+        ort.disable_telemetry_events()
         opts = ort.SessionOptions()
         opts.intra_op_num_threads = opts.inter_op_num_threads = 1
         index = cuda_index(device)
         provider = "CUDAExecutionProvider" if index is not None else "CPUExecutionProvider"
         if provider not in ort.get_available_providers():
             raise ValueError(f"{provider} unavailable. Choose a supported ONNX device.")
+        if index is not None:
+            # ORT warns even for ordinary CPU shape operations on CUDA.
+            # Keep errors and check the actual provider and options below.
+            ort.set_default_logger_severity(3)
+            ort.preload_dlls()
         options = {"device_id": index} if index is not None else {}
+        if index is not None and disable_tf32:
+            options["use_tf32"] = 0
         self.session = ort.InferenceSession(data, opts, providers=[(provider, options)])
         self.session.disable_fallback()
         if self.session.get_providers()[0] != provider:
             raise ValueError(f"Failed to activate {provider}")
-        if index is not None and int(self.session.get_provider_options()[provider]["device_id"]) != index:
-            raise ValueError(f"Failed to select CUDA device {index}")
+        actual = self.session.get_provider_options()[provider]
+        if any(int(actual[key]) != value for key, value in options.items()):
+            raise ValueError(f"Failed to activate {device} with options {options}")
         self.keys = [i.name for i in self.session.get_inputs()]
         self.spec = json.loads(self.session.get_modelmeta().custom_metadata_map["boards"])
 
@@ -78,20 +88,32 @@ class Portable:
         return self.session.run(list(OUTPUTS), {key: table[key] for key in self.keys})
 
 
-def serve(path: Path, device: str):
-    data = path.read_bytes()
-    backend = Portable if path.suffix == ".onnx" else PyTorch
-    runtime = backend(data, device)
+def serve(path: Path | None, device: str, *, disable_tf32=False):
+    source, sink = sys.stdin.buffer, sys.stdout.buffer
+    if path is None:
+        size, = struct.unpack("<Q", source.read(8))
+        data = source.read(size)
+        if len(data) != size:
+            raise EOFError("Incomplete ONNX model")
+    else:
+        data = path.read_bytes()
+    # Provider initializers can print diagnostics. Keep stdout framed even
+    # on a missing CUDA library or a rejected device.
+    with redirect_stdout(sys.stderr):
+        if path is None or path.suffix == ".onnx":
+            runtime = Portable(data, device, disable_tf32=disable_tf32)
+        else:
+            configure_torch()
+            runtime = PyTorch(data, device)
     ports = resolve(runtime.spec)
     manifest = {
         "ports": ports,
         "protocol": "boards-batch-v2",
         "spec": runtime.spec,
-        "runtime": backend.__name__,
+        "runtime": type(runtime).__name__,
         "device": device,
     }
     del data
-    source, sink = sys.stdin.buffer, sys.stdout.buffer
     write(sink, json.dumps(manifest, allow_nan=False).encode())
     while header := source.read(24):
         counts = dict(zip(("boards", "vertices", "edges"), struct.unpack("<QQQ", header)))
@@ -105,9 +127,10 @@ def serve(path: Path, device: str):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    parser.add_argument("model", type=Path)
+    model = parser.add_mutually_exclusive_group(required=True)
+    model.add_argument("model", type=Path, nargs="?")
+    model.add_argument("--onnx-stdin", action="store_true")
     parser.add_argument("--device", required=True)
+    parser.add_argument("--disable-tf32", action="store_true")
     args = parser.parse_args()
-    if args.model.suffix != ".onnx":
-        configure_torch()
-    serve(args.model, args.device)
+    serve(args.model, args.device, disable_tf32=args.disable_tf32)

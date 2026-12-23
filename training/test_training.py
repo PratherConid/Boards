@@ -277,8 +277,9 @@ class Training(RunnerCase):
 
     def test_match_coverage_is_independent_of_training_weights(self):
         cfg = load(ROOT / "training/othello-run.json")
+        self.assertIsNone(cfg["evaluation"])
         cfg["sources"][0]["weight"] = 4
-        cfg["evaluation"].update(pairs=3, visits=2)
+        cfg["evaluation"] = dict(pairs=3, visits=2, opponents={"position-mobility": 0.55}, incumbent=0.51)
         cfg["search"].update(games=4, opening=100)
         run = self.train("quota", cfg)
         self.assertEqual(self.training_output.count("counts=["), 4)

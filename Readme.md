@@ -110,6 +110,27 @@ Go and Othello can play with a self-contained `.onnx` file exported by [Boards t
 
 The ONNX metadata field `boards` contains the model specification. Each model carries its game-specific `gameConfigMatcher`. Training exports also include `boards.training` with the source and sampling history. [Read the metadata](training/Readme.md#model-metadata)
 
+### Server GPU inference
+
+The server uses WebAssembly on the CPU by default. To run Boards ONNX models on an NVIDIA GPU, use a separate Python environment with [ONNX Runtime GPU and compatible CUDA libraries](https://onnxruntime.ai/docs/execution-providers/CUDA-ExecutionProvider.html). The following PowerShell setup uses Python 3.12 or newer and a CUDA 13 compatible driver. Run the installation once from the repository root.
+
+```powershell
+python -m venv .rust/server-venv
+& .\.rust\server-venv\Scripts\python.exe -m pip install --no-cache-dir "onnxruntime-gpu[cuda,cudnn]==1.32.0"
+```
+
+Start the server from the same directory.
+
+```powershell
+$env:BOARDS_AI_DEVICE = "cuda:0"
+$env:BOARDS_AI_PYTHON = (Resolve-Path .\.rust\server-venv\Scripts\python.exe).Path
+npm.cmd start
+```
+
+Choose **Server** under **Run AI on** for local seats or analysis. Online AI seats already use the server. The console shows the requested device at startup and confirms each model when it loads. The first search can take several seconds. Before starting a timed game, run a server analysis with the same checkpoint to warm it up.
+
+`cuda` selects the first visible GPU. Use `cuda:N` for another device or `cpu` for native CPU inference with Python ONNX Runtime. The interpreter defaults to `python`. An unavailable GPU produces an error on the first neural request. To return to WebAssembly, unset `BOARDS_AI_DEVICE` and restart. Browser and terminal inference are independent of this setting.
+
 ### Installing an engine
 
 Put each trusted executable and its auxiliary files in a subfolder of `external_engines/`. Create `engine.json` there and restart the Boards server. Discovery reads files without starting engines. The first request starts the executable. Check the server console for skipped installations or engine errors. See the examples for [Stockfish](#using-uci-engines), [GNU Go](#using-gnu-go) and [KataGo](#using-katago).

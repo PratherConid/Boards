@@ -11,20 +11,22 @@ import { HttpError } from "./errors.js";
 import { MatchEvents } from "./events.js";
 import { EngineRegistry } from "./external-engines/registry.js";
 import { json } from "./http.js";
+import { ServerInference, type InferenceOptions } from "./inference.js";
 import { Matches } from "./matches.js";
 import { serveStatic } from "./static.js";
 
 export function createBoardsServer(options: {
-  data: string; models?: ModelLibrary; engines?: EngineRegistry;
+  data: string; models?: ModelLibrary; engines?: EngineRegistry; inference?: InferenceOptions;
   secureCookies?: boolean; now?: () => number; random?: RandomIndex;
 }) {
+  const inference = options.inference && new ServerInference(options.inference);
   const db = openDatabase(options.data);
   const accounts = new Accounts(db);
   const engines = options.engines ?? new EngineRegistry();
   const matches = new Matches(db, options.now, options.random, options.models, engines.catalog);
   const streams = new MatchEvents(accounts, matches);
-  const agents = new ServerAgents(matches, engines);
-  const analysis = new ServerAnalysis(engines, options.models);
+  const agents = new ServerAgents(matches, engines, inference);
+  const analysis = new ServerAnalysis(engines, options.models, inference);
   const api = apiHandler(accounts, matches, streams, analysis, options.secureCookies ?? false);
   const clocks = setInterval(() => {
     try {
@@ -68,6 +70,6 @@ export function createBoardsServer(options: {
         else resolve();
       });
       server.closeIdleConnections();
-    }).finally(() => engines.close()),
+    }).finally(() => Promise.all([engines.close(), inference?.close()])),
   };
 }

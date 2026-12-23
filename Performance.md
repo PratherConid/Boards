@@ -58,7 +58,7 @@ The final 10% of FIFO playing time processed only 0.63% of rows, averaging 2.9 r
 
 [The inference thread](src/ai/batch.rs#L155-L190) collects requests, checks the prediction cache, groups equal pending inputs, calls Python, inserts predictions and delivers replies in sequence. [The logged forward timer](src/ai/batch/metrics.rs#L47) covers 471.6 s in iteration 2 and 400.0 s in iteration 3, about 43–44% of self-play. It includes Rust packing, both directions of the pipe, transfers, PyTorch and output validation. It excludes gathering, cache maintenance and reply delivery. Queue time sums overlapping waits across games and cannot be added to wall time.
 
-In the first network's 600/100 opening probe, [Rust's forward call](src/ai/runner/python.rs#L70) averaged 5.03 ms for full batches after 100 warm-up batches. Packing and framing consumed 0.13 ms, writing to Python 0.56 ms and CUDA events around the network measured 3.65 ms.
+In the first network's 600/100 opening probe, [Rust's forward call](src/ai/python/mod.rs) averaged 5.03 ms for full batches after 100 warm-up batches. Packing and framing consumed 0.13 ms, writing to Python 0.56 ms and CUDA events around the network measured 3.65 ms.
 
 Separately, I ran one captured 128-row batch from the second network in a loop. The warmed [Python predictor](training/serve.py#L32-L36) took 2.84 ms with host arrays and 2.55 ms with GPU-resident tensors. CUDA graph replay took 2.24 ms on this fixed shape. Real batches vary in total vertices even at 128 games. FP16 with channels-last layout took 1.36 ms but changed policy logits by up to 0.0036 in this batch. These timings apply only to inference.
 
