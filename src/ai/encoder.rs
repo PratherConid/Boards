@@ -37,6 +37,7 @@ pub struct Encoding<'a> {
 pub struct ModelRequest<'a> {
     pub encoder: Option<&'a str>,
     pub matcher: Option<&'a GameConfigMatcher>,
+    pub generator: Option<&'a crate::game_generator::GameConfigGenerator>,
     pub options: &'a EncoderOptions,
     pub grid: Option<&'a GridSpec>,
 }
@@ -152,8 +153,16 @@ impl<G: Game> Encoder<G> {
         if let Some(id) = request.encoder.filter(|&id| id != self.id) {
             return Err(format!("Unknown training encoder '{id}'."));
         }
-        if request.matcher.is_some_and(|m| !(self.accepts)(m)) {
-            return Err("The declared source is outside gameConfigMatcher.".into());
+        if let Some(matcher) = request.matcher {
+            // Check generated domains before matching the unchanged recipe
+            // fields. The layout always uses the full model matcher.
+            let remaining = request
+                .generator
+                .map(|g| g.matcher_for_recipe(matcher))
+                .transpose()?;
+            if !(self.accepts)(remaining.as_ref().unwrap_or(matcher)) {
+                return Err("The declared source is outside gameConfigMatcher.".into());
+            }
         }
         Ok(self
             .codec(

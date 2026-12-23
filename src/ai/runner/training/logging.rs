@@ -94,6 +94,9 @@ impl Log {
                 source.weight,
                 board
             ));
+            if let Some(generator) = &source.game_config_generator {
+                self.line(format_args!("Source {i}   gameConfigGenerator={generator}"));
+            }
         }
         if run.retrain.is_empty() {
             self.line(format_args!(

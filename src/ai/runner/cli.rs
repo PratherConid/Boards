@@ -25,8 +25,7 @@ pub(super) fn fields(group: &impl serde::Serialize) -> Map<String, Value> {
 /// Only the command line interprets a file as a single game, a source list
 /// or a saved training run. The scheduler receives resolved declarations.
 pub(super) fn read_pool(path: &str, paired: bool) -> Result<Pool> {
-    let bytes = std::fs::read(path).map_err(|e| format!("Cannot read {path}: {e}"))?;
-    let value: Value = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
+    let value = super::recipes::read_config(path.as_ref())?;
     // A saved run nests its sources under settings. A recipe pool has them at the root.
     if value.get("settings").is_some() {
         let run: training::Run = serde_json::from_value(value)

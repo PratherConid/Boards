@@ -9,9 +9,7 @@ use std::{
 };
 
 pub fn read<T: DeserializeOwned>(path: &Path) -> Result<T> {
-    let data = fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
-    Ok(serde_json::from_slice(&data)
-        .map_err(|e| format!("Invalid JSON in {}: {e}", path.display()))?)
+    Ok(super::runner::read_json(path)?)
 }
 
 pub fn directory(path: &Path) -> Result<PathBuf> {

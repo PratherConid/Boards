@@ -5,32 +5,45 @@ use crate::{
     Result,
 };
 
-/// The same exact integer distribution drives actual events in self-play
-/// and sampled events in search. The labels are only needed by the UI.
+/// An exact weighted draw for both game events and configuration choices.
+pub(crate) struct WeightedIndex(Vec<u64>);
+
+impl WeightedIndex {
+    pub fn new(weights: impl IntoIterator<Item = u64>) -> Result<Self> {
+        let mut total = 0_u64;
+        let weights = weights.into_iter();
+        let mut cumulative = Vec::with_capacity(weights.size_hint().0);
+        for weight in weights {
+            total = total
+                .checked_add(weight)
+                .filter(|&n| n > total)
+                .ok_or("Expected positive integer weights with a sum that fits in u64.")?;
+            cumulative.push(total);
+        }
+        if cumulative.is_empty() {
+            return Err("Expected at least one weighted choice.".into());
+        }
+        Ok(Self(cumulative))
+    }
+
+    pub fn draw(&self, rng: &mut Sampler) -> usize {
+        let pick = rng.index_u64(*self.0.last().unwrap());
+        self.0.partition_point(|&end| end <= pick)
+    }
+}
+
+/// Actual events in self-play and sampled events in search use the same
+/// distribution. The labels are only needed by the UI.
 pub struct ChanceTable {
     ids: Vec<String>,
-    cumulative: Vec<u64>,
+    weights: WeightedIndex,
 }
 
 impl ChanceTable {
     pub fn new(outcomes: Vec<Chance>) -> Result<Self> {
-        let mut total = 0_u64;
-        let mut ids = Vec::with_capacity(outcomes.len());
-        let mut cumulative = Vec::with_capacity(outcomes.len());
-        for o in outcomes {
-            if o.weight == 0 {
-                return Err("Chance outcomes need positive weights.".into());
-            }
-            total = total
-                .checked_add(o.weight as u64)
-                .ok_or("Chance weight overflow.")?;
-            ids.push(o.id);
-            cumulative.push(total);
-        }
-        if total == 0 {
-            return Err("No chance outcomes.".into());
-        }
-        Ok(Self { ids, cumulative })
+        let weights = WeightedIndex::new(outcomes.iter().map(|o| o.weight as u64))?;
+        let ids = outcomes.into_iter().map(|o| o.id).collect();
+        Ok(Self { ids, weights })
     }
 
     pub fn ids(&self) -> &[String] {
@@ -38,8 +51,7 @@ impl ChanceTable {
     }
 
     pub fn draw(&self, rng: &mut Sampler) -> usize {
-        let pick = rng.index_u64(*self.cumulative.last().unwrap());
-        self.cumulative.partition_point(|&end| end <= pick)
+        self.weights.draw(rng)
     }
 }
 

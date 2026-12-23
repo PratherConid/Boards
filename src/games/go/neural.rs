@@ -92,7 +92,7 @@ impl Config {
         Encoder::new(
             "go",
             REVISION,
-            "go-graph-v5",
+            "go-graph-v6",
             move |m| matches!(m, GameConfigMatcher::Go(filter) if filter.matches(&setup, graph.as_ref())),
             move |input| rules.codec(input),
         )

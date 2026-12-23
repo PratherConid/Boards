@@ -1,12 +1,30 @@
 //! A source is a declared setup or a starting path in a saved game.
-use crate::{event::RuleEvent, generated, Result};
+use super::streams::Streams;
+use crate::{event::RuleEvent, game_generator::GameConfigGenerator, generated, Result};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use std::path::Path;
+
+/// Resolve named recipes once when reading either training settings or a
+/// standalone pool. Saved runs already contain their expanded declarations.
+pub(super) fn read_config(path: &Path) -> Result<Value> {
+    let mut config: Value = super::read_json(path)?;
+    if let Some(sources) = config.get_mut("sources").and_then(Value::as_array_mut) {
+        for source in sources {
+            if let Some(name) = source["recipe"].as_str() {
+                source["recipe"] = super::read_json(&path.with_file_name(name))?;
+            }
+        }
+    }
+    Ok(config)
+}
 
 #[derive(Clone, Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Declaration {
     pub recipe: Value,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub game_config_generator: Option<Value>,
     #[serde(default = "unit_weight")]
     pub weight: usize,
     family: Option<String>,
@@ -62,6 +80,7 @@ impl Origin {
 
 pub struct Source {
     input: Value,
+    pub(super) config_generator: Option<GameConfigGenerator>,
     family: String,
     saved_rules: Option<usize>,
 }
@@ -74,6 +93,7 @@ impl Declaration {
     pub fn single(recipe: Value) -> Self {
         Self {
             recipe,
+            game_config_generator: None,
             weight: unit_weight(),
             family: None,
         }
@@ -94,8 +114,16 @@ impl Declaration {
         };
         let family = self.family.unwrap_or_else(|| format!("source:{index}"));
         check_family(&family)?;
+        let config_generator = match self.game_config_generator {
+            Some(_) if saved_rules.is_some() => {
+                return Err("A saved game tree cannot use gameConfigGenerator.".into());
+            }
+            Some(value) => Some(GameConfigGenerator::read(configuration(&input), value)?),
+            None => None,
+        };
         Ok(Source {
             input,
+            config_generator,
             family,
             saved_rules,
         })
@@ -135,9 +163,14 @@ impl Source {
         Ok((contract, entry))
     }
 
-    pub fn resolve(&self, source: usize, seeds: [u32; 2], branch: Option<usize>) -> Result<Setup> {
+    pub fn resolve(
+        &self,
+        source: usize,
+        streams: &Streams,
+        branch: Option<usize>,
+    ) -> Result<Setup> {
         let input = &self.input;
-        let (config, head, events, generator) = if self.saved_rules.is_some() {
+        let (mut config, head, events, generator) = if self.saved_rules.is_some() {
             let head = branch
                 .or_else(|| input["head"].as_u64().and_then(|n| n.try_into().ok()))
                 .ok_or("Choose a starting node.")?;
@@ -150,11 +183,15 @@ impl Source {
         } else if branch.is_some() {
             return Err("A branch needs a saved game tree.".into());
         } else if input["kind"] == "generated" {
-            let (resolved, provenance) = generated::resolve(input, seeds[0], seeds[1])?;
+            let [board, setup] = streams.setup_seeds();
+            let (resolved, provenance) = generated::resolve(input, board, setup)?;
             (resolved, None, vec![], Some(provenance))
         } else {
             (configuration(input).clone(), None, vec![], None)
         };
+        if let Some(g) = &self.config_generator {
+            g.draw(&mut config, |field, i| streams.shared_index(field, i));
+        }
         let origin = Origin {
             source,
             family: self.family.clone(),

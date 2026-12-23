@@ -1,8 +1,7 @@
-//! Budget inputs are an explicit part of the model layout. Each requested
-//! block has a finite-limit bit followed by Goes' remaining-count ramps.
+//! Go input settings and the global channels shared by graph networks and CNNs.
 use super::{bits, clamp_scale, reserve_history, Encoding, GameConfigMatcher, InputLayout, Result};
 use crate::go::{
-    config::{Config, MAX_LIMIT},
+    config::{Config, Ko, MAX_LIMIT},
     World,
 };
 use serde::Deserialize;
@@ -70,6 +69,7 @@ struct Budget {
 
 pub(super) struct Context {
     turns: usize,
+    base: Vec<f32>,
     budgets: Vec<Budget>,
     action_start: usize,
     extra_count: usize,
@@ -86,6 +86,29 @@ impl Context {
         let turns = c.turns.len();
         let mut names: Vec<_> = (0..turns).map(|i| format!("turn.{i}")).collect();
         names.extend((0..=turns).map(|i| format!("consecutivePasses.{i}")));
+
+        // Bind rule values once per game. Komi uses KataGo's 20-point scale
+        // in absolute seat order, matching Go's multiplayer value head.
+        let mut base = vec![0.; names.len()];
+        for (seat, &komi) in c.komi.iter().enumerate() {
+            let value = (komi / 20.) as f32;
+            if !value.is_finite() {
+                return Err(format!(
+                    "Komi for seat {seat} exceeds the neural input range."
+                ));
+            }
+            names.push(format!("komi.{seat}"));
+            base.push(value);
+        }
+        for (rule, name) in [
+            (Ko::Simple, "koRule.simple"),
+            (Ko::Positional, "koRule.positional"),
+            (Ko::Situational, "koRule.situational"),
+        ] {
+            names.push(name.into());
+            base.push(f32::from(c.ko_rule == rule));
+        }
+
         let mut budgets = Vec::new();
         let mut add = |color, player, limit: Option<u64>, width: Option<usize>| -> Result<()> {
             if let Some(width) = width {
@@ -142,6 +165,7 @@ impl Context {
         Ok((
             Self {
                 turns,
+                base,
                 budgets,
                 action_start,
                 extra_count: extras.len(),
@@ -157,7 +181,7 @@ impl Context {
 
     pub fn encode(&self, world: &World, ply: usize) -> Vec<f32> {
         let mut values = Vec::with_capacity(self.width);
-        values.resize(2 * self.turns + 1, 0.);
+        values.extend_from_slice(&self.base);
         values[ply % self.turns] = 1.;
         values[self.turns + world.passes] = 1.;
         for b in &self.budgets {

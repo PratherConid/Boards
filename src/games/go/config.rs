@@ -102,6 +102,10 @@ pub(super) fn check_ids(ids: &mut Vec<u64>, low: u64, high: u64, label: &str) ->
 pub(super) const REVISION: usize = 3;
 pub(super) const MAX_LIMIT: u64 = (1 << 53) - 1;
 
+pub(super) fn valid_komi(n: f64) -> bool {
+    n >= 0. && n.is_finite()
+}
+
 impl Config {
     pub fn info(&self, board: Graph) -> Info {
         let mut info = Info::new(GameId::Go, "Go", board);
@@ -183,7 +187,7 @@ impl Config {
         {
             return Err("Placement and ply limits must be nonnegative integers or null.".into());
         }
-        if c.komi.len() != n || c.komi.iter().any(|&k| k < 0.) {
+        if c.komi.len() != n || !c.komi.iter().copied().all(valid_komi) {
             return Err("Each seat needs a nonnegative komi.".into());
         }
         if vertices.is_some_and(|n| c.setup.len() != n) || c.setup.iter().any(|&s| s > m as u64) {

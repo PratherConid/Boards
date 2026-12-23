@@ -6,6 +6,8 @@ mod batch;
 mod budget;
 mod encoder;
 mod evaluation;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) mod generation;
 pub(crate) mod grid;
 pub(crate) mod matching;
 mod model;

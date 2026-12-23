@@ -78,10 +78,14 @@ impl Pool {
     pub fn draw(&self, streams: &Streams, branch: Option<usize>) -> Result<Setup> {
         let slot = streams.sample % self.cumulative.last().unwrap();
         let source = self.cumulative.partition_point(|&n| n <= slot);
-        let seeds = streams.setup_seeds();
         self.items[source]
-            .resolve(source, seeds, branch)
-            .map_err(|e| format!("Source {source}, board/setup seeds {seeds:?}: {e}"))
+            .resolve(source, streams, branch)
+            .map_err(|e| {
+                format!(
+                    "Source {source}, board/setup seeds {:?}: {e}",
+                    streams.setup_seeds()
+                )
+            })
     }
 }
 

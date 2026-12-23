@@ -21,10 +21,10 @@ pub struct ModelMatcher {
     stones: Choice<Vec<String>>,
     turns: Vec<Choice<Turn>>,
     stone_owners: Vec<Choice<Vec<u64>>>,
-    komi: Vec<Number<f64>>,
+    pub(super) komi: Vec<Number<f64>>,
     player_limits: Vec<Vec<Limit>>,
     global_limits: Vec<Limit>,
-    ko_rule: Choice<Ko>,
+    pub(super) ko_rule: Choice<Ko>,
     score_rule: Choice<Scoring>,
     forced_pass_only: Choice<bool>,
     allow_suicide: Choice<bool>,
@@ -92,7 +92,7 @@ impl ModelMatcher {
             })?;
         }
         for k in &m.komi {
-            k.validate("komi", |n| n >= 0. && n.is_finite())?;
+            k.validate("komi", super::config::valid_komi)?;
         }
         for limit in m
             .player_limits

@@ -1,6 +1,10 @@
 mod ai;
 mod algo;
 mod config;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+mod generator;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) use generator::ConfigGenerator;
 mod history;
 mod id_set;
 mod matcher;

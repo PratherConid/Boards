@@ -244,21 +244,72 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     });
 }
 
+fn go_source() -> Value {
+    let recipe: Value = serde_json::from_str(include_str!("../../../training/go.json")).unwrap();
+    json!({"recipe":recipe, "gameConfigGenerator":{
+        "komi":[{"kind":"fixed","value":0},
+                {"kind":"discreteUniform","min":0.1,"max":0.3,"step":0.1}],
+        "koRule":{"kind":"weightedChoice","values":["simple","positional"],"weights":[1,3]}
+    }})
+}
+
 #[test]
 fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
     let mut o = game_options("match --against random-no-eye-fill --games 4 --start-index 2");
+    let mut source = go_source();
+    source["gameConfigGenerator"]["komi"][0] = json!({"kind":"uniform","min":2,"max":4});
     o.pool = schedule::Pool::default();
-    o.pool
-        .load(serde_json::from_str(include_str!("../../../training/go.json")).unwrap())
-        .unwrap();
+    o.pool.load(json!({"sources":[source]})).unwrap();
+    source["gameConfigGenerator"]
+        .as_object_mut()
+        .unwrap()
+        .remove("komi");
+    let mut ko_only = schedule::Pool::default();
+    ko_only.load(json!({"sources":[source]})).unwrap();
     let schedule = schedule::Schedule::new(&o).unwrap();
     for expected in [2, 4] {
         let (index, first) = schedule.next(&o).unwrap().unwrap();
         let (other, second) = schedule.next(&o).unwrap().unwrap();
         assert_eq!((index, other), (expected, expected + 1));
         assert!(std::sync::Arc::ptr_eq(&first, &second));
-        assert_eq!(o.pool.resolve(&o, expected).unwrap().config, first.config);
+        assert_eq!(o.pool.resolve(&o, other).unwrap().config, first.config);
+        let rules = &first.config["rules"];
+        assert!((2.0..=4.0).contains(&rules["komi"][0].as_f64().unwrap()));
+        assert!([0.1, 0.2, 0.3].contains(&rules["komi"][1].as_f64().unwrap()));
+        assert!(matches!(
+            rules["koRule"].as_str(),
+            Some("simple" | "positional")
+        ));
+        let other = ko_only.resolve(&o, expected).unwrap();
+        assert_eq!(other.config["rules"]["koRule"], rules["koRule"]);
+        assert_eq!(other.config["rules"]["board"], rules["board"]);
     }
+}
+
+#[test]
+fn generated_rules_require_full_matcher_coverage() {
+    let mut pool = schedule::Pool::default();
+    pool.load(json!({"sources":[go_source()]})).unwrap();
+    let mut config: Value =
+        serde_json::from_str(include_str!("../../../training/go-run.json")).unwrap();
+    let mut matcher = config["gameConfigMatcher"].take();
+    let inputs = encoding::EncoderArgs::new(
+        config["encoder"].as_str().unwrap().into(),
+        serde_json::from_value(config["encoderOptions"].take()).unwrap(),
+    );
+    let check = |m: &Value| describe_model(&pool, &inputs, None, m.clone());
+    matcher["komi"][1] = json!({"kind":"oneOf","values":[0.1,0.3]});
+    assert!(check(&matcher).err().unwrap().contains("komi[1]"));
+    matcher["komi"][1]["values"] = json!([0.1, 0.2, 0.3]);
+    matcher["koRule"]["values"] = json!(["positional"]);
+    assert!(check(&matcher).err().unwrap().contains("koRule"));
+    matcher["koRule"]["values"] = json!(["simple", "positional"]);
+    let (spec, _) = check(&matcher).unwrap();
+    let saved = json!(spec.game_config_matcher);
+    assert_eq!(saved["koRule"], matcher["koRule"]);
+    assert_eq!(saved["komi"][1], matcher["komi"][1]);
+    matcher["allowSuicide"]["values"] = json!([true]);
+    assert!(check(&matcher).is_err());
 }
 
 #[test]
@@ -296,5 +347,6 @@ fn model_description_does_not_execute_a_resampled_program() {
     };
     let (spec, _) = describe_model(&pool, &inputs.encoder, None, matcher).unwrap();
     assert_eq!(spec.contract.encoder_options["nBound"], 25);
-    assert!(pool.items[0].resolve(0, [0, 0], None).is_err());
+    let options = game_options("selfplay --output games.jsonl");
+    assert!(pool.resolve(&options, 0).is_err());
 }

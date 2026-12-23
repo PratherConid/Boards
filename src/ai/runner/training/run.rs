@@ -89,6 +89,7 @@ impl Run {
         args.check_offline(offline)?;
         run.settings.validate(offline)?;
         let model = ModelSpec::read(run.spec.clone())?;
+        runner::check_generators(&run.pool(false)?, &model)?;
         let learner = create(session, &run.spec, &model.contract, &run.settings)?;
         Ok((run, model, learner))
     }

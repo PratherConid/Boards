@@ -67,6 +67,27 @@ fn describe_model(
     ))
 }
 
+/// Standalone players and evaluation opponents can have narrower matchers
+/// than the learner. Apply the same declaration check before any draws.
+fn check_generators(pool: &schedule::Pool, model: &ModelSpec) -> Result<()> {
+    let contract = &model.contract;
+    for (index, source) in pool.items.iter().enumerate() {
+        if let Some(generator) = &source.config_generator {
+            let request = crate::ai::ModelRequest {
+                encoder: Some(&contract.encoder),
+                matcher: Some(&model.game_config_matcher),
+                generator: Some(generator),
+                options: &contract.encoder_options,
+                grid: contract.grid.as_ref(),
+            };
+            source
+                .describe(request)
+                .map_err(|e| format!("Source {index}: {e}"))?;
+        }
+    }
+    Ok(())
+}
+
 fn describe(
     pool: &schedule::Pool,
     encoder: &encoding::EncoderArgs,
@@ -83,6 +104,7 @@ fn describe(
         let request = crate::ai::ModelRequest {
             encoder: encoder.id.as_deref(),
             matcher,
+            generator: input.config_generator.as_ref(),
             options: contract
                 .as_ref()
                 .map_or(&options, |model| &model.encoder_options),
@@ -106,6 +128,11 @@ fn describe(
 
 fn project_root() -> &'static Path {
     Path::new(env!("CARGO_MANIFEST_DIR"))
+}
+
+fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> Result<T> {
+    let data = std::fs::read(path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+    serde_json::from_slice(&data).map_err(|e| format!("Invalid JSON in {}: {e}", path.display()))
 }
 
 fn output_directory(path: &Path) -> Result<std::path::PathBuf> {

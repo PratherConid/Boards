@@ -38,7 +38,7 @@
     "maxPlies": { "kind": "any" },
     "setup": { "kind": "any" }
   },
-  "encoder": "go-graph-v5",
+  "encoder": "go-graph-v6",
   "utility": { "punishEarlyResign": false },
   "encoderOptions": {
     "nBound": 169

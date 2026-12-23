@@ -5,12 +5,11 @@ pub(super) use evaluation::Evaluation;
 
 use super::{
     cli::Args,
-    files,
     runner::{
         encoding::EncoderArgs,
         learner::{Session, ValueTargets},
         plan::{SearchPlan, SelfPlay},
-        recipes::{game_id, Declaration},
+        recipes::{game_id, read_config, Declaration},
     },
     Result,
 };
@@ -147,15 +146,9 @@ impl Settings {
     }
 
     pub fn load(path: &Path, args: &Args, session: &mut Session, offline: bool) -> Result<Self> {
-        let mut data = files::read(path)?;
+        let mut data = read_config(path)?;
         args.apply(&mut data)?;
         let mut cfg = Self::from_config(data)?;
-        let base = path.parent().unwrap();
-        for recipe in cfg.sources.iter_mut().map(|s| &mut s.recipe) {
-            if let Some(file) = recipe.as_str() {
-                *recipe = files::read(&base.join(file))?;
-            }
-        }
         cfg.validate(offline)?;
         cfg.utility = crate::ai::utility::resolve(game_id(&cfg.sources[0].recipe)?, &cfg.utility)?;
         cfg.network = session.resolve(

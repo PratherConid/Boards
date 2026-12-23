@@ -142,15 +142,26 @@ class Training(RunnerCase):
         cfg["network"].update(globalPoolingBlocks=1, globalPoolingChannels=3)
         cfg["sources"][0]["recipe"]["board"]["source"] = "cublatB(3, 2, 2);"
         cfg["gameConfigMatcher"]["cleg"] = ["cublatB(3, 2, 2);"]
+        cfg["sources"][0]["gameConfigGenerator"] = {
+            "komi": [{"kind": "fixed", "value": 0}, {"kind": "discreteUniform", "min": 0.5, "max": 9.5, "step": 1}],
+            "koRule": {"kind": "weightedChoice", "values": ["simple", "positional"], "weights": [1, 3]},
+        }
+        cfg["gameConfigMatcher"]["komi"][1] = {"kind": "range", "min": 0.5, "max": 9.5}
+        cfg["gameConfigMatcher"]["koRule"] = {"kind": "any"}
         cfg["grid"] = dict(sideLens=[5, 3, 3], connPx=2, embedScale=2)
         run = self.train("cube", cfg, "--past-occu", 8, "--past-action", 4)
         spec = load(run / "run.json")["spec"]
         self.assertEqual(spec["network"]["globalPoolingChannels"], 3)
         self.assertEqual(spec["encoderOptions"], {"nBound": 45, "pastOccu": 8, "pastAction": 4})
-        obs = replay_inputs(self, run, next((run / "data/games").glob("*.jsonl")))
+        raw = next((run / "data/games").glob("*.jsonl"))
+        rules = load(raw)["config"]["rules"]
+        obs = replay_inputs(self, run, raw)
         nodes, context, slots, geometry = obs
         self.assertEqual(nodes.shape, (12, 6 + 6 + 8 * 3 + 4))
-        self.assertEqual(context.shape, (1, 5 + 4 * 3))
+        self.assertEqual(context.shape, (1, 10 + 4 * 3))
+        channels = spec["layout"]["inputs"]["global"]
+        self.assertAlmostEqual(context[0, channels.index("komi.1")].item(), rules["komi"][1] / 20)
+        self.assertEqual(context[0, channels.index("koRule." + rules["koRule"])].item(), 1)
         self.assertEqual(tuple(geometry.shape), (1, 45, 9))
         self.assertEqual(geometry[:, :, 0].sum(), 12)
         self.assertTrue(geometry[:, :, 1:].any())

@@ -47,7 +47,11 @@ impl Streams {
     }
 
     pub fn shared(&self, label: &str) -> Sampler {
-        Self::stream(&self.pair, label, 0)
+        self.shared_index(label, 0)
+    }
+
+    pub fn shared_index(&self, label: &str, index: usize) -> Sampler {
+        Self::stream(&self.pair, label, index)
     }
 
     pub fn setup_seeds(&self) -> [u32; 2] {
