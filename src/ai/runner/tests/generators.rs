@@ -6,8 +6,6 @@ fn go_source() -> Value {
         serde_json::from_str(include_str!("../../../../training/go.json")).unwrap();
     generator["rules"]["komi"][1] =
         json!({"kind":"discreteUniform","min":0.1,"max":0.3,"step":0.1});
-    generator["rules"]["koRule"] =
-        json!({"kind":"weightedChoice","values":["simple","positional"],"weights":[1,3]});
     json!({"gameConfigGenerator":generator})
 }
 
@@ -46,11 +44,13 @@ fn fixed_generators_agree_with_interactive_openings() -> crate::Result<()> {
     ] {
         check(input.clone(), input)?;
     }
-    let mut source: Value =
-        serde_json::from_str(include_str!("../../../../training/go.json")).unwrap();
     let board = json!(Grid::square(3).graph()?.definition());
-    source["board"] = json!({"kind":"graph","graph":board});
-    let mut rules = source["rules"].clone();
+    let mut rules = json!({
+        "seatCount":2, "stones":["#282929","#f9f5e8"],
+        "turns":[{"player":0,"stones":[1]},{"player":1,"stones":[2]}],
+        "komi":[0,7.5], "koRule":"situational"
+    });
+    let source = json!({"game":"go","board":{"kind":"graph","graph":board},"rules":rules});
     rules["board"] = board;
     check(json!({"game":"go","rules":rules}), source)
 }
@@ -164,7 +164,7 @@ fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
     source["gameConfigGenerator"]["rules"]["komi"] = json!([
         {"kind":"fixed","value":1}, {"kind":"fixed","value":7.5}
     ]);
-    let ko_only = cli::parse_pool(json!({"sources":[source]})).unwrap();
+    let fixed_komi = cli::parse_pool(json!({"sources":[source]})).unwrap();
     let schedule = schedule::Schedule::new(&o).unwrap();
     for expected in [2, 4] {
         let (index, first) = schedule.next(&o).unwrap().unwrap();
@@ -177,20 +177,18 @@ fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
         let rules = &config.rules;
         assert!((2.0..=4.0).contains(&rules.komi[0]));
         assert!([0.1, 0.2, 0.3].contains(&rules.komi[1]));
-        assert!(matches!(
-            json!(rules.ko_rule).as_str(),
-            Some("simple" | "positional")
-        ));
         let GameConfig::Go((_, restarted)) = o.pool.resolve(&o, other).unwrap().config else {
             unreachable!()
         };
         assert_eq!(json!(config), json!(restarted));
-        let GameConfig::Go((other_board, fixed)) = ko_only.resolve(&o, expected).unwrap().config
+        let GameConfig::Go((other_board, fixed)) = fixed_komi.resolve(&o, expected).unwrap().config
         else {
             unreachable!()
         };
         assert_eq!(fixed.rules.komi, vec![1., 7.5]);
         assert!(fixed.rules.ko_rule == rules.ko_rule);
+        assert!(fixed.rules.score_rule == rules.score_rule);
+        assert_eq!(fixed.rules.allow_suicide, rules.allow_suicide);
         assert_eq!(json!(board.definition()), json!(other_board.definition()));
     }
 }
@@ -209,15 +207,19 @@ fn generated_rules_require_full_matcher_coverage() {
     matcher["komi"][1] = json!({"kind":"oneOf","values":[0.1,0.3]});
     assert!(check(&matcher).err().unwrap().contains("komi[1]"));
     matcher["komi"][1]["values"] = json!([0.1, 0.2, 0.3]);
-    matcher["koRule"]["values"] = json!(["positional"]);
-    assert!(check(&matcher).err().unwrap().contains("koRule"));
-    matcher["koRule"]["values"] = json!(["simple", "positional"]);
     let spec = check(&matcher).unwrap();
     let saved = json!(spec.game_config_matcher);
-    assert_eq!(saved["koRule"], matcher["koRule"]);
     assert_eq!(saved["komi"][1], matcher["komi"][1]);
-    matcher["allowSuicide"]["values"] = json!([true]);
-    assert!(check(&matcher).is_err());
+    for (field, value) in [
+        ("koRule", json!("situational")),
+        ("scoreRule", json!("area")),
+        ("allowSuicide", json!(false)),
+    ] {
+        assert_eq!(saved[field], matcher[field]);
+        let mut restricted = matcher.clone();
+        restricted[field] = json!({"kind":"oneOf","values":[value]});
+        assert!(check(&restricted).err().unwrap().contains(field));
+    }
 
     let mut source = go_source();
     source["gameConfigGenerator"]["rules"]["komi"][0] =

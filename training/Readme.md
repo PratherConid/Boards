@@ -27,7 +27,7 @@ Start with CPU. Pass `--device cuda` with a CUDA-enabled PyTorch installation to
 
 The command above targets two completed games in a smoke test on the [graph network](go-run.json) with an eight-row training threshold. For the full schedule, start a new run with a different directory and omit the four overrides after `--run $run`. Both Go starters target 500 completed games per iteration. They use uniform MCTS until a completed collection brings the total to at least 2,048 training rows, then train and switch to the latest candidate. Full searches use 600 visits. Cheap searches use 100 visits and occur with probability 0.75. Neither starter holds out validation games or runs promotion matches.
 
-Both starters train only on [random rectangles](go.json). Width and height are drawn independently from 7 through 13 for each game. Their [matchers](#game-configuration-matchers) also accept fixed 7×7, 9×9 and 13×13 programs. In the game setup, set **both komi values to zero** to use these exports.
+Both starters train only on [random rectangles](go.json). Width and height are drawn independently from 7 through 13 for each game. Each game draws Black’s and White’s komi independently from a continuous uniform distribution between 0 and 10. The [matchers](#game-configuration-matchers) accept any komi from 0 to 10 inclusive for each seat and also accept fixed 7×7, 9×9 and 13×13 programs.
 
 The optimizer draws batches of 128 decisions from a [growing replay window](#sampling-and-validation). The first fit earns one sample per training row collected so far. Later fits earn four per new training row. Each fit takes at most 3,906 steps and multiplies the learning rate by 0.998.
 
@@ -89,7 +89,9 @@ The reported `loss` combines `policy`, `valueLoss` for the configured value targ
 
 Othello can also use the graph or CNN architectures. Keep the Othello encoder and generator, choose the corresponding `network` settings, and supply a `grid` covering your boards for a CNN. Othello has no ownership labels, so its starter explicitly sets `training.ownership` to zero.
 
-The two Go starters use alternating seats, one color each, optional pass, area scoring, situational superko, no suicide and komi `[0, 0]`. The same encoder also supports multiplayer Go, multiple color choices and finite budgets. For more than two seats set `evaluation` to `null`. Automatic comparisons require two seats. The other seven games support search and replay with their built-in evaluators.
+The two Go starters alternate seats, give each seat one color and allow passing. Each game independently draws one of three ko rules, one of four scoring rules and whether to allow suicide. Each of the 24 combinations has probability 1/24, and both model matchers accept all 24.
+
+The same encoder also supports multiplayer Go, multiple color choices and finite budgets. For more than two seats set `evaluation` to `null`. Automatic comparisons require two seats. The other seven games support search and replay with their built-in evaluators.
 
 ### Go vertex bound
 
@@ -127,7 +129,7 @@ Every Finish counts, including a forced Finish. A placement uses two slots, or t
 | Then select B | B, Finish, Finish, A |
 | Then choose color 2 and complete the move | Finish, stone 2, B, Finish |
 
-Each slot adds one channel per vertex and a global bit for each color plus Finish. With ordinary two-color Go and `nBound = 169`, `--past-action 8` increases the vertex width from 14 to 22 and the global width from 10 to 34. At a turn boundary, `--past-action 1` can show only Finish or an empty history.
+Each slot adds one channel per vertex and a global bit for each color plus Finish. With ordinary two-color Go and `nBound = 169`, `--past-action 8` increases the vertex width from 14 to 22 and the global width from 15 to 39. At a turn boundary, `--past-action 1` can show only Finish or an empty history.
 
 On 9×9, four ordinary placements fill eight action slots (672 additional floats). Four occupancy blocks use 972 additional floats and show the full board before each move. These counts measure stored features. The [graph network](networks.py) broadcasts global inputs to each vertex, so a smaller observation need not make inference faster.
 
@@ -146,7 +148,7 @@ $cnn = ".\checkpoints\go\cnn"
 
 The `residual-cnn-v2` input layer combines a fixed 3×3 spatial convolution (3×3×3 in 3D) with a separate linear projection of global features.
 
-Open **Games → Import AI resources → Import browser networks** and select `i-000001/candidate.onnx` from that run. Start a 9×9 Go game and set both komi values to zero. Under **Players**, assign an AI seat and select **Neural network**. Deployment is identical for graph and convolutional models. The full [play instructions](../Readme.md#using-a-neural-model) also cover the server and terminal.
+Open **Games → Import AI resources → Import browser networks** and select `i-000001/candidate.onnx` from that run. Start a 9×9 Go game with both komi values in the 0–10 range. Under **Players**, assign an AI seat and select **Neural network**. Deployment is identical for graph and convolutional models. The full [play instructions](../Readme.md#using-a-neural-model) also cover the server and terminal.
 
 ### Global pooling blocks
 
@@ -272,7 +274,7 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 | `modelSeed` | Unsigned 64-bit seed for initializing weights. Defaults to `seed`. Vary it to compare initializations on the same scheduled tasks. |
 | `sources` | Choose one [`gameConfigGenerator`](#game-configuration-generators) for fresh starts or `savedGame` for an existing branch. Both accept an object or a relative filename. Each entry may specify a positive integer `weight`. Weights define a repeating schedule of starts. Finish order can differ. Weights 2 and 1 give the first source two games and the second one game per cycle. |
 | `gameConfigMatcher` | Required [game-specific predicates](#game-configuration-matchers) for accepting a setup. |
-| `encoder` | Registered Rust encoder. Go graph networks and CNNs use `go-graph-v6`, which encodes observations in vertex order. Othello uses `othello-v1`. The encoder supplies `layout.inputs` and `layout.outputs`. All sources must agree on the channels and their order. |
+| `encoder` | Registered Rust encoder. Go graph networks and CNNs use `go-graph-v8`, which encodes observations in vertex order. Othello uses `othello-v1`. The encoder supplies `layout.inputs` and `layout.outputs`. All sources must agree on the channels and their order. |
 | `encoderOptions` | Go accepts [`nBound`](#go-vertex-bound), [`pastOccu`](#go-occupancy-history), [`pastAction`](#go-action-history) and [placement budget inputs](#go-placement-budget-inputs). Othello takes no options. |
 | `network` | All architectures default to `width` 128. `residual-graph-v1` requires `layers`. `residual-cnn-v2` defaults to as many layers as the longest grid side. Its `kernelSize` applies only to residual blocks and defaults to 3 (odd and at least 3). See [global pooling blocks](#global-pooling-blocks) for the CNN's pooling settings. `pointwise-v1` requires a single value and a single extra action. Graph and CNN models can keep `auxiliary: true` when `training.ownership` is zero. This preserves the ownership head for transfer and leaves its weights unchanged during fitting. By default the head exists only for positive ownership loss. |
 | `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
@@ -333,7 +335,7 @@ For example, the following complete generator keeps area scoring, draws White’
 }
 ```
 
-In the run settings, replace the following two fields **inside the existing `gameConfigMatcher`**. The range matcher also accepts intermediate values at play time. Use `oneOf` to restrict it to the ten training values.
+The starter matchers already cover this example. To narrow eligibility to these rules, replace the following fields **inside the existing `gameConfigMatcher`**. The range matcher also accepts intermediate komi values at play time. Use `oneOf` to restrict it to the ten training values.
 
 ```json
 {
@@ -341,11 +343,13 @@ In the run settings, replace the following two fields **inside the existing `gam
     { "kind": "oneOf", "values": [0] },
     { "kind": "range", "min": 0.5, "max": 9.5 }
   ],
-  "koRule": { "kind": "oneOf", "values": ["simple", "situational"] }
+  "koRule": { "kind": "oneOf", "values": ["simple", "situational"] },
+  "scoreRule": { "kind": "oneOf", "values": ["area"] },
+  "allowSuicide": { "kind": "oneOf", "values": [false] }
 }
 ```
 
-- **Boards.** Cleg can generate a new board per game or use a [fixed seed](go-9x9.json). For an explicit graph, use `"board": {"kind": "graph", "graph": {"vertices": [...], "edges": [...]}}` and declare its ordered adjacency in the matcher’s `graphs` field.
+- **Boards.** Cleg can generate a new board per game or use a fixed seed. The [9×9 generator](go-9x9.json) fixes the board and uses the same rule and komi distributions as [go.json](go.json). For an explicit graph, use `"board": {"kind": "graph", "graph": {"vertices": [...], "edges": [...]}}` and declare its ordered adjacency in the matcher’s `graphs` field.
 - **Rules.** You can choose a complete `rules` template or vary `stones`, `turns`, `stoneOwners`, `komi`, `playerLimits`, `globalLimits`, `koRule`, `scoreRule`, `forcedPassOnly`, `allowSuicide`, `maxPlies` and `setup`. Lists allow choices of the whole list and its elements. Each turn also allows choices of `player`, `stones`, `friendly` and `protected`. The seat count is a fixed integer.
 - **Indexing.** Seat IDs start at 0. Stone IDs start at 1. Rows of `playerLimits` follow the stone array and columns follow seat order. A nonempty `setup` needs one entry per vertex of the generated board. Use 0 for an empty vertex.
 - **Validation.** Every possible value must satisfy the [model matcher](#game-configuration-matchers), including every combination of independent choices inside a single matched turn. The trainer checks this before play. The generator stays in `run.json`, the model carries the matcher, and each trajectory records its concrete rules. Ordinary replay uses those rules directly. `replay --audit` also repeats the draws.
@@ -375,9 +379,9 @@ For example, add this field to `rules` to choose a matrix, then a row, then a ce
 }
 ```
 
-For this example set `gameConfigMatcher.playerLimits[0][0]` to `{"kind":"oneOf","values":[null,1,3,5]}` and `[1][1]` to `{"kind":"oneOf","values":[null,4]}`. The [optional budget inputs](#go-placement-budget-inputs) use the actual limits for each draw. Choosing a distribution adds no channels. For example, varying scoring rules does not tell the model which scoring rule was drawn.
+For this example set `gameConfigMatcher.playerLimits[0][0]` to `{"kind":"oneOf","values":[null,1,3,5]}` and `[1][1]` to `{"kind":"oneOf","values":[null,4]}`. The [optional budget inputs](#go-placement-budget-inputs) use the actual limits for each draw. Changing a field’s distribution leaves the channel layout unchanged.
 
-Every Go graph network and CNN receives [global rule channels](../Architecture.md#go-observations-and-history), even for fixed rules. For example, komi `[0, 7.5]` and situational superko give `[0, 0.375, 0, 0, 1]` after the turn and pass channels. The first two entries are komi divided by 20 in seat order. The last three indicate simple ko, positional superko and situational superko, respectively.
+Every Go graph network and CNN receives [global rule channels](../Architecture.md#go-observations-and-history), even for fixed rules. After the turn and pass channels, the encoder supplies each seat’s komi divided by 20, then one-hot blocks for `koRule` and `scoreRule`. The ko order is `simple`, `positional`, `situational`. The scoring order is `stone`, `territoryonly`, `area`, `territory`. The next channel, `allowSuicide`, is 1 when the rules allow self-capture and 0 otherwise. For example, komi `[0, 7.5]`, situational superko, area scoring and no suicide give `[0, 0.375, 0, 0, 1, 0, 0, 1, 0, 0]`.
 
 The wider input requires a new model. You can [retrain from existing trajectories](#continue-initialize-or-reuse-data) to regenerate the inputs from each recorded game's settings.
 
@@ -457,7 +461,7 @@ Every training JSON must declare `gameConfigMatcher`. The [Go](go-run.json) and 
 
 - `cleg` lists source strings. The [parser](../src/core/cleg/syntax/print.rs) normalizes spelling without running a program or drawing a seed. For boards without a program, the optional `graphs` list accepts exact adjacency lists in vertex order with each neighbor list sorted. Supply at least one program or graph.
 - `turns` has one predicate per turn in order. A listed turn includes `player`, `stones` and optional `friendly` and `protected` sets. Seat IDs start at 0 and stone IDs at 1. `stoneOwners` has one predicate per color on its set of scoring seats. `stones` matches the whole display palette. `setup` matches initial occupancy in vertex order. Use `{"kind":"oneOf","values":[[]]}` for an empty board of any size.
-- `komi` has one numeric predicate per seat. `koRule`, `scoreRule`, `allowSuicide` and `forcedPassOnly` accept `any` or `oneOf`. Only komi and ko rule have dedicated global inputs among these fields.
+- `komi` has one numeric predicate per seat. `koRule`, `scoreRule`, `allowSuicide` and `forcedPassOnly` accept `any` or `oneOf`. Komi, the ko rule, the scoring rule and `allowSuicide` have dedicated global inputs.
 - `playerLimits[color][seat]`, `globalLimits[color]` and `maxPlies` each accept a separate predicate. Array indices start at 0. `{"kind":"oneOf","values":[null,0,10]}` accepts unlimited, zero or ten. Use `[null]` in the list for unlimited alone, `{"kind":"range","min":0}` for every finite limit, or `{"kind":"any"}` for both.
 - Array lengths fix seat, color and turn counts across the model. When any accepted turn can offer several colors, the encoder saves `includeSelection: true` so that all sources use the same pending-site channel.
 
@@ -630,7 +634,7 @@ This model accepts new seeds of those programs. To accept a fixed 9×9 rectangle
 ```powershell
 $lab = ".\checkpoints\manual"
 New-Item -ItemType Directory -Force -Path $lab | Out-Null
-& $runner describe --config training/go.json --encoder go-graph-v6 --n-bound 169 --past-occu 8
+& $runner describe --config training/go.json --encoder go-graph-v8 --n-bound 169 --past-occu 8
 & $runner selfplay --config training/go.json --model uniform --n-bound 169 --past-occu 8 --games 8 --visits 48 --seed 431 --output "$lab\games.jsonl"
 & $runner replay --input "$lab\games.jsonl"
 & $runner replay --input "$lab\games.jsonl" --audit training/go.json

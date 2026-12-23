@@ -27,10 +27,23 @@
       }
     ],
     "komi": [
-      0,
-      7.5
+      { "kind": "uniform", "min": 0, "max": 10 },
+      { "kind": "uniform", "min": 0, "max": 10 }
     ],
-    "koRule": "situational",
-    "scoreRule": "area"
+    "koRule": {
+      "kind": "weightedChoice",
+      "values": ["simple", "positional", "situational"],
+      "weights": [1, 1, 1]
+    },
+    "scoreRule": {
+      "kind": "weightedChoice",
+      "values": ["stone", "territoryonly", "area", "territory"],
+      "weights": [1, 1, 1, 1]
+    },
+    "allowSuicide": {
+      "kind": "weightedChoice",
+      "values": [false, true],
+      "weights": [1, 1]
+    }
   }
 }

@@ -20,8 +20,8 @@
       { "kind": "oneOf", "values": [[1]] }
     ],
     "komi": [
-      { "kind": "oneOf", "values": [0] },
-      { "kind": "oneOf", "values": [0] }
+      { "kind": "range", "min": 0, "max": 10 },
+      { "kind": "range", "min": 0, "max": 10 }
     ],
     "playerLimits": [
       [{ "kind": "oneOf", "values": [null] }, { "kind": "oneOf", "values": [null] }],
@@ -31,14 +31,14 @@
       { "kind": "oneOf", "values": [null] },
       { "kind": "oneOf", "values": [null] }
     ],
-    "koRule": { "kind": "oneOf", "values": ["situational"] },
-    "scoreRule": { "kind": "oneOf", "values": ["area"] },
+    "koRule": { "kind": "oneOf", "values": ["simple", "positional", "situational"] },
+    "scoreRule": { "kind": "oneOf", "values": ["stone", "territoryonly", "area", "territory"] },
     "forcedPassOnly": { "kind": "oneOf", "values": [false] },
-    "allowSuicide": { "kind": "oneOf", "values": [false] },
+    "allowSuicide": { "kind": "oneOf", "values": [false, true] },
     "maxPlies": { "kind": "any" },
     "setup": { "kind": "any" }
   },
-  "encoder": "go-graph-v6",
+  "encoder": "go-graph-v8",
   "utility": { "punishEarlyResign": false },
   "grid": {
     "sideLens": [

@@ -9,7 +9,11 @@ fn matching_uses_parsed_program_and_declared_fields_across_draws() {
         .configure(&game, &options(0), None)
         .unwrap()
         .contract;
-    let model = ModelSpec::new(contract.clone(), matcher()).unwrap();
+    let mut restricted = matcher();
+    restricted["koRule"] = json!({"kind":"oneOf","values":["situational"]});
+    restricted["scoreRule"] = json!({"kind":"oneOf","values":["area"]});
+    restricted["allowSuicide"] = json!({"kind":"oneOf","values":[false]});
+    let model = ModelSpec::new(contract.clone(), restricted).unwrap();
     let accepts = |settings| Go::new(settings).unwrap().encoder().matches(model.target());
     assert!(accepts(config(3)));
     let mut changed = config(5);
@@ -77,27 +81,61 @@ fn global_rules_follow_the_game_in_absolute_seat_order() {
             "koRule.simple",
             "koRule.positional",
             "koRule.situational",
+            "scoreRule.stone",
+            "scoreRule.territoryonly",
+            "scoreRule.area",
+            "scoreRule.territory",
+            "allowSuicide",
         ]
     );
     let mut m = matcher();
     m["komi"] = json!([{"kind":"any"}, {"kind":"any"}]);
     m["koRule"] = json!({"kind":"any"});
+    m["scoreRule"] = json!({"kind":"any"});
+    m["allowSuicide"] = json!({"kind":"any"});
     let model = ModelSpec::new(contract, m).unwrap();
-    for (ko, komi, expected) in [
-        ("simple", [0., 7.5], [0., 0.375, 1., 0., 0.]),
-        ("positional", [5., 2.5], [0.25, 0.125, 0., 1., 0.]),
-        ("situational", [0., 0.], [0., 0., 0., 0., 1.]),
+    for (ko, komi, score, expected) in [
+        (
+            "simple",
+            [0., 7.5],
+            "stone",
+            [0., 0.375, 1., 0., 0., 1., 0., 0., 0.],
+        ),
+        (
+            "positional",
+            [5., 2.5],
+            "territoryonly",
+            [0.25, 0.125, 0., 1., 0., 0., 1., 0., 0.],
+        ),
+        (
+            "situational",
+            [0., 0.],
+            "area",
+            [0., 0., 0., 0., 1., 0., 0., 1., 0.],
+        ),
+        (
+            "situational",
+            [0., 0.],
+            "territory",
+            [0., 0., 0., 0., 1., 0., 0., 0., 1.],
+        ),
     ] {
-        let mut rules = config(3);
-        rules["koRule"] = json!(ko);
-        rules["komi"] = json!(komi);
-        let game = Go::new(rules).unwrap();
-        let codec = game.encoder().bind(&game, &model).unwrap();
-        let root = game.initial().unwrap();
-        let passed = game.play(&root, &Choice::pass()).unwrap();
-        for position in [&root, &passed] {
-            let x = codec.features(&game, position, &[]).unwrap();
-            assert_eq!(&x.context[start..], expected);
+        for (allow_suicide, bit) in [(false, 0.), (true, 1.)] {
+            let mut rules = config(3);
+            rules["scoreRule"] = json!(score);
+            rules["koRule"] = json!(ko);
+            rules["komi"] = json!(komi);
+            rules["allowSuicide"] = json!(allow_suicide);
+            let game = Go::new(rules).unwrap();
+            let codec = game.encoder().bind(&game, &model).unwrap();
+            let root = game.initial().unwrap();
+            let passed = game.play(&root, &Choice::pass()).unwrap();
+            for position in [&root, &passed] {
+                let x = codec.features(&game, position, &[]).unwrap();
+                let (flag, rest) = x.context[start..].split_last().unwrap();
+                assert_eq!(rest, expected);
+                assert_eq!(*flag, bit);
+            }
         }
     }
 }

@@ -146,6 +146,8 @@ class Training(RunnerCase):
         generator["rules"].update({
             "komi": [{"kind": "fixed", "value": 0}, {"kind": "discreteUniform", "min": 0.5, "max": 9.5, "step": 1}],
             "koRule": {"kind": "weightedChoice", "values": ["simple", "positional"], "weights": [1, 3]},
+            "scoreRule": {"kind": "weightedChoice", "values": ["stone", "territory"], "weights": [1, 1]},
+            "allowSuicide": True,
             "playerLimits": [[{"kind": "discreteUniform", "min": 1, "max": 3, "step": 1}, None], [None, None]],
         })
         budgets = [[3, None], [None, None]]
@@ -153,6 +155,8 @@ class Training(RunnerCase):
         cfg["gameConfigMatcher"]["playerLimits"][0][0] = {"kind": "range", "min": 1, "max": 3}
         cfg["gameConfigMatcher"]["komi"][1] = {"kind": "range", "min": 0.5, "max": 9.5}
         cfg["gameConfigMatcher"]["koRule"] = {"kind": "any"}
+        cfg["gameConfigMatcher"]["scoreRule"] = {"kind": "oneOf", "values": ["stone", "territory"]}
+        cfg["gameConfigMatcher"]["allowSuicide"] = {"kind": "oneOf", "values": [True]}
         cfg["grid"] = dict(sideLens=[5, 3, 3], connPx=2, embedScale=2)
         source = self.base / "cube-generator.json"
         save(source, generator)
@@ -162,7 +166,7 @@ class Training(RunnerCase):
         self.assertEqual(manifest["settings"]["sources"][0]["gameConfigGenerator"], generator)
         spec = manifest["spec"]
         self.assertNotIn("gameConfigGenerator", spec)
-        for field in ("komi", "koRule"):
+        for field in ("komi", "koRule", "scoreRule", "allowSuicide"):
             self.assertEqual(spec["gameConfigMatcher"][field], cfg["gameConfigMatcher"][field])
         self.assertEqual(spec["network"]["globalPoolingChannels"], 3)
         self.assertEqual(spec["encoderOptions"], {"nBound": 45, "pastOccu": 8, "pastAction": 4,
@@ -173,10 +177,12 @@ class Training(RunnerCase):
         obs = replay_inputs(self, run, raw)
         nodes, context, slots, geometry = obs
         self.assertEqual(nodes.shape, (12, 6 + 6 + 8 * 3 + 4))
-        self.assertEqual(context.shape, (1, 10 + 4 + 4 * 3))
+        self.assertEqual(context.shape, (1, 15 + 4 + 4 * 3))
         channels = spec["layout"]["inputs"]["global"]
         self.assertAlmostEqual(context[0, channels.index("komi.1")].item(), rules["komi"][1] / 20)
-        self.assertEqual(context[0, channels.index("koRule." + rules["koRule"])].item(), 1)
+        for field in ("koRule", "scoreRule"):
+            self.assertEqual(context[0, channels.index(field + "." + rules[field])].item(), 1)
+        self.assertEqual(context[0, channels.index("allowSuicide")].item(), 1)
         limit = rules["playerLimits"][0][0]
         self.assertIn(limit, (1, 2, 3))
         self.assertEqual(context[0, channels.index("playerStoneBudget.1.0.2")].item(), 1 - limit / 4)

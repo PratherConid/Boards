@@ -68,7 +68,7 @@ class Runs(RunnerCase):
         self.train("missing", cfg, error="gameConfigMatcher")
         cfg["gameConfigMatcher"] = matcher
         second = copy.deepcopy(cfg["sources"][0])
-        second["gameConfigGenerator"]["rules"]["komi"][1] = 3.5
+        second["gameConfigGenerator"]["rules"]["komi"][1] = 10.5
         cfg["sources"].append(second)
         self.train("outside", cfg, error="Source 1: Generated komi[1] is outside gameConfigMatcher")
 
