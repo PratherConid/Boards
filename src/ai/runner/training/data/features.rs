@@ -44,7 +44,7 @@ impl<'a> Records<'a> {
         window
             .iter()
             .filter(|g| g.retained.rows != 0)
-            .map(|g| g.loc.id)
+            .map(|g| g.id)
             .chain(pending)
             .collect()
     }

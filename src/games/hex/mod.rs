@@ -1,4 +1,6 @@
 mod ai;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) mod generator;
 use crate::{
     game::*,
     graph::{Grid, Layout},
@@ -25,14 +27,19 @@ pub struct State {
 }
 impl Hex {
     pub fn new(config: &Value) -> Result<Self> {
-        let grid = Grid::square_from_size(config.get("size"), 11)?;
-        let size = grid.width;
+        let size = Grid::read_size(config.get("size"))?;
         let swap = match config.get("swap") {
-            None => true,
-            Some(Value::Bool(value)) => *value,
+            None => None,
+            Some(Value::Bool(value)) => Some(*value),
             _ => return Err("The Hex swap setting must be true or false.".into()),
         };
-        let board = grid.build(Layout::Hex)?;
+        Self::from_options(size, swap)
+    }
+
+    fn from_options(size: Option<usize>, swap: Option<bool>) -> Result<Self> {
+        let size = size.unwrap_or(11);
+        let swap = swap.unwrap_or(true);
+        let board = Grid::square(size).build(Layout::Hex)?;
         let mut info = Info::new(GameId::Hex, "Hex", board);
         let goals: [(Vec<_>, Vec<_>); 2] = [
             (

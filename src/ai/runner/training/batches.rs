@@ -8,15 +8,6 @@ use super::{
 };
 use crate::{ai::grid::GridSpec, game::Sampler};
 use sha2::{Digest, Sha256};
-use std::{collections::BTreeMap, rc::Rc};
-
-pub fn groups<'a>(picks: &'a [Pick<'_>]) -> BTreeMap<&'a str, Vec<usize>> {
-    let mut groups = BTreeMap::<&str, Vec<usize>>::new();
-    for (i, pick) in picks.iter().enumerate() {
-        groups.entry(&pick.family).or_default().push(i);
-    }
-    groups
-}
 
 #[derive(Clone, Copy)]
 pub enum Selection {
@@ -29,12 +20,10 @@ impl Window<'_> {
         let mut picks = vec![];
         let mut decisions = 0;
         for _ in 0..count {
-            let Some(draw) = draws.next(self) else {
+            let Some(draw) = draws.next() else {
                 break;
             };
-            let game = self.record(&draw.loc)?;
-            let family = Rc::from(draw.loc.family.as_str());
-            let rows = game.picks(family, draw.index);
+            let rows = self.record(draw.id)?.picks(draw.index);
             if !draws.accept(draw, rows.len()) {
                 break;
             }
@@ -66,10 +55,9 @@ impl Window<'_> {
         };
         let mut batch = vec![];
         for item in self.games.iter().filter(|g| g.partition == Some(partition)) {
-            let game = self.record(&item.loc)?;
-            let family = Rc::from(item.loc.family.as_str());
-            let rows = (item.retained.first_decision..game.decisions.len())
-                .flat_map(|i| game.picks(Rc::clone(&family), i));
+            let game = self.record(item.id)?;
+            let rows =
+                (item.retained.first_decision..game.decisions.len()).flat_map(|i| game.picks(i));
             for pick in rows {
                 batch.push(pick);
                 if batch.len() == limit {

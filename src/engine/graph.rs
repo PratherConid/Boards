@@ -29,28 +29,24 @@ impl Grid {
             height: size,
         }
     }
-    pub fn square_from_size(value: Option<&serde_json::Value>, default: usize) -> Result<Self> {
-        let Some(value) = value else {
-            return Ok(Self::square(default));
-        };
-        let size = value
-            .as_u64()
-            .and_then(|n| usize::try_from(n).ok())
-            .filter(|&n| n > 0)
-            .ok_or("Board width must be a positive integer.")?;
-        Ok(Self::square(size))
+    pub fn read_size(value: Option<&serde_json::Value>) -> Result<Option<usize>> {
+        value
+            .map(|v| {
+                v.as_u64()
+                    .and_then(|n| usize::try_from(n).ok())
+                    .filter(|&n| n > 0)
+                    .ok_or_else(|| "Board width must be a positive integer.".into())
+            })
+            .transpose()
     }
-    pub fn dimensions(
-        value: Option<&serde_json::Value>,
-        default: usize,
-        min_height: usize,
-    ) -> Result<Self> {
-        let grid = match value {
-            None => Self::square(default),
-            Some(input) => Self::deserialize(input)
-                .map_err(|_| "Choose a whole-number board width and height.")?,
-        };
-        grid.check(min_height)
+
+    pub fn dimensions(value: Option<&serde_json::Value>) -> Result<Option<Self>> {
+        value
+            .map(|input| {
+                Self::deserialize(input)
+                    .map_err(|_| "Choose a whole-number board width and height.".into())
+            })
+            .transpose()
     }
     pub fn check(self, min_height: usize) -> Result<Self> {
         if self.width < 2 || self.height < min_height {
@@ -134,14 +130,14 @@ pub struct Vertex {
     pub label: String,
     pub position: Vec<f64>,
 }
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 #[serde(rename_all = "lowercase")]
 pub enum TileShape {
     Square,
     Hexagon,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct Tiling {
     pub shape: TileShape,
     pub shades: Vec<u8>,
@@ -161,7 +157,7 @@ pub struct OnBoard<'a, Rules> {
     pub rules: Rules,
 }
 
-#[derive(Serialize)]
+#[derive(Serialize, Clone)]
 pub struct Graph {
     pub vertices: Vec<Vertex>,
     pub edges: Vec<[Id; 2]>,
@@ -169,6 +165,12 @@ pub struct Graph {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub tiling: Option<Tiling>,
 }
+impl<'de> Deserialize<'de> for Graph {
+    fn deserialize<D: serde::Deserializer<'de>>(input: D) -> std::result::Result<Self, D::Error> {
+        Self::parse(serde_json::Value::deserialize(input)?).map_err(serde::de::Error::custom)
+    }
+}
+
 impl Graph {
     /// Adjacency and presentation are derived again on replay.
     pub fn definition(&self) -> BoardDefinition<'_> {

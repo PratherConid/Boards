@@ -98,7 +98,8 @@ impl Go {
             return false;
         };
         board.cells()[site] == 0
-            && self.config.stone_owners[Id::new(group.color - 1).index()].contains(&p.actor.value())
+            && self.rules().stone_owners[Id::new(group.color - 1).index()]
+                .contains(&p.actor.value())
             && neighbors.all(|i| board.group_root(i) == Some(group.root()))
     }
 

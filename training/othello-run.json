@@ -2,32 +2,11 @@
   "seed": 404801,
   "sources": [
     {
-      "family": "6x6",
-      "recipe": {
+      "gameConfigGenerator": {
         "game": "othello",
         "dimensions": {
-          "width": 6,
-          "height": 6
-        }
-      }
-    },
-    {
-      "family": "8x8",
-      "recipe": {
-        "game": "othello",
-        "dimensions": {
-          "width": 8,
-          "height": 8
-        }
-      }
-    },
-    {
-      "family": "8x10",
-      "recipe": {
-        "game": "othello",
-        "dimensions": {
-          "width": 8,
-          "height": 10
+          "width": { "kind": "weightedChoice", "values": [6, 8], "weights": [1, 2] },
+          "height": { "kind": "discreteUniform", "min": 6, "max": 10, "step": 2 }
         }
       }
     }

@@ -1,5 +1,8 @@
 //! Go matching works on the declared program and resolved rules. A raw
 //! graph without a program has its own explicit ordered adjacency identity.
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+mod coverage;
+
 use super::config::{Config, Ko, Scoring, Turn, MAX_LIMIT};
 use crate::{
     ai::matching::{Choice, Number},
@@ -21,10 +24,10 @@ pub struct ModelMatcher {
     stones: Choice<Vec<String>>,
     turns: Vec<Choice<Turn>>,
     stone_owners: Vec<Choice<Vec<u64>>>,
-    pub(super) komi: Vec<Number<f64>>,
+    komi: Vec<Number<f64>>,
     player_limits: Vec<Vec<Limit>>,
     global_limits: Vec<Limit>,
-    pub(super) ko_rule: Choice<Ko>,
+    ko_rule: Choice<Ko>,
     score_rule: Choice<Scoring>,
     forced_pass_only: Choice<bool>,
     allow_suicide: Choice<bool>,
@@ -135,19 +138,23 @@ impl ModelMatcher {
             })
     }
 
-    pub fn matches(&self, c: &Config, graph: Option<&Adjacency>) -> bool {
-        let board = match &c.program {
-            Some(program) => self.cleg.contains(program),
+    fn matches_board(&self, program: Option<&str>, graph: Option<&Adjacency>) -> bool {
+        match program {
+            Some(program) => self.cleg.iter().any(|p| p == program),
             None => graph.is_some_and(|g| self.graphs.contains(g)),
-        };
-        board
-            && self.stones.matches(&c.stones)
+        }
+    }
+
+    pub fn matches(&self, config: &Config, graph: Option<&Adjacency>) -> bool {
+        let c = &config.rules;
+        self.matches_board(config.program.as_deref(), graph)
             && self.ko_rule.matches(&c.ko_rule)
+            && indexed(&self.komi, &c.komi, |m, &k| m.matches(k))
+            && self.stones.matches(&c.stones)
             && self.score_rule.matches(&c.score_rule)
             && self.forced_pass_only.matches(&c.forced_pass_only)
             && self.allow_suicide.matches(&c.allow_suicide)
             && self.max_plies.matches(c.max_plies)
-            && indexed(&self.komi, &c.komi, |m, &k| m.matches(k))
             && indexed(&self.global_limits, &c.global_limits, |m, &n| m.matches(n))
             && indexed(&self.player_limits, &c.player_limits, |row, limits| {
                 indexed(row, limits, |m, &n| m.matches(n))

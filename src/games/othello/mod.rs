@@ -1,4 +1,6 @@
 mod ai;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+mod generator;
 mod matcher;
 use crate::{
     game::*,
@@ -6,8 +8,13 @@ use crate::{
     moves::*,
     Result,
 };
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) use generator::{size_generator, ConfigGenerator};
 pub(crate) use matcher::ModelMatcher;
 use serde_json::Value;
+
+const MIN_SIDE: usize = 2;
+const REVISION: usize = 1;
 
 pub struct Othello {
     info: Info,
@@ -20,29 +27,16 @@ pub struct Discs {
     scores: [usize; 2],
 }
 
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub(crate) fn recipe(size: &str) -> Result<Value> {
-    let (w, h) = size.split_once('x').unwrap_or((size, size));
-    let side = |s: &str| {
-        s.parse()
-            .map_err(|_| format!("Invalid Othello size '{s}'."))
-    };
-    let dimensions = Grid {
-        width: side(w)?,
-        height: side(h)?,
-    }
-    .check(2)?;
-    dimensions
-        .width
-        .checked_mul(dimensions.height)
-        .ok_or("Grid size overflow.")?;
-    Ok(serde_json::json!({"game":"othello","dimensions":dimensions}))
-}
-
 impl Othello {
     pub fn new(config: &Value) -> Result<Self> {
-        let grid = Grid::dimensions(config.get("dimensions"), 8, 2)?;
-        let info = Info::new(GameId::Othello, "Othello", grid.graph()?);
+        let grid = Grid::dimensions(config.get("dimensions"))?.unwrap_or(Grid::square(8));
+        Self::on_grid(grid)
+    }
+
+    fn on_grid(grid: Grid) -> Result<Self> {
+        let grid = grid.check(MIN_SIDE)?;
+        let mut info = Info::new(GameId::Othello, "Othello", grid.graph()?);
+        info.version = REVISION;
         Ok(Self { info, grid })
     }
     /// Directions with bracketed opponent discs and the length of each run.

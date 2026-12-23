@@ -21,7 +21,7 @@ struct Chain<'a> {
 /// Share this pass over the groups with the value calculation.
 fn position<'a>(game: &Go, p: &'a Position<State>) -> (Vec<f32>, Vec<Option<Chain<'a>>>) {
     let world = &p.state.world;
-    let cfg = &game.config;
+    let cfg = game.rules();
     let n = world.cells().len();
     let density = world.board.occupied() as f64 / n as f64;
     let mut at = vec![None; n];
@@ -64,7 +64,7 @@ fn position<'a>(game: &Go, p: &'a Position<State>) -> (Vec<f32>, Vec<Option<Chai
 
 fn pass(game: &Go, p: &Position<State>) -> f32 {
     let world = &p.state.world;
-    if world.passes + 1 >= game.config.turns.len() {
+    if world.passes + 1 >= game.rules().turns.len() {
         // A final pass skips cleanup. Its outcome can be read directly.
         let scores = game.score(world).seats;
         if scores.iter().enumerate().all(|(i, &s)| {
@@ -90,7 +90,7 @@ pub(super) fn evaluate(
     let mut weights = vec![
         f32::NEG_INFINITY;
         if site.is_some() {
-            game.config.stones.len()
+            game.rules().stones.len()
         } else {
             n
         }

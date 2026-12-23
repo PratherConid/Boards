@@ -21,7 +21,7 @@ pub struct Reference {
 impl From<&Game> for Reference {
     fn from(game: &Game) -> Self {
         Self {
-            id: game.loc.id,
+            id: game.id,
             partition: game.partition.expect("games have been split"),
             size: game.size,
         }
@@ -105,7 +105,7 @@ impl Records<'_> {
                 || (retained.first_decision > 0 && retained.rows < remaining)
             {
                 let mut cut = game.clone();
-                cut.retained = self.retained(game.loc.id, remaining)?;
+                cut.retained = self.retained(game.id, remaining)?;
                 games.push(cut);
                 games.len() - 1
             } else {
@@ -120,7 +120,7 @@ impl Records<'_> {
         struct History {
             fresh: Vec<Reference>,
         }
-        let before = tail.last().map_or(usize::MAX, |&i| games[i].loc.id);
+        let before = tail.last().map_or(usize::MAX, |&i| games[i].id);
         for i in (1..iteration).rev() {
             if remaining == 0 {
                 break;

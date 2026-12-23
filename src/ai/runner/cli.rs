@@ -2,7 +2,9 @@
 //! training loop constructs Options directly without going through clap.
 mod play;
 
-use super::{describe, evaluate, generate, grid, replay_cli, schedule::Pool, training};
+use super::{
+    describe, evaluate, generate, grid, replay_cli, schedule::Pool, sources::Declaration, training,
+};
 use crate::Result;
 use clap::{error::ErrorKind, Parser};
 use serde_json::{json, Map, Value};
@@ -24,17 +26,24 @@ pub(super) fn fields(group: &impl serde::Serialize) -> Map<String, Value> {
 
 /// Only the command line interprets a file as a single game, a source list
 /// or a saved training run. The scheduler receives resolved declarations.
-pub(super) fn read_pool(path: &str, paired: bool) -> Result<Pool> {
-    let value = super::recipes::read_config(path.as_ref())?;
-    // A saved run nests its sources under settings. A recipe pool has them at the root.
+pub(super) fn read_pool(path: &str) -> Result<Pool> {
+    parse_pool(super::sources::read_config(path.as_ref())?)
+        .map_err(|e| format!("Invalid game sources in {path}: {e}"))
+}
+
+pub(super) fn parse_pool(mut value: Value) -> Result<Pool> {
+    // A saved run nests its sources under settings. A source pool has them at the root.
     if value.get("settings").is_some() {
-        let run: training::Run = serde_json::from_value(value)
-            .map_err(|e| format!("Invalid training run {path}: {e}"))?;
-        return run.pool(paired).map_err(|e| e.to_string());
+        let run: training::Run =
+            serde_json::from_value(value).map_err(|e| format!("Invalid training run: {e}"))?;
+        return run.settings.pool();
     }
-    let mut pool = Pool::default();
-    pool.load(value)?;
-    Ok(pool)
+    let entries = if let Some(sources) = value.get_mut("sources") {
+        serde_json::from_value::<Vec<Declaration>>(sources.take()).map_err(|e| e.to_string())?
+    } else {
+        vec![Declaration::single(value)]
+    };
+    Pool::new(&entries, None)
 }
 
 /// Generate, verify and train on Boards games.
@@ -93,16 +102,14 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
             inputs,
             game_config_matcher,
         } => {
-            let pool = sources.pool(false)?;
+            let pool = sources.pool()?;
             let grid = inputs.grid.as_ref();
-            let (spec, sources) = if let Some(raw) = game_config_matcher {
-                let (model, sources) = super::describe_model(&pool, &inputs.encoder, grid, raw)?;
-                (json!(model), sources)
+            let spec = if let Some(raw) = game_config_matcher {
+                json!(super::describe_model(&pool, &inputs.encoder, grid, raw)?)
             } else {
-                let (contract, sources) = describe(&pool, &inputs.encoder, grid, None)?;
-                (json!(contract), sources)
+                json!(describe(&pool, &inputs.encoder, grid, None)?)
             };
-            println!("{}", json!({"spec":spec,"sources":sources}));
+            println!("{}", json!({"spec":spec}));
         }
         Command::Grid(args) => grid::run(args)?,
     }

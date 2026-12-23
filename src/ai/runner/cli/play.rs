@@ -8,6 +8,7 @@ use super::super::{
     runtime::Runtime,
     schedule::Pool,
     service::PlayerSpec,
+    sources::Declaration,
     Options,
 };
 use crate::{
@@ -19,7 +20,7 @@ use std::path::PathBuf;
 
 #[derive(Args)]
 pub struct Sources {
-    /// Game config, recipe pool, saved game or training run.json.
+    /// Game configuration generator, source pool, saved game or training run.json.
     #[arg(long, value_name = "FILE", conflicts_with = "sizes")]
     config: Option<String>,
     /// Comma-separated Othello sizes, e.g. 6,8,6x8.
@@ -28,15 +29,16 @@ pub struct Sources {
 }
 
 impl Sources {
-    pub fn pool(self, paired: bool) -> Result<Pool> {
+    pub fn pool(self) -> Result<Pool> {
         if let Some(path) = self.config {
-            return super::read_pool(&path, paired);
+            return super::read_pool(&path);
         }
-        let mut pool = Pool::default();
-        for size in self.sizes {
-            pool.push(crate::othello::recipe(&size)?)?;
-        }
-        Ok(pool)
+        let sources = self
+            .sizes
+            .iter()
+            .map(|size| crate::othello::size_generator(size).map(Declaration::single))
+            .collect::<Result<Vec<_>>>()?;
+        Pool::new(&sources, None)
     }
 }
 
@@ -152,7 +154,7 @@ impl Games {
         };
         Ok(Options {
             runtime: self.runtime,
-            pool: self.sources.pool(plan.paired())?,
+            pool: self.sources.pool()?,
             run: self.run,
             split: self.split,
             branch: self.branch,

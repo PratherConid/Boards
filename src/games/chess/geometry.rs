@@ -32,10 +32,11 @@ pub(crate) enum Geometry {
     Graph,
 }
 
-/// The same layout describes a request and its replayable board. Standard
-/// Chess and Chess960 retain distinct castling conventions on an 8×8 grid.
-#[derive(Clone, Copy, serde::Serialize, serde::Deserialize)]
-#[serde(tag = "variant", rename_all = "lowercase", deny_unknown_fields)]
+/// Records always contain a resolved layout, including dimensions.
+#[derive(Clone, Copy, serde::Serialize, strum::EnumDiscriminants)]
+#[strum_discriminants(name(LayoutKind), derive(serde::Deserialize))]
+#[strum_discriminants(serde(rename_all = "lowercase"))]
+#[serde(tag = "variant", rename_all = "lowercase")]
 pub(crate) enum BoardLayout {
     Standard {},
     Chess960 {},
@@ -45,40 +46,59 @@ pub(crate) enum BoardLayout {
     Graph {},
 }
 
-#[derive(serde::Serialize, serde::Deserialize)]
-pub(crate) struct BoardConfig<B> {
+#[derive(serde::Serialize)]
+pub(crate) struct RecordedBoard<'a> {
     #[serde(flatten)]
-    pub layout: BoardLayout,
+    layout: BoardLayout,
     #[serde(skip_serializing_if = "Option::is_none")]
-    board: Option<B>,
+    board: Option<crate::graph::BoardDefinition<'a>>,
 }
 
-pub(crate) type BoardRequest = BoardConfig<serde_json::Value>;
-pub(crate) type RecordedBoard<'a> = BoardConfig<crate::graph::BoardDefinition<'a>>;
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(crate) struct BoardRequest {
+    #[serde(default, deserialize_with = "crate::game::present")]
+    pub variant: Option<LayoutKind>,
+    #[serde(default, deserialize_with = "crate::game::present")]
+    pub dimensions: Option<Grid>,
+    #[serde(default, deserialize_with = "crate::game::present")]
+    pub size: Option<usize>,
+    pub board: Option<Graph>,
+}
 
 impl BoardRequest {
-    pub fn build(self) -> Result<(BoardLayout, Geometry, Graph)> {
+    pub fn build(self, default: BoardLayout) -> Result<(BoardLayout, Geometry, Graph)> {
         use BoardLayout::*;
-        if self.board.is_some() && !matches!(self.layout, Graph {}) {
+        let layout = match (self.variant, self.dimensions, self.size) {
+            (None, None, None) => default,
+            (None, Some(dimensions), None) if matches!(default, Rectangular { .. }) => {
+                Rectangular { dimensions }
+            }
+            (Some(LayoutKind::Standard), None, None) => Standard {},
+            (Some(LayoutKind::Chess960), None, None) => Chess960 {},
+            (Some(LayoutKind::Rectangular), Some(dimensions), None) => Rectangular { dimensions },
+            (Some(LayoutKind::Cylinder), Some(dimensions), None) => Cylinder { dimensions },
+            (Some(LayoutKind::Hexagonal), None, Some(size)) => Hexagonal { size },
+            (Some(LayoutKind::Graph), None, None) => Graph {},
+            _ => return Err("The board dimensions must match the selected layout.".into()),
+        };
+        if self.board.is_some() && !matches!(layout, Graph {}) {
             return Err("Only a graph layout takes an explicit board.".into());
         }
-        let (geo, board) = match self.layout {
+        let (geo, board) = match layout {
             Standard {} | Chess960 {} => Geometry::grid(Grid::square(8), false)?,
             Rectangular { dimensions } => Geometry::grid(dimensions, false)?,
             Cylinder { dimensions } => Geometry::grid(dimensions, true)?,
             Hexagonal { size } => Geometry::hexagonal(Hexagon::from_size(size)?)?,
-            Graph {} => (
-                Geometry::Graph,
-                crate::graph::Graph::parse(self.board.ok_or("Missing graph board.")?)?,
-            ),
+            Graph {} => (Geometry::Graph, self.board.ok_or("Missing graph board.")?),
         };
-        Ok((self.layout, geo, board))
+        Ok((layout, geo, board))
     }
 }
 
 impl BoardLayout {
     pub fn record(self, graph: &Graph) -> RecordedBoard<'_> {
-        BoardConfig {
+        RecordedBoard {
             layout: self,
             board: matches!(self, Self::Graph {}).then(|| graph.definition()),
         }

@@ -5,7 +5,7 @@ mod selfplay;
 
 use super::{
     data::window::{training_rows, Mode, Snapshot, Window},
-    runner::recipes::configuration,
+    runner::sources::Input,
     store::{Iteration, Progress, Store},
     Args, Run,
 };
@@ -78,27 +78,17 @@ impl Log {
         if let Some(options) = run.spec.get("encoderOptions") {
             self.line(format_args!("Encoder options={options}"));
         }
-        for (i, (source, description)) in cfg.sources.iter().zip(&run.catalog.sources).enumerate() {
-            let recipe = configuration(&source.recipe);
-            let board = if recipe["kind"] == "generated" {
-                recipe.get("board")
-            } else {
-                recipe.get("cleg").or_else(|| recipe.get("dimensions"))
+        for (i, source) in cfg.sources.iter().enumerate() {
+            let input = match &source.input {
+                Input::GameConfigGenerator(g) => format!("gameConfigGenerator={g}"),
+                Input::SavedGame(game) => format!("savedGame head={}", game["head"]),
             };
-            let board = board
-                .map(|value| format!("   board={value}"))
-                .unwrap_or_default();
             self.line(format_args!(
-                "Source {i}   family={}   weight={}{}",
-                json!(description.family),
-                source.weight,
-                board
+                "Source {i}   weight={}   {input}",
+                source.weight
             ));
-            if let Some(generator) = &source.game_config_generator {
-                self.line(format_args!("Source {i}   gameConfigGenerator={generator}"));
-            }
         }
-        if run.retrain.is_empty() {
+        if !run.offline() {
             self.line(format_args!(
                 "Self-play   workers={}   games/worker={}   inference workers=[{}]   inference batch={}   min rows={}",
                 rt.workers, rt.slots, rt.inference_devices().join(", "),
@@ -161,13 +151,13 @@ impl Log {
         if window.mode == Mode::Collecting {
             self.line(format_args!("Waiting for {min_rows} training rows."));
         }
-        if let Some(sources) = window.coverage["sources"].as_array() {
-            for source in sources.iter().filter(|s| s["train"] == 0) {
-                self.line(format_args!(
-                    "Source {} ({})   {}",
-                    source["source"], source["family"], source["status"]
-                ));
-            }
+        for source in window.coverage.sources.iter().filter(|s| s.train == 0) {
+            self.line(format_args!(
+                "Source {} ({})   {}",
+                source.source,
+                source.run,
+                source.status()
+            ));
         }
     }
 }

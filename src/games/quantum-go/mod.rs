@@ -1,4 +1,6 @@
 mod ai;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) mod generator;
 mod input;
 mod setup;
 mod turn;
@@ -10,7 +12,7 @@ use crate::{
     moves::*,
     Result,
 };
-use serde_json::{json, Value};
+use serde_json::Value;
 use setup::{FailedPlacement, Resolution, ResolutionOrder};
 use std::rc::Rc;
 use turn::{Group, Turn};
@@ -37,11 +39,6 @@ impl State {
     fn active(&self) -> Option<&Group> {
         self.pending.as_ref()?.active()
     }
-}
-
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub(crate) fn generated(setup: crate::generated::Generated) -> (Value, Value) {
-    setup.flat("quantum-go")
 }
 
 impl Quantum {

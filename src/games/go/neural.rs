@@ -9,12 +9,12 @@ use super::{
     Go, State,
 };
 use crate::{
-    ai::{Codec, Encoder, Encoding, GameConfigMatcher, InputLayout, OutputLayout, ValueHead},
+    ai::{
+        Codec, Contract, Encoder, Encoding, GameConfigMatcher, InputLayout, OutputLayout, ValueHead,
+    },
     Result,
 };
 use descriptor::{Context, Descriptor};
-#[cfg(any(test, all(feature = "training", not(target_arch = "wasm32"))))]
-use serde_json::Value;
 use std::rc::Rc;
 use vertex::VertexLayout;
 
@@ -52,6 +52,14 @@ fn clamp_scale(value: u64, width: usize) -> impl Iterator<Item = f32> {
     })
 }
 
+const ENCODER: &str = "go-graph-v6";
+
+/// Use KataGo's 20-point scale for both declared ranges and actual inputs.
+pub(super) fn komi_channel(komi: f64) -> Option<f32> {
+    let value = (komi / 20.) as f32;
+    value.is_finite().then_some(value)
+}
+
 impl Go {
     pub(super) fn encoder(&self) -> Encoder<Self> {
         let graph = self
@@ -61,28 +69,53 @@ impl Go {
             .then(|| self.info.board.neighbors.clone());
         self.config.encoder(graph)
     }
+}
 
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    pub(crate) fn describe_program(
-        rules: Value,
-        program: crate::cleg::Origin,
-        request: crate::ai::ModelRequest<'_>,
-    ) -> Result<crate::ai::Contract> {
-        let mut rules = Config::rules(rules, None)?;
-        rules.program = Some(crate::cleg::program_identity(&program.source)?);
-        let encoder = Rc::new(rules).encoder(None);
-        // A fixed graph can supply the primary model's default bound. No
-        // sampling or execution of additional programs is needed.
-        let vertices = if program.seed.is_some()
-            && request.grid.is_none()
-            && !request.options.contains_key("nBound")
-        {
-            Some(crate::generated::generate(&program)?.0.len())
-        } else {
-            None
-        };
-        encoder.describe(request, vertices)
-    }
+/// Everything the network needs before a concrete game has been drawn.
+#[derive(Clone, Copy)]
+pub(super) struct Shape {
+    pub seats: usize,
+    pub colors: usize,
+    pub turns: usize,
+    pub selection: bool,
+}
+
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(super) fn describe(
+    shape: Shape,
+    request: crate::ai::ModelRequest<'_>,
+    vertices: Option<usize>,
+) -> Result<Contract> {
+    let input = request.encoding("go", REVISION, ENCODER, vertices)?;
+    Ok(layout(shape, input)?.0)
+}
+
+fn layout(c: Shape, mut encoding: Encoding<'_>) -> Result<(Contract, VertexLayout, Context)> {
+    let input = Descriptor::resolve(c, &mut encoding)?;
+    let mut extras = Vec::new();
+    color_fields(&mut extras, "stone", c.colors);
+    extras.push("finish".into());
+    let (sites, vertex) = VertexLayout::new(c.colors, &input, encoding.expected_inputs)?;
+    let (context, global) = Context::new(c, &input, &extras, encoding.expected_inputs)?;
+    let inputs = InputLayout { vertex, global };
+    let mut ownership = vec!["neutral".into()];
+    color_fields(&mut ownership, "stone", c.colors);
+    color_fields(&mut ownership, "territory", c.colors);
+    let (values, value_classes) = if c.seats == 1 {
+        (vec!["seat.0".into()], vec![])
+    } else {
+        let pairs = super::pairs(c.seats)
+            .map(|(a, b)| format!("pair.{a}.{b}"))
+            .collect();
+        (pairs, vec!["ahead".into(), "tied".into(), "behind".into()])
+    };
+    let outputs = OutputLayout {
+        extras,
+        ownership,
+        values,
+        value_classes,
+    };
+    Ok((encoding.contract(inputs, outputs), sites, context))
 }
 
 impl Config {
@@ -92,42 +125,25 @@ impl Config {
         Encoder::new(
             "go",
             REVISION,
-            "go-graph-v6",
+            ENCODER,
             move |m| matches!(m, GameConfigMatcher::Go(filter) if filter.matches(&setup, graph.as_ref())),
             move |input| rules.codec(input),
         )
     }
 
-    fn codec(&self, mut encoding: Encoding<'_>) -> Result<Codec<Go>> {
-        let c = self;
-        let input = Descriptor::resolve(c, &mut encoding)?;
-        let mut extras = Vec::new();
-        color_fields(&mut extras, "stone", c.stones.len());
-        extras.push("finish".into());
-        let (sites, vertex) = VertexLayout::new(c, &input, encoding.expected_inputs)?;
-        let (context, global) = Context::new(c, &input, &extras, encoding.expected_inputs)?;
-        let inputs = InputLayout { vertex, global };
-        let mut ownership = vec!["neutral".into()];
-        color_fields(&mut ownership, "stone", c.stones.len());
-        color_fields(&mut ownership, "territory", c.stones.len());
-        let (values, value_classes) = if c.seat_count == 1 {
-            (vec!["seat.0".into()], vec![])
-        } else {
-            let pairs = super::pairs(c.seat_count)
-                .map(|(a, b)| format!("pair.{a}.{b}"))
-                .collect();
-            (pairs, vec!["ahead".into(), "tied".into(), "behind".into()])
+    fn codec(&self, encoding: Encoding<'_>) -> Result<Codec<Go>> {
+        let shape = Shape {
+            seats: self.rules.seat_count,
+            colors: self.rules.stones.len(),
+            turns: self.rules.turns.len(),
+            selection: self.rules.turns.iter().any(|t| t.stones.len() > 1),
         };
-        let outputs = OutputLayout {
-            extras,
-            ownership,
-            values,
-            value_classes,
-        };
+        let (contract, sites, mut context) = layout(shape, encoding)?;
+        context.bind(&self.rules)?;
         Ok(Codec::new(
-            encoding.contract(inputs, outputs),
+            contract,
             move |game: &Go, p, draft| {
-                let turns = &game.config.turns;
+                let turns = &game.rules().turns;
                 let turn = &turns[p.ply % turns.len()];
                 let mut features = crate::ai::Features {
                     nodes: sites.encode(&p.state, turn, draft)?,

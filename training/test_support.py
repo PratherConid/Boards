@@ -26,11 +26,11 @@ def save(path, data):
 
 def small_go(*, cnn=False):
     cfg = load(ROOT / "training" / ("go-cnn-run.json" if cnn else "go-run.json"))
-    recipe = load(ROOT / "training/go.json")
-    recipe["board"]["source"] = "rectB(4, 4);"
-    cfg["gameConfigMatcher"]["cleg"] = [recipe["board"]["source"]]
-    recipe["rules"]["maxPlies"] = 3
-    cfg.update(sources=[{"recipe": recipe}], evaluation=None)
+    generator = load(ROOT / "training/go.json")
+    generator["board"]["source"] = "rectB(4, 4);"
+    cfg["gameConfigMatcher"]["cleg"] = [generator["board"]["source"]]
+    generator["rules"]["maxPlies"] = 3
+    cfg.update(sources=[{"gameConfigGenerator": generator}], evaluation=None)
     # Keep the test workload independent of the full self-play schedule.
     cfg["network"] = dict(kind=cfg["network"]["kind"], width=8, layers=1)
     if not cnn:

@@ -1,71 +1,71 @@
 use super::{
-    recipes::{Declaration, Setup, Source},
+    sources::{Declaration, Opening, Source},
     streams::Streams,
     Options,
 };
 use crate::Result;
-use serde_json::Value;
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// Positive integer weights are quotas for one cycle. Interrupted tasks
-/// retain their original source assignment when resubmitted by index.
-#[derive(Default)]
+/// One cumulative quota per source. A resumed task keeps its assignment.
+#[derive(Clone)]
+struct Cycle(Arc<[usize]>);
+
+impl Cycle {
+    fn new(weights: impl IntoIterator<Item = usize>, count: usize) -> Result<Self> {
+        let mut ends = Vec::with_capacity(count);
+        let mut total = 0usize;
+        for weight in weights {
+            total = total
+                .checked_add(weight)
+                .filter(|_| weight > 0)
+                .ok_or("Expected positive source weights with a finite sum.")?;
+            ends.push(total);
+        }
+        if ends.len() != count || count == 0 {
+            return Err("Expected one quota per source in a nonempty pool.".into());
+        }
+        Ok(Self(ends.into()))
+    }
+
+    fn source(&self, sample: usize) -> usize {
+        let slot = sample % self.0.last().unwrap();
+        self.0.partition_point(|&end| end <= slot)
+    }
+}
+
+/// Each round shares the prepared sources. Paired evaluation can use its
+/// own quotas over the same source indices.
+#[derive(Clone)]
 pub struct Pool {
-    pub items: Vec<Source>,
-    cumulative: Vec<usize>,
+    sources: Arc<[Source]>,
+    play: Cycle,
+    pairs: Option<Cycle>,
 }
 
 impl Pool {
-    pub fn push(&mut self, source: Value) -> Result<()> {
-        self.add(Declaration::single(source))
+    pub fn new(declarations: &[Declaration], pairs: Option<&[usize]>) -> Result<Self> {
+        let count = declarations.len();
+        let play = Cycle::new(declarations.iter().map(|s| s.weight), count)?;
+        let pairs = pairs
+            .map(|weights| Cycle::new(weights.iter().copied(), count))
+            .transpose()?;
+        let sources = declarations
+            .iter()
+            .enumerate()
+            .map(|(i, source)| source.prepare().map_err(|e| format!("Source {i}: {e}")))
+            .collect::<Result<_>>()?;
+        Ok(Self {
+            sources,
+            play,
+            pairs,
+        })
     }
 
-    pub fn new(sources: impl IntoIterator<Item = Declaration>) -> Result<Self> {
-        let mut pool = Self::default();
-        for source in sources {
-            pool.add(source)?;
-        }
-        if pool.items.is_empty() {
-            return Err("Empty recipe pool.".into());
-        }
-        Ok(pool)
+    pub fn sources(&self) -> &[Source] {
+        &self.sources
     }
 
-    fn add(&mut self, declaration: Declaration) -> Result<()> {
-        let weight = declaration.weight;
-        let source = declaration
-            .prepare(self.items.len())
-            .map_err(|e| format!("Source {}: {e}", self.items.len()))?;
-        let total = self.cumulative.last().copied().unwrap_or(0);
-        self.cumulative.push(
-            total
-                .checked_add(weight)
-                .filter(|&n| n > total)
-                .ok_or("Expected positive source weights with a finite sum.")?,
-        );
-        self.items.push(source);
-        Ok(())
-    }
-
-    pub fn load(&mut self, value: Value) -> Result<()> {
-        if let Some(pool) = value.get("sources") {
-            let sources = pool
-                .as_array()
-                .filter(|s| !s.is_empty())
-                .ok_or("Empty recipe pool.")?;
-            for entry in sources {
-                self.add(
-                    serde_json::from_value(entry.clone())
-                        .map_err(|e| format!("Invalid source: {e}"))?,
-                )?;
-            }
-            Ok(())
-        } else {
-            self.push(value)
-        }
-    }
-
-    pub fn resolve(&self, options: &Options, index: usize) -> Result<Setup> {
+    pub fn resolve(&self, options: &Options, index: usize) -> Result<Opening> {
         self.draw(&Streams::new(options, index), options.branch)
             .map_err(|e| {
                 format!(
@@ -75,10 +75,14 @@ impl Pool {
             })
     }
 
-    pub fn draw(&self, streams: &Streams, branch: Option<usize>) -> Result<Setup> {
-        let slot = streams.sample % self.cumulative.last().unwrap();
-        let source = self.cumulative.partition_point(|&n| n <= slot);
-        self.items[source]
+    pub fn draw(&self, streams: &Streams, branch: Option<usize>) -> Result<Opening> {
+        let cycle = if streams.paired {
+            self.pairs.as_ref().unwrap_or(&self.play)
+        } else {
+            &self.play
+        };
+        let source = cycle.source(streams.sample);
+        self.sources[source]
             .resolve(source, streams, branch)
             .map_err(|e| {
                 format!(
@@ -89,7 +93,7 @@ impl Pool {
     }
 }
 
-type Draw = Arc<OnceLock<Result<Arc<Setup>>>>;
+type Draw = Arc<OnceLock<Result<Arc<Opening>>>>;
 
 struct Cursor {
     offset: usize,
@@ -117,7 +121,7 @@ impl Schedule {
 
     /// Reserve the index under the lock. Cleg and asset loading can run in
     /// parallel for unrelated games. Only reversed seats share a draw.
-    pub fn next(&self, o: &Options) -> Result<Option<(usize, Arc<Setup>)>> {
+    pub fn next(&self, o: &Options) -> Result<Option<(usize, Arc<Opening>)>> {
         let mut cursor = self.0.lock().map_err(|_| "Setup scheduling failed.")?;
         let Some(index) = o.tasks.next(&mut cursor.offset)? else {
             return Ok(None);

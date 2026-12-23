@@ -47,7 +47,7 @@ pub(super) struct Prior<'a> {
 
 impl<'a> Prior<'a> {
     pub(super) fn new(game: &'a Go, p: &Position<State>, at: &'a [Option<Chain<'a>>]) -> Self {
-        let turn = &game.config.turns[p.ply % game.config.turns.len()];
+        let turn = &game.rules().turns[p.ply % game.rules().turns.len()];
         Self {
             game,
             turn,
@@ -56,7 +56,7 @@ impl<'a> Prior<'a> {
             neighbors: Vec::new(),
             marked: vec![false; at.len()],
             last_ply: game
-                .config
+                .rules()
                 .max_plies
                 .is_some_and(|limit| p.ply as u64 + 1 >= limit),
         }
@@ -197,7 +197,7 @@ impl<'a> Prior<'a> {
 
     pub(super) fn weight(&mut self, m: Placement) -> f32 {
         let mut t = self.read(m);
-        let owners = &self.game.config.stone_owners[m.color_index()];
+        let owners = &self.game.rules().stone_owners[m.color_index()];
         let mine = owners.contains(&self.actor);
         let live = t.guarded || t.liberties > 1;
         if !mine || !live {

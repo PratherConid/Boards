@@ -2,13 +2,13 @@ use super::super::{
     files,
     runner::game_record::GameRecord,
     store::{Iteration, Store},
-    Result,
+    Result, Run,
 };
 use super::{
-    coverage::{self, Catalog, Family},
+    coverage::{self, Coverage},
     retention::Reference,
     schedule::Totals,
-    splits, stats, Game, Locator, Partition, Records, FORMAT,
+    splits, stats, Game, Partition, Records, FORMAT,
 };
 use crate::game::Sampler;
 use serde::{Deserialize, Serialize};
@@ -23,7 +23,7 @@ pub struct Snapshot {
     pub games: Vec<Game>,
     pub fresh: Vec<Reference>,
     pub summary: Value,
-    pub coverage: Value,
+    pub coverage: Coverage,
     pub fresh_training_rows: usize,
     pub totals: Totals,
     pub window_rows: usize,
@@ -50,16 +50,15 @@ pub struct Window<'w> {
     pub games: &'w [Game],
     pub fresh_rows: usize,
     pub total_rows: usize,
-    pub coverage: Value,
+    pub coverage: Coverage,
     pub mode: Mode,
-    pub families: Vec<Family>,
 }
 
 impl Window<'_> {
-    pub fn record(&self, loc: &Locator) -> Result<&GameRecord> {
+    pub fn record(&self, id: usize) -> Result<&GameRecord> {
         self.records
-            .get(&loc.id)
-            .ok_or_else(|| format!("Game {} is outside the replay window.", loc.id).into())
+            .get(&id)
+            .ok_or_else(|| format!("Game {id} is outside the replay window.").into())
     }
 }
 
@@ -85,17 +84,16 @@ impl<'a> ReplayBuffer<'a> {
     pub fn freeze(
         &mut self,
         work: &Iteration,
-        seed: u64,
-        catalog: &Catalog,
+        run: &Run,
         mut fresh: Vec<Game>,
-        offline: bool,
         pending: Option<usize>,
     ) -> Result<Window<'_>> {
+        let offline = run.offline();
         let train = self.records.training;
         splits::assign(
             &mut fresh,
             self.totals.training > 0,
-            Sampler(seed.wrapping_add(work.number as u64)),
+            Sampler(run.settings.seed.wrapping_add(work.number as u64)),
             train.validation,
         )?;
         let fresh_training_rows = self.totals.add(&fresh);
@@ -125,7 +123,8 @@ impl<'a> ReplayBuffer<'a> {
         };
         let recent = &games[start..end];
         let retained = indices.iter().map(|&i| &games[i]).collect::<Vec<_>>();
-        let (coverage, families) = coverage::index(catalog, recent, &retained, train, offline)?;
+        let producer = (!offline).then_some((run.id.as_str(), run.settings.sources.len()));
+        let coverage = coverage::report(producer, recent, &retained)?;
         let fresh = recent.iter().map(Reference::from).collect();
         let summary = stats::summarize(&recent.iter().collect::<Vec<_>>());
         let mut slots = games.into_iter().map(Some).collect::<Vec<_>>();
@@ -159,7 +158,6 @@ impl<'a> ReplayBuffer<'a> {
             } else {
                 Mode::SelfPlay
             },
-            families,
         })
     }
 }

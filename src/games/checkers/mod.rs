@@ -1,7 +1,10 @@
 mod ai;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) mod generator;
 mod movement;
 use crate::{game::*, graph::Grid, moves::*, Result};
 use movement::Options;
+use serde::Deserialize;
 use serde_json::Value;
 use std::rc::Rc;
 
@@ -34,29 +37,52 @@ impl Checkers {
     }
 
     pub fn new(mut config: Value) -> Result<Self> {
-        let variant = match config.get("variant") {
-            None => Variant::English,
-            Some(value) => {
-                serde_json::from_value(value.clone()).map_err(|_| "Unknown checkers variant.")?
-            }
-        };
+        let variant = config
+            .get("variant")
+            .map(Variant::deserialize)
+            .transpose()
+            .map_err(|_| "Unknown checkers variant.")?;
+        let dimensions = Grid::dimensions(config.get("dimensions"))?;
+        let side = config
+            .get("side")
+            .map(|v| i8::deserialize(v).map_err(|_| "Invalid checkers position."))
+            .transpose()?;
+        let setup = serde_json::from_value(config["setup"].take())
+            .map_err(|_| "Invalid checkers position.")?;
+        Self::from_options(variant, dimensions, side, setup)
+    }
+
+    fn from_options(
+        variant: Option<Variant>,
+        dimensions: Option<Grid>,
+        side: Option<i8>,
+        setup: Option<Vec<i8>>,
+    ) -> Result<Self> {
+        let variant = variant.unwrap_or(Variant::English);
         let international = variant == Variant::International;
-        let grid = Grid::dimensions(
-            config.get("dimensions"),
-            if international { 10 } else { 8 },
-            3,
-        )?;
+        let grid = dimensions
+            .unwrap_or_else(|| Grid::square(if international { 10 } else { 8 }))
+            .check(3)?;
         let board = grid.graph()?.lowercase();
         let Grid { width, height } = grid;
         let playable = |i: usize| (i % width + i / width).is_multiple_of(2);
         let invalid = "Invalid checkers position.";
-        let actor = match config["side"].as_i64() {
-            None if config.get("side").is_none() => 0,
-            Some(1) => 0,
-            Some(-1) => 1,
+        let actor = match side.unwrap_or(1) {
+            1 => 0,
+            -1 => 1,
             _ => return Err(invalid.into()),
         };
-        let setup = if config["setup"].is_null() {
+        let setup = if let Some(cells) = setup {
+            if cells.len() != grid.len()
+                || cells
+                    .iter()
+                    .enumerate()
+                    .any(|(i, &n)| !(-2..=2).contains(&n) || (n != 0 && !playable(i)))
+            {
+                return Err(invalid.into());
+            }
+            cells
+        } else {
             let home = ((height - 2) / 2).max(1);
             let mut cells: Vec<i8> = (0..grid.len())
                 .map(|i| {
@@ -73,18 +99,6 @@ impl Checkers {
                 .collect();
             if width % 2 == 1 && height % 2 == 0 && home % 2 == 1 {
                 cells[0] = 0
-            }
-            cells
-        } else {
-            let cells: Vec<i8> =
-                serde_json::from_value(config["setup"].take()).map_err(|_| invalid)?;
-            if cells.len() != grid.len()
-                || cells
-                    .iter()
-                    .enumerate()
-                    .any(|(i, &n)| !(-2..=2).contains(&n) || (n != 0 && !playable(i)))
-            {
-                return Err(invalid.into());
             }
             cells
         };

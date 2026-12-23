@@ -65,7 +65,7 @@ fn read(
             }
             let task = (record.run.clone(), record.split.clone(), record.index);
             if let Some(existing) = index.get_mut(&task) {
-                if records.raw(existing.loc.id)? != bytes {
+                if records.raw(existing.id)? != bytes {
                     return Err(format!("Different records for task {task:?}.").into());
                 }
                 match (existing.partition, split) {
@@ -79,7 +79,7 @@ fn read(
                 // supplies all rows, even when a snapshot was imported first.
                 let rows = rows.unwrap_or(total);
                 if rows > existing.retained.rows {
-                    existing.retained = records.retained(existing.loc.id, rows)?;
+                    existing.retained = records.retained(existing.id, rows)?;
                 }
             } else {
                 let mut game = records.verify(index.len(), record, &bytes, None, rows)?;
@@ -102,7 +102,7 @@ fn read(
             .join(snapshot.data);
         for item in snapshot.games {
             add(
-                files::read_game(&data, item.loc.id)?,
+                files::read_game(&data, item.id)?,
                 item.partition,
                 Some(item.retained.rows),
             )?;

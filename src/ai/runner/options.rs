@@ -72,7 +72,7 @@ pub struct Options {
 impl Options {
     pub fn prepare(&mut self) -> Result<()> {
         self.plan.validate()?;
-        for source in &self.pool.items {
+        for source in self.pool.sources() {
             crate::ai::utility::resolve(source.game()?, &self.utility)?;
         }
         self.runtime.validate()?;

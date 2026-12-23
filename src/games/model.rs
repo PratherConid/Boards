@@ -20,3 +20,15 @@ impl GameConfigMatcher {
         result.map_err(|e| format!("Invalid {game} gameConfigMatcher: {e}"))
     }
 }
+
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+impl crate::game_generator::GameConfigGenerator {
+    /// Only games with neural encoders need to prove model coverage over a generator.
+    pub fn describe(&self, request: crate::ai::ModelRequest<'_>) -> Result<crate::ai::Contract> {
+        match self {
+            Self::Go(g) => g.describe(request),
+            Self::Othello(g) => g.describe(request),
+            _ => Err(format!("No neural encoder for {}.", self.game())),
+        }
+    }
+}

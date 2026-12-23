@@ -6,8 +6,8 @@ use std::collections::{HashMap, HashSet};
 #[derive(Deserialize, Serialize)]
 #[serde(default, deny_unknown_fields)]
 pub(super) struct DrawLimits {
-    claim: u64,
-    automatic: u64,
+    pub(super) claim: u64,
+    pub(super) automatic: u64,
 }
 
 impl Default for DrawLimits {
@@ -20,22 +20,24 @@ impl Default for DrawLimits {
 }
 
 impl DrawLimits {
-    pub(super) fn read(value: Option<Value>) -> Result<Self> {
-        let Some(value) = value else {
-            return Ok(Self::default());
-        };
-        let invalid = "Chess draw limits must be positive whole numbers of moves per player.";
-        if !value.is_object() {
-            return Err(invalid.into());
+    pub(super) fn valid(n: u64) -> bool {
+        (1..=9_007_199_254_740_991).contains(&n)
+    }
+
+    const INVALID: &'static str =
+        "Chess draw limits must be positive whole numbers of moves per player.";
+
+    pub(super) fn parse<'de, D: serde::Deserializer<'de>>(
+        input: D,
+    ) -> std::result::Result<Self, D::Error> {
+        Self::deserialize(input).map_err(|_| serde::de::Error::custom(Self::INVALID))
+    }
+
+    pub(super) fn validate(&self) -> Result<()> {
+        if !Self::valid(self.claim) || !Self::valid(self.automatic) {
+            return Err(Self::INVALID.into());
         }
-        let limits: Self = serde_json::from_value(value).map_err(|_| invalid)?;
-        if [limits.claim, limits.automatic]
-            .iter()
-            .any(|n| !(1..=9_007_199_254_740_991).contains(n))
-        {
-            return Err(invalid.into());
-        }
-        Ok(limits)
+        Ok(())
     }
 
     pub(super) fn setting(&self) -> Setting {

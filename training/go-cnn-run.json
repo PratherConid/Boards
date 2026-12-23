@@ -1,7 +1,7 @@
 {
   "seed": 2301,
   "sources": [
-    { "family": "rectangles", "recipe": "go.json" }
+    { "gameConfigGenerator": "go.json" }
   ],
   "gameConfigMatcher": {
     "cleg": [

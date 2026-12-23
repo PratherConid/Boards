@@ -25,23 +25,15 @@ pub(crate) struct Sources {
 }
 
 impl Sources {
-    pub fn chess(extension: Option<Value>) -> Result<Self> {
-        let mut sources = Self::read(None, &NAMES[1..])?;
-        if let Some(extension) = extension {
-            let extra = extension.as_str().ok_or("Base Definitions must be text.")?;
-            if !extra.trim().is_empty() {
-                sources.extension = extra.replace("\r\n", "\n");
-            }
+    pub fn chess(extension: String) -> Result<Self> {
+        let mut sources = Self::new(BTreeMap::new(), &NAMES[1..])?;
+        if !extension.trim().is_empty() {
+            sources.extension = extension.replace("\r\n", "\n");
         }
         Ok(sources)
     }
 
-    pub fn read(input: Option<Value>, pieces: &[&str]) -> Result<Self> {
-        let mut changes: BTreeMap<String, String> = match input {
-            Some(v) => serde_json::from_value(v)
-                .map_err(|_| "Move programs must be an object of Datalog source strings.")?,
-            None => BTreeMap::new(),
-        };
+    pub fn new(mut changes: BTreeMap<String, String>, pieces: &[&str]) -> Result<Self> {
         let mut text = BTreeMap::new();
         let mut custom = false;
         for (i, default) in DEFAULTS.iter().enumerate() {

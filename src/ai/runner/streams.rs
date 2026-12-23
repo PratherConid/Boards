@@ -10,6 +10,7 @@ pub struct Streams {
     task: Sha256,
     pair: Sha256,
     pub sample: usize,
+    pub paired: bool,
 }
 
 impl Streams {
@@ -29,6 +30,7 @@ impl Streams {
             task: key(index),
             pair: key(sample),
             sample,
+            paired: plan.paired(),
         }
     }
 
@@ -47,11 +49,7 @@ impl Streams {
     }
 
     pub fn shared(&self, label: &str) -> Sampler {
-        self.shared_index(label, 0)
-    }
-
-    pub fn shared_index(&self, label: &str, index: usize) -> Sampler {
-        Self::stream(&self.pair, label, index)
+        Self::stream(&self.pair, label, 0)
     }
 
     pub fn setup_seeds(&self) -> [u32; 2] {

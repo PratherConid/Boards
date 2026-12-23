@@ -1,10 +1,11 @@
-//! Family selection is independent of generation quotas. A row allowance
-//! can interrupt a batch, but never a decision with several trained prefixes.
+//! Sample the entire retained training split. A row allowance can interrupt
+//! a batch, but never a decision with several trained prefixes.
 use super::{
     data::{
         window::{Mode, Window},
-        Locator,
+        Game, Partition,
     },
+    settings::{SampleBy, Training},
     Result,
 };
 use crate::game::Sampler;
@@ -15,8 +16,7 @@ use std::collections::{BTreeMap, HashSet};
 
 #[derive(Serialize, Deserialize)]
 pub struct Draw {
-    #[serde(flatten)]
-    pub loc: Locator,
+    pub id: usize,
     pub index: usize,
 }
 
@@ -28,7 +28,7 @@ pub struct State {
     rated_rows: usize,
     blocked: usize,
     pub(super) pending: Option<Draw>,
-    pub exposure: BTreeMap<String, usize>,
+    pub decisions: usize,
 }
 
 impl State {
@@ -38,7 +38,7 @@ impl State {
             rated_rows: 0,
             blocked: 0,
             pending: None,
-            exposure: BTreeMap::new(),
+            decisions: 0,
         }
     }
 }
@@ -56,43 +56,75 @@ fn credit(fresh: usize, rate: f64) -> Result<(usize, f64)> {
     Ok((rows, fraction))
 }
 
-impl Window<'_> {
+/// Source quotas only schedule new games. The training split can contain
+/// games from any number of sources and runs, including partial games.
+enum Population<'a> {
+    Game(Vec<&'a Game>),
+    Decision(Vec<(usize, &'a Game)>),
+}
+
+impl<'a> Population<'a> {
+    fn new(games: &'a [Game], by: SampleBy) -> Self {
+        let train = games
+            .iter()
+            .filter(|g| g.partition == Some(Partition::Train));
+        match by {
+            SampleBy::Game => Self::Game(train.collect()),
+            SampleBy::Decision => Self::Decision(
+                train
+                    .scan(0, |end, game| {
+                        *end += game.retained.decisions;
+                        Some((*end, game))
+                    })
+                    .collect(),
+            ),
+        }
+    }
+
     fn pick(&self, rng: &mut Sampler) -> Option<Draw> {
-        let last = self.families.last()?;
-        let pick = rng.fraction() * last.end;
-        let i = self.families.partition_point(|f| f.end <= pick);
-        let family = self.families.get(i).unwrap_or(last);
-        let ends = &family.decision_ends;
-        let (game, index) = if let Some(&n) = ends.last() {
-            let offset = rng.index(n);
-            let i = ends.partition_point(|end| *end <= offset);
-            let base = if i == 0 { 0 } else { ends[i - 1] };
-            (&self.games[family.games[i]], offset - base)
-        } else {
-            let g = &self.games[family.games[rng.index(family.games.len())]];
-            (g, rng.index(g.retained.decisions))
+        let (game, offset) = match self {
+            Self::Game(games) => {
+                if games.is_empty() {
+                    return None;
+                }
+                let game = games[rng.index(games.len())];
+                (game, rng.index(game.retained.decisions))
+            }
+            Self::Decision(ends) => {
+                let slot = rng.index(ends.last()?.0);
+                let i = ends.partition_point(|&(end, _)| end <= slot);
+                let (end, game) = ends[i];
+                (game, slot - (end - game.retained.decisions))
+            }
         };
         Some(Draw {
-            loc: game.loc.clone(),
-            index: game.retained.first_decision + index,
+            id: game.id,
+            index: game.retained.first_decision + offset,
         })
     }
 }
 
 pub struct Draws<'a> {
     state: &'a mut State,
+    population: Population<'a>,
     waiting: bool,
     pub limit: usize,
     fraction: f64,
     deferred: usize,
     pub used: usize,
-    decisions: BTreeMap<String, usize>,
+    decisions: usize,
     batches: BTreeMap<(usize, usize), usize>,
     unique: HashSet<(usize, usize)>,
 }
 
 impl<'a> Draws<'a> {
-    pub fn new(state: &'a mut State, window: &Window, steps: usize, rate: f64) -> Result<Self> {
+    pub fn new(
+        state: &'a mut State,
+        window: &Window<'a>,
+        steps: usize,
+        training: &Training,
+    ) -> Result<Self> {
+        let rate = training.samples_per_fresh;
         let (limit, fraction) = match window.mode {
             Mode::Collecting => (0, credit(state.rated_rows, rate)?.1),
             Mode::SelfPlay if steps == 0 => (window.total_rows, 0.),
@@ -111,18 +143,19 @@ impl<'a> Draws<'a> {
         };
         Ok(Self {
             state,
+            population: Population::new(window.games, training.sample_by),
             waiting: window.mode == Mode::Collecting,
             limit,
             fraction,
             deferred: 0,
             used: 0,
-            decisions: BTreeMap::new(),
+            decisions: 0,
             batches: BTreeMap::new(),
             unique: HashSet::new(),
         })
     }
 
-    pub fn next(&mut self, window: &Window) -> Option<Draw> {
+    pub fn next(&mut self) -> Option<Draw> {
         if self.used == self.limit || self.deferred > 0 {
             return None;
         }
@@ -130,7 +163,7 @@ impl<'a> Draws<'a> {
             return Some(draw);
         }
         let mut rng = Sampler(self.state.rng);
-        let draw = window.pick(&mut rng)?;
+        let draw = self.population.pick(&mut rng)?;
         self.state.rng = rng.0;
         Some(draw)
     }
@@ -141,13 +174,9 @@ impl<'a> Draws<'a> {
             self.deferred = rows;
             return false;
         }
-        *self
-            .state
-            .exposure
-            .entry(draw.loc.family.clone())
-            .or_default() += 1;
-        self.unique.insert((draw.loc.id, draw.index));
-        *self.decisions.entry(draw.loc.family).or_default() += 1;
+        self.state.decisions += 1;
+        self.unique.insert((draw.id, draw.index));
+        self.decisions += 1;
         self.used += rows;
         true
     }

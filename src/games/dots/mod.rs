@@ -1,6 +1,8 @@
 mod ai;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) mod generator;
 use crate::{game::*, graph::Graph, moves::*, Id, Result};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::collections::HashSet;
 
 #[derive(serde::Serialize)]
@@ -43,42 +45,41 @@ pub struct Claims {
 fn edge<T: Ord + Copy>(a: T, b: T) -> [T; 2] {
     [a.min(b), a.max(b)]
 }
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub(crate) fn generated(mut setup: crate::generated::Generated) -> Result<(Value, Value)> {
-    let rules = &mut setup.rules;
-    let seed = setup.seed;
-    let Some(Value::String(selector)) = rules.remove("selector") else {
-        return Err("Provide a Cleg face selector.".into());
-    };
-    if rules.len() != 1 || !rules.contains_key("board") {
-        return Err("Only a selector is needed for a generated Dots board.".into());
-    }
-    let board = Graph::parse(rules["board"].clone())?;
-    let faces = crate::cleg::faces(board, &selector, seed)?;
-    setup.origin["selector"] = json!({"source":selector,"seed":seed});
-    rules.insert("faces".into(), json!(faces));
-    Ok(setup.flat("dots"))
-}
 
 impl Dots {
     pub fn new(mut config: Value) -> Result<Self> {
         if config.get("columns").is_some() || config.get("rows").is_some() {
             return Err("Use a board and faces instead of box dimensions.".into());
         }
-        match (config.get("board"), config.get("faces")) {
+        let (board, faces) = match (config.get("board"), config.get("faces")) {
+            (None, None) => (None, None),
+            (Some(board), Some(faces)) if !board.is_null() && !faces.is_null() => (
+                Some(Graph::parse(config["board"].take())?),
+                Some(
+                    serde_json::from_value(config["faces"].take())
+                        .map_err(|_| "Invalid board faces.")?,
+                ),
+            ),
+            _ => return Err("Supply both a board and faces.".into()),
+        };
+        Self::from_options(board, faces)
+    }
+
+    fn from_options(board: Option<Graph>, faces: Option<Vec<Vec<Id>>>) -> Result<Self> {
+        let (board, boundaries) = match (board, faces) {
             (None, None) => {
                 let graph = crate::cleg::preset(include_str!(
                     "../../../public/board_presets/rect_5_5.cleg"
                 ))?;
-                config["board"] = json!(graph.definition());
-                config["faces"] = json!(crate::cleg::faces(graph, "(all quad)", 0)?);
+                let faces = crate::cleg::faces(graph.clone(), "(all quad)", 0)?
+                    .into_iter()
+                    .map(|row| row.into_iter().map(Id::from).collect())
+                    .collect();
+                (graph, faces)
             }
-            (Some(board), Some(faces)) if !board.is_null() && !faces.is_null() => {}
+            (Some(board), Some(faces)) => (board, faces),
             _ => return Err("Supply both a board and faces.".into()),
-        }
-        let board = Graph::parse(config["board"].take())?;
-        let boundaries: Vec<Vec<Id>> =
-            serde_json::from_value(config["faces"].take()).map_err(|_| "Invalid board faces.")?;
+        };
         if boundaries.is_empty() {
             return Err("A custom board needs at least one face.".into());
         }

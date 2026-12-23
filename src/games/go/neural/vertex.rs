@@ -3,10 +3,7 @@
 use super::{
     bits, clamp_scale, color_fields, reserve_history, Descriptor, InputLayout, Result, State,
 };
-use crate::go::{
-    config::{Config, Turn},
-    World,
-};
+use crate::go::{config::Turn, World};
 use std::ops::Range;
 
 pub(super) struct VertexLayout {
@@ -28,11 +25,10 @@ fn occupancy_fields(names: &mut Vec<String>, name: &str, colors: usize) {
 
 impl VertexLayout {
     pub(super) fn new(
-        c: &Config,
+        colors: usize,
         input: &Descriptor,
         expected: Option<&InputLayout>,
     ) -> Result<(Self, Vec<String>)> {
-        let colors = c.stones.len();
         let bound = input.n_bound;
         let steps = input.past_occu.unwrap_or(0);
         let mut names = vec![];

@@ -27,9 +27,9 @@ pub(super) enum FailedPlacement {
 #[derive(Deserialize, Serialize)]
 #[serde(default, rename_all = "camelCase")]
 pub(super) struct Settings {
-    players: usize,
+    pub(super) players: usize,
     #[serde(deserialize_with = "group_sizes")]
-    group_sizes: Vec<u64>,
+    pub(super) group_sizes: Vec<u64>,
     pub resolution: Resolution,
     pub resolve_same_color: bool,
     pub touch_autocollapse: bool,
@@ -56,46 +56,53 @@ fn group_sizes<'de, D: serde::Deserializer<'de>>(
 ) -> std::result::Result<Vec<u64>, D::Error> {
     use serde::de::Error;
     const INVALID: &str = "Enter one or more positive integer group sizes.";
-    let mut sizes = Vec::<u64>::deserialize(input).map_err(|_| D::Error::custom(INVALID))?;
-    if sizes.is_empty() || sizes.contains(&0) {
-        return Err(D::Error::custom(INVALID));
-    }
-    sizes.sort_unstable();
-    sizes.dedup();
-    Ok(sizes)
+    Vec::<u64>::deserialize(input).map_err(|_| D::Error::custom(INVALID))
 }
 
 impl Quantum {
     pub fn new(mut config: Value) -> Result<Self> {
-        let board = match config.as_object_mut().and_then(|c| c.remove("board")) {
-            Some(board) => crate::graph::Graph::parse(board)?,
+        let board = config
+            .as_object_mut()
+            .and_then(|c| c.remove("board"))
+            .map(crate::graph::Graph::parse)
+            .transpose()?;
+        let rules: Settings = serde_json::from_value(config)
+            .map_err(|e| format!("Invalid Quantum Go settings. {e}"))?;
+        Self::from_options(board, rules)
+    }
+
+    pub(super) fn from_options(
+        board: Option<crate::graph::Graph>,
+        mut rules: Settings,
+    ) -> Result<Self> {
+        let board = match board {
+            Some(board) => board,
             None => {
                 crate::cleg::preset(include_str!("../../../public/board_presets/rect_9_9.cleg"))?
             }
         };
-        let rules: Settings = serde_json::from_value(config)
-            .map_err(|e| format!("Invalid Quantum Go settings. {e}"))?;
+        if rules.group_sizes.is_empty() || rules.group_sizes.contains(&0) {
+            return Err("Enter one or more positive integer group sizes.".into());
+        }
+        rules.group_sizes.sort_unstable();
+        rules.group_sizes.dedup();
         let players = rules.players;
         if !(2..=4).contains(&players) {
             return Err("Quantum Go supports 2 to 4 players.".into());
         }
         let stones = &["#282929", "#f9f5e8", "#b44640", "#385d9c"][..players];
-        let turns: Vec<_> = (0..players)
-            .map(|p| json!({"player":p,"stones":[p+1]}))
-            .collect();
-        let mut go = Go::on_board(
-            board,
-            json!({
-                "seatCount":players,"stones":stones,"turns":turns,
-                "scoreRule":"area", "komi":if players == 2 {vec![0,4]} else {vec![0;players]}
-            }),
-        )?;
+        let komi = if players == 2 {
+            vec![0., 4.]
+        } else {
+            vec![0.; players]
+        };
+        let mut go = Go::alternating(board, stones.iter().map(|s| s.to_string()).collect(), komi)?;
         go.info.id = GameId::QuantumGo;
         go.info.title = "Quantum Go".into();
         go.info.version = 3;
         go.info.palette.clear();
         go.info.settings.extend([
-            Setting::new("Turns per cycle", turns.len().to_string()),
+            Setting::new("Turns per cycle", players.to_string()),
             Setting::new(
                 "Allowed group sizes",
                 rules

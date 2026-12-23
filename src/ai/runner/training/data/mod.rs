@@ -1,6 +1,6 @@
 //! A dataset contains a bounded index of verified games. Sampling and
 //! validation share the same store of finalized training records.
-pub mod coverage;
+mod coverage;
 mod features;
 pub use features::Records;
 mod retention;
@@ -27,13 +27,6 @@ use std::collections::BTreeMap;
 pub const FORMAT: &str = "boards-dataset-v10";
 pub type TaskKey = (String, String, usize);
 
-#[derive(Clone, Serialize, Deserialize)]
-pub struct Locator {
-    /// Run-local storage key. Online training appends in completion order.
-    pub id: usize,
-    pub family: String,
-}
-
 #[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Partition {
@@ -46,8 +39,8 @@ pub enum Partition {
 #[serde(rename_all = "camelCase")]
 pub struct Game {
     pub key: TaskKey,
-    #[serde(flatten)]
-    pub loc: Locator,
+    /// Run-local storage key. Online training appends in completion order.
+    pub id: usize,
     pub partition: Option<Partition>,
     pub retained: Retained,
     pub size: usize,
@@ -96,13 +89,9 @@ impl Game {
     ) -> Result<Self> {
         let events = stats::event_counts(&r);
         let board_seed = r.origin.board_seed();
-        let loc = Locator {
-            id,
-            family: r.origin.family,
-        };
         Ok(Game {
             key: (r.run, r.split, r.index),
-            loc,
+            id,
             partition: None,
             retained,
             size,

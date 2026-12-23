@@ -11,7 +11,7 @@ class Runs(RunnerCase):
         cfg = small_go()
         cfg["search"]["games"] = 1
         cfg["training"].update(validation=0, steps=2)
-        cfg["sources"][0]["recipe"]["rules"]["forcedPassOnly"] = True
+        cfg["sources"][0]["gameConfigGenerator"]["rules"]["forcedPassOnly"] = True
         cfg["gameConfigMatcher"]["forcedPassOnly"]["values"] = [True]
         run = self.train("threshold", cfg, "--min-rows", 4, "--verbosity", 0)
         self.assertEqual(self.training_output, "")
@@ -34,9 +34,8 @@ class Runs(RunnerCase):
         data = load(second / "dataset.json")
         self.assertEqual(data["totals"], dict(training=9, uniform=9, validation=0))
         self.assertEqual((data["windowRows"], data["freshTrainingRows"]), (4, 6))
-        family = data["coverage"]["families"]["source:0"]
-        self.assertEqual((family["fresh"]["rows"], family["train"]["rows"]), (6, 4))
-        self.assertEqual(family["train"]["prefixes"]["0"]["rows"], 4)
+        self.assertEqual(data["summary"]["rows"], 6)
+        self.assertEqual(sum(g["retained"]["prefixes"]["0"]["rows"] for g in data["games"]), 4)
         self.assertEqual([(g["id"], g["retained"]["firstDecision"]) for g in data["games"]], [(1, 2), (2, 0)])
         metrics = load(second / "metrics.json")["training"]
         self.assertEqual(metrics["sampleLimit"], 9)
@@ -69,14 +68,14 @@ class Runs(RunnerCase):
         self.train("missing", cfg, error="gameConfigMatcher")
         cfg["gameConfigMatcher"] = matcher
         second = copy.deepcopy(cfg["sources"][0])
-        second["recipe"]["rules"]["komi"] = [0, 3.5]
+        second["gameConfigGenerator"]["rules"]["komi"][1] = 3.5
         cfg["sources"].append(second)
-        self.train("outside", cfg, error="Source 1: The declared source is outside gameConfigMatcher")
+        self.train("outside", cfg, error="Source 1: Generated komi[1] is outside gameConfigMatcher")
 
     def test_empty_collections_keep_teacher_and_advance_schedule(self):
         cfg = small_go()
         short = copy.deepcopy(cfg["sources"][0])
-        short["recipe"]["rules"]["maxPlies"] = 1
+        short["gameConfigGenerator"]["rules"]["maxPlies"] = 1
         cfg["sources"].insert(0, short)
         cfg["training"].update(validation=0, minRows=1)
         cfg["search"].update(games=1, opening=1)
@@ -104,10 +103,10 @@ class Runs(RunnerCase):
     def test_live_game_crosses_a_model_change_at_a_ply_boundary(self):
         cfg = small_go()
         long, = cfg["sources"]
-        long["recipe"]["rules"].update(forcedPassOnly=True, maxPlies=2)
+        long["gameConfigGenerator"]["rules"].update(forcedPassOnly=True, maxPlies=2)
         cfg["gameConfigMatcher"]["forcedPassOnly"]["values"] = [True]
         short = copy.deepcopy(long)
-        short["recipe"]["rules"]["maxPlies"] = 1
+        short["gameConfigGenerator"]["rules"]["maxPlies"] = 1
         # Draw 0 trains the first network. Draw 2 finishes before draw 1,
         # which then finishes its last ply alongside draw 3 on the next model.
         cfg["sources"] = [short, long, short]
@@ -195,8 +194,8 @@ class Runs(RunnerCase):
 
     def test_deferred_move_survives_restart_and_eviction(self):
         cfg = small_go()
-        cfg["seed"] = 11  # After the first fit, draw the two-prefix move, then the one-prefix move.
-        rules = cfg["sources"][0]["recipe"]["rules"]
+        cfg["seed"] = 5  # After the first fit, draw the two-prefix move, then the one-prefix move.
+        rules = cfg["sources"][0]["gameConfigGenerator"]["rules"]
         rules.update(forcedPassOnly=True, maxPlies=2)
         rules["turns"][0]["stones"] = [1, 2]
         matcher = cfg["gameConfigMatcher"]
@@ -232,20 +231,20 @@ class Runs(RunnerCase):
         model = json.loads(next(p.value for p in metadata if p.key == "boards"))
         self.assertEqual(model["gameConfigMatcher"], load(run / "run.json")["spec"]["gameConfigMatcher"])
         provenance = json.loads(next(p.value for p in metadata if p.key == "boards.training"))
-        self.assertEqual(provenance["drawsThisRun"], {"source:0": 4})
+        self.assertEqual(provenance["drawsThisRun"], 4)
 
     def test_game_split_and_zero_weight_ownership_transfer(self):
         import torch
         cfg = small_go()
 
         def rectangle(width):
-            recipe = copy.deepcopy(cfg["sources"][0]["recipe"])
-            recipe["board"]["source"] = f"rectB({width}, 4);"
-            return recipe
+            generator = copy.deepcopy(cfg["sources"][0]["gameConfigGenerator"])
+            generator["board"]["source"] = f"rectB({width}, 4);"
+            return generator
 
         cfg["gameConfigMatcher"]["cleg"] = [rectangle(n)["board"]["source"] for n in (4, 5, 6)]
-        cfg["sources"] = [dict(family=str(n), recipe=rectangle(n)) for n in (4, 5)]
-        cfg["training"].update(minRows=9, familyWeights={"4": 2, "5": 5}, sampleBy="decision")
+        cfg["sources"] = [dict(gameConfigGenerator=rectangle(n)) for n in (4, 5)]
+        cfg["training"].update(minRows=9, sampleBy="decision")
         first = self.train("coverage", cfg) / "i-000001"
         dataset = load(first / "dataset.json")
         self.assertEqual(dataset["totals"], dict(training=9, uniform=9, validation=3))
@@ -261,7 +260,6 @@ class Runs(RunnerCase):
         phases = [v for k, v in valid.items() if k.startswith("phase.")]
         self.assertEqual(sum(s["rows"] for s in phases), valid["overall"]["rows"])
         self.assertTrue(all("valueShort" in s and "valueShortFinal" in s for s in phases))
-        self.assertAlmostEqual(coverage["families"]["4"]["probability"], 2 / 7)
         cfg["training"]["ownership"] = 0
         cfg["network"]["auxiliary"] = False
         self.train("changed-head", cfg, "--warm-start", first / "candidate.pt", error="network.auxiliary")
@@ -283,12 +281,12 @@ class Runs(RunnerCase):
         torch.testing.assert_close(live, original, rtol=0, atol=0)
         self.assertEqual(set(checkpoint), {"live", "optimizer", "averagedSteps"})
 
-    def test_offline_union_preserves_explicit_partitions_and_family_weights(self):
+    def test_offline_union_preserves_explicit_partitions_and_source_indices(self):
         cfg = small_go()
         source, = cfg["sources"]
-        cfg["sources"] = [dict(source, family=f) for f in ("rare", "common")]
+        cfg["sources"] = [dict(source, weight=2), source]
         cfg["search"]["games"] = 6
-        cfg["training"].update(minRows=5, familyWeights={"rare": 3})
+        cfg["training"]["minRows"] = 5
         parent = self.train("producer", cfg)
         work = parent / "i-000001"
         saved = load(work / "dataset.json")
@@ -296,11 +294,10 @@ class Runs(RunnerCase):
         restricted = copy.deepcopy(cfg)
         restricted["gameConfigMatcher"]["maxPlies"] = {"kind": "oneOf", "values": [7]}
         for item in restricted["sources"]:
-            item["recipe"]["rules"]["maxPlies"] = 7
+            item["gameConfigGenerator"]["rules"]["maxPlies"] = 7
         self.train("outside-import", restricted, "--retrain", raw[0], error="does not match this go setup")
-        cfg["sources"].reverse()
-        cfg["sources"].append(dict(source, family="absent"))
-        cfg["training"]["familyWeights"]["absent"] = 9
+        # Only the producer's source indices have meaning for imported games.
+        cfg["sources"] = [source]
         cfg["seed"] += 1
         inputs = [*raw, work / "dataset.json", raw[0]]
         child = self.train("warm", cfg, "--warm-start", work / "candidate.pt", "--retrain", *inputs)
@@ -310,10 +307,8 @@ class Runs(RunnerCase):
         partitions = {tuple(g["key"]): g["partition"] for g in games}
         for g in saved["games"]:
             self.assertEqual(partitions[tuple(g["key"])], g["partition"])
-        self.assertEqual(coverage["families"]["rare"]["probability"], 0.75)
-        self.assertEqual(coverage["families"]["absent"]["probability"], 0)
-        self.assertEqual([s["family"] for s in coverage["sources"] if s["status"] == "missing"], ["absent"])
-        self.assertEqual([g["family"] for g in games], ["rare", "common"] * 3)
+        self.assertEqual([(s["source"], s["fresh"]) for s in coverage["sources"]], [(0, 4), (1, 2)])
+        self.assertEqual([g["source"] for g in games], [0, 0, 1] * 2)
         conflict = copy.deepcopy(saved)
         first = conflict["games"][0]
         first["partition"] = "valid" if first["partition"] == "train" else "train"
@@ -359,7 +354,7 @@ class Runs(RunnerCase):
         tree = dict(load(saved), head=0)
         shorter = copy.deepcopy(tree)
         shorter["tree"]["nodes"].pop()
-        cfg["sources"] = [dict(recipe=r, family="branch") for r in (shorter, tree)]
+        cfg["sources"] = [dict(savedGame=r) for r in (shorter, tree)]
         branch = self.train("branch", cfg)
         games = load(branch / "i-000001/dataset.json")["games"]
         self.assertEqual({g["source"] for g in games}, {0, 1})
@@ -387,8 +382,13 @@ class Runs(RunnerCase):
                     "--games-per-worker", 2)
         records = sorted(map(json.loads, play.read_bytes().splitlines()), key=lambda r: r["index"])
         self.assertEqual([r["origin"]["source"] for r in records], [0, 0, 1])
-        self.invoke("replay", "--input", play, "--audit", settings)
-        self.invoke("replay", "--input", work / result["path"], "--audit", settings)
+        paired = (work / result["path"]).read_bytes()
+        matches = sorted(map(json.loads, paired.splitlines()), key=lambda r: r["index"])
+        self.assertEqual([r["origin"]["source"] for r in matches], [0, 0, 1, 1])
+        # A single audit switches schedules by task type, even out of order.
+        mixed = self.base / "mixed.jsonl"
+        mixed.write_bytes(b"\n".join(reversed((play.read_bytes() + paired).splitlines())) + b"\n")
+        self.invoke("replay", "--input", mixed, "--audit", settings)
         path = self.base / "one.jsonl"
         self.invoke("match", "--output", path, "--config", settings, "--model", work / "candidate.onnx",
                     "--against", "random-no-eye-fill", "--opening", 2, "--visits", 3, "--games", 2, "--start-index", 2)

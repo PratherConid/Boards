@@ -157,7 +157,6 @@ impl GameOperation for Replay<'_> {
 }
 
 fn check_header<G: Evaluate>(r: &Record, game: &G) -> Result<()> {
-    r.origin.validate()?;
     if r.format != record::FORMAT
         || r.streams != streams::VERSION
         || r.rules_version != game.info().version

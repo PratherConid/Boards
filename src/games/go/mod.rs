@@ -22,7 +22,7 @@ use algo::GoAlgoState;
 use config::Config;
 use history::{History, HistoryManager};
 use movement::{Legal, Placement};
-#[cfg(any(test, all(feature = "training", not(target_arch = "wasm32"))))]
+#[cfg(test)]
 use serde_json::json;
 use serde_json::Value;
 
@@ -98,34 +98,50 @@ pub struct State {
     legal: Legal,
 }
 
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub(crate) fn generated(mut setup: crate::generated::Generated) -> (Value, Value) {
-    setup
-        .rules
-        .insert("cleg".into(), setup.origin["program"].clone());
-    (json!({"game":"go","rules":setup.rules}), setup.origin)
-}
-
 impl Go {
     pub fn new(mut raw: Value) -> Result<Self> {
-        let board =
-            crate::graph::Graph::parse(raw.get_mut("board").ok_or("Go needs a board.")?.take())?;
-        Self::on_board(board, raw)
+        let board = raw
+            .as_object_mut()
+            .and_then(|r| r.remove("board"))
+            .ok_or("Go needs a board.")?;
+        let board = crate::graph::Graph::parse(board)?;
+        let config = Config::read(raw, board.len())?;
+        Self::on_board(board, config)
     }
-    pub(crate) fn on_board(board: crate::graph::Graph, raw: Value) -> Result<Self> {
-        let config = Config::rules(raw, Some(board.len()))?;
+
+    pub(crate) fn alternating(
+        board: crate::graph::Graph,
+        stones: Vec<String>,
+        komi: Vec<f64>,
+    ) -> Result<Self> {
+        let rules = config::Rules::alternating(board.len(), stones, komi);
+        Self::on_board(
+            board,
+            Config {
+                cleg: None,
+                program: None,
+                rules,
+            },
+        )
+    }
+
+    fn on_board(board: crate::graph::Graph, mut config: Config) -> Result<Self> {
+        config.validate(board.len())?;
         let info = config.info(board);
-        let history = HistoryManager::new(config.ko_rule);
+        let history = HistoryManager::new(config.rules.ko_rule);
         Ok(Self {
             config: std::rc::Rc::new(config),
             info,
             history,
         })
     }
+    fn rules(&self) -> &config::Rules {
+        &self.config.rules
+    }
     pub fn start(&self) -> World {
-        let n = self.config.seat_count;
-        let m = self.config.stones.len();
-        let board = GoAlgoState::new(&self.info.board, &self.config.setup);
+        let n = self.rules().seat_count;
+        let m = self.rules().stones.len();
+        let board = GoAlgoState::new(&self.info.board, &self.rules().setup);
         World {
             history: self.history.start(&board),
             board,
@@ -140,7 +156,7 @@ impl Go {
         self.history.after_rollback(worlds.map(|w| &w.history))
     }
     pub fn outcome(&self, world: &World, ply: usize) -> Option<Outcome> {
-        let cfg = &self.config;
+        let cfg = self.rules();
         let remaining: Vec<_> = (0..cfg.seat_count)
             .filter(|&s| !world.resigned.contains(&s.into()))
             .collect();
@@ -171,7 +187,7 @@ impl Go {
         }
     }
     fn position(&self, world: World, ply: usize) -> Position<State> {
-        let cfg = &self.config;
+        let cfg = self.rules();
         let result = self.outcome(&world, ply);
         let legal = if result.is_some() {
             Legal::default()
@@ -198,7 +214,7 @@ impl Go {
     }
     fn complete_placement(&self, p: &Position<State>, m: &Placement) -> Choice {
         let mut actions = vec![m.site()];
-        let turn = &self.config.turns[p.ply % self.config.turns.len()];
+        let turn = &self.rules().turns[p.ply % self.rules().turns.len()];
         if turn.stones.len() > 1 && self.selected(&p.state.legal, &actions).is_none() {
             actions.push(self.info.board.len() + m.color_index());
         }
@@ -321,7 +337,7 @@ impl Game for Go {
         let world = &p.state.world;
         let legal = &p.state.legal;
         let next = if choice.selections.is_empty() && legal.pass_allowed {
-            self.pass(world, p.ply, world.passes + 1 < self.config.turns.len())
+            self.pass(world, p.ply, world.passes + 1 < self.rules().turns.len())
         } else {
             let m = self
                 .selected(legal, &choice.offsets())

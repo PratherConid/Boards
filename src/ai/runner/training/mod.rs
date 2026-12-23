@@ -51,6 +51,16 @@ fn new_folder(path: &Path) -> Result<PathBuf> {
     Ok(folder)
 }
 
+/// Both self-play and evaluation use the same prepared game sources.
+/// Only self-play carries live games between iterations.
+struct Play<'a> {
+    run: &'a Run,
+    store: &'a Store,
+    runtime: &'a runner::runtime::Runtime,
+    pool: runner::schedule::Pool,
+    generator: runner::driver::Driver,
+}
+
 pub(super) fn train(args: Args) -> Result<()> {
     args.runtime.validate()?;
     args.check_offline(!args.retrain.is_empty())?;
@@ -67,6 +77,7 @@ pub(super) fn train(args: Args) -> Result<()> {
         model,
         mut learner,
         mut writer,
+        pool,
     } = run::open(&store, &args)?;
     log.setup(&args, &run);
     let cfg = &run.settings;
@@ -95,22 +106,21 @@ pub(super) fn train(args: Args) -> Result<()> {
         (trainer, Some(snapshot))
     };
     let mut buffer = ReplayBuffer::open(records, &store, snapshot);
-    let mut collector = collection::Collector::new(&run, &store, rt);
+    let mut play = Play {
+        run: &run,
+        store: &store,
+        runtime: rt,
+        pool,
+        generator: Default::default(),
+    };
     while progress.iteration < args.iterations.get() {
         let started = Instant::now();
         let work = store.iteration(progress.iteration + 1);
         let log = log.iteration(&work, args.iterations.get());
         files::directory(&work.folder)?;
-        let collected = collector.collect(&work, &mut buffer.records, &progress, log)?;
+        let collected = play.collect(&work, &mut buffer.records, &progress, log)?;
         let games = collected.games.len();
-        let window = buffer.freeze(
-            &work,
-            cfg.seed,
-            &run.catalog,
-            collected.games,
-            !run.retrain.is_empty(),
-            trainer.pending_game(),
-        )?;
+        let window = buffer.freeze(&work, &run, collected.games, trainer.pending_game())?;
         log.data(games, &window, cfg.training.min_rows);
         let fit = trainer.optimize(cfg, &window, log)?;
         if !fit.trained && window.mode == Mode::Offline {
@@ -141,7 +151,7 @@ pub(super) fn train(args: Args) -> Result<()> {
             trainer.export_onnx(&run, path, &window)
         })?;
         let promoted = evaluation
-            .map(|gate| promotion::compare(gate, rt, &run, &store, &work, progress.incumbent, log))
+            .map(|gate| play.compare(gate, &work, progress.incumbent, log))
             .transpose()?;
         progress = writer.publish(
             &run.id,

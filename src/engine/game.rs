@@ -8,6 +8,14 @@ pub use crate::{
 use crate::{moves::*, Id, Result};
 use serde::Serialize;
 
+/// Apply a field's default only on omission. If present, even a JSON null
+/// must deserialize as the declared type.
+pub(crate) fn present<'de, T: serde::Deserialize<'de>, D: serde::Deserializer<'de>>(
+    d: D,
+) -> std::result::Result<Option<T>, D::Error> {
+    T::deserialize(d).map(Some)
+}
+
 /// A replayable opening. Games expose validated settings and concrete starting
 /// positions. Requests, generator seeds and presentation metadata stay separate.
 #[derive(Serialize)]

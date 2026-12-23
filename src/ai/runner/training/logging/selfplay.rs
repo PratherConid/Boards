@@ -127,8 +127,8 @@ impl SelfPlay<'_> {
             .map(|s| format!("   boardSeed={s}"))
             .unwrap_or_default();
         self.log.line(format_args!(
-            "Game {}   target={}   task={}   model={}   family={}   vertices={}{}   {details}   rows={}   elapsed={elapsed:.1}s{}",
-            self.recovered + fresh, self.total, game.key.2, self.model, json!(game.loc.family),
+            "Game {}   target={}   task={}   model={}   source={}   vertices={}{}   {details}   rows={}   elapsed={elapsed:.1}s{}",
+            self.recovered + fresh, self.total, game.key.2, self.model, game.source,
             game.size, seed, game.retained.rows, self.eta(elapsed, fresh)
         ));
     }

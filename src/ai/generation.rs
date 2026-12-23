@@ -1,148 +1,224 @@
-//! Distributions used by training sources. Checking their support is a
-//! deterministic operation and never requires a random stream.
-use super::matching;
+//! Typed templates for fresh games. A choice at a container selects one
+//! template. Only then do the fields of the selected template draw.
+mod range;
+
 use crate::{game::Sampler, sampling::WeightedIndex, Result};
-use bigdecimal::{BigDecimal, ToPrimitive};
-use serde::Deserialize;
+use range::{RealRange, Steps};
+use serde::{de::DeserializeOwned, Deserialize, Deserializer};
+use serde_json::Value;
+use std::{convert::Infallible, fmt::Write};
+
+/// Each field or array element owns a stream. A fixed container and its
+/// shorthand have identical paths. Only random nodes request a sampler.
+pub struct Draw<'a> {
+    stream: &'a dyn Fn(&str) -> Sampler,
+    path: String,
+}
+
+impl<'a> Draw<'a> {
+    pub fn new(stream: &'a dyn Fn(&str) -> Sampler) -> Self {
+        Self {
+            stream,
+            path: String::new(),
+        }
+    }
+
+    pub fn field<T: Resolve>(&mut self, name: &str, value: &T) -> T::Output {
+        let start = self.path.len();
+        if start != 0 {
+            self.path.push('.');
+        }
+        self.path.push_str(name);
+        let result = value.resolve(self);
+        self.path.truncate(start);
+        result
+    }
+
+    fn sampler(&self) -> Sampler {
+        (self.stream)(&self.path)
+    }
+}
+
+/// A game supplies a typed template for each compound field. Only numeric
+/// types support intervals. Other templates use Infallible for Range.
+pub trait Resolve: Sized {
+    type Output;
+    type Range: Interval<Self>;
+
+    fn resolve(&self, draw: &mut Draw<'_>) -> Self::Output;
+}
+
+pub trait Interval<T>: Sized {
+    fn discrete(_: T, _: T, _: T) -> Result<Self> {
+        Err("This field only supports fixed and weightedChoice.".into())
+    }
+
+    fn uniform(_: T, _: T) -> Result<Self> {
+        Err("Only real numbers support continuous uniform sampling.".into())
+    }
+
+    fn sample(&self, rng: Sampler) -> T;
+}
+
+impl<T> Interval<T> for Infallible {
+    fn sample(&self, _: Sampler) -> T {
+        match *self {}
+    }
+}
+
+/// The elements of a generated vector can themselves be generators.
+pub type GeneratedVec<T> = Generator<Vec<T>>;
+
+pub enum Generator<T: Resolve> {
+    Fixed(T),
+    WeightedChoice {
+        values: Vec<T>,
+        weights: WeightedIndex,
+    },
+    Range(T::Range),
+}
+
+impl<T: Resolve + Default> Default for Generator<T> {
+    fn default() -> Self {
+        Self::Fixed(T::default())
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
-enum Spec<T> {
-    Fixed { value: T },
-    WeightedChoice { values: Vec<T>, weights: Vec<u64> },
-    Uniform { min: f64, max: f64 },
-    DiscreteUniform { min: f64, max: f64, step: f64 },
+enum Spec {
+    Fixed {
+        value: Value,
+    },
+    WeightedChoice {
+        values: Vec<Value>,
+        weights: Vec<u64>,
+    },
+    DiscreteUniform {
+        min: Value,
+        max: Value,
+        step: Value,
+    },
+    Uniform {
+        min: Value,
+        max: Value,
+    },
 }
 
-#[derive(Deserialize)]
-#[serde(try_from = "Spec<T>", bound(deserialize = "T: Deserialize<'de>"))]
-pub enum Choice<T> {
-    Fixed(T),
-    Weighted(Vec<T>, WeightedIndex),
-}
+impl<T: Resolve> Generator<T> {
+    pub fn read(value: Value) -> Result<Self>
+    where
+        T: DeserializeOwned,
+    {
+        Self::read_with(value, |v| {
+            serde_json::from_value(v).map_err(|e| e.to_string())
+        })
+    }
 
-impl<T> TryFrom<Spec<T>> for Choice<T> {
-    type Error = String;
-
-    fn try_from(spec: Spec<T>) -> Result<Self> {
-        match spec {
-            Spec::Fixed { value } => Ok(Self::Fixed(value)),
+    pub fn read_with(value: Value, parse: impl Fn(Value) -> Result<T>) -> Result<Self> {
+        // Only typed generator positions reserve the tag. A literal array
+        // or object still deserializes its children through their own types.
+        if value.get("kind").is_none() {
+            return parse(value).map(Self::Fixed);
+        }
+        match serde_json::from_value::<Spec>(value).map_err(|e| e.to_string())? {
+            Spec::Fixed { value } => parse(value).map(Self::Fixed),
             Spec::WeightedChoice { values, weights } => {
                 if values.len() != weights.len() {
                     return Err("Give each value exactly one weight.".into());
                 }
-                Ok(Self::Weighted(values, WeightedIndex::new(weights)?))
+                let weights = WeightedIndex::new(weights)?;
+                let values = values.into_iter().map(parse).collect::<Result<_>>()?;
+                Ok(Self::WeightedChoice { values, weights })
             }
-            _ => Err("This field only supports fixed and weightedChoice.".into()),
-        }
-    }
-}
-
-impl<T: Copy> Choice<T> {
-    pub fn draw(&self, mut rng: Sampler) -> T {
-        match self {
-            Self::Fixed(v) => *v,
-            Self::Weighted(values, weights) => values[weights.draw(&mut rng)],
-        }
-    }
-
-    pub fn all(&self, test: impl Fn(&T) -> bool) -> bool {
-        match self {
-            Self::Fixed(v) => test(v),
-            Self::Weighted(values, _) => values.iter().all(test),
-        }
-    }
-}
-
-#[derive(Deserialize)]
-#[serde(try_from = "Spec<f64>")]
-pub enum Number {
-    Choice(Choice<f64>),
-    Uniform { min: f64, max: f64 },
-    DiscreteUniform(Grid),
-}
-
-/// Keep decimal steps exact up to the conversion to a concrete game value.
-/// For example the fourth point starting at 0 with step 0.1 must match 0.3.
-pub struct Grid {
-    min: BigDecimal,
-    step: BigDecimal,
-    count: u64,
-}
-
-impl Grid {
-    fn new(min: f64, max: f64, step: f64) -> Result<Self> {
-        if step <= 0. {
-            return Err("A discreteUniform step must be positive.".into());
-        }
-        let decimal = |v: f64| {
-            v.to_string()
-                .parse::<BigDecimal>()
-                .map_err(|e| e.to_string())
-        };
-        let min = decimal(min)?;
-        let step = decimal(step)?;
-        let span = decimal(max)? - &min;
-        let count = ((&span - &span % &step) / &step)
-            .to_u64()
-            .and_then(|n| n.checked_add(1))
-            .ok_or("Too many discreteUniform values for a 64-bit draw.")?;
-        Ok(Self { min, step, count })
-    }
-
-    fn at(&self, index: u64) -> f64 {
-        (&self.min + &self.step * index)
-            .to_f64()
-            .expect("bounded decimal")
-    }
-}
-
-impl TryFrom<Spec<f64>> for Number {
-    type Error = String;
-
-    fn try_from(spec: Spec<f64>) -> Result<Self> {
-        match spec {
-            Spec::Uniform { min, max } | Spec::DiscreteUniform { min, max, .. } if min > max => {
-                Err("A generator needs min <= max.".into())
-            }
-            Spec::Uniform { min, max } => Ok(Self::Uniform { min, max }),
             Spec::DiscreteUniform { min, max, step } => {
-                Grid::new(min, max, step).map(Self::DiscreteUniform)
+                T::Range::discrete(parse(min)?, parse(max)?, parse(step)?).map(Self::Range)
             }
-            choice => Choice::try_from(choice).map(Self::Choice),
+            Spec::Uniform { min, max } => {
+                T::Range::uniform(parse(min)?, parse(max)?).map(Self::Range)
+            }
         }
     }
 }
 
-impl Number {
-    /// The game supplies a contiguous numeric domain.
-    pub fn within(&self, valid: impl Fn(f64) -> bool) -> bool {
-        match self {
-            Self::Choice(c) => c.all(|&n| valid(n)),
-            Self::Uniform { min, max } => valid(*min) && valid(*max),
-            Self::DiscreteUniform(g) => valid(g.at(0)) && valid(g.at(g.count - 1)),
-        }
+impl<'de, T: Resolve + DeserializeOwned> Deserialize<'de> for Generator<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        Self::read(Value::deserialize(d)?).map_err(serde::de::Error::custom)
     }
+}
 
-    pub fn draw(&self, mut rng: Sampler) -> f64 {
+impl<T: Resolve<Range = Infallible>> Generator<T> {
+    /// Inspect all alternatives for a structural or categorical field.
+    pub fn alternatives(&self) -> &[T] {
         match self {
-            Self::Choice(c) => c.draw(rng),
-            Self::Uniform { min, max } => {
-                let t = rng.fraction();
-                ((1. - t) * min + t * max).clamp(*min, *max)
-            }
-            Self::DiscreteUniform(g) => g.at(rng.index_u64(g.count)),
-        }
-    }
-
-    pub fn covered_by(&self, matcher: &matching::Number<f64>) -> bool {
-        use matching::Number::OneOf;
-        match (self, matcher) {
-            (Self::Uniform { min, max }, OneOf { .. }) if min != max => false,
-            (Self::DiscreteUniform(g), OneOf { values }) => {
-                g.count <= values.len() as u64 && (0..g.count).all(|i| matcher.matches(g.at(i)))
-            }
-            _ => self.within(|n| matcher.matches(n)),
+            Self::Fixed(value) => std::slice::from_ref(value),
+            Self::WeightedChoice { values, .. } => values,
+            Self::Range(never) => match *never {},
         }
     }
 }
+
+impl<T: Resolve> Resolve for Generator<T> {
+    type Output = T::Output;
+    type Range = Infallible;
+
+    fn resolve(&self, draw: &mut Draw<'_>) -> Self::Output {
+        match self {
+            Self::Fixed(value) => value.resolve(draw),
+            Self::WeightedChoice { values, weights } => {
+                values[weights.draw(&mut draw.sampler())].resolve(draw)
+            }
+            Self::Range(range) => range.sample(draw.sampler()).resolve(draw),
+        }
+    }
+}
+
+impl<T: Resolve> Resolve for Vec<T> {
+    type Output = Vec<T::Output>;
+    type Range = Infallible;
+
+    fn resolve(&self, draw: &mut Draw<'_>) -> Self::Output {
+        let start = draw.path.len();
+        self.iter()
+            .enumerate()
+            .map(|(i, value)| {
+                write!(draw.path, "[{i}]").unwrap();
+                let result = value.resolve(draw);
+                draw.path.truncate(start);
+                result
+            })
+            .collect()
+    }
+}
+
+/// Categorical fields resolve directly to a value of their game-defined type.
+pub trait Literal: Clone {}
+
+impl<T: Literal> Resolve for T {
+    type Output = Self;
+    type Range = Infallible;
+    fn resolve(&self, _: &mut Draw<'_>) -> Self {
+        self.clone()
+    }
+}
+
+impl Literal for bool {}
+impl Literal for char {}
+impl Literal for String {}
+
+macro_rules! scalar {
+    ($t:ty, $range:ty) => {
+        impl Resolve for $t {
+            type Output = Self;
+            type Range = $range;
+            fn resolve(&self, _: &mut Draw<'_>) -> Self {
+                *self
+            }
+        }
+    };
+}
+
+scalar!(i8, Steps);
+scalar!(u64, Steps);
+scalar!(Option<u64>, Steps);
+scalar!(f64, RealRange);

@@ -1,9 +1,6 @@
 //! The evaluation schedule is independent of the source mix used for learning.
 use super::Result;
-use crate::ai::runner::{
-    plan::{Limit, SearchPlan},
-    recipes::Declaration,
-};
+use crate::ai::runner::plan::{Limit, SearchPlan};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -22,22 +19,6 @@ pub struct Evaluation {
 }
 
 impl Evaluation {
-    /// Each weight counts pairs assigned to this source in one evaluation cycle.
-    pub fn sources(&self, sources: &[Declaration]) -> Result<Vec<Declaration>> {
-        if self.pairs_by_source.len() != sources.len() {
-            return Err("Expected one quota per evaluation source.".into());
-        }
-        Ok(sources
-            .iter()
-            .cloned()
-            .zip(&self.pairs_by_source)
-            .map(|(mut s, &n)| {
-                s.weight = n;
-                s
-            })
-            .collect())
-    }
-
     pub fn plans(&self) -> impl Iterator<Item = SearchPlan> + '_ {
         std::iter::once(Limit::Visits(self.visits))
             .chain(self.ms.map(Limit::TimeMs))

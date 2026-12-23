@@ -3,7 +3,6 @@
 //! owns just its observation and sparse policy.
 use super::record::{Decision as SearchDecision, Record};
 use crate::ai::{tensors::StaticInputs, Features, ValueHead};
-use std::rc::Rc;
 
 pub struct GameRecord {
     pub topology: StaticInputs,
@@ -108,14 +107,9 @@ impl GameRecord {
 
     /// A decision is sampled as a whole, even when its prefixes occupy
     /// several rows. Only these indices are copied into the minibatch.
-    pub fn picks<'a>(
-        &'a self,
-        family: Rc<str>,
-        decision: usize,
-    ) -> impl ExactSizeIterator<Item = Pick<'a>> + 'a {
+    pub fn picks<'a>(&'a self, decision: usize) -> impl ExactSizeIterator<Item = Pick<'a>> + 'a {
         (0..self.decisions[decision].rows.len()).map(move |row| Pick {
             game: self,
-            family: family.clone(),
             decision,
             row,
         })
@@ -124,7 +118,6 @@ impl GameRecord {
 
 /// A batch borrows finalized records for the duration of the fit.
 pub struct Pick<'a> {
-    pub family: Rc<str>,
     pub game: &'a GameRecord,
     decision: usize,
     row: usize,

@@ -13,7 +13,6 @@ mod lineup;
 mod options;
 mod plan;
 mod play;
-mod recipes;
 mod record;
 mod regenerate;
 mod replay;
@@ -22,6 +21,7 @@ mod report;
 mod runtime;
 mod schedule;
 mod service;
+mod sources;
 mod streams;
 #[cfg(test)]
 mod tests;
@@ -54,37 +54,28 @@ fn describe_model(
     encoder: &encoding::EncoderArgs,
     grid: Option<&super::grid::GridSpec>,
     raw: Value,
-) -> Result<(ModelSpec, Vec<recipes::Description>)> {
-    let source = pool.items.first().ok_or("No model sources.")?;
+) -> Result<ModelSpec> {
+    let source = pool.sources().first().ok_or("No model sources.")?;
     let game_config_matcher = GameConfigMatcher::read(source.game()?, raw)?;
-    let (contract, sources) = describe(pool, encoder, grid, Some(&game_config_matcher))?;
-    Ok((
-        ModelSpec {
-            contract,
-            game_config_matcher,
-        },
-        sources,
-    ))
+    let contract = describe(pool, encoder, grid, Some(&game_config_matcher))?;
+    Ok(ModelSpec {
+        contract,
+        game_config_matcher,
+    })
 }
 
 /// Standalone players and evaluation opponents can have narrower matchers
 /// than the learner. Apply the same declaration check before any draws.
-fn check_generators(pool: &schedule::Pool, model: &ModelSpec) -> Result<()> {
+fn check_sources(pool: &schedule::Pool, model: &ModelSpec) -> Result<()> {
     let contract = &model.contract;
-    for (index, source) in pool.items.iter().enumerate() {
-        if let Some(generator) = &source.config_generator {
-            let request = crate::ai::ModelRequest {
-                encoder: Some(&contract.encoder),
-                matcher: Some(&model.game_config_matcher),
-                generator: Some(generator),
-                options: &contract.encoder_options,
-                grid: contract.grid.as_ref(),
-            };
-            source
-                .describe(request)
-                .map_err(|e| format!("Source {index}: {e}"))?;
-        }
-    }
+    let encoder =
+        encoding::EncoderArgs::new(contract.encoder.clone(), contract.encoder_options.clone());
+    describe(
+        pool,
+        &encoder,
+        contract.grid.as_ref(),
+        Some(&model.game_config_matcher),
+    )?;
     Ok(())
 }
 
@@ -93,27 +84,24 @@ fn describe(
     encoder: &encoding::EncoderArgs,
     grid: Option<&super::grid::GridSpec>,
     matcher: Option<&GameConfigMatcher>,
-) -> Result<(Contract, Vec<recipes::Description>)> {
+) -> Result<Contract> {
     if let Some(grid) = grid {
         grid.shape()?;
     }
     let options = encoder.options(None);
     let mut contract: Option<Contract> = None;
-    let mut sources = Vec::new();
-    for (source, input) in pool.items.iter().enumerate() {
+    for (source, input) in pool.sources().iter().enumerate() {
         let request = crate::ai::ModelRequest {
             encoder: encoder.id.as_deref(),
             matcher,
-            generator: input.config_generator.as_ref(),
             options: contract
                 .as_ref()
                 .map_or(&options, |model| &model.encoder_options),
             grid,
         };
-        let (next, entry) = input
+        let next = input
             .describe(request)
             .map_err(|e| format!("Source {source}: {e}"))?;
-        sources.push(entry);
         if let Some(current) = &contract {
             if current != &next {
                 return Err("Sources need a common neural contract.".into());
@@ -122,8 +110,7 @@ fn describe(
             contract = Some(next);
         }
     }
-    let contract = contract.ok_or("No model sources.")?;
-    Ok((contract, sources))
+    contract.ok_or_else(|| "No model sources.".into())
 }
 
 fn project_root() -> &'static Path {

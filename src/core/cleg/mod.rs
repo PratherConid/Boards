@@ -22,7 +22,7 @@ use std::rc::Rc;
 use syntax::{Program, Type};
 use value::Value;
 
-#[derive(serde::Serialize, serde::Deserialize)]
+#[derive(Clone, PartialEq, serde::Serialize, serde::Deserialize)]
 pub struct Origin {
     pub source: String,
     pub seed: Option<u32>,

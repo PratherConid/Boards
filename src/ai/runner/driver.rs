@@ -44,7 +44,7 @@ impl Round {
             .map(|player| Service::new(player, &options.runtime))
             .collect::<Result<Vec<_>>>()?;
         for model in players.iter().filter_map(Service::spec) {
-            super::check_generators(&options.pool, model)?;
+            super::check_sources(&options.pool, model)?;
         }
         let schedule = Schedule::new(&options)?;
         Ok(Self {

@@ -36,23 +36,32 @@ pub enum Scoring {
     Territory,
 }
 
-#[derive(Serialize, Deserialize)]
+#[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cleg: Option<crate::cleg::Origin>,
     #[serde(skip)]
     pub program: Option<String>,
+    #[serde(flatten)]
+    pub rules: Rules,
+}
+
+/// Concrete rules after resolving any self-play choices.
+#[derive(Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Rules {
     pub seat_count: usize,
     pub stones: Vec<String>,
     pub turns: Vec<Turn>,
+    pub komi: Vec<f64>,
+    #[serde(default)]
+    pub ko_rule: Ko,
     pub stone_owners: Vec<Vec<u64>>,
     pub player_limits: Vec<Vec<Option<u64>>>,
     pub global_limits: Vec<Option<u64>>,
-    pub komi: Vec<f64>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
     pub setup: Vec<u64>,
-    #[serde(default)]
-    pub ko_rule: Ko,
     #[serde(default)]
     pub score_rule: Scoring,
     #[serde(default)]
@@ -107,49 +116,11 @@ pub(super) fn valid_komi(n: f64) -> bool {
 }
 
 impl Config {
-    pub fn info(&self, board: Graph) -> Info {
-        let mut info = Info::new(GameId::Go, "Go", board);
-        info.version = REVISION;
-        info.seats = (1..=self.seat_count)
-            .map(|seat| format!("Seat {seat}"))
-            .collect();
-        info.colors = self.stones.clone();
-        info.palette = (1..=self.stones.len())
-            .map(|id| MoveOption::new(format!("stone-{id}"), id.to_string()))
-            .collect();
-        info.features.retained = true;
-        info.settings = self.settings(&info.seats);
-        info
-    }
-
-    // A training recipe declares its rules before any board is generated.
-    pub(super) fn rules(mut raw: Value, vertices: Option<usize>) -> Result<Self> {
-        let n = raw["seatCount"]
-            .as_u64()
-            .and_then(|value| usize::try_from(value).ok())
-            .filter(|&count| count > 0)
-            .ok_or("Go seat count must be a positive integer.")?;
-        let m = raw["stones"].as_array().map_or(0, Vec::len);
-        if m == 0 {
-            return Err("Go needs at least one stone color.".into());
-        }
-        if n.saturating_mul(m) > 1_000_000 {
-            return Err("Too many seat and stone combinations.".into());
-        }
-        if raw["stoneOwners"].is_null() {
-            raw["stoneOwners"] = json!((0..m).map(|i| [i % n]).collect::<Vec<_>>())
-        }
-        if raw["playerLimits"].is_null() {
-            raw["playerLimits"] = json!(vec![vec![Value::Null; n]; m])
-        }
-        if raw["globalLimits"].is_null() {
-            raw["globalLimits"] = json!(vec![Value::Null; m])
-        }
+    pub(super) fn read(mut raw: Value, vertices: usize) -> Result<Self> {
+        let colors = raw["stones"].as_array().map_or(0, Vec::len);
+        let n = Rules::defaults(&mut raw, colors, Some(vertices))?;
         if raw["komi"].is_null() {
-            raw["komi"] = json!(vec![0; n])
-        }
-        if raw["setup"].is_null() {
-            raw["setup"] = json!(vec![0; vertices.unwrap_or(0)])
+            raw["komi"] = json!(vec![0; n]);
         }
         let mut c: Self =
             serde_json::from_value(raw).map_err(|e| format!("Invalid Go settings. {e}"))?;
@@ -158,49 +129,152 @@ impl Config {
             .as_ref()
             .map(|origin| crate::cleg::program_identity(&origin.source))
             .transpose()?;
-        check_colors(&c.stones)?;
-        if c.turns.is_empty() {
+        Ok(c)
+    }
+
+    pub(super) fn validate(&mut self, vertices: usize) -> Result<()> {
+        self.rules.validate(vertices)?;
+        if self.rules.komi.len() != self.rules.seat_count
+            || !self.rules.komi.iter().copied().all(valid_komi)
+        {
+            return Err("Each seat needs a nonnegative komi.".into());
+        }
+        Ok(())
+    }
+
+    pub fn info(&self, board: Graph) -> Info {
+        let mut info = Info::new(GameId::Go, "Go", board);
+        info.version = REVISION;
+        info.seats = (1..=self.rules.seat_count)
+            .map(|seat| format!("Seat {seat}"))
+            .collect();
+        info.colors = self.rules.stones.clone();
+        info.palette = (1..=self.rules.stones.len())
+            .map(|id| MoveOption::new(format!("stone-{id}"), id.to_string()))
+            .collect();
+        info.features.retained = true;
+        info.settings = self.settings(&info.seats);
+        info
+    }
+}
+
+impl Rules {
+    // For a resampled board the empty opening expands once its size is known.
+    pub(super) fn defaults(raw: &mut Value, m: usize, vertices: Option<usize>) -> Result<usize> {
+        let n = raw["seatCount"]
+            .as_u64()
+            .and_then(|value| usize::try_from(value).ok())
+            .filter(|&count| count > 0)
+            .ok_or("Go seat count must be a positive integer.")?;
+        Self::check_counts(n, m)?;
+        if raw["stoneOwners"].is_null() {
+            raw["stoneOwners"] = json!(Self::owners(n, m));
+        }
+        if raw["playerLimits"].is_null() {
+            raw["playerLimits"] = json!(vec![vec![Value::Null; n]; m])
+        }
+        if raw["globalLimits"].is_null() {
+            raw["globalLimits"] = json!(vec![Value::Null; m])
+        }
+        if raw["setup"].is_null() {
+            raw["setup"] = json!(vec![0; vertices.unwrap_or(0)])
+        }
+        Ok(n)
+    }
+
+    fn owners(n: usize, colors: usize) -> Vec<Vec<u64>> {
+        (0..colors).map(|i| vec![(i % n) as u64]).collect()
+    }
+
+    fn check_counts(n: usize, m: usize) -> Result<()> {
+        if n == 0 {
+            return Err("Go seat count must be a positive integer.".into());
+        }
+        if m == 0 {
+            return Err("Go needs at least one stone color.".into());
+        }
+        if n.saturating_mul(m) > 1_000_000 {
+            return Err("Too many seat and stone combinations.".into());
+        }
+        Ok(())
+    }
+
+    /// One color per seat in cyclic order. Quantum Go uses this ordinary
+    /// Go position underneath its entangled groups.
+    pub(super) fn alternating(vertices: usize, stones: Vec<String>, komi: Vec<f64>) -> Self {
+        let n = stones.len();
+        Self {
+            seat_count: n,
+            stones,
+            komi,
+            turns: (0..n)
+                .map(|player| Turn {
+                    player: player.into(),
+                    stones: vec![player as u64 + 1],
+                    protected: vec![],
+                    friendly: vec![],
+                })
+                .collect(),
+            stone_owners: Self::owners(n, n),
+            player_limits: vec![vec![None; n]; n],
+            global_limits: vec![None; n],
+            setup: vec![0; vertices],
+            ko_rule: Ko::default(),
+            score_rule: Scoring::default(),
+            forced_pass_only: false,
+            allow_suicide: false,
+            max_plies: None,
+        }
+    }
+
+    fn validate(&mut self, vertices: usize) -> Result<()> {
+        let n = self.seat_count;
+        let m = self.stones.len();
+        Self::check_counts(n, m)?;
+        check_colors(&self.stones)?;
+        if self.turns.is_empty() {
             return Err("Set up at least one turn.".into());
         }
-        for t in &mut c.turns {
+        for t in &mut self.turns {
             t.validate(n, m)?;
         }
-        for row in &mut c.stone_owners {
+        for row in &mut self.stone_owners {
             check_ids(row, 0, n as u64, "stone owner")?
         }
-        if c.stone_owners.len() != m
-            || c.global_limits.len() != m
-            || c.player_limits.len() != m
-            || c.player_limits.iter().any(|r| r.len() != n)
+        if self.stone_owners.len() != m
+            || self.global_limits.len() != m
+            || self.player_limits.len() != m
+            || self.player_limits.iter().any(|r| r.len() != n)
         {
             return Err(
                 "Stone owners and placement limits must match the colors and seats.".into(),
             );
         }
-        if c.player_limits
+        if self
+            .player_limits
             .iter()
             .flatten()
-            .chain(&c.global_limits)
-            .chain([&c.max_plies])
+            .chain(&self.global_limits)
+            .chain([&self.max_plies])
             .flatten()
             .any(|&x| x > MAX_LIMIT)
         {
             return Err("Placement and ply limits must be nonnegative integers or null.".into());
         }
-        if c.komi.len() != n || !c.komi.iter().copied().all(valid_komi) {
-            return Err("Each seat needs a nonnegative komi.".into());
-        }
-        if vertices.is_some_and(|n| c.setup.len() != n) || c.setup.iter().any(|&s| s > m as u64) {
+        if self.setup.len() != vertices || self.setup.iter().any(|&s| s > m as u64) {
             return Err("Initial stones must match the board and configured colors.".into());
         }
-        Ok(c)
+        Ok(())
     }
+}
+
+impl Config {
     fn settings(&self, seats: &[String]) -> Vec<Setting> {
         let mut settings = vec![];
         let mut add = |label, value: String| settings.push(Setting::new(label, value));
         add(
             "Scoring",
-            match self.score_rule {
+            match self.rules.score_rule {
                 Scoring::Stone => "Stones only",
                 Scoring::Territoryonly => "Territory only",
                 Scoring::Area => "Area",
@@ -210,7 +284,7 @@ impl Config {
         );
         add(
             "Ko",
-            match self.ko_rule {
+            match self.rules.ko_rule {
                 Ko::Simple => "Simple ko",
                 Ko::Situational => "Situational superko",
                 Ko::Positional => "Positional superko",
@@ -221,18 +295,18 @@ impl Config {
             "Komi",
             seats
                 .iter()
-                .zip(&self.komi)
+                .zip(&self.rules.komi)
                 .map(|(seat, komi)| format!("{seat} +{komi}"))
                 .collect::<Vec<_>>()
                 .join(", "),
         );
-        if self.forced_pass_only {
+        if self.rules.forced_pass_only {
             add("Passing", "Only when forced".into())
         }
-        if self.allow_suicide {
+        if self.rules.allow_suicide {
             add("Self-capture", "Allowed".into())
         }
-        if let Some(limit) = self.max_plies {
+        if let Some(limit) = self.rules.max_plies {
             add("Move limit", limit.to_string())
         }
         settings

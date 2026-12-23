@@ -55,9 +55,9 @@ See the [AI implementation review](#ai-implementation-review) for code structure
 
 - [ ] **13 · Support multiplayer evaluation and promotion.** Extend [paired evaluation](src/ai/runner/evaluate.rs) and promotion to games with more than two seats. Rotate players evenly across seats on the same setup and opening, record each lineup and account for shared wins.
 
-- [ ] **14 · Check board families separately before promotion.** [Promotion](src/ai/runner/training/promotion.rs) currently checks the combined score for each opponent and budget. Allow explicit family thresholds and independent final holdouts. Report latency, peak memory and throughput alongside the [per-family scores](src/ai/runner/evaluate.rs).
+- [ ] **14 · Check evaluation sources separately before promotion.** [Promotion](src/ai/runner/training/promotion.rs) currently checks the combined score for each opponent and budget. Allow explicit per-source thresholds and independent final holdouts. Report latency, peak memory and throughput alongside the [per-source scores](src/ai/runner/evaluate.rs).
 
-- [ ] **15 · Improve sampling reports.** The [coverage report](src/ai/runner/training/data/coverage.rs) already shows game counts and sampling probabilities. Compare those counts with requested quotas and report rejected inputs and time by family. Compare strength per training hour as well as retained examples per second.
+- [ ] **15 · Improve sampling reports.** The [coverage report](src/ai/runner/training/data/coverage.rs) shows game counts by run and source. Compare those counts with requested quotas and report rejected inputs and time by source. Compare strength per training hour as well as retained examples per second.
 
 ### Training experiments
 
@@ -91,7 +91,7 @@ These priorities reflect how directly each issue could affect play. The [self-pl
 
 These Go experiments expand the work on [self-play strategies](#training-experiments) and [prediction targets](#search-and-evaluation).
 
-- [ ] **23 · Compare replay sampling and window sizes.** Compare the existing [game and decision sampling modes](training/Readme.md#sampling-and-validation) within each board family. Uniform game sampling gives each decision in a short game more weight. Compare the starters’ growing row window with one based on unique decisions. [Replay sampling](AI_Review.md#how-a-decision-gets-into-a-batch) · [Window size](AI_Review.md#how-long-examples-survive)
+- [ ] **23 · Compare replay sampling and window sizes.** Compare the existing [game and decision sampling modes](training/Readme.md#sampling-and-validation) across the replay window. Uniform game sampling gives each decision in a short game more weight. Compare the starters’ growing row window with one based on unique decisions. [Replay sampling](AI_Review.md#how-a-decision-gets-into-a-batch) · [Window size](AI_Review.md#how-long-examples-survive)
 
 - [ ] **24 · Isolate the effect of cheap searches on later targets.** Self-play now starts every search with fresh visits, disables exploration noise on cheap turns and uses their values in earlier temporal targets. In a future long training study, isolate the effect of cheap search quality on those labels. [Self-play exploration](training/Readme.md#self-play-exploration)
 

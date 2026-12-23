@@ -15,7 +15,7 @@ pub(super) fn orthodox(piece: i8) -> bool {
     piece.abs() <= KING
 }
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct CustomPiece {
     pub name: String,
@@ -29,13 +29,7 @@ pub(super) struct Pieces {
 }
 
 impl Pieces {
-    pub fn read(value: Option<Value>) -> Result<Self> {
-        let Some(value) = value else {
-            return Ok(Self::default());
-        };
-        let mut custom: Vec<CustomPiece> = serde_json::from_value(value).map_err(|_| {
-            "Each custom piece needs a name, a single letter and a Datalog program."
-        })?;
+    pub fn new(mut custom: Vec<CustomPiece>) -> Result<Self> {
         let mut names = std::collections::HashSet::new();
         let mut symbols = std::collections::HashSet::new();
         for piece in &mut custom {

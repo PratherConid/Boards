@@ -2,6 +2,8 @@ mod adjudication;
 mod ai;
 mod castling;
 mod fen;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) mod generator;
 pub(crate) mod geometry;
 mod input;
 mod labeled;
@@ -13,8 +15,6 @@ mod patterns;
 mod pieces;
 pub(crate) mod program;
 mod setup;
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub(crate) use setup::sample_opening;
 #[cfg(test)]
 mod tests;
 
@@ -26,7 +26,9 @@ use movement::{Key, Step};
 use patterns::Patterns;
 use pieces::Pieces;
 use program::Movement;
-use serde_json::{json, Value};
+#[cfg(test)]
+use serde_json::json;
+use serde_json::Value;
 use std::{collections::BTreeMap, rc::Rc};
 
 const PAWN: i8 = 1;
@@ -305,10 +307,4 @@ impl Game for Chess {
     fn timeout(&self, p: &Position<State>, actor: usize) -> Result<Position<State>> {
         self.loss(p, actor, true)
     }
-}
-
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub(crate) fn generated(mut setup: crate::generated::Generated) -> Result<(Value, Value)> {
-    crate::chess::sample_opening(&mut setup.rules, &mut setup.origin, setup.seed)?;
-    Ok(setup.flat("chess"))
 }

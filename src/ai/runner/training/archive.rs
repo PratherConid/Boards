@@ -33,7 +33,7 @@ pub fn audit(store: &Store) -> Result<Value> {
         if snapshot.format != data::FORMAT {
             return Err(format!("Unexpected dataset format at iteration {i}.").into());
         }
-        if run.retrain.is_empty() {
+        if !run.offline() {
             require(&work.folder.join("collection.json"))?;
         }
         require(&work.folder.join("metrics.json"))?;

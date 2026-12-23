@@ -1,11 +1,13 @@
 mod ai;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) mod generator;
 mod movement;
 mod opening;
 mod setup;
 
 use crate::{game::*, moves::*, Id, Result};
 use movement::{Movement, Routes};
-use serde_json::{json, Value};
+use serde_json::Value;
 use std::rc::Rc;
 
 const ARROW: u64 = 3;
@@ -153,10 +155,4 @@ impl Game for Amazons {
         cells[a[2]] = ARROW;
         self.position(cells, 1 - p.actor.index(), p.ply + 1)
     }
-}
-
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub(crate) fn generated(mut setup: crate::generated::Generated) -> Result<(Value, Value)> {
-    crate::chess::sample_opening(&mut setup.rules, &mut setup.origin, setup.seed)?;
-    Ok(setup.flat("amazons"))
 }

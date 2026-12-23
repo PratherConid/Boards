@@ -3,8 +3,8 @@
 use super::{
     branch,
     driver::Round,
-    recipes::Setup,
     record::{Decision, Event, MoveTrace, Record, Teacher},
+    sources::{Opening, Setup},
     streams::Streams,
 };
 use crate::{
@@ -63,16 +63,15 @@ struct Start<'a> {
     setup: &'a Setup,
 }
 
-pub(super) fn start(round: &Round, index: usize, setup: &Setup) -> Result<Live> {
-    crate::with_game(
-        setup.config.clone(),
-        Start {
+pub(super) fn start(round: &Round, index: usize, opening: std::sync::Arc<Opening>) -> Result<Live> {
+    let Opening { config, setup } = std::sync::Arc::unwrap_or_clone(opening);
+    config
+        .apply(Start {
             round,
             index,
-            setup,
-        },
-    )
-    .map_err(|e| setup.origin.failure(round.options.seed, e))
+            setup: &setup,
+        })
+        .map_err(|e| setup.origin.failure(round.options.seed, e))
 }
 
 struct State<G: Evaluate> {

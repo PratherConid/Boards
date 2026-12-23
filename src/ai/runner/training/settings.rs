@@ -9,14 +9,15 @@ use super::{
         encoding::EncoderArgs,
         learner::{Session, ValueTargets},
         plan::{SearchPlan, SelfPlay},
-        recipes::{game_id, read_config, Declaration},
+        schedule::Pool,
+        sources::{read_config, Declaration},
     },
     Result,
 };
 use crate::ai::{grid::GridSpec, model::EncoderOptions, selfplay::Exploration};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
-use std::{collections::BTreeMap, path::Path};
+use std::path::Path;
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -80,7 +81,6 @@ pub struct Training {
     pub surprise: bool,
     pub validation: f64,
     pub sample_by: SampleBy,
-    pub family_weights: BTreeMap<String, f64>,
     pub value_targets: ValueTargets,
     pub augment_grid: bool,
 }
@@ -123,7 +123,7 @@ impl Settings {
                 "minRows":2048, "taperWindowScale":50000., "taperWindowExponent":0.65,
                 "expandWindowPerRow":0.4,
                 "learningRate":0.001, "decay":0.998, "averageDecay":0.98, "ownership":1., "surprise":false,
-                "validation":0.15, "sampleBy":"decision", "familyWeights":{},
+                "validation":0.15, "sampleBy":"decision",
                 "valueTargets":"blend", "augmentGrid":false
             }),
         )?;
@@ -150,7 +150,6 @@ impl Settings {
         args.apply(&mut data)?;
         let mut cfg = Self::from_config(data)?;
         cfg.validate(offline)?;
-        cfg.utility = crate::ai::utility::resolve(game_id(&cfg.sources[0].recipe)?, &cfg.utility)?;
         cfg.network = session.resolve(
             &cfg.network,
             cfg.grid.as_ref(),
@@ -184,7 +183,6 @@ impl Settings {
             || t.samples_per_fresh <= 0.
             || t.learning_rate <= 0.
             || t.ownership < 0.
-            || t.family_weights.values().any(|w| *w <= 0.)
         {
             return Err("Invalid training weights, sample limit, validation fraction or learning rate settings.".into());
         }
@@ -199,6 +197,15 @@ impl Settings {
             return Err("The promoted teacher policy requires evaluation.".into());
         }
         Ok(())
+    }
+
+    pub fn pool(&self) -> crate::Result<Pool> {
+        Pool::new(
+            &self.sources,
+            self.evaluation
+                .as_ref()
+                .map(|e| e.pairs_by_source.as_slice()),
+        )
     }
 
     pub fn encoder(&self) -> EncoderArgs {

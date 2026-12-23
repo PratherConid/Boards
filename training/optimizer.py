@@ -72,7 +72,7 @@ class Learner:
     def freeze(self, enabled):
         self.reference = Inference(deepcopy(self.inference_model)).eval() if enabled else None
 
-    def train_step(self, batch, lr, ownership, value_targets, groups, orientation=None):
+    def train_step(self, batch, lr, ownership, value_targets, orientation=None):
         if orientation:
             grid = self.spec["grid"]
             sides = tuple(reversed(grid["sideLens"]))
@@ -89,7 +89,7 @@ class Learner:
         self.optimizer.step()
         if self.average:
             self.average.update_parameters(self.model)
-        self.stats.add(groups, batch, objective, norm, CLIP_NORM)
+        self.stats.add(batch, objective, norm, CLIP_NORM)
 
     def metrics(self, *, reset):
         report = self.stats.report()

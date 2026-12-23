@@ -24,7 +24,7 @@ The [CNN](training/convolution.py) has a different limitation. With `connPx = 0`
 ### Which histories and rules look identical?
 
 - **History.** In the [five-vertex example](Architecture.md#go-observations-and-history), two branches have the same legal actions and two previous boards, but a later recapture is legal in only one branch. Eight previous boards distinguish this pair. [Goes requires its history-aware Transformer](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/train.cpp#L310-L313) for forced-pass-only play. Compare [occupancy depths](training/Readme.md#go-occupancy-history) on such positions with the same exact superko check in every run.
-- **Rules.** The [Go graph](training/go-run.json) and [CNN](training/go-cnn-run.json) starters accept any `maxPlies`. The [global inputs](src/games/go/neural/descriptor.rs) omit the remaining plies. The same position can call for different moves with one ply left than it does in an uncapped game. When widening a [configuration matcher](training/Readme.md#game-configuration-matchers), check which rule differences the model can observe and evaluate each accepted family separately.
+- **Rules.** The [Go graph](training/go-run.json) and [CNN](training/go-cnn-run.json) starters accept any `maxPlies`. The [global inputs](src/games/go/neural/descriptor.rs) omit the remaining plies. The same position can call for different moves with one ply left than it does in an uncapped game. When widening a [configuration matcher](training/Readme.md#game-configuration-matchers), check which rule differences the model can observe and evaluate each accepted setup separately.
 
 ### Initial scale matters before the first update
 
@@ -101,23 +101,23 @@ Complete forks are the simplest first experiment because they already have all t
 
 ### How a decision gets into a batch
 
-The [sampler](src/ai/runner/training/sampling.rs) first chooses a family with probability **w**. Suppose that family contains **G** games and one of those games has **D** decisions available for training. Under `sampleBy: "game"`, each of those D decisions has probability `w / (G × D)` per draw. Under `"decision"`, divide w by the total number of trained decisions in the family.
+The [sampler](src/ai/runner/training/sampling.rs) draws from the entire retained training split. Suppose **G** games contain **N** retained training decisions in total, including **D** in one particular game. With `sampleBy: "game"`, each of that game’s decisions has probability `1 / (G × D)` per draw. With `"decision"`, each has probability `1 / N`.
 
-Consider two equally weighted families from the historical review. One has games of 10, 46 and 7 decisions. The other has games of 9 and 5. Under game sampling, a decision in the five-decision game is **13.8 times** as likely as one in the 46-decision game. Under decision sampling the ratio is still **4.5** because the two families get equal mass and contain 14 and 63 decisions respectively.
+For example, game sampling makes a decision in a five-decision game **9.2 times** as likely as one in a 46-decision game. Decision sampling gives both decisions equal probability.
 
 [Training credit](src/ai/runner/training/sampling.rs) counts all new training rows, while [batch size](src/ai/runner/training/fit.rs) counts decisions. A two-row decision earns and spends twice the row credit of a one-row decision but carries the same base loss weight. A small final batch still takes one optimizer step. Compare row and decision allowances at equal compute, recording unique decisions, rows and optimizer steps.
 
 ### How long examples survive
 
-The [replay window](src/ai/runner/training/data/schedule.rs) follows [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L454-L465) and [KataGo](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/shuffle.py#L414-L435) in growing with usable rows. The initial training allowance includes every training row, even when the first collection greatly exceeds the window. In Boards, a decision can also take several rows. Compare the current window with one based on unique decisions. Measure the age and representation of each family after eviction.
+The [replay window](src/ai/runner/training/data/schedule.rs) follows [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L454-L465) and [KataGo](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/shuffle.py#L414-L435) in growing with usable rows. The initial training allowance includes every training row, even when the first collection greatly exceeds the window. In Boards, a decision can also take several rows. Compare the current window with one based on unique decisions. Measure the age and representation of each source after eviction.
 
 ## Evaluation
 
 ### Which distribution should decide promotion?
 
-A run can schedule two random rectangles for each fixed 9×9 game, give each available family half the training probability and allocate four of eight [match pairs](src/ai/runner/training/settings/evaluation.rs) to each source. These are three independent choices.
+A run can schedule two random rectangles for each fixed 9×9 game and allocate four of eight [match pairs](src/ai/runner/training/settings/evaluation.rs) to each source. Replay probabilities depend on how many training decisions or games each source contributes to the retained window.
 
-A model scoring 1.0 on one source and 0.25 on the other averages 0.625, clearing the 0.55 threshold for that opponent. Decide whether acceptable performance on every family is required. By default, self-play uses the latest candidate. [Teacher selection](training/Readme.md#choose-the-self-play-teacher) ties the next collection to promotion only with `teacherPolicy: "promoted"`.
+A model scoring 1.0 on one source and 0.25 on the other averages 0.625, clearing the 0.55 threshold for that opponent. Decide whether acceptable performance on every source is required. By default, self-play uses the latest candidate. [Teacher selection](training/Readme.md#choose-the-self-play-teacher) ties the next collection to promotion only with `teacherPolicy: "promoted"`.
 
 ### What does the standard error measure?
 

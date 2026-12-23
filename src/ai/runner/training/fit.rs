@@ -78,9 +78,8 @@ impl Trainer {
     }
 
     fn provenance(&self, run: &Run) -> Value {
-        json!({"sources":run.catalog.sources,"utility":run.settings.utility,
-            "drawsThisRun":self.state.sampler.exposure,
-            "offline":!run.retrain.is_empty(),"warmStart":run.warm})
+        json!({"utility":run.settings.utility, "drawsThisRun":self.state.sampler.decisions,
+            "offline":run.offline(),"warmStart":run.warm})
     }
 
     pub fn save(&mut self, store: &Store, n: usize, run: &Run, fit: &Fit) -> Result<()> {
@@ -101,19 +100,14 @@ impl Trainer {
     }
 
     pub fn pending_game(&self) -> Option<usize> {
-        self.state.sampler.pending.as_ref().map(|draw| draw.loc.id)
+        self.state.sampler.pending.as_ref().map(|draw| draw.id)
     }
 
     pub fn optimize(&mut self, settings: &Settings, window: &Window, log: Log) -> Result<Fit> {
         let Self { learner, state } = self;
         let cfg = &settings.training;
         let start = Instant::now();
-        let mut draws = Draws::new(
-            &mut state.sampler,
-            window,
-            state.steps,
-            cfg.samples_per_fresh,
-        )?;
+        let mut draws = Draws::new(&mut state.sampler, window, state.steps, cfg)?;
         let lr = state.learning_rate;
         let mut display = log.fitting(cfg, lr, state.samples, start);
         let mut steps = 0;
@@ -140,7 +134,6 @@ impl Trainer {
                     lr,
                     ownership: cfg.ownership,
                     value_targets: cfg.value_targets,
-                    groups: batches::groups(&batch),
                     orientation,
                 },
             )?;
@@ -166,9 +159,6 @@ impl Trainer {
         let mut training = draws.finish();
         training["steps"] = json!(steps);
         training["loss"] = json!(stats.loss);
-        if let Some(groups) = stats.group_weights {
-            training["familyWeight"] = json!(groups);
-        }
         training
             .as_object_mut()
             .unwrap()

@@ -1,7 +1,7 @@
 //! Trajectories save the played path, search outcomes and final policy labels.
 use super::{
     plan::SearchPlan,
-    recipes::{self, Setup},
+    sources::{self, Setup},
     streams, Options,
 };
 use crate::{
@@ -97,7 +97,7 @@ pub struct Record {
     pub streams: String,
     pub seed: Id,
     pub config: Value,
-    pub origin: recipes::Origin,
+    pub origin: sources::Origin,
     pub branch_length: usize,
     pub rules_version: usize,
     pub action_version: usize,

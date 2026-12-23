@@ -10,10 +10,7 @@ use super::{
     files,
     logging::Log,
     run::Run,
-    runner::{
-        self, driver::Driver, encoding::EncoderArgs, options::Tasks, plan::SearchPlan,
-        runtime::Runtime, Options,
-    },
+    runner::{self, encoding::EncoderArgs, options::Tasks, plan::SearchPlan, Options},
     store::{Iteration, Progress, Store},
     Result,
 };
@@ -63,24 +60,8 @@ fn attempt(path: &Path, indices: Vec<usize>) -> Result<Value> {
     )
 }
 
-pub struct Collector<'a> {
-    run: &'a Run,
-    store: &'a Store,
-    runtime: &'a Runtime,
-    generator: Driver,
-}
-
-impl<'a> Collector<'a> {
-    pub fn new(run: &'a Run, store: &'a Store, runtime: &'a Runtime) -> Self {
-        Self {
-            run,
-            store,
-            runtime,
-            generator: Driver::default(),
-        }
-    }
-
-    pub fn collect(
+impl super::Play<'_> {
+    pub(super) fn collect(
         &mut self,
         work: &Iteration,
         records: &mut Records,
@@ -88,7 +69,7 @@ impl<'a> Collector<'a> {
         log: Log,
     ) -> Result<Collection> {
         let run = self.run;
-        if !run.retrain.is_empty() {
+        if run.offline() {
             return retrain::collect(run, work, records, log);
         }
         let cfg = &run.settings;
@@ -105,13 +86,12 @@ impl<'a> Collector<'a> {
         let mut intake = Intake::new(&schedule, cfg.seed, previous.games);
         let mut attempts = vec![];
         let mut missing_stats = 0;
-        let pool = run.pool(false)?;
         let partials = work.attempts()?;
         if !partials.is_empty() {
             log.line(format_args!("Verifying interrupted self-play records"));
         }
         for path in &partials {
-            match intake.recover(records, path, &pool) {
+            match intake.recover(records, path, &self.pool) {
                 Ok(indices) if !indices.is_empty() => {
                     let entry = attempt(path, indices)?;
                     if entry["runtime"].is_null() {
@@ -134,7 +114,7 @@ impl<'a> Collector<'a> {
                 .folder
                 .join(format!("selfplay-{:05}.partial", partials.len()));
             let options = Options {
-                pool,
+                pool: self.pool.clone(),
                 runtime: self.runtime.clone(),
                 run: run.id.clone(),
                 seed: cfg.seed,

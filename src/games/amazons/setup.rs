@@ -13,7 +13,12 @@ impl Amazons {
             .as_object_mut()
             .ok_or("Invalid Amazons configuration.")?;
         input.remove("game");
-        let sources = Sources::read(input.remove("programs"), &["queen"])?;
+        let programs = input
+            .remove("programs")
+            .map(serde_json::from_value)
+            .transpose()
+            .map_err(|_| "Move programs must be an object of Datalog source strings.")?
+            .unwrap_or_default();
         let position = input
             .remove("position")
             .map(serde_json::from_value)
@@ -24,19 +29,30 @@ impl Amazons {
             .map(serde_json::from_value)
             .transpose()
             .map_err(|_| "Invalid Amazons seed.")?;
-        if !input.contains_key("variant") {
-            input.insert("variant".into(), json!("rectangular"));
-            input.entry("dimensions").or_insert(json!(Grid::square(10)));
-        }
         let spec: BoardRequest = serde_json::from_value(config)
             .map_err(|e| format!("Invalid Amazons configuration: {e}"))?;
+        Self::from_options(spec, position, seed, programs)
+    }
+
+    pub(super) fn from_options(
+        spec: BoardRequest,
+        position: Option<String>,
+        seed: Option<u32>,
+        programs: std::collections::BTreeMap<String, String>,
+    ) -> Result<Self> {
+        let sources = Sources::new(programs, &["queen"])?;
         if matches!(
-            spec.layout,
-            BoardLayout::Standard {} | BoardLayout::Chess960 {}
+            spec.variant,
+            Some(
+                crate::chess::geometry::LayoutKind::Standard
+                    | crate::chess::geometry::LayoutKind::Chess960
+            )
         ) {
             return Err("Choose an Amazons board layout.".into());
         }
-        let (layout, geo, graph) = spec.build()?;
+        let (layout, geo, graph) = spec.build(BoardLayout::Rectangular {
+            dimensions: Grid::square(10),
+        })?;
         let start = Opening::new(&geo, &graph, position, seed)?;
         let movement = Movement::compile(&geo, &graph, &sources)?;
         let mut info = Info::new(GameId::Amazons, "Amazons", graph);

@@ -1,38 +1,74 @@
-//! Training-only dispatch. The source recipe determines the game.
+//! Each game has one generator and a corresponding concrete request type.
+//! Resolving a request is independent of neural encoder support.
 use crate::{
-    ai::GameConfigMatcher,
+    ai::generation::Draw,
     game::{GameId, Sampler},
-    go, Result,
+    generated::{Generate, Origin, Template},
+    GameOperation, Result,
 };
 use serde_json::Value;
 
-pub(crate) enum GameConfigGenerator {
-    Go(go::ConfigGenerator),
+/// Keep the typed generator and its result paired through dispatch. A
+/// resolved request can be shared by reversed seats before either game runs.
+macro_rules! generators {
+    ($($id:ident => $ty:ty),+ $(,)?) => {
+        pub(crate) enum GameConfigGenerator {
+            $($id(Box<$ty>)),+
+        }
+
+        #[derive(Clone)]
+        pub(crate) enum GameConfig {
+            Saved(Value),
+            $($id(<$ty as Generate>::Config)),+
+        }
+
+        impl GameConfigGenerator {
+            pub fn read(mut value: Value) -> Result<Self> {
+                let game = value.as_object_mut()
+                    .ok_or("Expected a gameConfigGenerator object.")?
+                    .remove("game").ok_or("Missing generator game.")?;
+                let name = game.as_str().ok_or("Expected a game ID.")?;
+                let id = name.parse().map_err(|_| format!("Unknown game '{name}'."))?;
+                match id {
+                    $(GameId::$id => <$ty>::read(value).map(Box::new).map(Self::$id)),+
+                }.map_err(|e| format!("Invalid {name} gameConfigGenerator: {e}"))
+            }
+
+            pub fn game(&self) -> &'static str {
+                match self { $(Self::$id(_) => GameId::$id.into()),+ }
+            }
+
+            pub fn draw(&self, seeds: [u32; 2], stream: impl Fn(&str) -> Sampler)
+                -> Result<(GameConfig, Option<Origin>)> {
+                let mut draw = Draw::new(&stream);
+                match self {
+                    $(Self::$id(g) => {
+                        let (config, origin) = g.draw(seeds, &mut draw)?;
+                        Ok((GameConfig::$id(config), origin))
+                    }),+
+                }
+            }
+        }
+
+        impl GameConfig {
+            pub fn apply<T: GameOperation>(self, op: T) -> Result<T::Output> {
+                match self {
+                    Self::Saved(config) => crate::with_game(config, op),
+                    $(Self::$id(config) => op.apply(<$ty>::build(config)?)),+
+                }
+            }
+        }
+    };
 }
 
-impl GameConfigGenerator {
-    pub fn read(config: &Value, value: Value) -> Result<Self> {
-        let game = config["game"].as_str().ok_or("Missing source game.")?;
-        match game.parse::<GameId>() {
-            Ok(GameId::Go) => go::ConfigGenerator::read(config, value)
-                .map(Self::Go)
-                .map_err(|e| format!("Invalid {game} gameConfigGenerator: {e}")),
-            _ => Err(format!("No gameConfigGenerator registered for {game}.")),
-        }
-    }
-
-    pub fn draw(&self, config: &mut Value, stream: impl Fn(&str, usize) -> Sampler) {
-        match self {
-            Self::Go(g) => g.draw(config, stream),
-        }
-    }
-
-    pub fn matcher_for_recipe(&self, matcher: &GameConfigMatcher) -> Result<GameConfigMatcher> {
-        match (self, matcher) {
-            (Self::Go(g), GameConfigMatcher::Go(m)) => {
-                Ok(GameConfigMatcher::Go(Box::new(g.matcher_for_recipe(m)?)))
-            }
-            _ => Err("The generator and model belong to different games.".into()),
-        }
-    }
+generators! {
+    Amazons => Template<crate::amazons::generator::Rules>,
+    Checkers => Template<crate::checkers::generator::Rules>,
+    Chess => Template<crate::chess::generator::Rules>,
+    Dots => Template<crate::dots::generator::Rules>,
+    Go => crate::go::ConfigGenerator,
+    Gomoku => Template<crate::gomoku::generator::Rules>,
+    Hex => Template<crate::hex::generator::Rules>,
+    Othello => crate::othello::ConfigGenerator,
+    QuantumGo => Template<crate::quantum::generator::Rules>,
 }

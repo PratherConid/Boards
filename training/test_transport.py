@@ -58,5 +58,7 @@ def check_transport(case, folder, positions):
         reply = subprocess.run(["node", "--experimental-transform-types", Path(__file__).with_suffix(".mjs"), path],
                                input=json.dumps(payload), stdout=subprocess.PIPE, text=True, check=True)
         for (_, expected), raw in zip(browser, json.loads(reply.stdout), strict=True):
-            result = [torch.tensor(raw[k]).reshape_as(t) for k, t in zip(OUTPUTS, expected, strict=True)]
+            # JSON drops the float type for whole numbers, including Othello's zero pass logits.
+            result = [torch.tensor(raw[k], dtype=t.dtype).reshape_as(t)
+                      for k, t in zip(OUTPUTS, expected, strict=True)]
             compare(expected, result)

@@ -1,6 +1,9 @@
 mod ai;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) mod generator;
 use crate::{game::*, graph::Grid, moves::*, Result};
-use serde_json::{json, Value};
+use serde::Deserialize;
+use serde_json::Value;
 #[derive(Clone, Copy, PartialEq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Variant {
@@ -30,24 +33,42 @@ pub struct State {
     opening_winner: Option<u64>,
 }
 
+fn valid_target(n: u64) -> bool {
+    (1..=9007199254740991).contains(&n)
+}
+
 impl Gomoku {
     pub fn new(config: &Value) -> Result<Self> {
-        let variant = match config.get("variant") {
-            None => Variant::Freestyle,
-            Some(value) => {
-                serde_json::from_value(value.clone()).map_err(|_| "Choose a Gomoku variant.")?
-            }
-        };
-        let grid = Grid::square_from_size(config.get("size"), 15)?;
+        let variant = config
+            .get("variant")
+            .map(Variant::deserialize)
+            .transpose()
+            .map_err(|_| "Choose a Gomoku variant.")?;
+        let size = Grid::read_size(config.get("size"))?;
+        let target = config
+            .get("winLength")
+            .map(|v| {
+                v.as_u64()
+                    .ok_or("Stones in a row to win must be a positive integer.")
+            })
+            .transpose()?;
+        Self::from_options(size, variant, target)
+    }
+
+    fn from_options(
+        size: Option<usize>,
+        variant: Option<Variant>,
+        target: Option<u64>,
+    ) -> Result<Self> {
+        let grid = Grid::square(size.unwrap_or(15));
+        let variant = variant.unwrap_or(Variant::Freestyle);
         if variant == Variant::Swap2 && grid.width == 1 {
             return Err("The Swap2 opening needs three distinct intersections.".into());
         }
-        let target = config
-            .get("winLength")
-            .unwrap_or(&json!(5))
-            .as_u64()
-            .filter(|n| (1..=9007199254740991).contains(n))
-            .ok_or("Stones in a row to win must be a positive integer.")?;
+        let target = target.unwrap_or(5);
+        if !valid_target(target) {
+            return Err("Stones in a row to win must be a positive integer.".into());
+        }
         let mut info = Info::new(GameId::Gomoku, "Gomoku", grid.graph()?);
         if variant == Variant::Swap2 {
             info.title.push_str(" · Swap2");

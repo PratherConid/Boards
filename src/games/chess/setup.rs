@@ -8,13 +8,36 @@ use crate::graph::Graph;
 use serde::{Deserialize, Serialize};
 
 #[derive(Deserialize)]
-struct Start {
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub(super) struct Request {
     #[serde(flatten)]
-    board: BoardRequest,
-    fen: Option<String>,
-    position: Option<String>,
-    number: Option<usize>,
-    seed: Option<u32>,
+    pub board: BoardRequest,
+    #[serde(flatten)]
+    pub start: Start,
+    #[serde(default, deserialize_with = "crate::game::present")]
+    pub opening: Option<String>,
+    #[serde(default, deserialize_with = "crate::game::present")]
+    pub palace_centers: Option<[String; 2]>,
+    #[serde(default)]
+    pub base_definitions: String,
+    #[serde(default)]
+    pub custom_pieces: Vec<pieces::CustomPiece>,
+    #[serde(default, deserialize_with = "DrawLimits::parse")]
+    pub draw_limits: DrawLimits,
+    #[serde(default = "check_king")]
+    pub check_attack_on_king: bool,
+}
+
+pub(super) fn check_king() -> bool {
+    true
+}
+
+#[derive(Deserialize)]
+pub(super) struct Start {
+    pub fen: Option<String>,
+    pub position: Option<String>,
+    pub number: Option<usize>,
+    pub seed: Option<u32>,
 }
 
 struct Setup {
@@ -29,8 +52,8 @@ struct Setup {
 }
 
 impl Start {
-    fn build(self, pieces: &Pieces, xiangqi: bool) -> Result<Setup> {
-        let (layout, geo, graph) = self.board.build()?;
+    fn build(self, board: BoardRequest, pieces: &Pieces, xiangqi: bool) -> Result<Setup> {
+        let (layout, geo, graph) = board.build(BoardLayout::Standard {})?;
         let generation = match (xiangqi, self.seed) {
             (true, Some(_)) => return Err("The Xiangqi opening cannot be shuffled.".into()),
             (true, None) => Generation::Xiangqi,
@@ -158,28 +181,31 @@ impl Chess {
             .as_object_mut()
             .ok_or("Invalid Chess configuration.")?;
         input.remove("game");
-        let pieces = Pieces::read(input.remove("customPieces"))?;
-        let xiangqi = match input.remove("opening") {
+        let request = serde_json::from_value(config)
+            .map_err(|e| format!("Invalid Chess configuration: {e}"))?;
+        Self::from_request(request)
+    }
+
+    pub(super) fn from_request(request: Request) -> Result<Self> {
+        let Request {
+            board,
+            start,
+            opening,
+            palace_centers: centers,
+            base_definitions,
+            custom_pieces,
+            draw_limits,
+            check_attack_on_king,
+        } = request;
+        let pieces = Pieces::new(custom_pieces)?;
+        let xiangqi = match opening.as_deref() {
             None => false,
-            Some(Value::String(name)) if name == "xiangqi" => true,
+            Some("xiangqi") => true,
             _ => return Err("Unknown Chess opening.".into()),
         };
-        let centers = input
-            .remove("palaceCenters")
-            .map(serde_json::from_value::<[String; 2]>)
-            .transpose()
-            .map_err(|_| "Provide two vertex labels for the palace centers.")?;
-        let programs = program::Sources::chess(input.remove("baseDefinitions"))?;
+        let programs = program::Sources::chess(base_definitions)?;
         let custom = !pieces.custom.is_empty() || !programs.extension.is_empty();
-        let draw_limits = DrawLimits::read(input.remove("drawLimits"))?;
-        let check_attack_on_king = match input.remove("checkAttackOnKing") {
-            None => true,
-            Some(Value::Bool(value)) => value,
-            _ => return Err("Check Attack on King must be a boolean.".into()),
-        };
-        input.entry("variant").or_insert(json!("standard"));
-        let start: Start = serde_json::from_value(config)
-            .map_err(|e| format!("Invalid Chess configuration: {e}"))?;
+        draw_limits.validate()?;
         let Setup {
             title,
             layout,
@@ -189,7 +215,7 @@ impl Chess {
             mut opening,
             mut adjudication,
             algebraic,
-        } = start.build(&pieces, xiangqi)?;
+        } = start.build(board, &pieces, xiangqi)?;
         let centers_were_set = centers.is_some();
         if let Some(centers) = centers {
             patterns.set_palaces(&graph, &centers)?;
@@ -275,29 +301,5 @@ impl Chess {
         };
         game.opening.text = opening.source.resolve(&mut game)?;
         Ok(game)
-    }
-}
-
-/// Chess and Amazons share the same graph setup and opening seed convention.
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub(crate) fn sample_opening(
-    rules: &mut serde_json::Map<String, Value>,
-    origin: &mut Value,
-    seed: u32,
-) -> Result<()> {
-    if rules.insert("variant".into(), json!("graph")).is_some() {
-        return Err("Generated boards use the graph variant.".into());
-    }
-    match rules.remove("randomized") {
-        None | Some(Value::Bool(false)) => Ok(()),
-        Some(Value::Bool(true)) => {
-            if rules.contains_key("seed") || rules.contains_key("position") {
-                return Err("Choose a single opening generator.".into());
-            }
-            rules.insert("seed".into(), json!(seed));
-            origin["openingSeed"] = json!(seed);
-            Ok(())
-        }
-        _ => Err("Expected a boolean for randomized.".into()),
     }
 }

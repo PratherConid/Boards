@@ -111,7 +111,7 @@ fn run(round: &Round, parked: &mut Vec<Option<Live>>, records: &Output) -> Resul
                 let Some((index, setup)) = round.schedule.next(o)? else {
                     continue;
                 };
-                play::start(round, index, &setup).map_err(|e| format!("Task {index}: {e}"))?
+                play::start(round, index, setup).map_err(|e| format!("Task {index}: {e}"))?
             };
             (
                 slot,

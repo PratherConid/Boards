@@ -14,7 +14,7 @@ fn game_options(command: &str) -> Options {
 
 fn run_builtin(round: &driver::Round) -> record::Record {
     let (index, setup) = round.schedule.next(&round.options).unwrap().unwrap();
-    let end = play::start(round, index, &setup)
+    let end = play::start(round, index, setup)
         .unwrap()
         .resume(round)
         .run(|_, _| unreachable!())
@@ -176,16 +176,14 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
         "resolution":"random", "resolutionOrder":"opponents-first", "resolveSameColor":true,
         "touchAutocollapse":false, "failedPlacement":"restore", "groupSizes":[1,2,3],
     });
-    options.pool = schedule::Pool::default();
-    options.pool.load(config.clone()).unwrap();
+    options.pool = cli::parse_pool(config.clone()).unwrap();
     let round = driver::Round::new(options).unwrap();
     let record = run_builtin(&round);
     replay::validate(&record).unwrap();
     regenerate::check(&round.options.pool, &record).unwrap();
-    let mut changed = schedule::Pool::default();
-    let mut recipe = config;
-    recipe["resolution"] = json!("owner");
-    changed.load(recipe).unwrap();
+    let mut changed_config = config;
+    changed_config["resolution"] = json!("owner");
+    let changed = cli::parse_pool(changed_config).unwrap();
     assert!(regenerate::check(&changed, &record).is_err());
     let data = json!(record);
     let multi = data["events"]
@@ -244,72 +242,35 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     });
 }
 
-fn go_source() -> Value {
-    let recipe: Value = serde_json::from_str(include_str!("../../../training/go.json")).unwrap();
-    json!({"recipe":recipe, "gameConfigGenerator":{
-        "komi":[{"kind":"fixed","value":0},
-                {"kind":"discreteUniform","min":0.1,"max":0.3,"step":0.1}],
-        "koRule":{"kind":"weightedChoice","values":["simple","positional"],"weights":[1,3]}
-    }})
-}
+mod generators;
 
 #[test]
-fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
-    let mut o = game_options("match --against random-no-eye-fill --games 4 --start-index 2");
-    let mut source = go_source();
-    source["gameConfigGenerator"]["komi"][0] = json!({"kind":"uniform","min":2,"max":4});
-    o.pool = schedule::Pool::default();
-    o.pool.load(json!({"sources":[source]})).unwrap();
-    source["gameConfigGenerator"]
-        .as_object_mut()
-        .unwrap()
-        .remove("komi");
-    let mut ko_only = schedule::Pool::default();
-    ko_only.load(json!({"sources":[source]})).unwrap();
-    let schedule = schedule::Schedule::new(&o).unwrap();
-    for expected in [2, 4] {
-        let (index, first) = schedule.next(&o).unwrap().unwrap();
-        let (other, second) = schedule.next(&o).unwrap().unwrap();
-        assert_eq!((index, other), (expected, expected + 1));
-        assert!(std::sync::Arc::ptr_eq(&first, &second));
-        assert_eq!(o.pool.resolve(&o, other).unwrap().config, first.config);
-        let rules = &first.config["rules"];
-        assert!((2.0..=4.0).contains(&rules["komi"][0].as_f64().unwrap()));
-        assert!([0.1, 0.2, 0.3].contains(&rules["komi"][1].as_f64().unwrap()));
-        assert!(matches!(
-            rules["koRule"].as_str(),
-            Some("simple" | "positional")
-        ));
-        let other = ko_only.resolve(&o, expected).unwrap();
-        assert_eq!(other.config["rules"]["koRule"], rules["koRule"]);
-        assert_eq!(other.config["rules"]["board"], rules["board"]);
+fn standalone_games_replay_the_resolved_fields_and_audit_the_draw() {
+    let board = json!({"kind":"cleg","sampling":"per-game","source":"rectB(3, 3);"});
+    let flag = json!({"kind":"weightedChoice","values":[false,true],"weights":[1,2]});
+    let side = json!({"kind":"discreteUniform","min":-1,"max":1,"step":2});
+    let length = json!({"kind":"discreteUniform","min":2,"max":3,"step":1});
+    for source in [
+        json!({"game":"hex","size":length,"swap":flag}),
+        json!({"game":"gomoku","kind":"weightedChoice","weights":[1,1],"values":[
+            {"size":3,"winLength":length},{"size":4,"winLength":3,"variant":"exact"}
+        ]}),
+        json!({"game":"checkers","dimensions":{"width":length,"height":3},"side":side}),
+        json!({"game":"dots","board":board,"rules":{"selector":{"kind":"fixed","value":"(all quad)"}}}),
+        json!({"game":"quantum-go","board":board,"rules":{"groupSizes":[1,length],"resolveSameColor":flag}}),
+        json!({"game":"chess","variant":"rectangular","dimensions":{"width":4,"height":4},
+            "fen":"3k/4/4/K3 w - - 0 1","drawLimits":{"automatic":length},"checkAttackOnKing":flag}),
+        json!({"game":"amazons","board":board,"rules":{"randomized":{"kind":"fixed","value":true}}}),
+    ] {
+        let mut options = game_options(
+            "selfplay --output unused --games 1 --workers 1 --visits 2 --cheap-probability 0",
+        );
+        options.pool = cli::parse_pool(source).unwrap();
+        let round = driver::Round::new(options).unwrap();
+        let record = run_builtin(&round);
+        replay::validate(&record).unwrap();
+        regenerate::check(&round.options.pool, &record).unwrap();
     }
-}
-
-#[test]
-fn generated_rules_require_full_matcher_coverage() {
-    let mut pool = schedule::Pool::default();
-    pool.load(json!({"sources":[go_source()]})).unwrap();
-    let mut config: Value =
-        serde_json::from_str(include_str!("../../../training/go-run.json")).unwrap();
-    let mut matcher = config["gameConfigMatcher"].take();
-    let inputs = encoding::EncoderArgs::new(
-        config["encoder"].as_str().unwrap().into(),
-        serde_json::from_value(config["encoderOptions"].take()).unwrap(),
-    );
-    let check = |m: &Value| describe_model(&pool, &inputs, None, m.clone());
-    matcher["komi"][1] = json!({"kind":"oneOf","values":[0.1,0.3]});
-    assert!(check(&matcher).err().unwrap().contains("komi[1]"));
-    matcher["komi"][1]["values"] = json!([0.1, 0.2, 0.3]);
-    matcher["koRule"]["values"] = json!(["positional"]);
-    assert!(check(&matcher).err().unwrap().contains("koRule"));
-    matcher["koRule"]["values"] = json!(["simple", "positional"]);
-    let (spec, _) = check(&matcher).unwrap();
-    let saved = json!(spec.game_config_matcher);
-    assert_eq!(saved["koRule"], matcher["koRule"]);
-    assert_eq!(saved["komi"][1], matcher["komi"][1]);
-    matcher["allowSuicide"]["values"] = json!([true]);
-    assert!(check(&matcher).is_err());
 }
 
 #[test]
@@ -326,27 +287,4 @@ fn finalized_policies_replay_without_the_original_teacher() {
     let decision = &serialized["events"][0]["trace"]["decision"];
     assert!(decision.get("sampled").is_none());
     assert_eq!(decision["policies"].as_array().unwrap().len(), 1);
-}
-
-#[test]
-fn model_description_does_not_execute_a_resampled_program() {
-    let mut recipe: Value =
-        serde_json::from_str(include_str!("../../../training/go.json")).unwrap();
-    // Syntactically valid, but no execution can produce a board.
-    recipe["board"]["source"] = json!("rectB(0, randInt(1, 3));");
-    let mut matcher = serde_json::from_str::<Value>(include_str!("../../../training/go-run.json"))
-        .unwrap()["gameConfigMatcher"]
-        .take();
-    matcher["cleg"] = json!([recipe["board"]["source"]]);
-    let mut pool = schedule::Pool::default();
-    pool.push(recipe).unwrap();
-    let Command::Describe { inputs, .. } =
-        Command::try_parse_from(["describe", "--n-bound", "25"]).unwrap()
-    else {
-        unreachable!()
-    };
-    let (spec, _) = describe_model(&pool, &inputs.encoder, None, matcher).unwrap();
-    assert_eq!(spec.contract.encoder_options["nBound"], 25);
-    let options = game_options("selfplay --output games.jsonl");
-    assert!(pool.resolve(&options, 0).is_err());
 }

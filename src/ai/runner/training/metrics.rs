@@ -31,7 +31,6 @@ pub fn validation(learner: &mut Learner, window: &Window, batch_size: usize) -> 
             let phase = ["early", "middle", "late"][pick.decision().phase];
             for name in [
                 "overall".into(),
-                format!("family.{}", pick.family),
                 format!("vertices.{}", pick.game.topology.vertices()),
                 format!("prefix.{}", row.prefix),
                 format!("phase.{phase}"),

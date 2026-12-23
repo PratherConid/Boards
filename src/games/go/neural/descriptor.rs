@@ -1,7 +1,9 @@
 //! Go input settings and the global channels shared by graph networks and CNNs.
-use super::{bits, clamp_scale, reserve_history, Encoding, GameConfigMatcher, InputLayout, Result};
+use super::{
+    bits, clamp_scale, reserve_history, Encoding, GameConfigMatcher, InputLayout, Result, Shape,
+};
 use crate::go::{
-    config::{Config, Ko, MAX_LIMIT},
+    config::{Ko, Rules, MAX_LIMIT},
     World,
 };
 use serde::Deserialize;
@@ -20,10 +22,10 @@ pub(super) struct Descriptor {
 }
 
 impl Descriptor {
-    pub fn resolve(c: &Config, encoding: &mut Encoding<'_>) -> Result<Self> {
+    pub fn resolve(c: Shape, encoding: &mut Encoding<'_>) -> Result<Self> {
         let selection = match encoding.matcher {
             Some(GameConfigMatcher::Go(m)) => m.needs_selection(),
-            _ => c.turns.iter().any(|t| t.stones.len() > 1),
+            _ => c.selection,
         };
         let options = &mut encoding.options;
         if selection && encoding.expected_inputs.is_none() {
@@ -76,41 +78,50 @@ pub(super) struct Context {
     width: usize,
 }
 
+const KO_CHANNELS: [(Ko, &str); 3] = [
+    (Ko::Simple, "simple"),
+    (Ko::Positional, "positional"),
+    (Ko::Situational, "situational"),
+];
+
 impl Context {
+    /// Append the game constants in the same order as the channel names.
+    pub fn bind(&mut self, config: &Rules) -> Result<()> {
+        for budget in &mut self.budgets {
+            budget.limit = match budget.player {
+                Some(seat) => config.player_limits[budget.color][seat],
+                None => config.global_limits[budget.color],
+            };
+        }
+        for (seat, &komi) in config.komi.iter().enumerate() {
+            let value = super::komi_channel(komi)
+                .ok_or_else(|| format!("Komi for seat {seat} exceeds the neural input range."))?;
+            self.base.push(value);
+        }
+        for (rule, _) in KO_CHANNELS {
+            self.base.push(f32::from(config.ko_rule == rule));
+        }
+        Ok(())
+    }
+
     pub fn new(
-        c: &Config,
+        c: Shape,
         input: &Descriptor,
         extras: &[String],
         expected: Option<&InputLayout>,
     ) -> Result<(Self, Vec<String>)> {
-        let turns = c.turns.len();
+        let turns = c.turns;
         let mut names: Vec<_> = (0..turns).map(|i| format!("turn.{i}")).collect();
         names.extend((0..=turns).map(|i| format!("consecutivePasses.{i}")));
 
-        // Bind rule values once per game. Komi uses KataGo's 20-point scale
-        // in absolute seat order, matching Go's multiplayer value head.
-        let mut base = vec![0.; names.len()];
-        for (seat, &komi) in c.komi.iter().enumerate() {
-            let value = (komi / 20.) as f32;
-            if !value.is_finite() {
-                return Err(format!(
-                    "Komi for seat {seat} exceeds the neural input range."
-                ));
-            }
-            names.push(format!("komi.{seat}"));
-            base.push(value);
-        }
-        for (rule, name) in [
-            (Ko::Simple, "koRule.simple"),
-            (Ko::Positional, "koRule.positional"),
-            (Ko::Situational, "koRule.situational"),
-        ] {
-            names.push(name.into());
-            base.push(f32::from(c.ko_rule == rule));
-        }
+        let dynamic = names.len();
+        names.extend((0..c.seats).map(|seat| format!("komi.{seat}")));
+        names.extend(KO_CHANNELS.iter().map(|(_, name)| format!("koRule.{name}")));
+        let mut base = Vec::with_capacity(names.len());
+        base.resize(dynamic, 0.);
 
         let mut budgets = Vec::new();
-        let mut add = |color, player, limit: Option<u64>, width: Option<usize>| -> Result<()> {
+        let mut add = |color, player, width: Option<usize>| -> Result<()> {
             if let Some(width) = width {
                 if width > bits(MAX_LIMIT) {
                     return Err("Invalid Go placement budget width.".into());
@@ -124,7 +135,7 @@ impl Context {
                 budgets.push(Budget {
                     color,
                     player,
-                    limit,
+                    limit: None,
                     width,
                 });
             }
@@ -133,13 +144,13 @@ impl Context {
 
         let mismatch = "The saved Go budget layout does not match the number of colors and seats.";
         match &input.player_stone_budget {
-            Some(rows) if rows.len() == c.stones.len() => {
+            Some(rows) if rows.len() == c.colors => {
                 for (i, row) in rows.iter().enumerate() {
-                    if row.len() != c.seat_count {
+                    if row.len() != c.seats {
                         return Err(mismatch.into());
                     }
                     for (s, &width) in row.iter().enumerate() {
-                        add(i, Some(s), c.player_limits[i][s], width)?;
+                        add(i, Some(s), width)?;
                     }
                 }
             }
@@ -147,9 +158,9 @@ impl Context {
             _ => return Err(mismatch.into()),
         }
         match &input.global_stone_budget {
-            Some(row) if row.len() == c.stones.len() => {
+            Some(row) if row.len() == c.colors => {
                 for (i, &width) in row.iter().enumerate() {
-                    add(i, None, c.global_limits[i], width)?;
+                    add(i, None, width)?;
                 }
             }
             None => {}

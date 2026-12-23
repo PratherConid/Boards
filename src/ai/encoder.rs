@@ -37,9 +37,33 @@ pub struct Encoding<'a> {
 pub struct ModelRequest<'a> {
     pub encoder: Option<&'a str>,
     pub matcher: Option<&'a GameConfigMatcher>,
-    pub generator: Option<&'a crate::game_generator::GameConfigGenerator>,
     pub options: &'a EncoderOptions,
     pub grid: Option<&'a GridSpec>,
+}
+
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+impl<'a> ModelRequest<'a> {
+    pub fn encoding(
+        self,
+        game: &'static str,
+        revision: usize,
+        id: &'static str,
+        vertices: Option<usize>,
+    ) -> Result<Encoding<'a>> {
+        if let Some(other) = self.encoder.filter(|&s| s != id) {
+            return Err(format!("Unknown training encoder '{other}'."));
+        }
+        Ok(Encoding {
+            game,
+            revision,
+            id,
+            vertices,
+            options: self.options.clone(),
+            grid: self.grid,
+            matcher: self.matcher,
+            expected_inputs: None,
+        })
+    }
 }
 
 impl Encoding<'_> {
@@ -150,29 +174,14 @@ impl<G: Game> Encoder<G> {
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     pub fn describe(&self, request: ModelRequest<'_>, vertices: Option<usize>) -> Result<Contract> {
-        if let Some(id) = request.encoder.filter(|&id| id != self.id) {
-            return Err(format!("Unknown training encoder '{id}'."));
+        if request
+            .matcher
+            .is_some_and(|matcher| !(self.accepts)(matcher))
+        {
+            return Err("The declared source is outside gameConfigMatcher.".into());
         }
-        if let Some(matcher) = request.matcher {
-            // Check generated domains before matching the unchanged recipe
-            // fields. The layout always uses the full model matcher.
-            let remaining = request
-                .generator
-                .map(|g| g.matcher_for_recipe(matcher))
-                .transpose()?;
-            if !(self.accepts)(remaining.as_ref().unwrap_or(matcher)) {
-                return Err("The declared source is outside gameConfigMatcher.".into());
-            }
-        }
-        Ok(self
-            .codec(
-                request.options,
-                request.grid,
-                vertices,
-                request.matcher,
-                None,
-            )?
-            .contract)
+        let input = request.encoding(self.game, self.revision, self.id, vertices)?;
+        Ok((self.build)(input)?.contract)
     }
 
     #[cfg(any(test, all(feature = "training", not(target_arch = "wasm32"))))]

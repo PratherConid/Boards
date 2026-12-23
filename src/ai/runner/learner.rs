@@ -20,14 +20,12 @@ pub struct Session {
     pub cuda_devices: u64,
 }
 
-/// The runner reconciles optimizer steps and maps opaque group IDs to its
-/// own labels. Remaining measurements are published directly as diagnostics.
+/// The runner checks the optimizer step count and publishes the remaining diagnostics.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostics {
     pub steps: usize,
     pub loss: Option<f64>,
-    pub group_weights: Option<BTreeMap<String, f64>>,
     #[serde(flatten)]
     pub measurements: serde_json::Map<String, Value>,
 }
@@ -56,11 +54,10 @@ pub struct Orientation {
 }
 
 #[derive(Serialize)]
-pub struct Step<'a> {
+pub struct Step {
     pub lr: f64,
     pub ownership: f64,
     pub value_targets: ValueTargets,
-    pub groups: BTreeMap<&'a str, Vec<usize>>,
     pub orientation: Option<Orientation>,
 }
 

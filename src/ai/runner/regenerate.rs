@@ -1,7 +1,13 @@
-//! Optional recipe audit. Normal replay never depends on a generator, a
+//! Optional source audit. Normal replay never depends on a generator, a
 //! font file, a model, or a random draw remaining available.
-use super::{branch, recipes::Setup, record::Record, schedule::Pool, streams::Streams};
-use crate::{ai::Evaluate, with_game, GameOperation, Result};
+use super::{
+    branch,
+    record::Record,
+    schedule::Pool,
+    sources::{Opening, Setup},
+    streams::Streams,
+};
+use crate::{ai::Evaluate, GameOperation, Result};
 use serde_json::json;
 
 pub fn check(pool: &Pool, record: &Record) -> Result<()> {
@@ -11,11 +17,11 @@ pub fn check(pool: &Pool, record: &Record) -> Result<()> {
         record.index,
         record.plan,
     );
-    let setup = pool.draw(&streams, record.origin.head)?;
+    let Opening { config, setup } = pool.draw(&streams, record.origin.head)?;
     if setup.origin != record.origin || setup.branch.len() != record.branch_length {
         return Err("Source, generator or starting branch changed.".into());
     }
-    with_game(setup.config.clone(), Check { setup, record })
+    config.apply(Check { setup, record })
 }
 
 struct Check<'a> {
@@ -33,7 +39,7 @@ impl GameOperation for Check<'_> {
                 .rules
                 .is_some_and(|revision| revision != game.info().version)
         {
-            return Err("The recipe produced a different setup.".into());
+            return Err("The source produced a different setup.".into());
         }
         let mut p = game.initial()?;
         for (index, saved) in setup.branch.iter().enumerate() {

@@ -4,7 +4,7 @@ import copy
 import json
 
 from runtime import ROOT, bootstrap, inside
-from test_support import RunnerCase, load, small_go
+from test_support import RunnerCase, load, save, small_go
 from test_transport import check_transport, replay_inputs
 
 bootstrap()
@@ -140,28 +140,46 @@ class Training(RunnerCase):
     def test_cnn_replays_real_3d_geometry_and_exports(self):
         cfg = small_go(cnn=True)
         cfg["network"].update(globalPoolingBlocks=1, globalPoolingChannels=3)
-        cfg["sources"][0]["recipe"]["board"]["source"] = "cublatB(3, 2, 2);"
+        generator = cfg["sources"][0]["gameConfigGenerator"]
+        generator["board"]["source"] = "cublatB(3, 2, 2);"
         cfg["gameConfigMatcher"]["cleg"] = ["cublatB(3, 2, 2);"]
-        cfg["sources"][0]["gameConfigGenerator"] = {
+        generator["rules"].update({
             "komi": [{"kind": "fixed", "value": 0}, {"kind": "discreteUniform", "min": 0.5, "max": 9.5, "step": 1}],
             "koRule": {"kind": "weightedChoice", "values": ["simple", "positional"], "weights": [1, 3]},
-        }
+            "playerLimits": [[{"kind": "discreteUniform", "min": 1, "max": 3, "step": 1}, None], [None, None]],
+        })
+        budgets = [[3, None], [None, None]]
+        cfg["encoderOptions"] = {"playerStoneBudget": budgets}
+        cfg["gameConfigMatcher"]["playerLimits"][0][0] = {"kind": "range", "min": 1, "max": 3}
         cfg["gameConfigMatcher"]["komi"][1] = {"kind": "range", "min": 0.5, "max": 9.5}
         cfg["gameConfigMatcher"]["koRule"] = {"kind": "any"}
         cfg["grid"] = dict(sideLens=[5, 3, 3], connPx=2, embedScale=2)
+        source = self.base / "cube-generator.json"
+        save(source, generator)
+        cfg["sources"][0]["gameConfigGenerator"] = source.name
         run = self.train("cube", cfg, "--past-occu", 8, "--past-action", 4)
-        spec = load(run / "run.json")["spec"]
+        manifest = load(run / "run.json")
+        self.assertEqual(manifest["settings"]["sources"][0]["gameConfigGenerator"], generator)
+        spec = manifest["spec"]
+        self.assertNotIn("gameConfigGenerator", spec)
+        for field in ("komi", "koRule"):
+            self.assertEqual(spec["gameConfigMatcher"][field], cfg["gameConfigMatcher"][field])
         self.assertEqual(spec["network"]["globalPoolingChannels"], 3)
-        self.assertEqual(spec["encoderOptions"], {"nBound": 45, "pastOccu": 8, "pastAction": 4})
+        self.assertEqual(spec["encoderOptions"], {"nBound": 45, "pastOccu": 8, "pastAction": 4,
+                                                  "playerStoneBudget": budgets})
         raw = next((run / "data/games").glob("*.jsonl"))
+        self.invoke("replay", "--input", raw, "--audit", run / "run.json")
         rules = load(raw)["config"]["rules"]
         obs = replay_inputs(self, run, raw)
         nodes, context, slots, geometry = obs
         self.assertEqual(nodes.shape, (12, 6 + 6 + 8 * 3 + 4))
-        self.assertEqual(context.shape, (1, 10 + 4 * 3))
+        self.assertEqual(context.shape, (1, 10 + 4 + 4 * 3))
         channels = spec["layout"]["inputs"]["global"]
         self.assertAlmostEqual(context[0, channels.index("komi.1")].item(), rules["komi"][1] / 20)
         self.assertEqual(context[0, channels.index("koRule." + rules["koRule"])].item(), 1)
+        limit = rules["playerLimits"][0][0]
+        self.assertIn(limit, (1, 2, 3))
+        self.assertEqual(context[0, channels.index("playerStoneBudget.1.0.2")].item(), 1 - limit / 4)
         self.assertEqual(tuple(geometry.shape), (1, 45, 9))
         self.assertEqual(geometry[:, :, 0].sum(), 12)
         self.assertTrue(geometry[:, :, 1:].any())
@@ -205,9 +223,9 @@ class Training(RunnerCase):
     def test_rust_selfplay_through_resident_pytorch(self):
         cfg = small_go()
         second = copy.deepcopy(cfg["sources"][0])
-        second["recipe"]["board"]["source"] = "rectB(4, 5);"
-        second["recipe"]["rules"]["turns"][0]["stones"] = [1, 2]
-        second["recipe"]["rules"]["globalLimits"] = [3, None]
+        second["gameConfigGenerator"]["board"]["source"] = "rectB(4, 5);"
+        second["gameConfigGenerator"]["rules"]["turns"][0]["stones"] = [1, 2]
+        second["gameConfigGenerator"]["rules"]["globalLimits"] = [3, None]
         cfg["gameConfigMatcher"]["cleg"].append("rectB(4, 5);")
         cfg["gameConfigMatcher"]["turns"][0] = {"kind": "any"}
         cfg["gameConfigMatcher"]["globalLimits"][0] = {"kind": "oneOf", "values": [None, 3]}
@@ -262,8 +280,9 @@ class Training(RunnerCase):
     def test_latest_teacher_on_multiplayer_cnn(self):
         cfg = small_go(cnn=True)
         cfg["network"]["layers"] = 3
-        game = cfg["sources"][0]["recipe"]
-        game["rules"].update(seatCount=3, stones=["#112233", "#334455", "#667788"], komi=[0, 0, 0],
+        game = cfg["sources"][0]["gameConfigGenerator"]
+        game["rules"].update(seatCount=3, stones=["#112233", "#334455", "#667788"],
+                             komi=[0, 0, 0],
                              turns=[{"player": i, "stones": [i + 1]} for i in range(3)])
         game["board"]["source"] = "rectB(4, 5);"
         cfg["grid"] = {"sideLens": [4, 5]}
@@ -289,7 +308,12 @@ class Training(RunnerCase):
     def test_match_coverage_is_independent_of_training_weights(self):
         cfg = load(ROOT / "training/othello-run.json")
         self.assertIsNone(cfg["evaluation"])
-        cfg["sources"][0]["weight"] = 4
+        rectangles, = cfg["sources"]
+        rectangles["weight"] = 4
+        for size in (4, 5):
+            side = dict(kind="fixed", value=size)
+            square = dict(game="othello", dimensions=dict(width=side, height=side))
+            cfg["sources"].append(dict(gameConfigGenerator=square))
         cfg["evaluation"] = dict(pairs=3, visits=2, opponents={"position-mobility": 0.55}, incumbent=0.51)
         cfg["search"].update(games=4, opening=100)
         run = self.train("quota", cfg)

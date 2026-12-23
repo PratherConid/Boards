@@ -30,12 +30,23 @@ channels! {
 }
 
 impl Othello {
+    const ENCODER: &'static str = "othello-v1";
+
+    /// The channel layout is the same for every width and height.
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    pub(in crate::othello) fn describe(
+        request: crate::ai::ModelRequest<'_>,
+    ) -> Result<crate::ai::Contract> {
+        let encoding = request.encoding(GameId::Othello.into(), REVISION, Self::ENCODER, None)?;
+        Ok(Self::codec(encoding)?.contract)
+    }
+
     pub(super) fn encoder(&self) -> Encoder<Self> {
         let grid = self.grid;
         Encoder::new(
             self.info.id.into(),
             self.info.version,
-            "othello-v1",
+            Self::ENCODER,
             move |m| matches!(m, GameConfigMatcher::Othello(filter) if filter.matches(grid)),
             Self::codec,
         )

@@ -1,8 +1,6 @@
-//! Initialize a complete run in a sibling staging directory. The model
-//! catalog is derived solely from declarations, never from sampled boards.
+//! Initialize a complete run in a sibling staging directory.
 use super::{
     cli::Args,
-    data::coverage::Catalog,
     files,
     identity::compare,
     runner::{
@@ -28,7 +26,6 @@ pub struct Run {
     pub id: String,
     pub settings: Settings,
     pub spec: Value,
-    pub catalog: Catalog,
     pub warm: bool,
     pub retrain: Vec<PathBuf>,
     streams: String,
@@ -39,6 +36,7 @@ pub struct Opened<'a> {
     pub run: Run,
     pub model: ModelSpec,
     pub learner: Learner,
+    pub pool: Pool,
 }
 
 pub fn open<'a>(store: &'a Store, args: &Args) -> Result<Opened<'a>> {
@@ -48,20 +46,24 @@ pub fn open<'a>(store: &'a Store, args: &Args) -> Result<Opened<'a>> {
         .validate_visible_devices(session.cuda_devices)?;
     // A new run becomes lockable when its complete initial state is published.
     // On resume acquire the lock before reading any mutable state.
-    let writer;
-    let (run, model, learner) = if args.resume {
-        writer = store.writer()?;
-        Run::resume(store, args, session)?
-    } else {
-        let initialized = initialize(store, args, session)?;
-        writer = store.writer()?;
-        initialized
-    };
+    if !args.resume {
+        return initialize(store, args, session);
+    }
+    let writer = store.writer()?;
+    let mut run = Run::read(store, Some(args))?;
+    let offline = run.offline();
+    args.check_offline(offline)?;
+    run.settings.validate(offline)?;
+    let model = ModelSpec::read(run.spec.clone())?;
+    let pool = run.settings.pool()?;
+    runner::check_sources(&pool, &model)?;
+    let learner = create(session, &run.spec, &model.contract, &run.settings)?;
     Ok(Opened {
         writer,
         run,
         model,
         learner,
+        pool,
     })
 }
 
@@ -74,24 +76,8 @@ impl Run {
         Ok(serde_json::from_value(saved)?)
     }
 
-    /// Standalone commands use the same source weights as the trainer.
-    pub fn pool(&self, paired: bool) -> Result<Pool> {
-        let cfg = &self.settings;
-        if let (true, Some(evaluation)) = (paired, &cfg.evaluation) {
-            return Ok(Pool::new(evaluation.sources(&cfg.sources)?)?);
-        }
-        Ok(Pool::new(cfg.sources.iter().cloned())?)
-    }
-
-    fn resume(store: &Store, args: &Args, session: Session) -> Result<(Self, ModelSpec, Learner)> {
-        let mut run = Self::read(store, Some(args))?;
-        let offline = !run.retrain.is_empty();
-        args.check_offline(offline)?;
-        run.settings.validate(offline)?;
-        let model = ModelSpec::read(run.spec.clone())?;
-        runner::check_generators(&run.pool(false)?, &model)?;
-        let learner = create(session, &run.spec, &model.contract, &run.settings)?;
-        Ok((run, model, learner))
+    pub fn offline(&self) -> bool {
+        !self.retrain.is_empty()
     }
 }
 
@@ -122,16 +108,12 @@ pub fn load_weights(learner: &mut Learner, path: &Path, spec: &Value) -> Result<
     Ok(())
 }
 
-fn initialize(
-    store: &Store,
-    args: &Args,
-    mut session: Session,
-) -> Result<(Run, ModelSpec, Learner)> {
+fn initialize<'a>(store: &'a Store, args: &Args, mut session: Session) -> Result<Opened<'a>> {
     if store.root.try_exists()? && fs::read_dir(&store.root)?.next().is_some() {
         return Err("Choose an empty run directory or use --resume.".into());
     }
     let config = args.config.as_ref().ok_or("Missing configuration.")?;
-    let cfg = Settings::load(config, args, &mut session, !args.retrain.is_empty())?;
+    let mut cfg = Settings::load(config, args, &mut session, !args.retrain.is_empty())?;
     let mut retrain = vec![];
     for path in &args.retrain {
         if fs::metadata(path)?.len() == 0 {
@@ -139,24 +121,14 @@ fn initialize(
         }
         retrain.push(std::path::absolute(path)?);
     }
-    let pool = Pool::new(cfg.sources.iter().cloned())?;
-    let (model, sources) = runner::describe_model(
+    let pool = cfg.pool()?;
+    let model = runner::describe_model(
         &pool,
         &cfg.encoder(),
         cfg.grid.as_ref(),
         cfg.game_config_matcher.clone(),
     )?;
-    let catalog = Catalog { sources };
-    // Imported families may supply weights absent from the declared sources.
-    let empty = Default::default();
-    catalog.families(
-        &[],
-        if retrain.is_empty() {
-            &cfg.training.family_weights
-        } else {
-            &empty
-        },
-    )?;
+    cfg.utility = crate::ai::utility::resolve(&model.contract.game, &cfg.utility)?;
     let mut spec = json!(model);
     spec["network"] = cfg.network.clone();
     let mut learner = create(session, &spec, &model.contract, &cfg)?;
@@ -183,7 +155,6 @@ fn initialize(
         id,
         settings: cfg,
         spec,
-        catalog,
         warm: args.warm_start.is_some(),
         retrain,
         streams: runner::streams::VERSION.into(),
@@ -195,5 +166,11 @@ fn initialize(
     }
     fs::rename(stage.path(), &store.root)?;
     let _ = stage.keep();
-    Ok((run, model, learner))
+    Ok(Opened {
+        writer: store.writer()?,
+        run,
+        model,
+        learner,
+        pool,
+    })
 }

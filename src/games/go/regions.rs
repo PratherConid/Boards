@@ -87,7 +87,7 @@ impl Go {
     /// Measure both quantities regardless of the scoring rule. In particular,
     /// changing which seats score for a color does not change its territory.
     pub(crate) fn score(&self, world: &World) -> Score {
-        let mut counts = vec![ColorCount::default(); self.config.stones.len()];
+        let mut counts = vec![ColorCount::default(); self.rules().stones.len()];
         for group in world.board.groups() {
             counts[Id::new(group.color - 1).index()].stones += group.members.len();
         }
@@ -95,7 +95,7 @@ impl Go {
             counts[color].territory += size;
         });
         let points = counts.iter().map(|count| {
-            let points = match self.config.score_rule {
+            let points = match self.rules().score_rule {
                 Scoring::Stone => count.stones,
                 Scoring::Territoryonly | Scoring::Territory => count.territory,
                 Scoring::Area => count.stones + count.territory,
@@ -116,13 +116,13 @@ impl Go {
         world: &World,
         points: impl IntoIterator<Item = f64>,
     ) -> Vec<f64> {
-        let mut scores = self.config.komi.clone();
-        if self.config.score_rule == Scoring::Territory {
+        let mut scores = self.rules().komi.clone();
+        if self.rules().score_rule == Scoring::Territory {
             for (v, &captures) in scores.iter_mut().zip(&world.captures) {
                 *v += captures as f64
             }
         }
-        for (owners, pts) in self.config.stone_owners.iter().zip(points) {
+        for (owners, pts) in self.rules().stone_owners.iter().zip(points) {
             for &owner in owners {
                 scores[Id::new(owner).index()] += pts
             }
