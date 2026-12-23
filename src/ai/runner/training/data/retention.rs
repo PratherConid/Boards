@@ -1,37 +1,16 @@
 //! Keep the newest trainable rows in each split. Only the game straddling
 //! the cutoff needs its per-prefix statistics recomputed.
 use super::{
-    super::{files, runner::game_record::GameRecord, store::Store},
+    super::{runner::game_record::GameRecord, store::Store},
+    history::{History, Rows},
     stats::Prefix,
     Game, Partition, Records, Result,
 };
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
-
-/// One entry per completed game, including games evicted on arrival. A
-/// wider window can recover them from the original split and raw record.
-#[derive(Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Reference {
-    pub id: usize,
-    partition: Partition,
-    size: usize,
-}
-
-impl From<&Game> for Reference {
-    fn from(game: &Game) -> Self {
-        Self {
-            id: game.id,
-            partition: game.partition.expect("games have been split"),
-            size: game.size,
-        }
-    }
-}
 
 /// A suffix of a verified game. The underlying game stays intact, so
 /// sampler draws and deferred decisions use absolute decision indices.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone)]
 pub struct Retained {
     pub first_decision: usize,
     pub decisions: usize,
@@ -73,14 +52,6 @@ impl Records<'_> {
         Ok(Retained::tail(game, rows))
     }
 
-    fn restore_game(&mut self, entry: Reference, limit: usize) -> Result<Game> {
-        let (record, bytes) = self.load(entry.id)?;
-        let retained = self.retained(entry.id, limit)?;
-        let mut game = Game::metadata(entry.id, record, bytes, entry.size, retained)?;
-        game.partition = Some(entry.partition);
-        Ok(game)
-    }
-
     /// Return indices so fresh coverage can still see each complete game.
     /// Only changed or missing entries need a new slot.
     pub(super) fn retain_tail(
@@ -116,31 +87,16 @@ impl Records<'_> {
         }
         // Normally all needed rows are still resident. If the window grew
         // faster than the split, recover only the missing older games.
-        #[derive(Deserialize)]
-        struct History {
-            fresh: Vec<Reference>,
-        }
-        let before = tail.last().map_or(usize::MAX, |&i| games[i].id);
-        for i in (1..iteration).rev() {
-            if remaining == 0 {
-                break;
-            }
-            let history: History = files::read(&store.iteration(i).folder.join("dataset.json"))?;
-            for entry in history.fresh.into_iter().rev() {
-                if entry.partition != partition || entry.id >= before {
-                    continue;
-                }
-                let item = self.restore_game(entry, remaining)?;
-                remaining = remaining.saturating_sub(item.retained.rows);
-                tail.push(games.len());
-                games.push(item);
-                if remaining == 0 {
-                    break;
-                }
-            }
-        }
         if remaining != 0 {
-            return Err("Replay history is missing training or validation rows.".into());
+            let state = store.state()?;
+            let history = History::read(store, &state, iteration - 1)?;
+            let before = tail.last().map_or(usize::MAX, |&i| games[i].id);
+            let mut rows = Rows::default();
+            *rows.for_split(partition) = remaining;
+            let older = self.restore(history, before, rows, None)?;
+            let first = games.len();
+            games.extend(older);
+            tail.extend((first..games.len()).rev());
         }
         tail.reverse();
         Ok(tail)

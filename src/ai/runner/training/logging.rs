@@ -4,7 +4,7 @@ mod fitting;
 mod selfplay;
 
 use super::{
-    data::window::{training_rows, Mode, Snapshot, Window},
+    data::window::{training_rows, Mode, Window},
     runner::sources::Input,
     store::{Iteration, Progress, Store},
     Args, Run,
@@ -117,20 +117,26 @@ impl Log {
         ));
     }
 
-    pub fn restored(self, progress: &Progress, snapshot: &Snapshot, steps: usize, samples: usize) {
+    pub fn restored(
+        self,
+        progress: &Progress,
+        (total, reloaded): (usize, usize),
+        steps: usize,
+        samples: usize,
+    ) {
         if self.enabled() {
             self.line(format_args!(
                 "Restored iteration {}   games={}   training rows={}   reloaded={}   total steps={steps}   total samples={samples}",
-                progress.iteration, progress.games, snapshot.totals.training, training_rows(&snapshot.games)
+                progress.iteration, progress.games, total, reloaded
             ));
         }
     }
 
     pub fn iteration(self, work: &Iteration, total: usize) -> Self {
         self.line(format_args!(
-            "Iteration {}/{total}   directory={}",
+            "Iteration {}/{total}   trajectory={}",
             work.number,
-            work.folder.display()
+            work.path.display()
         ));
         Self {
             iteration: Some(work.number),
@@ -151,7 +157,13 @@ impl Log {
         if window.mode == Mode::Collecting {
             self.line(format_args!("Waiting for {min_rows} training rows."));
         }
-        for source in window.coverage.sources.iter().filter(|s| s.train == 0) {
+        for source in window
+            .dataset
+            .coverage
+            .sources
+            .iter()
+            .filter(|s| s.train == 0)
+        {
             self.line(format_args!(
                 "Source {} ({})   {}",
                 source.source,

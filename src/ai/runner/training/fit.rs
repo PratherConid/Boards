@@ -11,7 +11,7 @@ use super::{
     runner::learner::{Learner, Step},
     sampling::{self, Draws},
     settings::Settings,
-    store::{Progress, Store},
+    store::Store,
     Result,
 };
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,7 @@ use std::{path::Path, time::Instant};
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
-struct State {
+pub struct State {
     sampler: sampling::State,
     learning_rate: f64,
     steps: usize,
@@ -28,7 +28,7 @@ struct State {
 }
 
 impl State {
-    fn new(cfg: &Settings) -> Self {
+    pub fn new(cfg: &Settings) -> Self {
         Self {
             sampler: sampling::State::new(cfg.seed),
             learning_rate: cfg.training.learning_rate,
@@ -44,72 +44,49 @@ pub struct Fit {
     pub validation: Value,
 }
 
-pub struct Trainer {
-    learner: Learner,
-    state: State,
-}
-
-impl Trainer {
-    pub fn new(learner: Learner, cfg: &Settings) -> Self {
-        Self {
-            learner,
-            state: State::new(cfg),
-        }
-    }
-
-    pub fn restore(
-        mut learner: Learner,
-        store: &Store,
-        progress: &Progress,
-        lr: Option<f64>,
-    ) -> Result<Self> {
-        let mut state: State =
-            files::read(&store.root.join(checkpoint::sampler(progress.iteration)))?;
-        if let Some(n) = progress.candidate {
-            learner.restore(
-                &store.root.join(checkpoint::optimizer(n)),
-                &store.root.join(checkpoint::model(n)),
-            )?;
-        }
-        if let Some(rate) = lr {
-            state.learning_rate = rate;
-        }
-        Ok(Self { learner, state })
+impl State {
+    pub fn set_learning_rate(&mut self, rate: f64) {
+        self.learning_rate = rate;
     }
 
     fn provenance(&self, run: &Run) -> Value {
-        json!({"utility":run.settings.utility, "drawsThisRun":self.state.sampler.decisions,
+        json!({"utility":run.settings.utility, "drawsThisRun":self.sampler.decisions,
             "offline":run.offline(),"warmStart":run.warm})
     }
 
-    pub fn save(&mut self, store: &Store, n: usize, run: &Run, fit: &Fit) -> Result<()> {
-        files::save(&store.root.join(checkpoint::sampler(n)), &self.state)?;
-        if !fit.trained {
-            return Ok(());
-        }
+    pub fn save(&self, learner: &mut Learner, store: &Store, n: usize, run: &Run) -> Result<()> {
         let metadata = json!({"training":self.provenance(run)});
-        files::stage(&store.root.join(checkpoint::optimizer(n)), |optimizer| {
-            files::stage(&store.root.join(checkpoint::model(n)), |model| {
-                Ok(self.learner.save_state(optimizer, model, metadata)?)
-            })
-        })
+        files::stage(
+            &store.root.join(checkpoint::staged(n, "optimizer.pt")),
+            |optimizer| {
+                files::stage(
+                    &store.root.join(checkpoint::staged(n, "model.pt")),
+                    |model| Ok(learner.save_state(optimizer, model, metadata)?),
+                )
+            },
+        )
     }
 
     pub fn totals(&self) -> (usize, usize) {
-        (self.state.steps, self.state.samples)
+        (self.steps, self.samples)
     }
 
     pub fn pending_game(&self) -> Option<usize> {
-        self.state.sampler.pending.as_ref().map(|draw| draw.id)
+        self.sampler.pending.as_ref().map(|draw| draw.id)
     }
 
-    pub fn optimize(&mut self, settings: &Settings, window: &Window, log: Log) -> Result<Fit> {
-        let Self { learner, state } = self;
+    pub fn optimize(
+        &mut self,
+        learner: &mut Learner,
+        settings: &Settings,
+        window: &Window,
+        log: Log,
+    ) -> Result<Fit> {
         let cfg = &settings.training;
         let start = Instant::now();
-        let mut draws = Draws::new(&mut state.sampler, window, state.steps, cfg)?;
-        let lr = state.learning_rate;
-        let mut display = log.fitting(cfg, lr, state.samples, start);
+        let mut draws = Draws::new(&mut self.sampler, window, self.steps, cfg)?;
+        let lr = self.learning_rate;
+        let mut display = log.fitting(cfg, lr, self.samples, start);
         let mut steps = 0;
         while steps < cfg.steps {
             let batch = window.draw(&mut draws, cfg.batch)?;
@@ -123,7 +100,7 @@ impl Trainer {
                 Some(batches::orientation(
                     settings.grid.as_ref().ok_or("Missing orientation grid.")?,
                     settings.seed,
-                    state.steps,
+                    self.steps,
                 ))
             } else {
                 None
@@ -138,7 +115,7 @@ impl Trainer {
                 },
             )?;
             steps += 1;
-            state.steps += 1;
+            self.steps += 1;
             if display.due(steps, &draws) {
                 display.report(&learner.metrics(false)?, &draws, false);
             }
@@ -148,9 +125,9 @@ impl Trainer {
             if cfg.surprise {
                 learner.freeze(false)?;
             }
-            state.learning_rate *= cfg.decay;
+            self.learning_rate *= cfg.decay;
         }
-        state.samples += draws.used;
+        self.samples += draws.used;
         let mut stats = learner.metrics(true)?;
         if stats.steps != steps || stats.loss.is_some() != trained {
             return Err("Learner diagnostics disagree with optimizer updates.".into());
@@ -165,8 +142,8 @@ impl Trainer {
             .append(&mut stats.measurements);
         training["seconds"] = json!(start.elapsed().as_secs_f64());
         training["learningRate"] = json!(lr);
-        training["totalSteps"] = json!(state.steps);
-        training["totalSamples"] = json!(state.samples);
+        training["totalSteps"] = json!(self.steps);
+        training["totalSamples"] = json!(self.samples);
         let validation = if trained {
             let report = metrics::validation(learner, window, cfg.batch)?;
             if cfg.validation > 0. || report.get("overall").is_some() {
@@ -183,11 +160,17 @@ impl Trainer {
         })
     }
 
-    pub fn export_onnx(&mut self, run: &Run, path: &Path, window: &Window) -> Result<()> {
+    pub fn export_onnx(
+        &self,
+        learner: &mut Learner,
+        run: &Run,
+        path: &Path,
+        window: &Window,
+    ) -> Result<()> {
         let provenance = self.provenance(run);
         window.visit(Selection::Export, 4, |batch| {
             files::stage(path, |path| {
-                Ok(self.learner.export_onnx(path, provenance.clone(), batch)?)
+                Ok(learner.export_onnx(path, provenance.clone(), batch)?)
             })
         })
     }

@@ -4,7 +4,7 @@ import copy
 import json
 
 from runtime import ROOT, bootstrap, inside
-from test_support import RunnerCase, load, save, small_go
+from test_support import RunnerCase, lines, load, metrics, save, small_go, trajectory
 from test_transport import check_transport, replay_inputs
 
 bootstrap()
@@ -171,10 +171,11 @@ class Training(RunnerCase):
         self.assertEqual(spec["network"]["globalPoolingChannels"], 3)
         self.assertEqual(spec["encoderOptions"], {"nBound": 45, "pastOccu": 8, "pastAction": 4,
                                                   "playerStoneBudget": budgets})
-        raw = next((run / "data/games").glob("*.jsonl"))
-        self.invoke("replay", "--input", raw, "--audit", run / "run.json")
-        rules = load(raw)["config"]["rules"]
-        obs = replay_inputs(self, run, raw)
+        raw = trajectory(run, 1)
+        replay = self.invoke("replay", "--input", raw, "--audit", run / "run.json",
+                             "--features", "--learner", run / "run.json")
+        rules = lines(raw)[0]["config"]["rules"]
+        obs = replay_inputs(json.loads(replay.splitlines()[0]))
         nodes, context, slots, geometry = obs
         self.assertEqual(nodes.shape, (12, 6 + 6 + 8 * 3 + 4))
         self.assertEqual(context.shape, (1, 15 + 4 + 4 * 3))
@@ -190,7 +191,7 @@ class Training(RunnerCase):
         self.assertEqual(geometry[:, :, 0].sum(), 12)
         self.assertTrue(geometry[:, :, 1:].any())
         self.assertTrue(geometry[0, slots, 0].all())
-        check_transport(self, run / "i-000001", [obs])
+        check_transport(self, run / "models/000001", [obs])
 
     def test_sparse_policy_mask_and_temporal_gradients(self):
         cfg = small_go()
@@ -240,17 +241,16 @@ class Training(RunnerCase):
         cfg["sources"].append(second)
         run = self.train("resident", cfg, "--past-occu", 3, "--games-per-iteration", 6)
         self.train("resident", None, "--past-occu", 2, error="--past-occu")
-        first = run / "i-000001"
-        self.assertEqual(len(load(first / "dataset.json")["fresh"]), 6)
-        self.assertFalse(load(first / "metrics.json")["collection"]["attempts"][0]["runtime"]["inference"])
-        for raw in (run / "data/games").glob("*.jsonl"):
-            self.assertEqual(load(raw)["teachers"][0]["evaluator"], "uniform")
+        first = metrics(run, 1)
+        self.assertEqual(len(first["dataset"]["rows"]), 6)
+        self.assertFalse(first["collection"]["attempts"][0]["runtime"]["inference"])
+        for record in lines(trajectory(run, 1)):
+            self.assertEqual(record["teachers"][0]["evaluator"], "uniform")
 
         self.train("resident", None, "--iterations", 2, "--games-per-iteration", 4, "--batch-size", 3,
                    "--nn-server-threads", 2, "--games-per-worker", 2, "--batch-mib", 1,
                    "--inference-timeout-ms", 60000)
-        second = run / "i-000002"
-        report = load(second / "metrics.json")["collection"]
+        report = metrics(run, 2)["collection"]
         attempt, = report["attempts"]
         # Two slots can finish on the last ply or leave one more game live.
         self.assertIn(len(attempt["indices"]), (4, 5))
@@ -259,7 +259,7 @@ class Training(RunnerCase):
         self.assertEqual(report["verifiedGames"] + attempt["runtime"]["inProgress"], 5)
         service, = attempt["runtime"]["inference"]
         self.assertEqual(service["runtime"], "PyTorch")
-        self.assertEqual(service["model"], "trainer/model-000001.pt")
+        self.assertEqual(service["model"], "trainer/model.pt")
         self.assertTrue(0 < service["batches"] <= service["evaluated"])
         self.assertLessEqual(service["largestBatch"], 3)
         self.assertEqual(service["batchByteLimit"], 1 << 20)
@@ -270,18 +270,18 @@ class Training(RunnerCase):
         self.assertAlmostEqual(service["meanBatch"], service["evaluated"] / service["batches"])
         self.assertEqual(sum(service["batchSizes"].values()), service["batches"])
         positions = {}
-        for game in load(second / "dataset.json")["fresh"]:
-            raw = run / "data/games" / f"{game['id']}.jsonl"
-            record = load(raw)
+        raw = trajectory(run, 2)
+        results = self.invoke("replay", "--input", raw, "--features", "--learner", run / "run.json")
+        for record, replay in zip(lines(raw), results.splitlines(), strict=True):
             self.assertEqual(record["encoderOptions"], {"nBound": 81, "pastOccu": 3, "pastAction": 5,
                                                         "includeSelection": True, "globalStoneBudget": [2, None]})
             teacher, = record["teachers"]
             self.assertTrue(teacher["policy"]["adaptive"])
             self.assertEqual(teacher["model"], service["model"])
-            obs = replay_inputs(self, run, raw)
+            obs = replay_inputs(json.loads(replay))
             positions[len(obs[0])] = obs
         self.assertEqual(positions.keys(), {16, 20})
-        check_transport(self, second, positions.values())
+        check_transport(self, run / "models/000002", positions.values())
 
     def test_latest_teacher_on_multiplayer_cnn(self):
         cfg = small_go(cnn=True)
@@ -298,18 +298,18 @@ class Training(RunnerCase):
                                         playerLimits=[slots] * 3, globalLimits=slots)
         cfg["training"].update(minRows=1, expandWindowPerRow=0, savesEvery=2, averageDecay=0)
         run = self.train("multi", cfg, "--iterations", 3)
-        first = load(run / "i-000001/manifest.json")
+        first = metrics(run, 1)
         self.assertIsNone(first["incumbent"])
         self.assertIsNone(first["promoted"])
-        self.assertFalse((run / "i-000001/matches.json").exists())
-        self.assertFalse(list((run / "i-000001").glob("*.partial")))
-        second = load(run / "i-000002/dataset.json")
-        self.assertEqual(len(second["fresh"]), 4)
-        self.assertEqual([g["partition"] for g in second["games"]], ["train", "valid"])
-        self.assertEqual(load(run / "i-000002/collection.json")["teacher"]["model"], f"trainer/model-{first['candidate']:06}.pt")
-        for name in ("candidate.pt", "candidate.onnx"):
-            self.assertEqual(sorted(p.parent.name for p in run.glob(f"i-*/{name}")), ["i-000002", "i-000003"])
-        self.assertEqual(set(torch.load(run / "trainer/optimizer-000003.pt", weights_only=True)), {"optimizer"})
+        self.assertEqual(first["matches"], [])
+        self.assertFalse(list((run / "trajectories").glob("*.partial")))
+        second = metrics(run, 2)
+        self.assertEqual(len(second["dataset"]["rows"]), 4)
+        self.assertEqual(second["dataset"]["retained"], dict(training=1, validation=1))
+        self.assertEqual(second["collection"]["schedule"]["teacherIteration"], first["candidate"])
+        for ext in ("pt", "onnx"):
+            self.assertEqual(sorted(p.stem for p in (run / "models").glob(f"*.{ext}")), ["000002", "000003"])
+        self.assertEqual(set(torch.load(run / "trainer/optimizer.pt", weights_only=True)), {"optimizer"})
 
     def test_match_coverage_is_independent_of_training_weights(self):
         cfg = load(ROOT / "training/othello-run.json")

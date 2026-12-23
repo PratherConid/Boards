@@ -31,13 +31,13 @@ Both starters train only on [random rectangles](go.json). Width and height are d
 
 The optimizer draws batches of 128 decisions from a [growing replay window](#sampling-and-validation). The first fit earns one sample per training row collected so far. Later fits earn four per new training row. Each fit takes at most 3,906 steps and multiplies the learning rate by 0.998.
 
-An **iteration** collects [completed games](#choose-the-self-play-teacher) and commits the result. An optimizer update produces a new candidate. With evaluation enabled, `matches.json` records scores and `manifest.json` identifies the candidate and incumbent. When no whole decision fits the available training allowance, the trainer still commits the collection and sampler state. It skips evaluation and learning rate decay, keeps both model pointers and follows the [model saving schedule](#saving-models) if a trained candidate exists. [Inspect the coverage and limits](#sampling-and-validation) before increasing the iteration count.
+An **iteration** collects [completed games](#choose-the-self-play-teacher) and commits the result. An optimizer update produces a new candidate. With evaluation enabled, the iteration’s `matches` array in `metrics.jsonl` records scores alongside the candidate and incumbent. When no whole decision fits the available training allowance, the trainer still commits the collection and sampler state. It skips evaluation and learning rate decay, keeps both model pointers and follows the [model saving schedule](#saving-models) if a trained candidate exists. [Inspect the coverage and limits](#sampling-and-validation) before increasing the iteration count.
 
 ### Command-line options
 
 Run `& $runner --help` to list the [native commands](#run-the-native-tools-directly). Each command accepts `--help`, including `& $runner train --help` and `& $runner replay --help`. The [command definitions](../src/ai/runner/cli.rs) supply the help text and defaults.
 
-`--python` selects the interpreter for the learner and any prediction workers. It defaults to `python` on PATH. The trainer reads [the run JSON](#configure-a-run) and applies explicit experiment flags before saving `run.json`. Resume reads that copy and accepts [runtime, search, replay window, optimization and model saving overrides](#continue-initialize-or-reuse-data). Offline `--retrain` accepts encoder and value-target options. It uses the policy probabilities saved by self-play. Its [utility settings](#game-utility) must match the recorded games. It rejects self-play overrides. See [inference workers and GPUs](#inference-workers-and-gpus) for execution settings shared by `train`, `selfplay` and `match`.
+`--python` selects the interpreter for the learner and any prediction workers. It defaults to `python` on PATH. The trainer reads [the run JSON](#configure-a-run) and applies explicit experiment flags before saving `run.json`. Resume reads that copy and accepts [runtime, search, replay window, optimization and model saving overrides](#continue-initialize-or-reuse-data). Offline training with `--retrain` or `--retrain-window` accepts encoder and value-target options. It uses the policy probabilities saved by self-play. Its [utility settings](#game-utility) must match the recorded games. It rejects self-play overrides. See [inference workers and GPUs](#inference-workers-and-gpus) for execution settings shared by `train`, `selfplay` and `match`.
 
 If you use [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L101-L169), pay particular attention to the two batch sizes. The replay window controls have the same names in both trainers.
 
@@ -74,11 +74,11 @@ Both `train` and `selfplay` default to a cheap-search probability of 0.75 and a 
 
 Game lines follow completion order. `task` identifies the scheduled game. `plies` counts completed moves and `rows` counts training examples before the validation split. Go reports `stones` and `territories` in stone color order starting at color 1. Othello reports `counts` in Black, White order. `winners` always lists the rules engine's zero-based seat indices. A tie for first in Go can list multiple seats. An Othello draw has `winners=[]`.
 
-The self-play summary shows how many games finished, how many were already running (`carriedIn`) and how many remain live (`inProgress`). In `metrics.json`, an attempt's runtime counters for plies, searches, visits, samples and inference include work on unfinished games during that attempt. The dataset counts rows only when games finish. A collection can have many searches and few training rows, especially when short games finish first.
+The self-play summary shows how many games finished, how many were already running (`carriedIn`) and how many remain live (`inProgress`). In `metrics.jsonl`, an attempt's runtime counters for plies, searches, visits, samples and inference include work on unfinished games during that attempt. The dataset counts rows only when games finish. A collection can have many searches and few training rows, especially when short games finish first.
 
 If no game finishes for `--progress-seconds N` seconds (default 30), the trainer reports how many have finished. Recovered games count toward completion. Only games played since resuming contribute to the rate estimate. The optimizer reports after the first step, periodically at step boundaries and at completion. ETA applies to the current phase. Training can reach either the step limit or the row allowance first.
 
-The reported `loss` combines `policy`, `valueLoss` for the configured value targets and the ownership weight times `ownership` when enabled. These are running means weighted as in `metrics.json`. The commit line confirms that the checkpoint is available for resume.
+The reported `loss` combines `policy`, `valueLoss` for the configured value targets and the ownership weight times `ownership` when enabled. These are running means weighted as in `metrics.jsonl`. The commit line confirms that the checkpoint is available for resume.
 
 ### Choose a network
 
@@ -149,7 +149,7 @@ $cnn = ".\checkpoints\go\cnn"
 
 The `residual-cnn-v2` input layer combines a fixed 3×3 spatial convolution (3×3×3 in 3D) with a separate linear projection of global features.
 
-Open **Games → Import AI resources → Import browser networks** and select `i-000001/candidate.onnx` from that run. Start a 9×9 Go game with both komi values in the 0–10 range. Under **Players**, assign an AI seat and select **Neural network**. Deployment is identical for graph and convolutional models. The full [play instructions](../Readme.md#using-a-neural-model) also cover the server and terminal.
+Open **Games → Import AI resources → Import browser networks** and select `models/000001.onnx` from that run. Start a 9×9 Go game with both komi values in the 0–10 range. Under **Players**, assign an AI seat and select **Neural network**. Deployment is identical for graph and convolutional models. The full [play instructions](../Readme.md#using-a-neural-model) also cover the server and terminal.
 
 ### Global pooling blocks
 
@@ -188,7 +188,7 @@ Choose a fixed box and an explicit network kind. The [grid command](../src/ai/ru
 
 For a mixture, take the largest required length **on each axis** over all programs and draws. All inputs to one CNN need the same dimension. The validity channel distinguishes a missing vertex from a legal empty intersection.
 
-Each CNN checks the actual coordinates when preparing the game. A collision or out-of-bounds vertex fails the task. Two models in a match can have different grids. `metrics.json` records occupied fractions and geometry bytes per row, per optimizer batch of single-prefix decisions and per serving batch. Extra prefixes increase optimizer memory. These estimates exclude model activations and framework overhead.
+Each CNN checks the actual coordinates when preparing the game. A collision or out-of-bounds vertex fails the task. Two models in a match can have different grids. `metrics.jsonl` records occupied fractions and geometry bytes per row, per optimizer batch of single-prefix decisions and per serving batch. Extra prefixes increase optimizer memory. These estimates exclude model activations and framework overhead.
 
 ### Training orientations
 
@@ -211,32 +211,53 @@ $path = Join-Path $PWD 'checkpoints/cube.json'
 & $runner train --python $python --config $path --run checkpoints/cube
 ```
 
-To compare architectures on identical data, use `--retrain` with a dataset snapshot from the other architecture and compatible game settings. Replay computes the new model's geometry from saved positions. The checkpoint includes the full grid descriptor.
+To reuse a historical replay window with another architecture, use `--retrain-window RUN ITERATION` with compatible game settings. Replay computes the new model's geometry from saved positions. The checkpoint includes the full grid descriptor.
 
 ## Run files and recovery
 
-Run artifacts stay under the repository root in ignored directories. Each run has its own ID even when the generator and seed are identical. The trainer reads `run.json` using the [current Rust structure](../src/ai/runner/training/run.rs). Dataset snapshots use `boards-dataset-v10` and game records use `boards-selfplay-v10`. Each event has a `rule` shared with Boards game records. Only moves carry a `trace` with the rule ply, ordered action path through Finish and decision details. Use `--retrain` to import game records. The [model format](../Architecture.md#the-inference-contract) is `boards-model-v3`. The directory names below follow the first example.
+Each training run lives in its own directory under the repository root. The examples use `$run = ".\checkpoints\go\trial"`. As in [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L902-L923), each iteration produces **one trajectory file**. In Boards each line is a complete `boards-selfplay-v10` game, so the native replay command can read a whole iteration directly.
 
-| Under `checkpoints/go/trial/` | Purpose |
+```text
+run.json
+trainer/
+    state.json
+    model.pt
+    optimizer.pt
+trajectories/
+    000001.jsonl
+    000002.jsonl
+    ...
+models/
+    000008.pt
+    000008.onnx
+    ...
+metrics.jsonl
+```
+
+| File | Purpose |
 | --- | --- |
-| `run.json` | Resolved settings including expanded sources and evaluation quotas, learner specification, run ID, seeds, warm-start flag and any offline input paths. Resume and standalone tools can read this file. |
-| `initial.pt` | Starting weights and model specification. Only a warm start uses this file for self-play. |
-| `data/games/` | `N.jsonl` holds one raw trajectory. Self-play assigns `N` in completion order. The record’s `index` identifies the original draw. |
-| `i-000001/collection.json`, `i-000001/dataset.json` | Completion target, next draw index, continuing task IDs, search plans and teacher, then the retained window, cumulative row counts, fresh game numbers, split assignments and coverage by producer run and source index. |
-| `trainer/state-000001.json` | Latest Rust sampling state, deferred decision, row credit, counters and next learning rate. |
-| `trainer/optimizer-000001.pt` | Latest AdamW state. When averaging is enabled, also includes the live weights and averaging counter. |
-| `trainer/model-000001.pt` | Current inference weights for training and self-play. A separate promoted model stays here while it is needed. |
-| `trainer/model-000001.onnx` | Working model for promotion matches. Only the incumbent’s ONNX file survives the commit. |
-| `i-000001/metrics.json` | Collection, training and validation diagnostics. |
-| `i-000001/candidate.pt`, `i-000001/candidate.onnx` | Permanent PyTorch and ONNX copies of the model on [save iterations](#saving-models). |
-| `i-000001/manifest.json`, `i-000001/matches.json` | The manifest records iteration, completed game count, next unused task index (`nextTask`), latest update (`candidate`), last promotion (`incumbent`) and last permanent save (`exported`). Only evaluated candidates get a comparison summary and a `true` or `false` promotion result. Otherwise `promoted` is `null`. |
-| `latest.json` | Last committed iteration. The working weights and most recent permanent export can each come from an earlier iteration. |
+| `run.json` | Resolved sources, learner specification, settings, run ID, seeds and any offline imports. [Resume](#continue-initialize-or-reuse-data) reads this copy. |
+| `trainer/state.json` | Commit point. Tracks the iteration, game count, next unused draw ID, sampler, next learning rate, training counters and committed length of the metrics log. `candidate`, `incumbent` and `exported` track the last successful update, promotion and permanent save independently. |
+| `trainer/model.pt`, `trainer/optimizer.pt` | Current inference weights and AdamW state after learning starts. When averaging is enabled, the optimizer file also carries the live weights and averaging counter. |
+| `trainer/initial.pt` | Only warm starts retain a copy of the starting network. Fresh learners initialize from the model seed. |
+| `trajectories/NNNNNN.jsonl` | Self-play games in completion order or the deduplicated games in an offline fit. A game’s `index` identifies its original draw. |
+| `models/NNNNNN.pt`, `models/NNNNNN.onnx` | Permanent [scheduled exports](#saving-models) for native self-play and interactive play respectively. These are private to this run until you [publish a model](#publish-an-export). |
+| `metrics.jsonl` | One line per iteration with the collection schedule, runtime statistics, replay index, training and validation results and any evaluation scores. |
 
-The [initializer](../src/ai/runner/training/run.rs) stages the run and starting weights before publishing the directory. The [run store](../src/ai/runner/training/store.rs) commits each manifest before atomically replacing the latest pointer. After publication, the trainer retires superseded working files and collection scratch files. Keep `trainer/` intact to resume. **Keep the raw games.** Resume reconstructs the saved replay window from them. A growing window can bring older games back, and offline retraining replays the imported games for the selected learner. Only [published ONNX files](#publish-an-export) belong under `models/`.
+With evaluation enabled, `matches/` contains the paired game logs referenced by each report’s `matches[].path`. The current promoted opponent uses `trainer/incumbent.onnx` and shares `model.pt` while it is the candidate. An older incumbent keeps its own `trainer/incumbent.pt`.
 
-The [replay buffer](../src/ai/runner/training/data/window.rs) keeps [encoded training records](../src/ai/runner/game_record.rs) in RAM only. Minibatches borrow rows from those records. Allow memory for whole games in the training and validation windows, the incoming collection, and any game needed to finish a deferred draw. For a smaller footprint, adjust the [window settings](#sampling-and-validation) or reduce `--games-per-iteration`. Offline retraining holds the selected union in memory.
+The [run store](../src/ai/runner/training/store.rs) holds an OS lock on `trainer/.writer.lock`. During collection it appends to `trajectories/NNNNNN.partial` and keeps the schedule and attempt statistics alongside it. It renames the complete trajectory, appends the metrics line and atomically replaces `trainer/state.json`. Only then does it replace the live weights with the staged weights. On restart the writer completes any pending renames and discards uncommitted log bytes. Leave the lock and temporary files in place when copying an interrupted run.
 
-The trainer holds an OS lock on `.writer.lock` while advancing a run. The lock releases on process exit. Leave the file in place. Run `& $runner archive $run` for a [read-only inventory](../src/ai/runner/training/archive.rs) of committed iterations, saved model pairs (`exports`), games and matches. It reads manifests and dataset indices and checks that the expected weights, state, trajectories and match logs exist and are nonempty. It cannot detect arbitrary changes to their contents. Use `replay` to check individual games. Recover missing raw games from a backup.
+**Keep the trajectories and metrics with the trainer.** The [replay buffer](../src/ai/runner/training/data/window.rs) holds encoded games in RAM. [Resume](../src/ai/runner/training/data/history.rs) selects the saved rows from the iteration files. A growing window can need older games again. To copy a live run, take a consistent snapshot or pause it while copying.
+
+```powershell
+# Inspect the latest iteration, verify the committed files and replay the first iteration.
+Get-Content "$run\metrics.jsonl" -Tail 1 | ConvertFrom-Json
+& $runner archive $run
+& $runner replay --input "$run\trajectories\000001.jsonl" --audit "$run\run.json"
+```
+
+The [archive command](../src/ai/runner/training/archive.rs) checks file presence, trajectory sizes and committed counts. Replay checks individual game contents and `--audit` also regenerates their setups.
 
 ### Saving models
 
@@ -254,16 +275,19 @@ The interval controls permanent exports only. Resume state advances every iterat
 & $runner train --python $python --run $run --resume --iterations 4 --lr 0.001 --training-batch 32 --games-per-iteration 40
 
 # Initialize compatible weights and start a fresh optimizer and data window.
-& $runner train --python $python --config training/go-run.json --run checkpoints/go/warm --warm-start "$run\i-000001\candidate.pt"
+& $runner train --python $python --config training/go-run.json --run checkpoints/go/warm --warm-start "$run\models\000001.pt"
 
-# Train a new learner from existing trajectories, without scheduling self-play.
-& $runner train --python $python --config training/go-run.json --run checkpoints/go/offline --retrain "$run\i-000001\dataset.json"
+# Reuse every game from the first iteration.
+& $runner train --python $python --config training/go-run.json --run checkpoints/go/offline --retrain "$run\trajectories\000001.jsonl"
+
+# Reuse exactly the training and validation window at the end of iteration 1.
+& $runner train --python $python --config training/go-run.json --run checkpoints/go/window --retrain-window $run 1
 ```
 
 - **Resume** reads `run.json` and restores the latest live and averaged weights, optimizer, learning rate, sampler, counters and replay window. Omit `--config`. The original settings file, source tree revision, Python package versions and device can change. The saved state still needs to load in the running code. The checkpoint omits PyTorch random state. You can switch `--device`, change concurrency, inference, search and exploration settings, adjust the [replay window](#sampling-and-validation), set `--games-per-iteration`, `--training-batch` or `--saves-every`, and choose the total `--iterations`. These overrides apply to this invocation and leave `run.json` unchanged. `--lr` sets the next learning rate and subsequent decay continues from it. Game rules, encoder, utility and training targets come from the run.
-- **Recovery** starts from the last committed iteration. Unfinished games stay in memory only. After a process exits, fresh draws begin at the saved `nextTask`. An interrupted collection keeps its completion target, teacher and search plans. New self-play settings take effect on the next collection. Recovery checks complete lines from interrupted attempts against the teacher, plan, indexed source and replay. A truncated final line is ignored. The trainer draws more games only if needed to reach the target, skipping recovered task IDs. Invalid complete games stop the iteration and leave the offending shard and a diagnostic in `rejected.json`. The `collection` report in `metrics.json` lists the completed task IDs for each attempt alongside its aggregate work counters. Recovered games with missing statistics still count toward `verifiedGames` and appear in `gamesMissingTelemetry`.
-- **Warm start** imports a `candidate.pt` with matching game, rule revision, encoder, encoder options, input and output layouts, network and grid. The file can stand alone. The new run starts with a fresh optimizer, replay window and validation split.
-- **Retrain** accepts raw JSONL, dataset snapshots or both. A snapshot supplies its active window, including games with only a suffix of their decisions retained, and references `data/games/` in its run. Including the raw file for such a game adds its earlier decisions back to the union. The [importer](../src/ai/runner/training/collection/retrain.rs) takes a union by `(run, split, index)`, counts identical records once and rejects different contents for one task. It re-encodes the games for the learner. See `collection.imports` in `metrics.json` for unique and duplicate counts per input file. When verified replay fails, `rejected.json` identifies the input that supplied the invalid game. Snapshot partitions are honored. Conflicting partitions for the same task are rejected. Games supplied only as raw records receive a fresh split. Retraining fits once on the full union. It skips the self-play threshold and window trimming, and uses `samplesPerFresh` for its single fit. Empty, incompatible or damaged data and an allowance too small for an update fail explicitly. Set `evaluation` to `null` to skip comparisons too.
+- **Recovery** starts from the last committed iteration. Unfinished games stay in memory only. After a process exits, fresh draws begin at the saved `nextTask`. An interrupted collection keeps its completion target, teacher and search plans. New self-play settings take effect on the next collection. Recovery checks complete lines from interrupted attempts against the teacher, plan, indexed source and replay. An incomplete final line is truncated before play continues. The trainer draws more games only if needed to reach the target, skipping recovered task IDs. Invalid complete games stop the iteration and leave the offending file and a diagnostic in `trajectories/NNNNNN.rejected.json`. The `collection` report in `metrics.jsonl` lists the completed task IDs for each attempt alongside its aggregate work counters. Recovered games with missing statistics still count toward `verifiedGames` and appear in `gamesMissingTelemetry`.
+- **Warm start** imports a PyTorch export with matching game, rule revision, encoder, encoder options, input and output layouts, network and grid. The file can stand alone. The new run starts with a fresh optimizer, replay window and validation split.
+- **Retrain** accepts raw JSONL files through `--retrain FILE ...` and historical windows through `--retrain-window RUN ITERATION`. Combine them or repeat the window option. A window keeps the original validation assignments and any partial games at its boundary. Adding a raw trajectory also includes earlier decisions from those games. The [importer](../src/ai/runner/training/collection/retrain.rs) takes a union by `(run, split, index)`, counts identical games once and rejects conflicting records or assignments. Games supplied only as raw records receive a fresh split. `collection.imports` in `metrics.jsonl` lists unique and duplicate counts. The learner re-encodes all selected games, skips the self-play threshold and window trimming, then fits once using `samplesPerFresh`. Set `evaluation` to `null` to skip comparisons.
 
 ## Configure a run
 
@@ -512,7 +536,7 @@ The runner saves resolved settings in the run, game records and training provena
 
 ### Choose the self-play teacher
 
-The teacher is the evaluator used inside MCTS. A fresh run starts with **uniform MCTS** entirely in Rust. At each decision the evaluator assigns equal priors to legal next actions and starts with zero scalar values or equal probabilities for each possible pair result. The game applies known resignations before search backs up the estimate. Search still uses terminal results, exploration noise and visit counts. For example, a Go site choice and a subsequent color choice each get their own uniform prior. The seeded `initial.pt` initializes the learner. A `--warm-start` run uses the supplied weights for both the initial teacher and the learner.
+The teacher is the evaluator used inside MCTS. A fresh run starts with **uniform MCTS** entirely in Rust. At each decision the evaluator assigns equal priors to legal next actions and starts with zero scalar values or equal probabilities for each possible pair result. The game applies known resignations before search backs up the estimate. Search still uses terminal results, exploration noise and visit counts. For example, a Go site choice and a subsequent color choice each get their own uniform prior. The learner starts with weights initialized from `modelSeed`. A `--warm-start` run uses the supplied weights for both the initial teacher and the learner.
 
 **`search.games` is a completion target.** Like [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/training/self_play.cpp#L216-L257), training starts a replacement whenever a game finishes until the target is reached. A search already in progress completes its move. Any additional games finishing at that boundary also count. The other games pause between decisions and continue on the same workers after training. This keeps inference batches supplied even when game lengths vary. Standalone `selfplay` and `match` still run exactly the requested tasks.
 
@@ -528,7 +552,7 @@ After splitting off validation games, the trainer checks whether the cumulative 
 
 This command requests two collections of at least 32 games. If they produce 1,200 and 1,100 training rows respectively, both use uniform MCTS. Training then draws from the newest 2,048 rows with an allowance of 2,300 samples. The default teacher switches to that candidate for the next collection.
 
-`collection.json` records the working model path when the teacher uses a network. That file can be retired later. Replay uses the recorded game and needs no weights. `teacherIteration` is zero for the initial teacher. `teacherAge` counts completed iterations since the current teacher was produced in this run. Offline `--retrain` runs skip self-play.
+`collection.schedule` in `metrics.jsonl` records the teacher and its iteration. A working model path can refer to different weights after the next update. Replay uses the recorded game and needs no weights. `teacherIteration` is zero for the initial teacher. `teacherAge` counts completed iterations since the current teacher was produced in this run. Offline fits skip self-play.
 
 `search.teacherPolicy` controls which evaluator plays subsequent games.
 
@@ -599,15 +623,15 @@ For the window calculation, count all network-generated training rows plus at mo
 
 The [replay window](../src/ai/runner/training/data/retention.rs) selects the newest training rows in completion order. It keeps a separate validation window of up to `max(1, round(windowRows × validation))` rows when validation is enabled. Each window includes the entire oldest overlapping decision, so a move with several trained prefixes can add a few extra rows. The original game and its split remain available if the window later grows.
 
-In `dataset.json`, `totals.training` includes the subset `totals.uniform`. `totals.validation` counts held-out rows separately. `windowRows` is zero while gathering the opening data, then records the target. Each game’s `retained` entry reports the first eligible decision index, decision count, row count and prefix statistics. The file also reports fresh and retained counts by producer run and source index, split coverage, distinct board seeds, raw trajectory bytes and endings.
+In each `metrics.jsonl` entry, `dataset.totals.training` includes the subset `uniform`. `validation` counts held-out rows separately. `dataset.windowRows` is the target after the opening threshold, and `dataset.retained` gives the actual row counts after preserving whole decisions. `dataset.rows` contains one eligible row count per newly archived game in file order. `dataset.validationGames` lists the run-local completion numbers held out from that collection, starting at zero across the run. This index lets the trainer rebuild an earlier window without saving repeated snapshots of overlapping games.
 
 The [sampler](../src/ai/runner/training/sampling.rs) draws directly from the retained training split, with replacement. With the default `sampleBy: "decision"`, every retained training decision has the same probability. With `"game"`, each eligible game has the same probability, then each retained decision in that game has the same probability. Generation quotas affect which games enter the window. For example, if two sources contribute 90 and 10 retained training decisions, decision sampling draws from them with probabilities 90% and 10%. Rust uses SplitMix64 for the sampling stream and saves its position at each commit. Grid orientations use a separate stream keyed by seed and optimizer step. A complete decision contributes all its trained prefixes.
 
 `training.batch` counts decisions. On the first self-play fit, every training row collected so far earns one sample. On later fits, each new training row earns `samplesPerFresh` samples, including rows that immediately fall outside the window. Sampling from the window can repeat a decision. The [Rust training loop](../src/ai/runner/training/fit.rs) stops at `steps` or when the next whole decision would exceed that credit. A partial batch can still produce an update. The [sampler state](../src/ai/runner/training/sampling.rs) preserves the exact deferred decision and blocked credit across resume and window eviction. Reaching the step limit carries only fractional credit.
 
-`surprise` weights rows by one plus the policy KL divergence from the frozen starting candidate. `ownership` sets the auxiliary loss coefficient. The initial AdamW `learningRate` defaults to 0.001. Each successful fit multiplies it by `decay` (default 0.998). `averageDecay` controls averaging per update. [Training metrics](metrics.py) and the [Rust reports](../src/ai/runner/training/metrics.rs) include loss weighted over all sampled rows, the mean of step losses, head sums and effective weight, batch sizes, total and distinct decisions drawn, gradients, clipping and the binding limit. Validation uses original decision weights. `metrics.json` reports errors overall and by size, prefix length and game phase. `phase.early`, `phase.middle` and `phase.late` group the first, middle and last thirds of the searched continuation, including cheap turns when locating each decision. `value` is the primary prediction’s cross-entropy or scalar mean squared error against the final outcome. `valueShort`, `valueMedium` and `valueLong` measure predictions against their own targets. The `Final` suffix measures the same predictions against the actual outcome. Training’s `headSums.valueLoss` tracks the value term used in the objective.
+`surprise` weights rows by one plus the policy KL divergence from the frozen starting candidate. `ownership` sets the auxiliary loss coefficient. The initial AdamW `learningRate` defaults to 0.001. Each successful fit multiplies it by `decay` (default 0.998). `averageDecay` controls averaging per update. [Training metrics](metrics.py) and the [Rust reports](../src/ai/runner/training/metrics.rs) include loss weighted over all sampled rows, the mean of step losses, head sums and effective weight, batch sizes, total and distinct decisions drawn, gradients, clipping and the binding limit. Validation uses original decision weights. `metrics.jsonl` reports errors overall and by size, prefix length and game phase. `phase.early`, `phase.middle` and `phase.late` group the first, middle and last thirds of the searched continuation, including cheap turns when locating each decision. `value` is the primary prediction’s cross-entropy or scalar mean squared error against the final outcome. `valueShort`, `valueMedium` and `valueLong` measure predictions against their own targets. The `Final` suffix measures the same predictions against the actual outcome. Training’s `headSums.valueLoss` tracks the value term used in the objective.
 
-In `dataset.json`, `summary.prefixes["0"]` describes root rows from the latest collection. For each prefix length, `rows` counts training examples, `weight` sums their weights and `entropySum` sums policy entropies in nats. `targetCoverage` is the fraction of legal actions with positive target probability (`positive` divided by `legal`). The [coverage report](../src/ai/runner/training/data/coverage.rs) lists fresh, retained training and retained validation game counts in `coverage.sources`. The pair `(run, source)` identifies a source even when combining recorded games from different runs.
+In `metrics.jsonl`, `dataset.summary.prefixes["0"]` describes root rows from the latest collection. For each prefix length, `rows` counts training examples, `weight` sums their weights and `entropySum` sums policy entropies in nats. `targetCoverage` is the fraction of legal actions with positive target probability (`positive` divided by `legal`). The [coverage report](../src/ai/runner/training/data/coverage.rs) lists fresh, retained training and retained validation game counts in `dataset.coverage.sources`. The pair `(run, source)` identifies a source even when combining recorded games from different runs.
 
 ### Paired evaluation
 
@@ -624,7 +648,7 @@ ONNX stores the model specification under `boards`, including the resolved [`gam
 Training exports include a separate `boards.training` field with the cumulative number of sampled decisions in `drawsThisRun`, utility settings, and flags for offline training and warm starts. Warm-start weights can include earlier experience. Only `boards` affects matching. To read an exported file with the training environment, run
 
 ```powershell
-& $python -B -c "import json,onnx,sys; m=onnx.load(sys.argv[1],load_external_data=False); print(json.dumps({p.key:json.loads(p.value) for p in m.metadata_props if p.key in ('boards','boards.training')},indent=2))" "$run\i-000001\candidate.onnx"
+& $python -B -c "import json,onnx,sys; m=onnx.load(sys.argv[1],load_external_data=False); print(json.dumps({p.key:json.loads(p.value) for p in m.metadata_props if p.key in ('boards','boards.training')},indent=2))" "$run\models\000001.onnx"
 ```
 
 ### Train on Cleg presets
@@ -661,8 +685,8 @@ New-Item -ItemType Directory -Force -Path $lab | Out-Null
 & $runner replay --input "$lab\games.jsonl" --audit training/go.json
 & $runner replay --input "$lab\games.jsonl" --extract 0 "$lab\review.json"
 & $runner selfplay --config "$lab\review.json" --branch 3 --model uniform --games 4 --output "$lab\branches.jsonl"
-& $runner selfplay --config training/go.json --python $python --model "$run\i-000001\candidate.pt" --games 12 --workers 2 --games-per-worker 3 --batch-size 6 --output "$lab\network.jsonl"
-& $runner match --config training/go.json --python $python --model "$run\i-000001\candidate.onnx" --against score-atari --visits 64 --games 60 --opening 4 --output "$lab\match.jsonl"
+& $runner selfplay --config training/go.json --python $python --model "$run\models\000001.pt" --games 12 --workers 2 --games-per-worker 3 --batch-size 6 --output "$lab\network.jsonl"
+& $runner match --config training/go.json --python $python --model "$run\models\000001.onnx" --against score-atari --visits 64 --games 60 --opening 4 --output "$lab\match.jsonl"
 & $runner evaluate "$lab\match.jsonl"
 ```
 
@@ -699,7 +723,7 @@ Adding workers can shrink batches. Compare elapsed play time and `meanBatch` on 
 
 Use this command on a **Linux server with roughly 100 CPU cores and two CUDA GPUs**. The 128 search workers can keep up to 512 games live. Each GPU gets one inference worker with a maximum batch of 128. The learner trains on GPU 0. Keep the trainer running across iterations so unfinished games can continue after each update.
 
-The server’s detached supervisor gives the following command **24 hours of active time**. The large iteration limit allows the supervisor to control the duration. If launching directly, choose a practical `--iterations` limit and a fresh run directory. The command alone has no time limit.
+For a **24-hour active-time budget**, run the command under a detached supervisor that enforces the budget. The large iteration limit lets the supervisor control the duration. If launching directly, choose a practical `--iterations` limit and a fresh run directory. The command alone has no time limit.
 
 ```sh
 cd /workspace/Boards
@@ -712,21 +736,19 @@ CUDA_VISIBLE_DEVICES=0,1 ./target/release/boards-ai train \
   --iterations 1000000 --verbosity 2 --progress-seconds 30
 ```
 
-On this server, the supervisor and its controls live in `/workspace/Boards/checkpoints/go-cnn` outside Git. From that directory, use `./ctl status` to check the budget and last committed iteration, and `tail -F train.log train.err` to follow progress. Use `./ctl pause` and `./ctl resume` to keep live games in memory, or `./ctl extend 2h` to add two hours. The supervisor pauses training when free space falls below 1.5 GiB. Closing SSH leaves it running.
+Keep any supervisor scripts and console logs alongside the run directory, for example in `/workspace/Boards/checkpoints/go-cnn`. A supervisor can read `run/trainer/state.json` for the last committed iteration. Use `tail -F run/metrics.jsonl` to follow the iteration reports. Pausing the whole process group keeps live games in memory. To restart an exited trainer, replace `--config training/go-cnn-run.json` with `--resume` and keep the same `--run` path.
 
 ## Publish an export
 
-The commands below copy the last permanent export for the Go starters. With evaluation enabled, they copy the current promoted incumbent when one exists, even between scheduled saves. The files under `checkpoints/` and `models/` stay inside Boards and out of Git. Use `candidate.pt` for standalone native self-play and `candidate.onnx` for interactive inference. The ONNX file contains its metadata and weights. It has no companion files.
+The commands below copy the last permanent export for the Go starters. With evaluation enabled, they copy the current promoted incumbent when one exists, even between scheduled saves. The files under `checkpoints/` and `models/` stay inside Boards and out of Git. Use the `.pt` export for standalone native self-play and the `.onnx` export for interactive inference. The ONNX file contains its metadata and weights. It has no companion files.
 
 ```powershell
-$latest = Get-Content "$run\latest.json" -Raw | ConvertFrom-Json
-$dir = "i-{0:D6}" -f $latest.iteration
-$manifest = Get-Content "$run\$dir\manifest.json" -Raw | ConvertFrom-Json
+$state = Get-Content "$run\trainer\state.json" -Raw | ConvertFrom-Json
 $settings = (Get-Content "$run\run.json" -Raw | ConvertFrom-Json).settings
-$iteration = if ($null -eq $settings.evaluation) { $manifest.exported } else { $manifest.incumbent }
+$iteration = if ($null -eq $settings.evaluation) { $state.exported } else { $state.incumbent }
 if ($iteration) {
-  $relative = if ($null -eq $settings.evaluation) { "i-{0:D6}\candidate.onnx" } else { "trainer\model-{0:D6}.onnx" }
-  $source = Join-Path $run ($relative -f $iteration)
+  $relative = if ($null -eq $settings.evaluation) { "models\{0:D6}.onnx" -f $iteration } else { "trainer\incumbent.onnx" }
+  $source = Join-Path $run $relative
   New-Item -ItemType Directory -Force -Path models | Out-Null
   $name = "{0}-i-{1:D6}.onnx" -f (Split-Path $run -Leaf), $iteration
   Copy-Item -LiteralPath $source -Destination (Join-Path "models" $name)

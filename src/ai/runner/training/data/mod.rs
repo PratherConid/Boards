@@ -2,6 +2,7 @@
 //! validation share the same store of finalized training records.
 mod coverage;
 mod features;
+pub mod history;
 pub use features::Records;
 mod retention;
 pub use retention::Retained;
@@ -11,32 +12,25 @@ mod stats;
 pub mod window;
 
 use super::{
-    files,
     runner::{
         lineup::Selection,
-        plan::SearchPlan,
         record::{Record, Teacher},
         replay,
     },
     Result,
 };
-use crate::Id;
-use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
-pub const FORMAT: &str = "boards-dataset-v10";
 pub type TaskKey = (String, String, usize);
 
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+#[derive(Clone, Copy, PartialEq)]
 pub enum Partition {
     Train,
     Valid,
     Empty,
 }
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone)]
 pub struct Game {
     pub key: TaskKey,
     /// Run-local storage key. Online training appends in completion order.
@@ -46,11 +40,9 @@ pub struct Game {
     pub size: usize,
     pub bytes: usize,
     pub source: usize,
-    pub seed: Id,
     pub board_seed: Option<u64>,
     pub encoder: Option<String>,
-    pub plan: SearchPlan,
-    pub teachers: Vec<Teacher>,
+    pub uniform: bool,
     pub visits: u64,
     pub events: BTreeMap<String, usize>,
     pub ending: crate::game::Termination,
@@ -71,7 +63,6 @@ impl Records<'_> {
         let game = replay::decode(&r, self.model, teacher)?.game;
         let retained = Retained::tail(&game, rows.unwrap_or_else(|| r.samples()));
         let size = game.topology.vertices();
-        files::save_game(self.data, id, raw)?;
         if !game.decisions.is_empty() {
             self.games.insert(id, game);
         }
@@ -97,11 +88,10 @@ impl Game {
             size,
             bytes,
             source: r.origin.source,
-            seed: r.seed,
             board_seed,
             encoder: r.encoder,
-            plan: r.plan,
-            teachers: r.teachers,
+            uniform: matches!(r.teachers.as_slice(),
+                [Teacher::Mcts { evaluator, .. }] if evaluator == super::runner::lineup::UNIFORM),
             visits: r.visits.iter().sum(),
             events,
             ending: r.result.ok_or("Missing ending kind.")?.kind,

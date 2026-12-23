@@ -4,7 +4,12 @@ use super::{
     checkpoint, files,
     logging::Log,
     runner::{
-        self, evaluate, options::Tasks, plan::Limit, runtime::Runtime, service::PlayerSpec, Options,
+        self, evaluate,
+        options::{Output, Tasks},
+        plan::Limit,
+        runtime::Runtime,
+        service::PlayerSpec,
+        Options,
     },
     settings::Evaluation,
     store::Iteration,
@@ -26,9 +31,9 @@ impl super::Play<'_> {
         work: &Iteration,
         incumbent: Option<usize>,
         log: Log,
-    ) -> Result<bool> {
+    ) -> Result<(bool, Vec<Value>)> {
         let cfg = &self.run.settings;
-        let summary = work.folder.join("matches.json");
+        let folder = files::directory(&self.store.root.join("matches"))?;
         let seed = if gate.reuse_openings {
             cfg.seed
         } else {
@@ -43,17 +48,20 @@ impl super::Play<'_> {
                 threshold,
             })
             .collect::<Vec<_>>();
-        if let Some(model) = incumbent {
+        if incumbent.is_some() {
             opponents.push(Opponent {
                 label: "incumbent",
-                player: PlayerSpec::checkpoint(&self.store.root, checkpoint::portable(model)),
+                player: PlayerSpec::checkpoint(&self.store.root, checkpoint::OPPONENT.into()),
                 threshold: gate.incumbent,
             });
         }
-        let candidate = PlayerSpec::checkpoint(&self.store.root, checkpoint::portable(work.number));
+        let candidate = PlayerSpec::checkpoint(
+            &self.store.root,
+            checkpoint::staged(work.number, "model.onnx"),
+        );
         let mut results = vec![];
         let mut promoted = true;
-        let stage = tempfile::tempdir_in(&work.folder)?;
+        let stage = tempfile::tempdir_in(&folder)?;
         for plan in gate.plans() {
             let (key, amount) = match plan.limit(true)? {
                 Limit::Visits(n) => ("visits", u64::from(n)),
@@ -64,7 +72,7 @@ impl super::Play<'_> {
                     "Match   opponent={}   pairs={}   {key}={amount}",
                     opponent.label, gate.pairs
                 ));
-                let name = format!("match-{key}-{i}.jsonl");
+                let name = format!("{:06}-{key}-{i}.jsonl", work.number);
                 let path = stage.path().join(&name);
                 let stats = runner::generate(Options {
                     runtime: Runtime {
@@ -83,7 +91,7 @@ impl super::Play<'_> {
                     seed,
                     model: candidate.clone(),
                     against: Some(opponent.player.clone()),
-                    output: Some(path.clone()),
+                    output: Some(Output::New(path.clone())),
                     encoder: Default::default(),
                     grid: None,
                 })?;
@@ -117,10 +125,9 @@ impl super::Play<'_> {
                 results.push(json!({"opponent":opponent.label,"budget":{(key):amount},"threshold":opponent.threshold,
                 "passed":passed,"adjustedScore":lower,"scores":scores,"runtime":stats,
                 "path":name,"seed":seed}));
-                fs::rename(path, work.folder.join(name))?;
+                fs::rename(path, folder.join(name))?;
             }
         }
-        files::save(&summary, &Value::Array(results))?;
-        Ok(promoted)
+        Ok((promoted, results))
     }
 }

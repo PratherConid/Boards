@@ -2,7 +2,7 @@
 
 import json
 
-from test_support import RunnerCase, load, save, small_go
+from test_support import RunnerCase, lines, load, save, small_go, trajectory
 
 
 class Targets(RunnerCase):
@@ -16,7 +16,7 @@ class Targets(RunnerCase):
         self.assertEqual(search["exploration"]["rootNoiseWeight"], 0)
         self.assertEqual(search["exploration"]["forcedPlayouts"], 1.5)
         self.assertFalse(cfg["network"]["temporal"])
-        record = load(next((run / "data/games").glob("*.jsonl")))
+        record = lines(trajectory(run, 1))[0]
         self.assertEqual(record["utility"], {"punishEarlyResign": True})
         self.assertEqual(cfg["utility"], record["utility"])
         plan = record["plan"]

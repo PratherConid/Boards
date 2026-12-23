@@ -1,32 +1,28 @@
 use super::super::{
-    files,
     runner::game_record::GameRecord,
-    store::{Iteration, Store},
+    store::{Iteration, State, Store},
     Result, Run,
 };
 use super::{
     coverage::{self, Coverage},
-    retention::Reference,
+    history::{History, Index, Rows},
     schedule::Totals,
-    splits, stats, Game, Partition, Records, FORMAT,
+    splits, stats, Game, Partition, Records,
 };
 use crate::game::Sampler;
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use serde_json::Value;
 use std::collections::BTreeMap;
 
-#[derive(Serialize, Deserialize)]
+#[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub struct Snapshot {
-    pub format: String,
-    pub data: String,
-    pub games: Vec<Game>,
-    pub fresh: Vec<Reference>,
-    pub summary: Value,
+pub struct Dataset {
+    #[serde(flatten)]
+    index: Index,
+    summary: Value,
     pub coverage: Coverage,
-    pub fresh_training_rows: usize,
-    pub totals: Totals,
-    pub window_rows: usize,
+    fresh_training_rows: usize,
+    window_rows: usize,
 }
 
 /// Retained games and split assignments survive across collections. A fit
@@ -50,7 +46,7 @@ pub struct Window<'w> {
     pub games: &'w [Game],
     pub fresh_rows: usize,
     pub total_rows: usize,
-    pub coverage: Coverage,
+    pub dataset: Dataset,
     pub mode: Mode,
 }
 
@@ -71,14 +67,30 @@ pub fn training_rows(games: &[Game]) -> usize {
 }
 
 impl<'a> ReplayBuffer<'a> {
-    pub fn open(records: Records<'a>, store: &'a Store, previous: Option<Snapshot>) -> Self {
-        let (games, totals) = previous.map(|s| (s.games, s.totals)).unwrap_or_default();
-        Self {
+    pub fn open(
+        mut records: Records<'a>,
+        store: &'a Store,
+        state: &State,
+        pending: Option<usize>,
+    ) -> Result<Self> {
+        let mut games = vec![];
+        let mut totals = Totals::default();
+        if state.progress.iteration > 0 {
+            let history = History::read(store, state, state.progress.iteration)?;
+            totals = history.latest().totals;
+            let retained = history.latest().retained;
+            games = records.restore(history, usize::MAX, retained, pending)?;
+        }
+        Ok(Self {
             records,
             store,
             games,
             totals,
-        }
+        })
+    }
+
+    pub fn restored(&self) -> (usize, usize) {
+        (self.totals.training, training_rows(&self.games))
     }
 
     pub fn freeze(
@@ -125,32 +137,27 @@ impl<'a> ReplayBuffer<'a> {
         let retained = indices.iter().map(|&i| &games[i]).collect::<Vec<_>>();
         let producer = (!offline).then_some((run.id.as_str(), run.settings.sources.len()));
         let coverage = coverage::report(producer, recent, &retained)?;
-        let fresh = recent.iter().map(Reference::from).collect();
         let summary = stats::summarize(&recent.iter().collect::<Vec<_>>());
-        let mut slots = games.into_iter().map(Some).collect::<Vec<_>>();
-        let snapshot = Snapshot {
-            format: FORMAT.into(),
-            data: "../data".into(),
-            games: indices
-                .into_iter()
-                .map(|i| slots[i].take().unwrap())
-                .collect(),
-            fresh,
+        let counts = Rows::count(&retained);
+        let dataset = Dataset {
+            index: Index::new(recent, self.totals, counts),
             summary,
             coverage,
             fresh_training_rows,
-            totals: self.totals,
             window_rows,
         };
-        self.records.trim(&snapshot.games, pending);
-        files::save(&work.folder.join("dataset.json"), &snapshot)?;
-        self.games = snapshot.games;
+        let mut slots = games.into_iter().map(Some).collect::<Vec<_>>();
+        self.games = indices
+            .into_iter()
+            .map(|i| slots[i].take().unwrap())
+            .collect();
+        self.records.trim(&self.games, pending);
         Ok(Window {
             records: &self.records.games,
             games: &self.games,
             fresh_rows: fresh_training_rows,
             total_rows: self.totals.training,
-            coverage: snapshot.coverage,
+            dataset,
             mode: if offline {
                 Mode::Offline
             } else if window_rows == 0 {

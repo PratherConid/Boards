@@ -51,6 +51,22 @@ impl Tasks {
     }
 }
 
+/// Standalone commands create a new log. Training supplies its checked,
+/// positioned file so completed records survive an interrupted collection.
+pub enum Output {
+    New(PathBuf),
+    Open(std::fs::File),
+}
+
+impl Output {
+    pub fn writer(self) -> Result<std::io::BufWriter<std::fs::File>> {
+        match self {
+            Self::New(path) => super::create_records(&path),
+            Self::Open(file) => Ok(std::io::BufWriter::new(file)),
+        }
+    }
+}
+
 pub struct Options {
     pub runtime: Runtime,
     pub pool: Pool,
@@ -64,7 +80,7 @@ pub struct Options {
     pub seed: u64,
     pub model: PlayerSpec,
     pub against: Option<PlayerSpec>,
-    pub output: Option<PathBuf>,
+    pub output: Option<Output>,
     pub encoder: EncoderArgs,
     pub grid: Option<GridSpec>,
 }

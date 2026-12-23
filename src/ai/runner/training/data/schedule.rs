@@ -1,6 +1,5 @@
 //! The window depends on all rows produced so far, independently of eviction.
 use super::{super::settings::Training, Game, Partition, Result};
-use crate::ai::runner::{lineup::UNIFORM, record::Teacher};
 use serde::{Deserialize, Serialize};
 
 #[derive(Default, Clone, Copy, Serialize, Deserialize)]
@@ -18,9 +17,7 @@ impl Totals {
             match game.partition {
                 Some(Partition::Train) => {
                     self.training += game.retained.rows;
-                    if matches!(game.teachers.as_slice(),
-                        [Teacher::Mcts { evaluator, .. }] if evaluator == UNIFORM)
-                    {
+                    if game.uniform {
                         self.uniform += game.retained.rows;
                     }
                 }

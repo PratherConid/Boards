@@ -22,19 +22,17 @@ type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 use crate::ai::runner;
 pub(super) use cli::Args;
 use data::{
-    window::{Mode, ReplayBuffer, Snapshot},
+    window::{Mode, ReplayBuffer},
     Records,
 };
-use fit::Trainer;
 use logging::Log;
 use run::Opened;
 pub(super) use run::Run;
-use serde_json::json;
 use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
-use store::{Completion, Store};
+use store::{Report, Store};
 
 pub(super) fn audit(root: PathBuf) -> Result<()> {
     println!("{}", archive::audit(&Store { root })?);
@@ -63,7 +61,7 @@ struct Play<'a> {
 
 pub(super) fn train(args: Args) -> Result<()> {
     args.runtime.validate()?;
-    args.check_offline(!args.retrain.is_empty())?;
+    args.check_offline(args.offline())?;
     let rt = &args.runtime;
     let root = if args.resume {
         runner::output_directory(&args.run)?
@@ -76,36 +74,40 @@ pub(super) fn train(args: Args) -> Result<()> {
         run,
         model,
         mut learner,
-        mut writer,
+        writer,
         pool,
     } = run::open(&store, &args)?;
     log.setup(&args, &run);
     let cfg = &run.settings;
-    let data = store.data();
-    let mut records = Records::new(&data, &model, cfg);
-    let mut progress = writer.latest(&run.id)?;
-    if progress.iteration >= args.iterations.get() {
+    let mut state = writer.latest(&run.id)?;
+    if state.progress.iteration >= args.iterations.get() {
         log.line(format_args!(
             "Already committed through iteration {}.",
-            progress.iteration
+            state.progress.iteration
         ));
         return Ok(());
     }
-    if args.resume && progress.candidate.is_none() {
-        run::load_weights(&mut learner, &store.root.join("initial.pt"), &run.spec)?;
+    if state.progress.candidate.is_some() {
+        learner.restore(
+            &store.root.join(checkpoint::OPTIMIZER),
+            &store.root.join(checkpoint::MODEL),
+        )?;
+    } else if args.resume && run.warm {
+        run::load_weights(
+            &mut learner,
+            &store.root.join(checkpoint::INITIAL),
+            &run.spec,
+        )?;
     }
-    let (mut trainer, snapshot) = if progress.iteration == 0 {
-        (Trainer::new(learner, cfg), None)
-    } else {
-        let work = store.iteration(progress.iteration);
-        let snapshot: Snapshot = files::read(&work.folder.join("dataset.json"))?;
-        let trainer = Trainer::restore(learner, &store, &progress, args.learning_rate())?;
-        records.restore(&snapshot.games, trainer.pending_game())?;
-        let (steps, samples) = trainer.totals();
-        log.restored(&progress, &snapshot, steps, samples);
-        (trainer, Some(snapshot))
-    };
-    let mut buffer = ReplayBuffer::open(records, &store, snapshot);
+    if let Some(rate) = args.learning_rate() {
+        state.fit.set_learning_rate(rate);
+    }
+    let records = Records::new(&model, cfg);
+    let mut buffer = ReplayBuffer::open(records, &store, &state, state.fit.pending_game())?;
+    if state.progress.iteration > 0 {
+        let (steps, samples) = state.fit.totals();
+        log.restored(&state.progress, buffer.restored(), steps, samples);
+    }
     let mut play = Play {
         run: &run,
         store: &store,
@@ -113,16 +115,16 @@ pub(super) fn train(args: Args) -> Result<()> {
         pool,
         generator: Default::default(),
     };
-    while progress.iteration < args.iterations.get() {
+    while state.progress.iteration < args.iterations.get() {
+        let mut progress = state.progress;
         let started = Instant::now();
         let work = store.iteration(progress.iteration + 1);
         let log = log.iteration(&work, args.iterations.get());
-        files::directory(&work.folder)?;
         let collected = play.collect(&work, &mut buffer.records, &progress, log)?;
         let games = collected.games.len();
-        let window = buffer.freeze(&work, &run, collected.games, trainer.pending_game())?;
+        let window = buffer.freeze(&work, &run, collected.games, state.fit.pending_game())?;
         log.data(games, &window, cfg.training.min_rows);
-        let fit = trainer.optimize(cfg, &window, log)?;
+        let fit = state.fit.optimize(&mut learner, cfg, &window, log)?;
         if !fit.trained && window.mode == Mode::Offline {
             return Err(format!(
                 "Frozen dataset cannot produce an update ({}). Check split and samplesPerFresh.",
@@ -130,39 +132,56 @@ pub(super) fn train(args: Args) -> Result<()> {
             )
             .into());
         }
-        files::save(
-            &work.folder.join("metrics.json"),
-            &json!({
-                "collection":collected.report,"training":fit.training,"validation":fit.validation,
-                "workers":rt.workers,"slots":rt.slots,"batch":rt.batch_size,
-            }),
-        )?;
-        trainer.save(&store, work.number, &run, &fit)?;
+        if fit.trained {
+            state.fit.save(&mut learner, &store, work.number, &run)?;
+        }
         let candidate = fit.trained.then_some(work.number).or(progress.candidate);
         let save =
             candidate.filter(|_| work.keep_model(cfg.training.saves_every, args.iterations.get()));
         if let Some(n) = save {
             log.line(format_args!(
-                "Saving model {n} as candidate.pt and candidate.onnx"
+                "Saving model {n} as models/{:06}.pt and models/{:06}.onnx",
+                work.number, work.number
             ));
         }
         let evaluation = cfg.evaluation.as_ref().filter(|_| fit.trained);
         work.export(&store, save, evaluation.is_some(), |path| {
-            trainer.export_onnx(&run, path, &window)
+            state.fit.export_onnx(&mut learner, &run, path, &window)
         })?;
-        let promoted = evaluation
-            .map(|gate| play.compare(gate, &work, progress.incumbent, log))
-            .transpose()?;
-        progress = writer.publish(
-            &run.id,
+        let (promoted, matches) = match evaluation {
+            Some(gate) => {
+                let (passed, reports) = play.compare(gate, &work, progress.incumbent, log)?;
+                (Some(passed), reports)
+            }
+            None => (None, vec![]),
+        };
+        progress.iteration = work.number;
+        progress.games = progress
+            .games
+            .checked_add(games)
+            .ok_or("Game count overflow.")?;
+        progress.next_task = collected.next_task;
+        progress.candidate = candidate;
+        if promoted == Some(true) {
+            progress.incumbent = candidate;
+        }
+        if save.is_some() {
+            progress.exported = Some(work.number);
+        }
+        writer.publish(
+            &mut state,
             &work,
-            &progress,
-            Completion {
-                games,
-                next_task: collected.next_task,
-                candidate,
+            Report {
+                progress,
+                collection: collected.report,
+                dataset: window.dataset,
+                training: &fit.training,
+                validation: &fit.validation,
+                workers: rt.workers,
+                slots: rt.slots,
+                batch: rt.batch_size,
                 promoted,
-                exported: save.is_some(),
+                matches,
             },
         )?;
         let update = match promoted {
@@ -170,7 +189,7 @@ pub(super) fn train(args: Args) -> Result<()> {
             None if fit.trained => String::new(),
             None => format!("   no update   constraint={}", fit.training["constraint"]),
         };
-        let (steps, samples) = trainer.totals();
+        let (steps, samples) = state.fit.totals();
         log.line(format_args!(
             "Committed iteration {}   total games={}   total steps={steps}   total samples={samples}   elapsed={:.2}s{update}",
             work.number, progress.games, started.elapsed().as_secs_f64()

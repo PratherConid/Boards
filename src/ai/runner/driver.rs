@@ -96,14 +96,20 @@ impl Driver {
         mut accept: impl FnMut(Record, &[u8]) -> Result<()>,
     ) -> Result<Value> {
         let started = Instant::now();
-        let round = Arc::new(Round::new(options)?);
+        let mut round = Round::new(options)?;
+        let mut file = round
+            .options
+            .output
+            .take()
+            .map(super::options::Output::writer)
+            .transpose()?;
+        let round = Arc::new(round);
         let o = &round.options;
         if self.workers.is_empty() {
             for _ in 0..o.runtime.workers {
                 self.workers.push(worker::Thread::start()?);
             }
         }
-        let mut file = o.output.as_deref().map(super::create_records).transpose()?;
         let ready = Instant::now();
         let (tx, rx) = sync_channel(self.workers.len());
         for worker in &self.workers {

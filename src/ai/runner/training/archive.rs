@@ -1,68 +1,71 @@
-//! Read-only inventory of the files belonging to committed iterations.
-//! The replay command is responsible for verifying the games themselves.
-use super::{
-    data::{self, window::Snapshot},
-    files,
-    run::Run,
-    store::Store,
-    Result,
-};
+//! Inventory committed iterations without decoding games. Replay performs
+//! the more expensive verification of the contents of a trajectory.
+use super::{checkpoint, run::Run, store::Store, Result};
 use serde_json::{json, Value};
-use std::path::Path;
+use std::{
+    io::{BufRead, BufReader, Read},
+    path::Path,
+};
 
-fn require(path: &Path) -> Result<()> {
+fn require(path: &Path) -> Result<u64> {
     let info = path
         .metadata()
         .map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
     if !info.is_file() || info.len() == 0 {
         return Err(format!("Missing or empty file: {}", path.display()).into());
     }
-    Ok(())
+    Ok(info.len())
 }
 
 pub fn audit(store: &Store) -> Result<Value> {
-    let pointer = store.pointer()?;
+    let state = store.state()?;
     let run = Run::read(store, None)?;
-    require(&store.root.join("initial.pt"))?;
-    let (mut games, mut matches, mut exports) = (0usize, 0usize, 0usize);
-    let data = store.data();
-    for i in 1..=pointer.iteration {
-        let work = store.iteration(i);
-        let commit = work.read(&run.id)?;
-        let snapshot: Snapshot = files::read(&work.folder.join("dataset.json"))?;
-        if snapshot.format != data::FORMAT {
-            return Err(format!("Unexpected dataset format at iteration {i}.").into());
+    if state.run != run.id {
+        return Err("Trainer state does not belong to this run.".into());
+    }
+    if run.warm {
+        require(&store.root.join(checkpoint::INITIAL))?;
+    }
+    for file in state.progress.weights() {
+        require(&store.root.join(file))?;
+    }
+    let (mut games, mut iterations, mut matches, mut exports) = (0usize, 0usize, 0usize, 0usize);
+    let log = BufReader::new(store.metrics(&state)?.take(state.metrics_bytes));
+    for line in log.split(b'\n') {
+        let report: Value = serde_json::from_slice(&line?)?;
+        iterations += 1;
+        let summary = &report["dataset"]["summary"];
+        let path = store.iteration(iterations).path;
+        if summary["bytes"] != require(&path)? {
+            return Err(format!("Unexpected trajectory size: {}", path.display()).into());
         }
-        if !run.offline() {
-            require(&work.folder.join("collection.json"))?;
+        games += report["dataset"]["rows"]
+            .as_array()
+            .ok_or("Missing trajectory index.")?
+            .len();
+        if report["iteration"] != iterations || report["games"] != games {
+            return Err("Unexpected iteration or game count in metrics.jsonl.".into());
         }
-        require(&work.folder.join("metrics.json"))?;
-        if i == pointer.iteration {
-            for file in commit.progress.trainer_files() {
-                require(&store.root.join(file))?;
-            }
-        }
-        for game in snapshot.fresh {
-            require(&files::game_path(&data, game.id))?;
-            games += 1;
-        }
-        if commit.progress.exported == Some(i) {
-            for file in ["candidate.pt", "candidate.onnx"] {
-                require(&work.folder.join(file))?;
+        if report["exported"] == iterations {
+            for extension in ["pt", "onnx"] {
+                require(&store.export_path(iterations, extension))?;
             }
             exports += 1;
         }
-        if commit.promoted.is_some() {
-            let reports: Vec<Value> = files::read(&work.folder.join("matches.json"))?;
-            for report in reports {
-                let name = report["path"].as_str().ok_or("Missing match path.")?;
-                if Path::new(name).file_name() != Some(name.as_ref()) {
-                    return Err("Invalid match path.".into());
-                }
-                require(&work.folder.join(name))?;
-                matches += 1;
+        for item in report["matches"]
+            .as_array()
+            .ok_or("Missing match report.")?
+        {
+            let name = item["path"].as_str().ok_or("Missing match path.")?;
+            if Path::new(name).file_name() != Some(name.as_ref()) {
+                return Err("Invalid match path.".into());
             }
+            require(&store.root.join("matches").join(name))?;
+            matches += 1;
         }
     }
-    Ok(json!({"iterations":pointer.iteration,"games":games,"matches":matches,"exports":exports}))
+    if iterations != state.progress.iteration || games != state.progress.games {
+        return Err("Incomplete metrics.jsonl.".into());
+    }
+    Ok(json!({"iterations":iterations,"games":games,"matches":matches,"exports":exports}))
 }

@@ -20,6 +20,20 @@ def load(path):
     return json.loads(path.read_bytes())
 
 
+def lines(path):
+    return [json.loads(line) for line in path.read_bytes().splitlines()]
+
+
+def metrics(run, number):
+    entry = lines(run / "metrics.jsonl")[number - 1]
+    assert entry["iteration"] == number
+    return entry
+
+
+def trajectory(run, number):
+    return run / "trajectories" / f"{number:06d}.jsonl"
+
+
 def save(path, data):
     path.write_text(json.dumps(data), encoding="utf-8")
 

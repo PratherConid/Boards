@@ -1,85 +1,100 @@
-//! There is one writer and one commit point. A collection that cannot train
-//! still commits its dataset and sampler state, retaining both model numbers.
-use super::{checkpoint, files, Result};
+//! The trainer state is the commit point. Only the writer can finish a
+//! checkpoint or discard the unpublished tail of the metrics log.
+use super::{checkpoint, data::window::Dataset, files, fit, Result, Run};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use std::{
-    fs::{self, File},
+    fs::File,
+    io::{Seek, SeekFrom, Write},
     path::PathBuf,
 };
 
-#[derive(Default, Serialize, Deserialize)]
+#[derive(Default, Clone, Copy, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct Progress {
     pub iteration: usize,
     pub games: usize,
     /// First unused draw ID. Games can finish in a later iteration.
-    #[serde(rename = "nextTask")]
     pub next_task: usize,
     pub candidate: Option<usize>,
     pub incumbent: Option<usize>,
-    /// Most recent permanent export, independent of the self-play teacher.
     pub exported: Option<usize>,
 }
 
-pub struct Completion {
-    pub games: usize,
-    pub next_task: usize,
-    pub candidate: Option<usize>,
-    pub promoted: Option<bool>,
-    pub exported: bool,
-}
-
 #[derive(Serialize, Deserialize)]
-pub struct Commit {
+#[serde(rename_all = "camelCase")]
+pub struct State {
+    pub run: String,
     #[serde(flatten)]
     pub progress: Progress,
-    pub run: String,
-    pub promoted: Option<bool>,
+    pub metrics_bytes: u64,
+    pub fit: fit::State,
 }
 
-#[derive(Serialize, Deserialize)]
-pub struct Pointer {
-    pub iteration: usize,
+#[derive(Serialize)]
+pub struct Report<'a> {
+    #[serde(flatten)]
+    pub progress: Progress,
+    pub collection: Value,
+    pub dataset: Dataset,
+    pub training: &'a Value,
+    pub validation: &'a Value,
+    pub workers: usize,
+    pub slots: usize,
+    pub batch: usize,
+    pub promoted: Option<bool>,
+    pub matches: Vec<Value>,
 }
 
 pub struct Store {
     pub root: PathBuf,
 }
 
-/// The file handle keeps the writer lock until the training session ends.
-pub struct Writer<'a> {
-    store: &'a Store,
-    _lock: File,
+/// Paths shared by collection, recovery, export and read-only replay.
+pub struct Iteration {
+    pub path: PathBuf,
+    pub number: usize,
 }
 
-fn iteration_name(n: usize) -> String {
-    format!("i-{n:06}")
+impl Iteration {
+    pub fn partial(&self) -> PathBuf {
+        self.path.with_extension("partial")
+    }
+
+    pub fn assignment(&self) -> PathBuf {
+        self.path.with_extension("schedule.json")
+    }
+
+    pub fn stats(&self) -> PathBuf {
+        self.path.with_extension("stats.json")
+    }
+
+    fn finish(&self) -> Result<()> {
+        for path in [
+            self.assignment(),
+            self.stats(),
+            self.path.with_extension("rejected.json"),
+        ] {
+            files::remove(&path)?;
+        }
+        Ok(())
+    }
 }
 
 impl Store {
-    pub fn data(&self) -> PathBuf {
-        self.root.join("data")
-    }
-    pub fn iteration(&self, n: usize) -> Iteration {
+    pub fn iteration(&self, number: usize) -> Iteration {
         Iteration {
-            folder: self.root.join(iteration_name(n)),
-            number: n,
+            path: self.root.join(format!("trajectories/{number:06}.jsonl")),
+            number,
         }
     }
 
     pub fn writer(&self) -> Result<Writer<'_>> {
-        if !self.root.join("latest.json").is_file() {
+        if !self.root.join("trainer/state.json").is_file() {
             return Err("No published training run in this directory.".into());
         }
-        let path = self.root.join(".writer.lock");
-        if path.is_symlink() {
-            return Err("The training writer lock cannot be a link.".into());
-        }
-        let file = File::options()
-            .create(true)
-            .append(true)
-            .read(true)
-            .open(path)?;
-        file.try_lock().map_err(|e| {
+        let lock = files::writable(&self.root.join("trainer/.writer.lock"))?;
+        lock.try_lock().map_err(|e| {
             format!(
                 "Cannot acquire the training writer lock for {}: {e}",
                 self.root.display()
@@ -87,118 +102,84 @@ impl Store {
         })?;
         Ok(Writer {
             store: self,
-            _lock: file,
+            _lock: lock,
         })
     }
 
-    pub fn initialize(&self) -> Result<()> {
-        files::save(&self.root.join("latest.json"), &Pointer { iteration: 0 })
+    pub fn initialize(&self, run: &Run) -> Result<()> {
+        files::save(
+            &self.root.join("trainer/state.json"),
+            &State {
+                run: run.id.clone(),
+                progress: Progress::default(),
+                metrics_bytes: 0,
+                fit: fit::State::new(&run.settings),
+            },
+        )
     }
 
-    pub fn pointer(&self) -> Result<Pointer> {
-        files::read(&self.root.join("latest.json"))
+    pub fn state(&self) -> Result<State> {
+        files::read(&self.root.join("trainer/state.json"))
     }
+
+    /// Readers use the committed byte count or iteration to exclude an unfinished append.
+    pub fn metrics(&self, state: &State) -> Result<File> {
+        let path = self.root.join("metrics.jsonl");
+        let file = File::open(&path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?;
+        if file.metadata()?.len() < state.metrics_bytes {
+            return Err("Truncated metrics.jsonl.".into());
+        }
+        Ok(file)
+    }
+}
+
+pub struct Writer<'a> {
+    store: &'a Store,
+    _lock: File,
 }
 
 impl Writer<'_> {
-    pub fn latest(&self, id: &str) -> Result<Progress> {
-        let n = self.store.pointer()?.iteration;
-        if n == 0 {
-            return Ok(Progress::default());
+    pub fn latest(&self, id: &str) -> Result<State> {
+        let state = self.store.state()?;
+        if state.run != id {
+            return Err("Trainer state does not belong to this run.".into());
         }
-        let work = self.store.iteration(n);
-        let commit = work.read(id)?;
-        // Finish cleanup if the process exited just after updating latest.json.
-        let previous = if n > 1 {
-            self.store.iteration(n - 1).read(id)?.progress
-        } else {
-            Progress::default()
-        };
-        checkpoint::retire(self.store, &previous, &commit.progress)?;
-        work.retire_attempts()?;
-        Ok(commit.progress)
+        let log = files::writable(&self.store.root.join("metrics.jsonl"))?;
+        let size = log.metadata()?.len();
+        if size < state.metrics_bytes {
+            return Err("Truncated metrics.jsonl.".into());
+        }
+        if size > state.metrics_bytes {
+            log.set_len(state.metrics_bytes)?;
+        }
+        if state.progress.iteration > 0 {
+            self.finish(&state.progress)?;
+        }
+        Ok(state)
     }
 
-    pub fn publish(
-        &mut self,
-        id: &str,
-        work: &Iteration,
-        previous: &Progress,
-        done: Completion,
-    ) -> Result<Progress> {
-        if work.number != previous.iteration + 1 {
+    fn finish(&self, progress: &Progress) -> Result<()> {
+        checkpoint::finish(self.store, progress)?;
+        self.store.iteration(progress.iteration).finish()
+    }
+
+    pub fn publish(&self, state: &mut State, work: &Iteration, report: Report<'_>) -> Result<()> {
+        if work.number != state.progress.iteration + 1 || report.progress.iteration != work.number {
             return Err("Unexpected iteration number.".into());
         }
-        let mut progress = Progress {
-            iteration: work.number,
-            games: previous
-                .games
-                .checked_add(done.games)
-                .ok_or("Game count overflow.")?,
-            next_task: done.next_task,
-            candidate: done.candidate,
-            ..*previous
-        };
-        if done.promoted == Some(true) {
-            progress.incumbent = done.candidate;
-        }
-        if done.exported {
-            progress.exported = Some(work.number);
-        }
-        let commit = Commit {
-            progress,
-            run: id.into(),
-            promoted: done.promoted,
-        };
-        files::save(&work.folder.join("manifest.json"), &commit)?;
-        files::save(
-            &self.store.root.join("latest.json"),
-            &Pointer {
-                iteration: work.number,
-            },
-        )?;
-        checkpoint::retire(self.store, previous, &commit.progress)?;
-        work.retire_attempts()?;
-        Ok(commit.progress)
-    }
-}
-
-pub struct Iteration {
-    pub folder: PathBuf,
-    pub number: usize,
-}
-
-impl Iteration {
-    pub fn read(&self, id: &str) -> Result<Commit> {
-        let commit: Commit = files::read(&self.folder.join("manifest.json"))?;
-        if commit.run != id || commit.progress.iteration != self.number {
-            return Err(format!("Iteration {} does not belong to this run.", self.number).into());
-        }
-        Ok(commit)
-    }
-
-    pub fn attempts(&self) -> Result<Vec<PathBuf>> {
-        let mut files = Vec::new();
-        for entry in fs::read_dir(&self.folder)? {
-            let path = entry?.path();
-            if path
-                .file_name()
-                .and_then(|s| s.to_str())
-                .is_some_and(|s| s.starts_with("selfplay-") && s.ends_with(".partial"))
-            {
-                files.push(path);
-            }
-        }
-        files.sort();
-        Ok(files)
-    }
-
-    fn retire_attempts(&self) -> Result<()> {
-        for path in self.attempts()? {
-            files::remove(&path.with_extension("stats"))?;
-            files::remove(&path)?;
-        }
-        Ok(())
+        let partial = work.partial();
+        File::options().write(true).open(&partial)?.sync_all()?;
+        files::rename(&partial, &work.path)?;
+        let mut log = files::writable(&self.store.root.join("metrics.jsonl"))?;
+        log.seek(SeekFrom::Start(state.metrics_bytes))?;
+        let mut line = serde_json::to_vec(&report)?;
+        line.push(b'\n');
+        log.write_all(&line)?;
+        log.sync_all()?;
+        state.metrics_bytes += line.len() as u64;
+        state.progress = report.progress;
+        files::save(&self.store.root.join("trainer/state.json"), state)?;
+        self.finish(&state.progress)
     }
 }
 
@@ -208,8 +189,10 @@ fn writer_is_exclusive_until_drop() -> Result<()> {
     let store = Store {
         root: folder.path().to_owned(),
     };
-    files::save(&store.root.join("run.json"), &serde_json::json!({}))?;
-    store.initialize()?;
+    files::save(
+        &store.root.join("trainer/state.json"),
+        &serde_json::json!({}),
+    )?;
     let writer = store.writer()?;
     assert!(store.writer().is_err());
     drop(writer);

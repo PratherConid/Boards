@@ -34,13 +34,14 @@ impl Assignment {
         teacher: &Teacher,
         parked: &BTreeMap<usize, SearchPlan>,
     ) -> Result<Self> {
-        let path = work.folder.join("collection.json");
+        let path = work.assignment();
         if path.try_exists()? {
             let record: Self = files::read(&path)?;
             if record.run != run.id
                 || record.iteration != work.number
                 || record.start_index != start
                 || record.games == 0
+                || record.teacher_iteration != teacher.iteration
                 || record.teacher != teacher.binding
             {
                 return Err(

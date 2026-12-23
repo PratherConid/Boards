@@ -22,15 +22,18 @@ pub struct Args {
     #[arg(long, value_name = "FILE", required_unless_present = "resume")]
     pub config: Option<PathBuf>,
     /// Continue from run.json and the latest checkpoint in --run.
-    #[arg(long, conflicts_with_all = ["config", "warm_start", "retrain", "GoInputs",
+    #[arg(long, conflicts_with_all = ["config", "warm_start", "retrain", "retrain_window", "GoInputs",
         "UtilityArgs", "TargetArgs", "GeneratorArgs"])]
     pub resume: bool,
     /// Initialize the learner and first teacher from supplied weights.
     #[arg(long, value_name = "WEIGHTS.pt")]
     pub warm_start: Option<PathBuf>,
-    /// Train once on a frozen dataset of JSONL files or dataset snapshots.
+    /// Train once on the union of these JSONL trajectories and any selected windows.
     #[arg(long, num_args = 1.., value_name = "DATA", conflicts_with = "GeneratorArgs")]
     pub retrain: Vec<PathBuf>,
+    /// Import a run’s training and validation window at a committed iteration. Repeatable.
+    #[arg(long, num_args = 2, action = clap::ArgAction::Append, value_names = ["RUN", "ITERATION"], conflicts_with = "GeneratorArgs")]
+    pub retrain_window: Vec<PathBuf>,
     /// Total iterations to complete, including any previously committed.
     #[arg(long, default_value = "1", value_name = "N")]
     pub iterations: std::num::NonZeroUsize,
@@ -133,6 +136,10 @@ struct SearchArgs {
 }
 
 impl Args {
+    pub fn offline(&self) -> bool {
+        !self.retrain.is_empty() || !self.retrain_window.is_empty()
+    }
+
     pub fn learning_rate(&self) -> Option<f64> {
         self.training.as_ref()?.learning_rate
     }

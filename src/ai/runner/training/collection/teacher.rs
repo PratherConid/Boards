@@ -20,9 +20,9 @@ impl Teacher {
             TeacherPolicy::Fixed => None,
         };
         let (label, iteration) = if let Some(n) = selected {
-            (checkpoint::model(n), n)
+            (previous.teacher(n).to_owned(), n)
         } else if run.warm {
-            ("initial.pt".to_owned(), 0)
+            (checkpoint::INITIAL.to_owned(), 0)
         } else {
             return Self {
                 player: PlayerSpec::Named(UNIFORM.into()),

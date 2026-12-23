@@ -1,22 +1,18 @@
-//! A game stays in memory for as long as the replay window needs it.
-//! Only collection and window maintenance can read or write trajectories.
+//! Encoded games live in memory only. Resume and window growth decode
+//! selected records from the same iteration files used by offline replay.
 use super::{
     super::{
-        files,
-        runner::{game_record::GameRecord, record::Record, replay},
+        runner::game_record::GameRecord,
         settings::{Settings, Training},
         Result,
     },
+    history::{History, Rows},
     Game,
 };
 use crate::ai::ModelSpec;
-use std::{
-    collections::{btree_map::Entry, BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Records<'a> {
-    pub(super) data: &'a Path,
     pub model: &'a ModelSpec,
     pub(super) training: &'a Training,
     pub(super) utility: &'a crate::ai::utility::Options,
@@ -24,9 +20,8 @@ pub struct Records<'a> {
 }
 
 impl<'a> Records<'a> {
-    pub fn new(data: &'a Path, model: &'a ModelSpec, cfg: &'a Settings) -> Self {
+    pub fn new(model: &'a ModelSpec, cfg: &'a Settings) -> Self {
         Self {
-            data,
             model,
             training: &cfg.training,
             utility: &cfg.utility,
@@ -34,40 +29,38 @@ impl<'a> Records<'a> {
         }
     }
 
-    pub fn raw(&self, id: usize) -> Result<Vec<u8>> {
-        files::read_game(self.data, id)
+    pub(super) fn restore(
+        &mut self,
+        history: History<'_>,
+        before: usize,
+        rows: Rows,
+        pending: Option<usize>,
+    ) -> Result<Vec<Game>> {
+        let mut games = Vec::new();
+        history.visit(before, rows, pending, |id, raw, partition, limit| {
+            let record = serde_json::from_slice(raw)?;
+            let mut item = self.verify(id, record, raw, None, Some(limit))?;
+            if item.retained.rows < limit {
+                return Err(format!("Too few saved rows for game {id}.").into());
+            }
+            if limit != 0 {
+                item.partition = Some(partition);
+                games.push(item);
+            }
+            Ok(())
+        })?;
+        Ok(games)
     }
 
     /// A deferred decision may outlive its window. Keep its game available
-    /// without making any of its other decisions eligible for sampling.
-    fn needed(window: &[Game], pending: Option<usize>) -> BTreeSet<usize> {
-        window
+    /// without making its other decisions eligible for sampling.
+    pub(super) fn trim(&mut self, window: &[Game], pending: Option<usize>) {
+        let needed: BTreeSet<_> = window
             .iter()
             .filter(|g| g.retained.rows != 0)
             .map(|g| g.id)
             .chain(pending)
-            .collect()
-    }
-
-    pub fn restore(&mut self, window: &[Game], pending: Option<usize>) -> Result<()> {
-        for id in Self::needed(window, pending) {
-            self.load(id)?;
-        }
-        Ok(())
-    }
-
-    pub(super) fn trim(&mut self, window: &[Game], pending: Option<usize>) {
-        let needed = Self::needed(window, pending);
+            .collect();
         self.games.retain(|id, _| needed.contains(id));
-    }
-
-    /// Read trajectories only to rebuild games on resume or window growth.
-    pub(super) fn load(&mut self, id: usize) -> Result<(Record, usize)> {
-        let raw = self.raw(id)?;
-        let record: Record = serde_json::from_slice(&raw)?;
-        if let Entry::Vacant(slot) = self.games.entry(id) {
-            slot.insert(replay::decode(&record, self.model, None)?.game);
-        }
-        Ok((record, raw.len()))
     }
 }

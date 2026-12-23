@@ -9,7 +9,7 @@ use std::{
     collections::BTreeSet,
     fs::File,
     io::{BufRead, BufReader},
-    path::Path,
+    io::{Seek, SeekFrom},
 };
 
 pub(super) struct Intake<'a> {
@@ -57,10 +57,11 @@ impl<'a> Intake<'a> {
     pub fn recover(
         &mut self,
         records: &mut Records,
-        path: &Path,
+        file: &mut File,
         pool: &Pool,
     ) -> Result<Vec<usize>> {
-        let mut stream = BufReader::new(File::open(path)?);
+        let mut stream = BufReader::new(&mut *file);
+        let mut complete = 0;
         let mut raw = vec![];
         let mut indices = vec![];
         loop {
@@ -74,7 +75,11 @@ impl<'a> Intake<'a> {
             let r: Record = serde_json::from_slice(&raw)?;
             runner::regenerate::check(pool, &r)?;
             indices.push(self.accept(records, r, &raw)?.key.2);
+            complete += raw.len() as u64;
         }
+        // Only a newline publishes a game. Drop a torn last line before append.
+        file.set_len(complete)?;
+        file.seek(SeekFrom::Start(complete))?;
         indices.sort_unstable();
         Ok(indices)
     }

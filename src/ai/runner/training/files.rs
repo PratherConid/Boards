@@ -63,15 +63,25 @@ pub fn remove(path: &Path) -> Result<()> {
     Ok(())
 }
 
-pub fn game_path(data: &Path, id: usize) -> PathBuf {
-    data.join("games").join(format!("{id}.jsonl"))
+/// Open a mutable run file without following a link outside the run. All
+/// append, repair and lock operations use this path check.
+pub fn writable(path: &Path) -> Result<File> {
+    let parent = directory(path.parent().ok_or("Missing file parent.")?)?;
+    let path = parent.join(path.file_name().ok_or("Missing file name.")?);
+    if path.is_symlink() {
+        return Err(format!("Cannot modify a link: {}", path.display()).into());
+    }
+    Ok(File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(path)?)
 }
 
-pub fn read_game(data: &Path, id: usize) -> Result<Vec<u8>> {
-    let path = game_path(data, id);
-    Ok(fs::read(&path).map_err(|e| format!("Cannot read {}: {e}", path.display()))?)
-}
-
-pub fn save_game(data: &Path, id: usize, bytes: &[u8]) -> Result<()> {
-    write(&game_path(data, id), bytes)
+pub fn rename(from: &Path, to: &Path) -> Result<()> {
+    super::runner::output_directory(from.parent().ok_or("Missing source parent.")?)?;
+    directory(to.parent().ok_or("Missing destination parent.")?)?;
+    fs::rename(from, to)?;
+    Ok(())
 }

@@ -168,7 +168,7 @@ impl Games {
             seed: self.seed,
             model: PlayerSpec::parse(&self.model),
             against: against.as_deref().map(PlayerSpec::parse),
-            output,
+            output: output.map(super::super::options::Output::New),
             encoder: inputs.encoder,
             grid: inputs.grid,
         })

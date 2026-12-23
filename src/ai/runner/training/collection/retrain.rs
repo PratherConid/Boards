@@ -1,17 +1,19 @@
-//! Merge by original task identity. Import raw records even from snapshots,
-//! so changing the learner never trusts the producer's derived tensors.
+//! Stream a union of raw files and historical windows into one trajectory.
+//! Only duplicate tasks require a second read, to check byte-for-byte equality.
 use super::{
-    super::data::{self, window::Snapshot, Partition, TaskKey},
+    super::{
+        data::{history::History, Game, Partition, TaskKey},
+        run::Import,
+    },
     files,
     runner::record::Record,
-    Collection, Iteration, Log, Records, Result, Run,
+    Collection, Iteration, Log, Records, Result, Run, Store,
 };
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     fs::File,
-    io::{BufRead, BufReader},
-    path::Path,
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
 };
 
 pub(super) fn collect(
@@ -26,95 +28,95 @@ pub(super) fn collect(
     ));
     let mut index = BTreeMap::new();
     let mut reports = vec![];
-    for input in &run.retrain {
-        match read(input, &mut index, records) {
-            Ok(item) => reports.push(item),
-            Err(error) => return super::reject(work, input, index.len(), error),
+    files::stage(&work.partial(), |path| {
+        let mut output = File::options().read(true).append(true).open(path)?;
+        for input in &run.retrain {
+            match read(input, &mut index, records, &mut output) {
+                Ok(item) => reports.push(item),
+                Err(error) => return super::reject(work, &input.path, index.len(), error),
+            }
         }
-    }
+        Ok(())
+    })?;
     let report = json!({
         "offline":true, "attempts":[], "verifiedGames":index.len(), "gamesMissingTelemetry":0,
         "imports":reports, "learnerEncoder":records.model.contract.encoder
     });
+    let mut games: Vec<_> = index.into_values().map(|(game, _)| game).collect();
+    games.sort_unstable_by_key(|g| g.id);
     Ok(Collection {
-        games: index.into_values().collect(),
+        games,
         next_task: 0,
         report,
     })
 }
 
 fn read(
-    path: &Path,
-    index: &mut BTreeMap<TaskKey, data::Game>,
-    records: &mut data::Records,
+    input: &Import,
+    index: &mut BTreeMap<TaskKey, (Game, u64)>,
+    records: &mut Records,
+    output: &mut File,
 ) -> Result<Value> {
+    let path = &input.path;
     let before = index.len();
     let mut count = 0;
-    let mut add =
-        |mut bytes: Vec<u8>, split: Option<Partition>, rows: Option<usize>| -> Result<()> {
-            count += 1;
-            while matches!(bytes.last(), Some(b'\r' | b'\n')) {
+    let mut add = |bytes: &[u8], split: Option<Partition>, rows: Option<usize>| -> Result<()> {
+        count += 1;
+        let record: Record =
+            serde_json::from_slice(bytes).map_err(|e| format!("Record {count}: {e}"))?;
+        let total = record.samples();
+        if rows.is_some_and(|n| n > total || n == 0 && total > 0) {
+            return Err("Invalid retained row count.".into());
+        }
+        let task = (record.run.clone(), record.split.clone(), record.index);
+        if let Some((existing, offset)) = index.get_mut(&task) {
+            output.seek(SeekFrom::Start(*offset))?;
+            let mut original = vec![0; existing.bytes];
+            output.read_exact(&mut original)?;
+            if original != bytes {
+                return Err(format!("Different records for task {task:?}.").into());
+            }
+            match (existing.partition, split) {
+                (Some(a), Some(b)) if a != b => {
+                    return Err(format!("Conflicting partitions for {task:?}.").into())
+                }
+                (None, Some(p)) => existing.partition = Some(p),
+                _ => (),
+            }
+            // A raw game supplies all rows. Two suffixes contribute their union.
+            let rows = rows.unwrap_or(total);
+            if rows > existing.retained.rows {
+                existing.retained = records.retained(existing.id, rows)?;
+            }
+        } else {
+            let mut game = records.verify(index.len(), record, bytes, None, rows)?;
+            game.partition = split;
+            let offset = output.seek(SeekFrom::End(0))?;
+            output.write_all(bytes)?;
+            index.insert(task, (game, offset));
+        }
+        Ok(())
+    };
+    if let Some(iteration) = input.iteration {
+        let store = Store { root: path.clone() };
+        let history = History::read(&store, &store.state()?, iteration)?;
+        let retained = history.latest().retained;
+        history.visit(usize::MAX, retained, None, |_, line, split, rows| {
+            add(line, Some(split), Some(rows))
+        })?;
+    } else {
+        for line in BufReader::new(File::open(path)?).split(b'\n') {
+            let mut bytes = line?;
+            if bytes.last() == Some(&b'\r') {
                 bytes.pop();
             }
             bytes.push(b'\n');
-            let record: Record =
-                serde_json::from_slice(&bytes).map_err(|e| format!("Record {count}: {e}"))?;
-            let total = record.samples();
-            if rows.is_some_and(|n| n > total || n == 0 && total > 0) {
-                return Err("Invalid retained row count.".into());
-            }
-            let task = (record.run.clone(), record.split.clone(), record.index);
-            if let Some(existing) = index.get_mut(&task) {
-                if records.raw(existing.id)? != bytes {
-                    return Err(format!("Different records for task {task:?}.").into());
-                }
-                match (existing.partition, split) {
-                    (Some(a), Some(b)) if a != b => {
-                        return Err(format!("Conflicting partitions for {task:?}.").into())
-                    }
-                    (None, Some(p)) => existing.partition = Some(p),
-                    _ => (),
-                }
-                // The union of two suffixes is the longer one. A raw game
-                // supplies all rows, even when a snapshot was imported first.
-                let rows = rows.unwrap_or(total);
-                if rows > existing.retained.rows {
-                    existing.retained = records.retained(existing.id, rows)?;
-                }
-            } else {
-                let mut game = records.verify(index.len(), record, &bytes, None, rows)?;
-                game.partition = split;
-                index.insert(task, game);
-            }
-            Ok(())
-        };
-    if path
-        .extension()
-        .is_some_and(|s| s.eq_ignore_ascii_case("json"))
-    {
-        let snapshot: Snapshot = files::read(path)?;
-        if snapshot.format != data::FORMAT {
-            return Err("Expected a Boards dataset snapshot.".into());
-        }
-        let data = path
-            .parent()
-            .ok_or("Missing dataset directory.")?
-            .join(snapshot.data);
-        for item in snapshot.games {
-            add(
-                files::read_game(&data, item.id)?,
-                item.partition,
-                Some(item.retained.rows),
-            )?;
-        }
-    } else {
-        for line in BufReader::new(File::open(path)?).split(b'\n') {
-            add(line?, None, None)?;
+            add(&bytes, None, None)?;
         }
     }
     if count == 0 {
         return Err("No retraining games in the input.".into());
     }
     let unique = index.len() - before;
-    Ok(json!({"path":path,"unique":unique,"duplicates":count-unique}))
+    Ok(json!({"path":path,"iteration":input.iteration,"unique":unique,"duplicates":count-unique}))
 }

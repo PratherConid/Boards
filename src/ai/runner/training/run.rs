@@ -1,5 +1,6 @@
 //! Initialize a complete run in a sibling staging directory.
 use super::{
+    checkpoint,
     cli::Args,
     files,
     identity::compare,
@@ -27,8 +28,14 @@ pub struct Run {
     pub settings: Settings,
     pub spec: Value,
     pub warm: bool,
-    pub retrain: Vec<PathBuf>,
+    pub retrain: Vec<Import>,
     streams: String,
+}
+
+#[derive(Serialize, Deserialize)]
+pub struct Import {
+    pub path: PathBuf,
+    pub iteration: Option<usize>,
 }
 
 pub struct Opened<'a> {
@@ -113,13 +120,26 @@ fn initialize<'a>(store: &'a Store, args: &Args, mut session: Session) -> Result
         return Err("Choose an empty run directory or use --resume.".into());
     }
     let config = args.config.as_ref().ok_or("Missing configuration.")?;
-    let mut cfg = Settings::load(config, args, &mut session, !args.retrain.is_empty())?;
+    let mut cfg = Settings::load(config, args, &mut session, args.offline())?;
     let mut retrain = vec![];
     for path in &args.retrain {
         if fs::metadata(path)?.len() == 0 {
             return Err(format!("Empty retraining source {}", path.display()).into());
         }
-        retrain.push(std::path::absolute(path)?);
+        retrain.push(Import {
+            path: std::path::absolute(path)?,
+            iteration: None,
+        });
+    }
+    for [path, iteration] in args.retrain_window.as_chunks::<2>().0 {
+        let n = iteration
+            .to_str()
+            .and_then(|s| s.parse::<std::num::NonZeroUsize>().ok())
+            .ok_or("--retrain-window needs a run directory and a positive iteration.")?;
+        retrain.push(Import {
+            path: std::path::absolute(path)?,
+            iteration: Some(n.get()),
+        });
     }
     let pool = cfg.pool()?;
     let model = runner::describe_model(
@@ -148,9 +168,9 @@ fn initialize<'a>(store: &'a Store, args: &Args, mut session: Session) -> Result
         .into_owned();
     if let Some(path) = &args.warm_start {
         load_weights(&mut learner, path, &spec)?;
+        let initial = staged.root.join(checkpoint::INITIAL);
+        files::stage(&initial, |p| Ok(learner.save_weights(p, json!({}))?))?;
     }
-    let initial = staged.root.join("initial.pt");
-    files::stage(&initial, |p| Ok(learner.save_weights(p, json!({}))?))?;
     let run = Run {
         id,
         settings: cfg,
@@ -160,7 +180,7 @@ fn initialize<'a>(store: &'a Store, args: &Args, mut session: Session) -> Result
         streams: runner::streams::VERSION.into(),
     };
     files::save(&staged.root.join("run.json"), &run)?;
-    staged.initialize()?;
+    staged.initialize(&run)?;
     if store.root.try_exists()? {
         fs::remove_dir(&store.root)?;
     }

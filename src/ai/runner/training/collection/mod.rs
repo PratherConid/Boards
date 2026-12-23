@@ -10,7 +10,13 @@ use super::{
     files,
     logging::Log,
     run::Run,
-    runner::{self, encoding::EncoderArgs, options::Tasks, plan::SearchPlan, Options},
+    runner::{
+        self,
+        encoding::EncoderArgs,
+        options::{Output, Tasks},
+        plan::SearchPlan,
+        Options,
+    },
     store::{Iteration, Progress, Store},
     Result,
 };
@@ -33,7 +39,7 @@ fn reject<T>(
     error: Box<dyn std::error::Error>,
 ) -> Result<T> {
     files::save(
-        &work.folder.join("rejected.json"),
+        &work.path.with_extension("rejected.json"),
         &json!({
             "path":path,"accepted":accepted,"error":error.to_string(),"rejected":1,
         }),
@@ -43,21 +49,6 @@ fn reject<T>(
         path.display()
     )
     .into())
-}
-
-fn attempt(path: &Path, indices: Vec<usize>) -> Result<Value> {
-    let stats = path.with_extension("stats");
-    let mut runtime = if stats.try_exists()? {
-        files::read(&stats)?
-    } else {
-        Value::Null
-    };
-    if runtime["games"] != indices.len() {
-        runtime = Value::Null;
-    }
-    Ok(
-        json!({"name":path.file_name().unwrap().to_string_lossy(),"indices":indices,"runtime":runtime}),
-    )
 }
 
 impl super::Play<'_> {
@@ -84,23 +75,24 @@ impl super::Play<'_> {
         )?;
         let plan = SearchPlan::SelfPlay(schedule.plan);
         let mut intake = Intake::new(&schedule, cfg.seed, previous.games);
-        let mut attempts = vec![];
-        let mut missing_stats = 0;
-        let partials = work.attempts()?;
-        if !partials.is_empty() {
-            log.line(format_args!("Verifying interrupted self-play records"));
+        let path = work.partial();
+        // A crash between publishing the trajectory and committing the weights
+        // leaves a complete file for the uncommitted iteration.
+        if work.path.try_exists()? {
+            files::rename(&work.path, &path)?;
         }
-        for path in &partials {
-            match intake.recover(records, path, &self.pool) {
-                Ok(indices) if !indices.is_empty() => {
-                    let entry = attempt(path, indices)?;
-                    if entry["runtime"].is_null() {
-                        missing_stats += entry["indices"].as_array().unwrap().len();
-                    }
-                    attempts.push(entry);
-                }
-                Ok(_) => (),
-                Err(error) => return reject(work, path, intake.games.len(), error),
+        let mut file = files::writable(&path)?;
+        let mut attempts = Vec::<Value>::new();
+        if file.metadata()?.len() > 0 {
+            log.line(format_args!("Verifying interrupted self-play records"));
+            let indices = match intake.recover(records, &mut file, &self.pool) {
+                Ok(indices) => indices,
+                Err(error) => return reject(work, &path, intake.games.len(), error),
+            };
+            if work.stats().try_exists()? {
+                attempts = files::read(&work.stats())?;
+            } else if !indices.is_empty() {
+                attempts.push(json!({"indices":indices, "runtime":null}));
             }
         }
         let model = teacher
@@ -110,9 +102,6 @@ impl super::Play<'_> {
             .unwrap_or(runner::lineup::UNIFORM);
         let play = log.self_play(schedule.games, intake.games.len(), model, plan);
         if intake.games.len() < schedule.games {
-            let path = work
-                .folder
-                .join(format!("selfplay-{:05}.partial", partials.len()));
             let options = Options {
                 pool: self.pool.clone(),
                 runtime: self.runtime.clone(),
@@ -130,7 +119,7 @@ impl super::Play<'_> {
                 plan,
                 utility: cfg.utility.clone(),
                 max_events: cfg.search.max_events,
-                output: Some(path.clone()),
+                output: Some(Output::Open(file)),
                 grid: contract.grid.clone(),
                 encoder: EncoderArgs::new(
                     contract.encoder.clone(),
@@ -157,9 +146,9 @@ impl super::Play<'_> {
                 },
             )?;
             play.finish(indices.len(), &stats);
-            files::save(&path.with_extension("stats"), &stats)?;
             indices.sort_unstable();
-            attempts.push(attempt(&path, indices)?);
+            attempts.push(json!({"indices":indices,"runtime":stats}));
+            files::save(&work.stats(), &attempts)?;
         }
         if intake.games.len() < schedule.games {
             return Err("Incomplete scheduled iteration.".into());
@@ -175,8 +164,13 @@ impl super::Play<'_> {
                 .max(id.checked_add(1).ok_or("Task index overflow.")?),
             None => schedule.start_index,
         };
+        let missing_stats: usize = attempts
+            .iter()
+            .filter(|a| a["runtime"].is_null())
+            .map(|a| a["indices"].as_array().map_or(0, Vec::len))
+            .sum();
         let report = json!({
-            "offline":false, "attempts":attempts,
+            "schedule": schedule, "offline":false, "attempts":attempts,
             "verifiedGames":intake.games.len(), "gamesMissingTelemetry":missing_stats
         });
         Ok(Collection {

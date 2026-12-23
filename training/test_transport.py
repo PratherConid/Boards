@@ -9,12 +9,11 @@ from pathlib import Path
 from runtime import ROOT
 
 
-def replay_inputs(case, run, raw):
+def replay_inputs(replay):
     import torch
     from ports import resolve
     from wire import shape
 
-    replay = json.loads(case.invoke("replay", "--input", raw, "--features", "--learner", run / "run.json"))
     obs = replay["features"][0] | replay["topology"]
     spec = replay["contract"]
     vertices = len(obs["nodes"]) // len(spec["layout"]["inputs"]["vertex"])
@@ -24,14 +23,14 @@ def replay_inputs(case, run, raw):
                  for p in resolve(spec)["inputs"])
 
 
-def check_transport(case, folder, positions):
+def check_transport(case, model, positions):
     import torch
     from portable import probe
     from ports import OUTPUTS, input_names, resolve
     from serve import Portable, PyTorch
 
-    path = folder / "candidate.onnx"
-    train = PyTorch((folder / "candidate.pt").read_bytes(), "cpu")
+    path = model.with_suffix(".onnx")
+    train = PyTorch(model.with_suffix(".pt").read_bytes(), "cpu")
     match = Portable(path.read_bytes(), "cpu")
     spec = train.spec
     case.assertEqual(match.spec, spec)
