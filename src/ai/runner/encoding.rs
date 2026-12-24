@@ -16,7 +16,7 @@ pub(super) struct GoInputs {
     #[arg(long, value_name = "N")]
     #[serde(skip_serializing_if = "Option::is_none")]
     past_action: Option<NonZeroU64>,
-    /// Go vertex bound for liberty and group size features.
+    /// Go vertex bound for liberty channels, group sizes and optional capture counts.
     #[arg(long, value_name = "N")]
     #[serde(skip_serializing_if = "Option::is_none")]
     n_bound: Option<NonZeroU64>,

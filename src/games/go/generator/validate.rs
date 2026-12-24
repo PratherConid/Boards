@@ -65,7 +65,7 @@ impl RuleGenerator {
         Ok(rules)
     }
 
-    pub(super) fn needs_selection(&self) -> bool {
+    pub(in crate::go) fn needs_selection(&self) -> bool {
         self.turns
             .alternatives()
             .iter()

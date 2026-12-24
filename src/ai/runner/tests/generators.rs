@@ -133,11 +133,12 @@ fn a_fresh_source_has_one_complete_generator() {
     let mut legacy = valid.clone();
     legacy["recipe"] = json!({});
     assert!(parse(legacy).is_err());
+    let area = crate::go::Scoring::area(2);
     let mut shorthand = valid.clone();
     let rules = &mut shorthand["gameConfigGenerator"]["rules"];
     rules["koRule"] = json!("simple");
     rules["komi"] = json!([0, 7.5]);
-    rules["scoring"] = json!({"kind":"fixed","value":rules["scoring"]});
+    rules["scoring"] = json!({"kind":"fixed","value":area});
     rules["allowSuicide"] = json!({"kind":"weightedChoice","values":[true,false],"weights":[1,1]});
     parse(shorthand).unwrap();
     for (name, invalid) in [
@@ -146,7 +147,7 @@ fn a_fresh_source_has_one_complete_generator() {
         ("moveBounds", json!({"plyBoundByNumNode":-0.01})),
         (
             "scoring",
-            json!({"kind":"weightedChoice","values":[valid["gameConfigGenerator"]["rules"]["scoring"],[]],"weights":[100,1]}),
+            json!({"kind":"weightedChoice","values":[area,[]],"weights":[100,1]}),
         ),
         (
             "komi",
@@ -160,7 +161,7 @@ fn a_fresh_source_has_one_complete_generator() {
             "scoring",
             json!([{"territory":[1,0],"stones":[1,0],"captures":[[0,0],
                 {"kind":"weightedChoice","values":[[0,0],[1]],"weights":[999,1]}]},
-                valid["gameConfigGenerator"]["rules"]["scoring"][1]]),
+                area[1]]),
         ),
         (
             "playerLimits",
@@ -228,6 +229,7 @@ fn go_scores_the_tighter_ply_limit_and_replays_the_absolute_rule() {
     let mut g = go_source()["gameConfigGenerator"].take();
     g["board"]["source"] = json!("rectB(3, 3);");
     g["rules"]["forcedPassOnly"] = json!(true);
+    g["rules"]["scoring"] = json!(crate::go::Scoring::area(2));
     // Black plays once and owns all nine vertices. Komi decides who wins.
     for (absolute, factor, komi, winner) in [(2, 0.2, 10, 1usize), (1, 3.5, 0, 0)] {
         g["rules"]["komi"] = json!([0, komi]);

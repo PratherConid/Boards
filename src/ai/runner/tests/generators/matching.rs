@@ -41,7 +41,7 @@ fn generated_rules_require_full_matcher_coverage() {
     let saved = json!(spec.game_config_matcher);
     assert_eq!(saved["rules"]["komi"][1], matcher["rules"]["komi"][1]);
     let mut mismatched = matcher.clone();
-    mismatched["rules"]["scoring"][0]["captures"][1][0] = json!(-0.5);
+    mismatched["rules"]["scoring"] = json!(crate::go::Scoring::area(2));
     assert!(check(&mismatched).err().unwrap().contains("scoring"));
     for (field, value) in [
         ("koRule", json!("situational")),
@@ -59,6 +59,17 @@ fn generated_rules_require_full_matcher_coverage() {
     let pool = parse_pool(json!({"sources":[source]})).unwrap();
     let error = describe(&pool, &inputs, None, None).err().unwrap();
     assert!(error.contains("komi[0] exceeds the neural input range"));
+
+    // A rare capture coefficient can exceed f32. Only selected weights
+    // need to fit the network, even when checking many possible draws.
+    let mut source = fixed_board();
+    source["rules"]["scoring"][0]["captures"][1] = json!({
+        "kind":"weightedChoice","values":[[0,0],[0,1e64]],"weights":[999,1]
+    });
+    let pool = parse_pool(source).unwrap();
+    describe(&pool, &Default::default(), None, None).unwrap();
+    let error = describe(&pool, &inputs, None, None).err().unwrap();
+    assert!(error.contains("scoring.1.captures.1.1 exceeds the neural input range"));
 }
 
 #[test]
@@ -132,6 +143,7 @@ fn nested_limits_and_turns_keep_joint_choices_and_check_every_combination() {
 fn nested_scoring_checks_whole_rows_and_individual_coefficients() {
     let mut g = fixed_board();
     let mut m = go_matcher();
+    m["rules"]["scoring"] = g["rules"]["scoring"].clone();
     let any = json!({"kind":"any"});
     let cell = json!({"kind":"discreteUniform","min":-1.0,"max":0.0,"step":0.5});
     g["rules"]["scoring"][0]["captures"][1] = json!({

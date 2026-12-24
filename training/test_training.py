@@ -150,7 +150,17 @@ class Training(RunnerCase):
             "playerLimits": [[{"kind": "discreteUniform", "min": 1, "max": 3, "step": 1}, None], [None, None]],
         })
         budgets = [[3, None], [None, None]]
-        cfg["encoderOptions"] = {"playerStoneBudget": budgets}
+        cfg["encoderOptions"] = {
+            "playerStoneBudget": budgets,
+            "scoring": [{"territory": [True, False]}, None],
+            "captureCounts": [None, [True, False]],
+        }
+        # Vary one coefficient in an otherwise fixed area table.
+        area = generator["rules"]["scoring"]["values"][0]
+        generator["rules"]["scoring"] = area
+        cfg["gameConfigMatcher"]["rules"]["scoring"] = copy.deepcopy(area)
+        generator["rules"]["scoring"][0]["territory"][0] = {"kind": "uniform", "min": -1, "max": 0}
+        cfg["gameConfigMatcher"]["rules"]["scoring"][0]["territory"][0] = {"kind": "range", "min": -1, "max": 0}
         cfg["gameConfigMatcher"]["rules"]["playerLimits"][0][0] = {"kind": "range", "min": 1, "max": 3}
         cfg["gameConfigMatcher"]["rules"]["komi"][1] = {"kind": "range", "min": 0.5, "max": 9.5}
         cfg["gameConfigMatcher"]["rules"]["koRule"] = {"kind": "any"}
@@ -167,8 +177,8 @@ class Training(RunnerCase):
         for field in ("komi", "koRule", "scoring", "allowSuicide"):
             self.assertEqual(spec["gameConfigMatcher"]["rules"][field], cfg["gameConfigMatcher"]["rules"][field])
         self.assertEqual(spec["network"]["globalPoolingChannels"], 3)
-        self.assertEqual(spec["encoderOptions"], {"nBound": 45, "pastOccu": 8, "pastAction": 4,
-                                                  "playerStoneBudget": budgets})
+        self.assertEqual(spec["encoderOptions"], {**cfg["encoderOptions"], "nBound": 45, "pastOccu": 8,
+                                                  "pastAction": 4})
         raw = trajectory(run, 1)
         replay = self.invoke("replay", "--input", raw, "--audit", run / "run.json",
                              "--features", "--learner", run / "run.json")
@@ -176,11 +186,14 @@ class Training(RunnerCase):
         obs = replay_inputs(json.loads(replay.splitlines()[0]))
         nodes, context, slots, geometry = obs
         self.assertEqual(nodes.shape, (12, 6 + 6 + 8 * 3 + 4))
-        self.assertEqual(context.shape, (1, 11 + 4 + 4 * 3))
+        self.assertEqual(context.shape, (1, 11 + 2 + 4 + 4 * 3))
         channels = spec["layout"]["inputs"]["global"]
         self.assertAlmostEqual(context[0, channels.index("komi.1")].item(), rules["komi"][1] / 20)
         self.assertEqual(context[0, channels.index("koRule." + rules["koRule"])].item(), 1)
-        self.assertEqual(rules["scoring"], generator["rules"]["scoring"])
+        self.assertEqual(rules["scoring"][1], generator["rules"]["scoring"][1])
+        self.assertAlmostEqual(context[0, channels.index("scoring.1.territory.0")].item(),
+                               rules["scoring"][0]["territory"][0])
+        self.assertEqual(context[0, channels.index("captureCounts.2.0")].item(), 0)
         self.assertEqual(context[0, channels.index("allowSuicide")].item(), 1)
         limit = rules["playerLimits"][0][0]
         self.assertIn(limit, (1, 2, 3))
@@ -271,8 +284,8 @@ class Training(RunnerCase):
         raw = trajectory(run, 2)
         results = self.invoke("replay", "--input", raw, "--features", "--learner", run / "run.json")
         for record, replay in zip(lines(raw), results.splitlines(), strict=True):
-            self.assertEqual(record["encoderOptions"], {"nBound": 81, "pastOccu": 3, "pastAction": 5,
-                                                        "includeSelection": True, "globalStoneBudget": [2, None]})
+            self.assertEqual(record["encoderOptions"], {**cfg["encoderOptions"], "pastOccu": 3,
+                                                        "includeSelection": True})
             teacher, = record["teachers"]
             self.assertTrue(teacher["policy"]["adaptive"])
             self.assertEqual(teacher["model"], service["model"])
@@ -283,6 +296,7 @@ class Training(RunnerCase):
 
     def test_latest_teacher_on_multiplayer_cnn(self):
         cfg = small_go(cnn=True)
+        cfg.pop("encoderOptions")  # The starter masks describe two seats and two colors.
         cfg["network"]["layers"] = 3
         game = cfg["sources"][0]["gameConfigGenerator"]
         game["rules"].update(seatCount=3, colorCount=3, turnCount=3, stones=["#112233", "#334455", "#667788"],

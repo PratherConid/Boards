@@ -1,6 +1,8 @@
 //! Go input settings and the global channels shared by graph networks and CNNs.
 use super::{
-    bits, clamp_scale, reserve_history, Counts, Encoding, GameConfigMatcher, InputLayout, Result,
+    bits, clamp_scale, reserve_history,
+    score_inputs::{MatrixMask, ScoreInputs, ScoringMask},
+    Counts, Encoding, GameConfigMatcher, InputLayout, Result,
 };
 use crate::go::{
     config::{Ko, Rules, MAX_LIMIT},
@@ -17,6 +19,8 @@ pub(super) struct Descriptor {
     pub past_action: Option<u64>,
     #[serde(default)]
     pub include_selection: bool,
+    pub(super) scoring: Option<Vec<Option<ScoringMask>>>,
+    pub(super) capture_counts: Option<MatrixMask>,
     player_stone_budget: Option<Vec<Vec<Option<usize>>>>,
     global_stone_budget: Option<Vec<Option<usize>>>,
 }
@@ -39,6 +43,15 @@ impl Descriptor {
                     .ok_or("Set --n-bound (encoderOptions.nBound) for a resampled graph.")?,
             };
             options.insert("nBound".into(), n.into());
+        }
+        // Serde also decodes structs from positional arrays. Scoring terms
+        // must be named so their meaning never depends on Rust field order.
+        if let Some(colors) = options.get("scoring").and_then(Value::as_array) {
+            if let Some(i) = colors.iter().position(|v| !v.is_null() && !v.is_object()) {
+                return Err(format!(
+                    "Go encoderOptions.scoring[{i}] must be an object or null."
+                ));
+            }
         }
         let input: Self = serde_json::from_value(Value::Object(options.clone()))
             .map_err(|e| format!("Invalid Go input descriptor: {e}"))?;
@@ -72,6 +85,7 @@ struct Budget {
 pub(super) struct Context {
     turns: usize,
     base: Vec<f32>,
+    scores: ScoreInputs,
     budgets: Vec<Budget>,
     action_start: usize,
     extra_count: usize,
@@ -84,7 +98,27 @@ const KO_CHANNELS: [(Ko, &str); 3] = [
     (Ko::Situational, "situational"),
 ];
 
+/// Use KataGo's 20-point scale for both declared ranges and actual inputs.
+fn komi_channel(komi: f64) -> Option<f32> {
+    let value = (komi / 20.) as f32;
+    value.is_finite().then_some(value)
+}
+
 impl Context {
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    pub fn check_source(&self, rules: &crate::go::generator::RuleGenerator) -> Result<()> {
+        for row in rules.komi.alternatives() {
+            for (seat, komi) in row.iter().enumerate() {
+                if !komi.within(|n| komi_channel(n).is_some()) {
+                    return Err(format!(
+                        "Generated komi[{seat}] exceeds the neural input range."
+                    ));
+                }
+            }
+        }
+        self.scores.check_source(rules)
+    }
+
     /// Append the game constants in the same order as the channel names.
     pub fn bind(&mut self, config: &Rules) -> Result<()> {
         for budget in &mut self.budgets {
@@ -94,7 +128,7 @@ impl Context {
             };
         }
         for (seat, &komi) in config.komi.iter().enumerate() {
-            let value = super::komi_channel(komi)
+            let value = komi_channel(komi)
                 .ok_or_else(|| format!("Komi for seat {seat} exceeds the neural input range."))?;
             self.base.push(value);
         }
@@ -102,7 +136,7 @@ impl Context {
             self.base.push(f32::from(config.ko_rule == rule));
         }
         self.base.push(f32::from(config.allow_suicide));
-        Ok(())
+        self.scores.bind(&config.scoring, &mut self.base)
     }
 
     pub fn new(
@@ -119,6 +153,7 @@ impl Context {
         names.extend((0..c.seats).map(|seat| format!("komi.{seat}")));
         names.extend(KO_CHANNELS.iter().map(|(_, name)| format!("koRule.{name}")));
         names.push("allowSuicide".into());
+        let scores = ScoreInputs::new(c, input, &mut names)?;
         let mut base = Vec::with_capacity(names.len());
         base.resize(dynamic, 0.);
 
@@ -179,6 +214,7 @@ impl Context {
             Self {
                 turns,
                 base,
+                scores,
                 budgets,
                 action_start,
                 extra_count: extras.len(),
@@ -197,6 +233,7 @@ impl Context {
         values.extend_from_slice(&self.base);
         values[ply % self.turns] = 1.;
         values[self.turns + world.passes] = 1.;
+        self.scores.encode(&world.captures, &mut values);
         for b in &self.budgets {
             let Some(limit) = b.limit else {
                 values.resize(values.len() + b.width + 1, 0.);

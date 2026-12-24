@@ -354,7 +354,7 @@ class Runs(RunnerCase):
         saved = self.base / "saved.json"
         replay = self.invoke("replay", "--input", raw, "--features", "--past-occu", 4)
         deeper = json.loads(replay.splitlines()[0])
-        self.assertEqual(deeper["contract"]["encoderOptions"], {"nBound": 81, "pastOccu": 4})
+        self.assertEqual(deeper["contract"]["encoderOptions"], {**cfg["encoderOptions"], "pastOccu": 4})
         self.assertEqual(deeper["values"], game["values"])
         self.invoke("replay", "--input", raw, "--extract", game["index"], saved)
         tree = dict(load(saved), head=0)

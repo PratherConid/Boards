@@ -90,18 +90,18 @@ The reported `loss` combines `policy`, `valueLoss` for the configured value targ
 
 Othello can also use the graph or CNN architectures. Keep the Othello encoder and generator, choose the corresponding `network` settings, and supply a `grid` covering your boards for a CNN. Othello has no ownership labels, so its starter explicitly sets `training.ownership` to zero.
 
-The two Go starters alternate seats, give each seat one color, allow passing and use fixed area scoring. Both matchers require those same weights. Each game independently draws one of three ko rules and whether to allow suicide. All six combinations have probability 1/6. The [ply limit](#go-move-bounds) scales with the actual board size. Each game draws a multiplier uniformly from 2.5 to 3.5.
+The two Go starters alternate seats, give each seat one color and allow passing. Each game independently draws one of [five scoring rules](#go-scoring-and-capture-inputs), one of three ko rules and whether to allow suicide. Each of the 30 combinations has probability 1/30. The [ply limit](#go-move-bounds) scales with the actual board size. Each game draws a multiplier uniformly from 2.5 to 3.5.
 
 The same encoder also supports multiplayer Go, multiple color choices and finite budgets. For more than two seats set `evaluation` to `null`. Automatic comparisons require two seats. The other seven games support search and replay with their built-in evaluators.
 
 ### Go vertex bound
 
-Choose one positive `nBound` large enough for every board covered by the matcher. As in Goes, the [Go encoder](../Architecture.md#go-observations-and-history) uses its bit length for the number of liberty channels and divides group sizes by the bound. The run and each exported model store the resolved value. Smaller boards use the same channels and scale. Boards checks each actual draw against the bound.
+Choose one positive `nBound` large enough for every board covered by the matcher. As in Goes, the [Go encoder](../Architecture.md#go-observations-and-history) uses its bit length for the number of liberty channels and divides group sizes by the bound. Boards also uses the bound to scale [optional capture counts](#go-scoring-and-capture-inputs). The run and each exported model store the resolved value. Smaller boards use the same channels and scale. Boards checks each actual draw against the bound.
 
 - A CNN defaults to the product of its grid side lengths. The 13×13 starter grid gives `nBound = 169` and eight liberty channels.
 - A fixed graph defaults to its vertex count. For a graph model with multiple sizes or per-game board sampling, set a shared bound explicitly. The [graph starter](go-run.json) uses 169 and follows [Goes’ graph defaults](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/src/train.cpp#L51-L58) with nine message-passing blocks of width 128. To include 19×19, set `--n-bound 361` and add `rectB(19, 19);` to `gameConfigMatcher.board.cleg`. Add a corresponding source to train on it.
 
-Each game checks the selected model when preparing its inputs. An oversized board stops that task and reports the task index, run seed and Cleg seed. Training never resamples a board to make it fit. Changing the bound changes group-size inputs even when the channel count stays the same. Start a new run for a new bound. You can [replay raw games](#continue-initialize-or-reuse-data) with the new encoder.
+Each game checks the selected model when preparing its inputs. An oversized board stops that task and reports the task index, run seed and Cleg seed. Training never resamples a board to make it fit. Changing the bound rescales group sizes and any selected capture counts even when the channel count stays the same. Start a new run for a new bound. You can [replay raw games](#continue-initialize-or-reuse-data) with the new encoder.
 
 ### Go occupancy history
 
@@ -300,7 +300,7 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 | `sources` | Choose one [`gameConfigGenerator`](#game-configuration-generators) for fresh starts or `savedGame` for an existing branch. Both accept an object or a relative filename. Each entry may specify a positive integer `weight`. Weights define a repeating schedule of starts. Finish order can differ. Weights 2 and 1 give the first source two games and the second one game per cycle. |
 | `gameConfigMatcher` | Required [game-specific predicates](#game-configuration-matchers) for accepting a setup. |
 | `encoder` | Registered Rust encoder. Go graph networks and CNNs use `go-graph-v9`, which encodes observations in vertex order. Othello uses `othello-v1`. The encoder supplies `layout.inputs` and `layout.outputs`. All sources must agree on the channels and their order. |
-| `encoderOptions` | Go accepts [`nBound`](#go-vertex-bound), [`pastOccu`](#go-occupancy-history), [`pastAction`](#go-action-history) and [placement budget inputs](#go-placement-budget-inputs). Othello takes no options. |
+| `encoderOptions` | Go accepts [`nBound`](#go-vertex-bound), [`pastOccu`](#go-occupancy-history), [`pastAction`](#go-action-history), [scoring and capture inputs](#go-scoring-and-capture-inputs) and [placement budget inputs](#go-placement-budget-inputs). Othello takes no options. |
 | `network` | All architectures default to `width` 128. `residual-graph-v1` requires `layers`. `residual-cnn-v2` defaults to as many layers as the longest grid side. Its `kernelSize` applies only to residual blocks and defaults to 3 (odd and at least 3). See [global pooling blocks](#global-pooling-blocks) for the CNN's pooling settings. `pointwise-v1` requires a single value and a single extra action. Graph and CNN models can keep `auxiliary: true` when `training.ownership` is zero. This preserves the ownership head for transfer and leaves its weights unchanged during fitting. By default the head exists only for positive ownership loss. |
 | `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
 | `utility` | Optional [game-specific settings](#game-utility) for evaluating outcomes. Go and Quantum Go accept `punishEarlyResign`. Other games accept an empty object. |
@@ -382,7 +382,7 @@ The starter matchers already cover this example. To narrow eligibility to these 
 }
 ```
 
-- **Boards.** Every Go generator requires a Cleg program. It can draw a new board per game or use a fixed seed. The [9×9 generator](go-9x9.json) fixes the board and uses the same rule and komi distributions as [go.json](go.json).
+- **Boards.** Every Go generator requires a Cleg program. It can draw a new board per game or use a fixed seed. The [9×9 generator](go-9x9.json) fixes the board and uses area scoring. It shares the komi, ko, suicide and ply-limit distributions of [go.json](go.json).
 - **Rules.** You can choose a complete `rules` template or vary `stones`, `turns`, `scoring`, `komi`, `playerLimits`, `globalLimits`, `koRule`, `forcedPassOnly`, `allowSuicide`, `moveBounds` and `setup`. Lists allow choices of the whole list and its elements. Each turn also allows choices of `player`, `stones`, `friendly` and `protected`. For scoring you can choose the entire list, the table for a single color, a points vector, the capture matrix, one of its rows, or an individual coefficient.
 - **Indexing.** Seat IDs start at 0. Stone IDs start at 1. Rows of `playerLimits` follow the stone array and columns follow seat order. A nonempty `setup` needs one entry per vertex of the generated board. Use 0 for an empty vertex.
 - **Validation.** Every possible value must satisfy the [model matcher](#game-configuration-matchers), including every combination of independent choices inside a single matched turn. The trainer checks this before play. The generator stays in `run.json`, the model carries the matcher, and each trajectory records its concrete rules. Ordinary replay uses those rules directly. `replay --audit` also repeats the draws.
@@ -397,7 +397,7 @@ For example, set `rules.scoring[0].captures[1]` to the following object to vary 
 }
 ```
 
-The corresponding `gameConfigMatcher.rules.scoring[0].captures[1]` can accept exactly those rows with `{"kind":"oneOf","values":[[0,0],[{"kind":"range","min":-1,"max":0},1]]}`. A row like `[-0.5,0]` fails this predicate. The network does not receive scoring coefficients as inputs. Both Go starters use fixed area weights.
+The corresponding `gameConfigMatcher.rules.scoring[0].captures[1]` can accept exactly those rows with `{"kind":"oneOf","values":[[0,0],[{"kind":"range","min":-1,"max":0},1]]}`. A row like `[-0.5,0]` fails this predicate. Use [scoring inputs](#go-scoring-and-capture-inputs) to expose selected coefficients to the network.
 
 For a placement-limit example, add this field to `rules` to choose a matrix, then a row, then a cell. Half the games have no limits. In the second matrix, stone 2 has a limit of 4 for seat 1. The first row then gives seat 0 either an unlimited supply of stone 1 or a limit drawn from 1, 3 and 5.
 
@@ -426,9 +426,7 @@ For a placement-limit example, add this field to `rules` to choose a matrix, the
 
 For this example set `gameConfigMatcher.rules.playerLimits[0][0]` to `{"kind":"oneOf","values":[null,1,3,5]}` and `[1][1]` to `{"kind":"oneOf","values":[null,4]}`. The [optional budget inputs](#go-placement-budget-inputs) use the actual limits for each draw. Changing a field’s distribution leaves the channel layout unchanged.
 
-Every Go graph network and CNN receives [global rule channels](../Architecture.md#go-observations-and-history), even for fixed rules. After the turn and pass channels, the encoder supplies each seat’s komi divided by 20, then the three `koRule` bits in the order `simple`, `positional`, `situational`, then `allowSuicide`. For example, komi `[0, 7.5]`, situational superko and no suicide give `[0, 0.375, 0, 0, 1, 0]`. The encoder omits scoring inputs. Keep scoring fixed across training sources and restrict the matcher accordingly so the network can distinguish the training conditions it needs to play.
-
-The wider input requires a new model. You can [retrain from existing trajectories](#continue-initialize-or-reuse-data) to regenerate the inputs from each recorded game's settings.
+Every Go graph network and CNN receives [global rule channels](../Architecture.md#go-observations-and-history), even for fixed rules. After the turn and pass channels, the encoder supplies each seat’s komi divided by 20, then the three `koRule` bits in the order `simple`, `positional`, `situational`, then `allowSuicide`. For example, komi `[0, 7.5]`, situational superko and no suicide give `[0, 0.375, 0, 0, 1, 0]`.
 
 #### Go move bounds
 
@@ -537,6 +535,46 @@ Use `"dimensions": {"width":{"kind":"oneOf","values":[6,8]},"height":{"kind":"ra
 - `playerLimits[color][seat]`, `globalLimits[color]` and `maxPlies` accept `null` for unlimited, `{"kind":"range","min":0}` for every finite limit, or `{"kind":"any"}` for both. Array indices start at 0.
 - `maxPlies` matches the resolved integer or `null` stored in the game. For a size-dependent limit, generator validation uses the exact size of a fixed board. For per-game Cleg, validation considers sizes from 1 through `nBound` without sampling the program. It checks `setup` and `maxPlies` together at each size. A nonempty setup fixes the required number of vertices. Both starters use `any` for `maxPlies` so the exported model also plays unlimited games.
 - When any accepted turn can offer several colors, the encoder saves `includeSelection: true` so that all sources use the same pending-site channel.
+
+### Go scoring and capture inputs
+
+The [graph](go-run.json) and [CNN](go-cnn-run.json) starters use 18 global channels. Eleven describe the turn, passes and basic rules. The next three distinguish the five scoring tables drawn by [go.json](go.json). The last four record captures.
+
+| Scoring rule | Territory | Stones | Captures |
+| --- | ---: | ---: | ---: |
+| Area | 1 | 1 | 0 |
+| Territory | 1 | 0 | 1 |
+| Stone only | 0 | 1 | 0 |
+| Territory only | 1 | 0 | 0 |
+| Capture only | 0 | 0 | 1 |
+
+Each starter’s `gameConfigMatcher.rules.scoring` accepts exactly these five complete tables. They treat both colors symmetrically, so the encoder reads one coefficient per column from the first color. When captures score, every removed stone gives its opponent one point, including a stone removed by self-capture. The four counters distinguish both captured colors and both capturing seats.
+
+Go graph networks and CNNs support two independent masks in `encoderOptions`. A missing or `null` branch adds no inputs. For each boolean leaf, `true` reserves one global channel even when the value is zero, and `false` skips it. The layout stays fixed across games and positions.
+
+```json
+{
+  "encoderOptions": {
+    "nBound": 169,
+    "scoring": [
+      {
+        "territory": [true, false],
+        "stones": [true, false],
+        "captures": [null, [false, true]]
+      },
+      null
+    ],
+    "captureCounts": [[true, true], [true, true]]
+  }
+}
+```
+
+Each supplied outer array has `colorCount` entries in palette order. Each color in `scoring` takes `null` or an object with any of the keys `territory`, `stones` and `captures`. For example, `{"stones": [true, false]}` selects only the first seat’s stone coefficient for that color. Each inner array has `seatCount` entries, including the list of rows in `captures`. Colors in channel names start at 1. Seat IDs and JSON indices start at 0.
+
+- `scoring` mirrors `rules.scoring`. For each color, the encoder reads `territory[recipient]`, `stones[recipient]` and `captures[capturingSeat][recipient]` in that order. Each selected channel carries the signed coefficient directly. The example adds `scoring.1.territory.0`, `scoring.1.stones.0` and `scoring.1.captures.1.1`.
+- `captureCounts` selects cumulative counts by captured color and capturing seat. The example adds `captureCounts.1.0`, `captureCounts.1.1`, `captureCounts.2.0` and `captureCounts.2.1`. Each channel holds the count on the current branch divided by [`nBound`](#go-vertex-bound). Repeated captures can bring it above 1.
+
+The [matcher](#game-configuration-matchers) controls which games can use a model. When training across scoring tables, select the coefficients the model needs to distinguish them. Changing the selected channels changes the model’s input layout. You can [retrain from existing trajectories](#continue-initialize-or-reuse-data) to regenerate the inputs.
 
 ### Go placement budget inputs
 

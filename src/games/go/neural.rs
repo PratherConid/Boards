@@ -1,5 +1,6 @@
 //! The model chooses its applicability predicate and input descriptor independently.
 mod descriptor;
+mod score_inputs;
 #[cfg(test)]
 mod tests;
 mod vertex;
@@ -54,12 +55,6 @@ fn clamp_scale(value: u64, width: usize) -> impl Iterator<Item = f32> {
 
 const ENCODER: &str = "go-graph-v9";
 
-/// Use KataGo's 20-point scale for both declared ranges and actual inputs.
-pub(super) fn komi_channel(komi: f64) -> Option<f32> {
-    let value = (komi / 20.) as f32;
-    value.is_finite().then_some(value)
-}
-
 impl Go {
     pub(super) fn encoder(&self) -> Encoder<Self> {
         let program = Rc::clone(&self.program);
@@ -78,12 +73,17 @@ impl Go {
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 pub(super) fn describe(
     counts: Counts,
-    selection: bool,
+    rules: &[super::generator::RuleGenerator],
     request: crate::ai::ModelRequest<'_>,
     vertices: Option<usize>,
 ) -> Result<Contract> {
     let input = request.encoding("go", REVISION, ENCODER, vertices)?;
-    Ok(layout(counts, selection, input)?.0)
+    let selection = rules.iter().any(|r| r.needs_selection());
+    let (contract, _, context) = layout(counts, selection, input)?;
+    for rule in rules {
+        context.check_source(rule)?;
+    }
+    Ok(contract)
 }
 
 fn layout(

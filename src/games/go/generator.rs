@@ -183,17 +183,6 @@ impl ConfigGenerator {
             Some(_) => return Err("Expected a Go gameConfigMatcher.".into()),
             None => None,
         };
-        for rules in self.rules.alternatives() {
-            for row in rules.komi.alternatives() {
-                for (seat, komi) in row.iter().enumerate() {
-                    if !komi.within(|n| neural::komi_channel(n).is_some()) {
-                        return Err(format!(
-                            "Generated komi[{seat}] exceeds the neural input range."
-                        ));
-                    }
-                }
-            }
-        }
         // A fixed board can supply its exact size. Never sample a per-game
         // program to check a rule or infer the network's input layout.
         let program = &self.board.program;
@@ -202,12 +191,7 @@ impl ConfigGenerator {
         } else {
             None
         };
-        let selection = self
-            .rules
-            .alternatives()
-            .iter()
-            .any(RuleGenerator::needs_selection);
-        let contract = neural::describe(self.counts, selection, request, vertices)?;
+        let contract = neural::describe(self.counts, self.rules.alternatives(), request, vertices)?;
         if let Some(m) = matcher {
             let sizes = match vertices {
                 Some(n) => n as u64..=n as u64,
