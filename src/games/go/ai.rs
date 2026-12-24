@@ -1,6 +1,6 @@
 mod liberties;
 use super::*;
-use crate::ai::{Evaluate, Evaluation, MoveSampler, Registration};
+use crate::ai::{Evaluate, Evaluation, Forecast, MoveSampler, Registration};
 
 impl GoCore {
     pub(crate) fn control(&self, cells: &[u64]) -> Vec<u64> {
@@ -15,12 +15,12 @@ impl GoCore {
 
     /// Score from the configured weights. Reduce the influence of
     /// unsettled territory early, when one stone can surround a whole board.
-    pub(crate) fn estimate(&self, world: &World) -> Vec<f32> {
+    pub(crate) fn estimate(&self, world: &World) -> Forecast {
         let scores = self.score(world).seats;
         let size = world.cells().len() as f64;
         let density = world.board.occupied() as f64 / size;
         let scale = size.sqrt().max(1.);
-        utility::forecast(&scores, |lead| {
+        utility::forecast(scores, |lead| {
             libm::tanh(lead / scale) as f32 * (0.12 + 0.8 * density as f32)
         })
     }
@@ -183,7 +183,7 @@ impl Go {
             })
             .collect();
         Evaluation {
-            values: self.core.estimate(world),
+            forecast: self.core.estimate(world),
             logits,
         }
     }

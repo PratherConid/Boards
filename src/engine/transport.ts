@@ -38,7 +38,7 @@ interface Queries {
   matchModels: [{ id: string; targets: readonly ModelTarget[] }, readonly boolean[]];
   analyze: [Draft & {
     seed: number; visits: number; timeMs?: number; ownership?: boolean;
-    /** The selected game validates its utility settings independently of the evaluator. */
+    /** Built-in evaluators accept game-specific settings. Neural models supply their own. */
     utility?: Readonly<Record<string, unknown>>;
   }, SearchReply];
   resume: [{ ticket: Id64; prediction: Prediction }, SearchReply];

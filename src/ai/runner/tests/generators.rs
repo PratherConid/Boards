@@ -69,7 +69,7 @@ fn othello_checks_all_sizes_and_shares_both_draws_in_a_pair() {
         "height":{"kind":"discreteUniform","min":4,"max":9,"step":2}
     }});
     let pool = parse_pool(source.clone()).unwrap();
-    let check = |m: Value| describe_model(&pool, &Default::default(), None, m);
+    let check = |m: Value| describe_model(&pool, &Default::default(), None, m, &Default::default());
     let mut matcher = json!({"dimensions":{"width":{"kind":"range","min":5,"max":8},
         "height":{"kind":"oneOf","values":[4,6,8]}}});
     check(matcher.clone()).unwrap();
@@ -109,14 +109,28 @@ fn othello_checks_all_sizes_and_shares_both_draws_in_a_pair() {
     let paired = json!({"dimensions":{"kind":"oneOf","values":[
         {"width":5, "height":4}, {"width":8, "height":8}
     ]}});
-    describe_model(&correlated, &Default::default(), None, paired.clone()).unwrap();
+    describe_model(
+        &correlated,
+        &Default::default(),
+        None,
+        paired.clone(),
+        &Default::default(),
+    )
+    .unwrap();
     // Both sides can individually match, but their independent draws can
     // also produce a rectangle absent from the list.
     let independent = parse_pool(json!({"game":"othello","dimensions":{
         "width":{"kind":"weightedChoice","values":[5,8],"weights":[1,1]}, "height":4
     }}))
     .unwrap();
-    assert!(describe_model(&independent, &Default::default(), None, paired).is_err());
+    assert!(describe_model(
+        &independent,
+        &Default::default(),
+        None,
+        paired,
+        &Default::default()
+    )
+    .is_err());
     for i in 0..16 {
         assert!(matches!(dimensions(&correlated, i), (5, 4) | (8, 8)));
     }
@@ -245,8 +259,10 @@ fn go_scores_the_tighter_ply_limit_and_replays_the_absolute_rule() {
         let result = record.result.as_ref().unwrap();
         assert_eq!(result.kind, crate::game::Termination::MoveLimit);
         assert_eq!(result.winners, [crate::Id::from(winner)]);
-        assert_eq!(record.values[winner], 1.);
-        assert_eq!(record.values[1 - winner], -1.);
+        let margin = (9.0 - komi as f64).abs() / 6.;
+        let value = (0.5 + margin.atan() / std::f64::consts::PI) as f32;
+        assert_eq!(record.values[winner], value);
+        assert_eq!(record.values[1 - winner], -value);
         assert_eq!(record.ownership.as_ref().unwrap().len(), 9);
         replay::validate(&record).unwrap();
         regenerate::check(&round.options.pool, &record).unwrap();

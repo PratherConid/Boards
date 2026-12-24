@@ -29,6 +29,7 @@ struct Schema {
     membership: Vec<Tensor<Width>>,
     grid: Vec<Tensor<Width>>,
     outputs: Vec<Tensor<Width>>,
+    utilities: Tensor<Width>,
     supervision: Vec<Tensor<Width>>,
     horizons: Vec<(String, f64)>,
 }
@@ -74,6 +75,7 @@ impl Ports {
                         "inputs.global" => layout.inputs.global.len(),
                         "outputs.extras" => layout.outputs.extras.len(),
                         "outputs.values" => layout.outputs.values.len(),
+                        "outputs.utilities" => layout.outputs.utilities.len(),
                         "outputs.valueClasses" if layout.outputs.value_classes.is_empty() => {
                             continue
                         }
@@ -94,9 +96,16 @@ impl Ports {
             })
         };
         let mut inputs: Vec<_> = schema.common.iter().collect();
+        let mut outputs: Vec<_> = schema.outputs.iter().collect();
         let mut labels = vec![];
         if training {
             labels.extend(&schema.supervision);
+        }
+        if !layout.outputs.utilities.is_empty() {
+            outputs.push(&schema.utilities);
+            if training {
+                labels.push(&schema.utilities);
+            }
         }
         if grid.is_some() {
             inputs.extend(&schema.grid);
@@ -112,7 +121,7 @@ impl Ports {
         Ok(Self {
             inputs: inputs.into_iter().map(resolve).collect::<Result<_>>()?,
             supervision: labels.into_iter().map(resolve).collect::<Result<_>>()?,
-            outputs: schema.outputs.iter().map(resolve).collect::<Result<_>>()?,
+            outputs: outputs.into_iter().map(resolve).collect::<Result<_>>()?,
         })
     }
 }

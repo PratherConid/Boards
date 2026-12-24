@@ -9,7 +9,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 
 from runtime import configure, configure_torch
-from ports import OUTPUTS, input_names, resolve
+from ports import input_names, output_names, resolve
 
 if __name__ == "__main__":
     configure()
@@ -82,10 +82,11 @@ class Portable:
             raise ValueError(f"Failed to activate {device} with options {options}")
         self.keys = [i.name for i in self.session.get_inputs()]
         self.spec = json.loads(self.session.get_modelmeta().custom_metadata_map["boards"])
+        self.outputs = list(output_names(self.spec))
 
     def forward(self, inputs):
         table = dict(zip(input_names(self.spec), inputs, strict=True))
-        return self.session.run(list(OUTPUTS), {key: table[key] for key in self.keys})
+        return self.session.run(self.outputs, {key: table[key] for key in self.keys})
 
 
 def serve(path: Path | None, device: str, *, disable_tf32=False):

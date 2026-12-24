@@ -74,7 +74,10 @@ export class Network implements Predictor {
       if (tensor?.type !== "float32") throw new Error(`Invalid neural output '${name}'.`);
       return Array.from(tensor.data as Float32Array);
     };
-    return { sites: scores("sites"), extras: scores("extras"), values: scores("values") };
+    return {
+      sites: scores("sites"), extras: scores("extras"), values: scores("values"),
+      ...(result.utilities && { utilities: scores("utilities") }),
+    };
   }
 }
 

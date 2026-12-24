@@ -62,6 +62,9 @@ pub fn open<'a>(store: &'a Store, args: &Args) -> Result<Opened<'a>> {
     args.check_offline(offline)?;
     run.settings.validate(offline)?;
     let model = ModelSpec::read(run.spec.clone())?;
+    if model.utility != run.settings.utility {
+        return Err("Run and model utility settings disagree.".into());
+    }
     let pool = run.settings.pool()?;
     runner::check_sources(&pool, &model)?;
     let learner = create(session, &run.spec, &model.contract, &run.settings)?;
@@ -106,6 +109,7 @@ pub fn load_weights(learner: &mut Learner, path: &Path, spec: &Value) -> Result<
         "encoder",
         "encoderOptions",
         "layout",
+        "utility",
         "network",
         "grid",
     ] {
@@ -147,8 +151,9 @@ fn initialize<'a>(store: &'a Store, args: &Args, mut session: Session) -> Result
         &cfg.encoder(),
         cfg.grid.as_ref(),
         cfg.game_config_matcher.clone(),
+        &cfg.utility,
     )?;
-    cfg.utility = crate::ai::utility::resolve(&model.contract.game, &cfg.utility)?;
+    cfg.utility = model.utility.clone();
     let mut spec = json!(model);
     spec["network"] = cfg.network.clone();
     let mut learner = create(session, &spec, &model.contract, &cfg)?;

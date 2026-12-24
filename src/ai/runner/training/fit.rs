@@ -50,7 +50,7 @@ impl State {
     }
 
     fn provenance(&self, run: &Run) -> Value {
-        json!({"utility":run.settings.utility, "drawsThisRun":self.sampler.decisions,
+        json!({"drawsThisRun":self.sampler.decisions,
             "offline":run.offline(),"warmStart":run.warm})
     }
 

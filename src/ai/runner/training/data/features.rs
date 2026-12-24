@@ -15,7 +15,6 @@ use std::collections::{BTreeMap, BTreeSet};
 pub struct Records<'a> {
     pub model: &'a ModelSpec,
     pub(super) training: &'a Training,
-    pub(super) utility: &'a crate::ai::utility::Options,
     pub(super) games: BTreeMap<usize, GameRecord>,
 }
 
@@ -24,7 +23,6 @@ impl<'a> Records<'a> {
         Self {
             model,
             training: &cfg.training,
-            utility: &cfg.utility,
             games: BTreeMap::new(),
         }
     }

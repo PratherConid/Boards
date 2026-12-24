@@ -9,7 +9,7 @@ import onnxruntime as ort
 import torch
 
 from networks import Inference
-from ports import OUTPUTS, grid_shape, input_names, inputs as input_ports, ordered
+from ports import grid_shape, input_names, inputs as input_ports, ordered, output_names
 
 
 def sample(inputs, counts=(3, 5)):
@@ -55,7 +55,7 @@ def verify(path: Path, network: Inference, spec: dict, metadata: dict, example=N
         probes.append(example)
     for inputs in probes:
         feeds = {key: x.numpy() for key, x in zip(input_names(spec), inputs, strict=True)}
-        actual = session.run(list(OUTPUTS), {i.name: feeds[i.name] for i in session.get_inputs()})
+        actual = session.run(list(output_names(spec)), {i.name: feeds[i.name] for i in session.get_inputs()})
         with torch.no_grad():
             expected = network(*inputs)
         for x, y in zip(actual, expected, strict=True):
@@ -70,7 +70,7 @@ def export(path: Path, model: torch.nn.Module, spec: dict, example=None, *, trai
     axes = [dimensions[p["axis"]] for p in input_ports("grid" in spec)]
     program = torch.onnx.export(
         network, probe(spec), dynamo=True, opset_version=18, verbose=False,
-        input_names=input_names(spec), output_names=OUTPUTS,
+        input_names=input_names(spec), output_names=output_names(spec),
         dynamic_shapes=(tuple({0: axis} for axis in axes),),
     )
     graph = program.model_proto

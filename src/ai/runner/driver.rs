@@ -45,6 +45,12 @@ impl Round {
             .collect::<Result<Vec<_>>>()?;
         for model in players.iter().filter_map(Service::spec) {
             super::check_sources(&options.pool, model)?;
+            // A self-play game has one objective, including the final labels.
+            // Matches can pit models with different objectives against each other.
+            if !options.plan.paired() {
+                model.check_utility(&options.utility)?;
+                options.utility = model.utility.clone();
+            }
         }
         let schedule = Schedule::new(&options)?;
         Ok(Self {

@@ -54,14 +54,12 @@ fn describe_model(
     encoder: &encoding::EncoderArgs,
     grid: Option<&super::grid::GridSpec>,
     raw: Value,
+    utility: &super::utility::Options,
 ) -> Result<ModelSpec> {
     let source = pool.sources().first().ok_or("No model sources.")?;
     let game_config_matcher = GameConfigMatcher::read(source.game()?, raw)?;
     let contract = describe(pool, encoder, grid, Some(&game_config_matcher))?;
-    Ok(ModelSpec {
-        contract,
-        game_config_matcher,
-    })
+    ModelSpec::configured(contract, game_config_matcher, utility)
 }
 
 /// Standalone players and evaluation opponents can have narrower matchers

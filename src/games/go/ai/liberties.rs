@@ -2,7 +2,11 @@
 //! Unsettled territory can change owners with one move, so we leave exact
 //! region scoring to the game and to the check for a winning final pass.
 use super::super::{algo::Group, config::Turn, Go, Placement, State};
-use crate::{ai::Evaluation, game::Position, Id};
+use crate::{
+    ai::{Evaluation, Forecast},
+    game::Position,
+    Id,
+};
 mod policy;
 
 #[derive(Clone, Copy)]
@@ -15,7 +19,7 @@ struct Chain<'a> {
 
 /// Build a direct index for all neighboring-chain queries during this evaluation.
 /// Share this pass over the groups with the value calculation.
-fn position<'a>(game: &Go, p: &'a Position<State>) -> (Vec<f32>, Vec<Option<Chain<'a>>>) {
+fn position<'a>(game: &Go, p: &'a Position<State>) -> (Forecast, Vec<Option<Chain<'a>>>) {
     let world = &p.state.world;
     let cfg = game.rules();
     let n = world.cells().len();
@@ -52,10 +56,9 @@ fn position<'a>(game: &Go, p: &'a Position<State>) -> (Vec<f32>, Vec<Option<Chai
     let scores = game.core.seat_scores(world, points);
     let magnitude = 0.36 + 0.54 * density;
     let scale = 0.9 * (n as f64).sqrt();
-    let values = super::utility::forecast(&scores, |lead| {
-        (magnitude * libm::tanh(lead / scale)) as f32
-    });
-    (values, at)
+    let forecast =
+        super::utility::forecast(scores, |lead| (magnitude * libm::tanh(lead / scale)) as f32);
+    (forecast, at)
 }
 
 fn pass(game: &Go, p: &Position<State>) -> f32 {
@@ -80,7 +83,7 @@ pub(super) fn evaluate(
     prefix: &[usize],
     actions: &[usize],
 ) -> Evaluation {
-    let (values, at) = position(game, p);
+    let (forecast, at) = position(game, p);
     let site = prefix.first().copied();
     let n = game.core.info.board.len();
     let mut weights = vec![
@@ -121,5 +124,5 @@ pub(super) fn evaluate(
             }
         })
         .collect();
-    Evaluation { values, logits }
+    Evaluation { forecast, logits }
 }

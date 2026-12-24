@@ -7,6 +7,8 @@ use crate::ai::{tensors::StaticInputs, Features, ValueHead};
 pub struct GameRecord {
     pub topology: StaticInputs,
     pub owner: Vec<i64>,
+    /// Terminal search objective, once per game in absolute seat order.
+    pub utilities: Vec<f32>,
     pub decisions: Vec<Decision>,
 }
 
@@ -101,6 +103,7 @@ impl GameRecord {
         Self {
             topology,
             owner,
+            utilities: record.values.clone(),
             decisions,
         }
     }

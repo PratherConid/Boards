@@ -15,7 +15,7 @@ interface GridData {
 }
 
 export type Observation = { nodes: number[]; context: number[] } & (GraphData | GridData);
-export type Prediction = { sites: number[]; extras: number[]; values: number[] };
+export type Prediction = { sites: number[]; extras: number[]; values: number[]; utilities?: number[] };
 
 /** The host owns the weights. Search needs only their identity, the
  * specification for the rules engine and one forward pass at a time. */

@@ -131,7 +131,13 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
             let pool = sources.pool()?;
             let grid = inputs.grid.as_ref();
             let spec = if let Some(raw) = game_config_matcher {
-                json!(super::describe_model(&pool, &inputs.encoder, grid, raw)?)
+                json!(super::describe_model(
+                    &pool,
+                    &inputs.encoder,
+                    grid,
+                    raw,
+                    &Default::default()
+                )?)
             } else {
                 json!(describe(&pool, &inputs.encoder, grid, None)?)
             };

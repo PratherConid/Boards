@@ -44,7 +44,7 @@ pub struct Analysis<G: Evaluate> {
     pub tree: Search,
     pub registry: Registry<G>,
     binding: Binding<G>,
-    utility: G::Utility,
+    builtin_utility: G::Utility,
     cache: Cache,
     pending: Option<Pending>,
 }
@@ -54,7 +54,7 @@ impl<G: Evaluate> Analysis<G> {
         let registry = Registry::new(game)?;
         Ok(Self {
             binding: registry.get(registry.default_id())?.prepare(game, None)?,
-            utility: G::Utility::default(),
+            builtin_utility: G::Utility::default(),
             registry,
             tree: Search::default(),
             cache: Cache::new(0),
@@ -89,16 +89,28 @@ impl<G: Evaluate> Analysis<G> {
     ) -> Result<Value> {
         let prefix = Id::checked_offsets(&settings.actions, game.info().finish() + 1)
             .ok_or("Invalid action ID.")?;
-        let utility = G::Utility::read(&settings.utility)?;
+        let mut reset = settings.reset;
+        match &self.binding {
+            Binding::Builtin { .. } => {
+                let utility = G::Utility::read(&settings.utility)?;
+                reset |= utility != self.builtin_utility;
+                self.builtin_utility = utility;
+            }
+            Binding::Neural { .. } if !settings.utility.is_empty() => {
+                return Err("Neural search uses the utility settings saved in the model.".into());
+            }
+            Binding::Neural { .. } => {}
+        }
         let mut tree = std::mem::take(&mut self.tree);
-        if settings.reset || utility != self.utility {
+        if reset {
             tree.clear();
         }
-        self.utility = utility;
         // Binding owns the prepared evaluator. No references to the registry
         // or the host session can escape into the suspended future.
         let job = Job::new(|port| {
-            let mut evaluator = self.binding.scorer(&game, port, 0, self.utility.clone());
+            let mut evaluator = self
+                .binding
+                .scorer(&game, port, 0, self.builtin_utility.clone());
             async move {
                 let p = &position;
                 let mut rng = Sampler(settings.seed.into());

@@ -46,4 +46,4 @@ pub(crate) use registry::{Descriptor, Registration, Registry};
 pub(crate) use scorer::{Codec, ValueHead};
 pub(crate) use search::Search;
 pub(crate) use tensors::{Features, Prediction};
-pub(crate) use utility::{check_probabilities, Estimate, Utility, WinLoss};
+pub(crate) use utility::{check_probabilities, Estimate, Forecast, Payoff, Utility, WinLoss};

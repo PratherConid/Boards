@@ -13,7 +13,7 @@ use serde_json::json;
 
 #[test]
 fn go_compares_every_pair_and_preserves_known_resignations() {
-    use super::Utility;
+    use super::{Forecast, Payoff, Utility};
     use crate::{
         go::{Go, GoUtility},
         quantum::Quantum,
@@ -31,7 +31,16 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
         .play(&go.initial().unwrap(), &crate::moves::Choice::pass())
         .unwrap();
     let result = objective.terminal(&go, &p, p.result.as_ref().unwrap());
-    assert_eq!(result.utilities, [0., -1., 1.]);
+    let margin = |gap: f64| std::f64::consts::FRAC_2_PI * (gap / 6.).atan();
+    let expected = ((2. + (margin(1.) + margin(2.)) / 2.) / 3.) as f32;
+    assert_eq!(result.utilities, [0., -expected, expected]);
+    let doubled = GoUtility {
+        static_utility_multiplier: 2.,
+        ..Default::default()
+    };
+    let strong = doubled.terminal(&go, &p, p.result.as_ref().unwrap());
+    let expected = ((2. + margin(1.) + margin(2.)) / 4.) as f32;
+    assert_eq!(strong.utilities, [0., -expected, expected]);
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     assert_eq!(result.targets(), &[1., 0., 0., 0., 0., 1., 0., 0., 1.]);
 
@@ -39,15 +48,36 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
     let p = q.resign(&q.initial().unwrap(), 2).unwrap();
     // Seat 2 is out despite the evaluator predicting it wins both pairs.
     let values = vec![0.6, 0.2, 0.2, 0., 0., 1., 0., 0., 1.];
-    let estimate = objective.predict(&q, &p, values).unwrap();
+    let rank_only = GoUtility {
+        static_utility_multiplier: 0.,
+        ..Default::default()
+    };
+    let estimate = rank_only
+        .project(&q, &p, Forecast::outcomes(values.clone()))
+        .unwrap();
     for (u, expected) in estimate.utilities.iter().zip([0.7, 0.3, -1.]) {
         assert!((u - expected).abs() < 1e-6);
     }
+    let estimate = objective
+        .project(
+            &q,
+            &p,
+            Forecast {
+                outcomes: values,
+                payoff: Payoff::Utilities(vec![0.6, 0.2, 1.]),
+            },
+        )
+        .unwrap();
+    assert_eq!(estimate.utilities, [0.6, 0.2, -2. / 3.]);
     let p = q.timeout(&p, 0).unwrap();
     let end = p.result.as_ref().unwrap();
-    assert_eq!(objective.terminal(&q, &p, end).utilities, [-0.5, 1., -0.5]);
+    assert_eq!(
+        objective.terminal(&q, &p, end).utilities,
+        [-1. / 3., 2. / 3., -1. / 3.]
+    );
     let ordered = GoUtility {
         punish_early_resign: true,
+        ..rank_only
     };
     assert_eq!(ordered.terminal(&q, &p, end).utilities, [0., 1., -1.]);
 }
@@ -101,6 +131,7 @@ fn interactive_predictions_are_single_use_and_reusable_by_input() {
     let codec = encoder.configure(&game, &options, None).unwrap();
     let mut spec = json!(codec.contract);
     spec["gameConfigMatcher"] = json!({"dimensions":{"kind":"any"}});
+    spec["utility"] = json!({});
     spec["network"] = json!({"kind":"pointwise-v1","width":4});
     let mut session = crate::Session::default();
     let mut send = |x: serde_json::Value| session.execute(&x.to_string());
@@ -232,18 +263,25 @@ fn saturated_onnx_utilities_allow_only_roundoff() {
         extras: vec![],
         values: vec!["a".into(), "b".into()],
         value_classes: vec![],
+        utilities: vec!["seat.0".into(), "seat.1".into()],
         ownership: vec![],
     };
-    let check = |x: f32| {
+    let check = |x: f32, utilities: Vec<f32>| {
         super::Prediction {
             sites: vec![0.],
             extras: vec![],
             values: vec![x, -x],
+            utilities,
         }
         .checked(&outputs, 1)
     };
-    assert_eq!(check(1. + 2. * f32::EPSILON).unwrap().values, [1., -1.]);
+    let x = 1. + 2. * f32::EPSILON;
+    let prediction = check(x, vec![x, -x]).unwrap();
+    assert_eq!(prediction.values, [1., -1.]);
+    assert_eq!(prediction.utilities, [1., -1.]);
+    assert!(check(0., vec![]).is_err());
     for x in [1. + 3. * f32::EPSILON, f32::NAN, f32::INFINITY] {
-        assert!(check(x).is_err());
+        assert!(check(x, vec![0., 0.]).is_err());
+        assert!(check(0., vec![x, -x]).is_err());
     }
 }

@@ -9,7 +9,7 @@ class Targets(RunnerCase):
     def test_search_settings_are_saved_and_checked(self):
         run = self.train("settings", small_go(), "--root-noise-weight", 0, "--full-visits", 21,
                          "--forced-playouts", 1.5, "--value-targets", "blend",
-                         "--punish-early-resign")
+                         "--punish-early-resign", "--static-utility-multiplier", 0.25)
         cfg = load(run / "run.json")["settings"]
         search = cfg["search"]
         self.assertEqual(search["visits"], 21)
@@ -17,8 +17,18 @@ class Targets(RunnerCase):
         self.assertEqual(search["exploration"]["forcedPlayouts"], 1.5)
         self.assertFalse(cfg["network"]["temporal"])
         record = lines(trajectory(run, 1))[0]
-        self.assertEqual(record["utility"], {"punishEarlyResign": True})
+        self.assertEqual(record["utility"], {"punishEarlyResign": True, "staticUtilityMultiplier": 0.25})
         self.assertEqual(cfg["utility"], record["utility"])
+        self.assertEqual(load(run / "run.json")["spec"]["utility"], record["utility"])
+        # A standalone neural teacher carries its objective, even without the run settings.
+        game = self.base / "neural.jsonl"
+        source = self.base / "source.json"
+        save(source, cfg["sources"][0]["gameConfigGenerator"])
+        args = ("--config", source, "--model", run / "models/000001.onnx", "--games", 1, "--visits", 2)
+        self.invoke("selfplay", *args, "--output", game)
+        self.assertEqual(load(game)["utility"], record["utility"])
+        self.invoke("selfplay", *args, "--output", self.base / "conflict.jsonl",
+                    "--static-utility-multiplier", 1, error="conflict")
         plan = record["plan"]
         self.assertEqual(plan["kind"], "selfPlay")
         self.assertEqual(plan["exploration"], search["exploration"])
@@ -45,6 +55,10 @@ class Targets(RunnerCase):
             game = load(path)
             self.assertEqual(game["result"]["winners"], [0, 1])
             decoded = json.loads(self.invoke("replay", "--input", path, "--features"))
+            self.assertEqual(decoded["contract"]["layout"]["outputs"]["utilities"],
+                             ["seat.0", "seat.1", "seat.2", "seat.3"])
+            # A resigned seat has zero static payoff, regardless of its komi.
+            self.assertEqual(decoded["values"], [0.5, 0.5, -0.75, -0.25] if ordered else [0.5, 0.5, -0.5, -0.5])
             ahead, tied, behind = [1, 0, 0], [0, 1, 0], [0, 0, 1]
             last = behind if ordered else tied
             self.assertEqual(decoded["valueTargets"][0], tied + ahead * 4 + last)

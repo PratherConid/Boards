@@ -53,7 +53,7 @@ fn clamp_scale(value: u64, width: usize) -> impl Iterator<Item = f32> {
     })
 }
 
-const ENCODER: &str = "go-graph-v9";
+const ENCODER: &str = "go-graph-v10";
 
 impl Go {
     pub(super) fn encoder(&self) -> Encoder<Self> {
@@ -113,6 +113,11 @@ fn layout(
         extras,
         ownership,
         values,
+        utilities: if c.seats == 1 {
+            vec![]
+        } else {
+            (0..c.seats).map(|i| format!("seat.{i}")).collect()
+        },
         value_classes,
     };
     Ok((encoding.contract(inputs, outputs), sites, context))

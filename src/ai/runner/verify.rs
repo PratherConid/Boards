@@ -2,7 +2,7 @@
 //! Root search statistics have already served their purpose at this point.
 use super::record::{Decision, Event, Record, Teacher};
 use crate::{
-    ai::{Evaluate, Utility},
+    ai::{Evaluate, Forecast, Utility},
     event::RuleEvent,
     game::Position,
     moves::Choice,
@@ -11,19 +11,36 @@ use crate::{
 
 pub struct Audit<'a, G: Evaluate> {
     record: &'a Record,
-    utility: &'a G::Utility,
+    objectives: Vec<G::Utility>,
     searches: Vec<u64>,
     visits: Vec<u64>,
 }
 
 impl<'a, G: Evaluate> Audit<'a, G> {
-    pub fn new(record: &'a Record, utility: &'a G::Utility) -> Self {
-        Self {
+    pub fn new(record: &'a Record, utility: &G::Utility) -> Result<Self> {
+        let mut objectives = vec![utility.clone(); record.teachers.len()];
+        for (objective, teacher) in objectives.iter_mut().zip(&record.teachers) {
+            if let Teacher::Mcts {
+                model,
+                model_utility: Some(settings),
+                ..
+            } = teacher
+            {
+                if !record.plan.paired() || model.is_none() {
+                    return Err("Only a match model can have a separate utility.".into());
+                }
+                *objective = G::Utility::read(settings)?;
+                if *settings != objective.settings() {
+                    return Err("Incomplete match model utility settings.".into());
+                }
+            }
+        }
+        Ok(Self {
             record,
-            utility,
+            objectives,
             searches: vec![0; record.teachers.len()],
             visits: vec![0; record.teachers.len()],
-        }
+        })
     }
 
     pub fn finish(&self) -> Result<()> {
@@ -128,7 +145,8 @@ impl<'a, G: Evaluate> Audit<'a, G> {
             {
                 return Err("Incorrect search budget.".into());
             }
-            let estimate = self.utility.predict(game, p, outcomes.clone())?;
+            let estimate =
+                self.objectives[k].project(game, p, Forecast::outcomes(outcomes.clone()))?;
             if estimate.targets() != outcomes {
                 return Err("Search values contradict the recorded position.".into());
             }

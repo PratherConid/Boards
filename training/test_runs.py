@@ -47,7 +47,7 @@ class Runs(RunnerCase):
         # A progress read after step one must leave the complete fit intact.
         self.assertIn("Training progress", self.training_output)
         self.assertEqual(metrics["steps"], 2)
-        for key in ("policy", "valueLoss", "ownership"):
+        for key in ("policy", "valueLoss", "utility", "ownership"):
             mean = metrics["headSums"][key] / metrics["effectiveWeight"]
             self.assertIn(f"{key}={mean:.5f}", self.training_output)
         self.assertEqual(second["collection"]["schedule"]["teacher"]["id"], "uniform")
@@ -233,7 +233,7 @@ class Runs(RunnerCase):
         heads = metrics["headSums"]
         value = sum(heads[h] for h in ("value", "valueLong", "valueMedium", "valueShort")) / 4
         self.assertAlmostEqual(heads["valueLoss"], value, places=5)
-        weighted = heads["policy"] + value + cfg["training"]["ownership"] * heads["ownership"]
+        weighted = heads["policy"] + value + heads["utility"] + cfg["training"]["ownership"] * heads["ownership"]
         self.assertAlmostEqual(weighted / metrics["effectiveWeight"], metrics["loss"], places=5)
         self.assertEqual(metrics["batches"], [dict(decisions=2, rows=3, count=1)])
         self.assertEqual(metrics["uniqueDecisions"], 2)
@@ -421,10 +421,16 @@ class Runs(RunnerCase):
 
     def test_resume_loads_reference_from_configured_path(self):
         cfg = small_go()
-        ref = self.train("reference", cfg) / "models/000001.pt"
+        ref = self.train("reference", cfg, "--static-utility-multiplier", 0) / "models/000001.pt"
         cfg["search"]["teacherPolicy"] = "promoted"
         cfg["evaluation"] = dict(pairs=1, visits=2, opening=0, opponents={str(ref): 0}, incumbent=0)
         run = self.train("against", cfg, "--iterations", 2)
+        match = run / "matches" / report_at(run, 1)["matches"][0]["path"]
+        self.invoke("replay", "--input", match)
+        for game in lines(match):
+            self.assertEqual(game["utility"]["staticUtilityMultiplier"], 1)
+            self.assertNotIn("modelUtility", game["teachers"][0])
+            self.assertEqual(game["teachers"][1]["modelUtility"]["staticUtilityMultiplier"], 0)
         # An unarchived promotion is both the next teacher and an ONNX opponent.
         self.assertFalse(list((run / "models").glob("000001.*")))
         self.assertIs(report_at(run, 1)["promoted"], True)
@@ -434,4 +440,6 @@ class Runs(RunnerCase):
         ref.write_bytes((run / "models/000002.pt").read_bytes())
         self.train("against", None, "--iterations", 3)
         self.assertEqual(report_at(run, 3)["matches"][0]["opponent"], str(ref))
+        match = run / "matches" / report_at(run, 3)["matches"][0]["path"]
+        self.assertNotIn("modelUtility", lines(match)[0]["teachers"][1])
         self.assertEqual(json.loads(self.invoke("archive", run))["exports"], 2)

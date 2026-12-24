@@ -9,6 +9,29 @@ use serde_json::{Map, Value};
 
 pub type Options = Map<String, Value>;
 
+/// The outcome head and the search objective need not have the same shape.
+/// A heuristic may already have point totals. A model trained on the objective
+/// supplies the finished projection directly, without estimating points.
+pub struct Forecast {
+    pub outcomes: Vec<f32>,
+    pub payoff: Payoff,
+}
+
+pub enum Payoff {
+    FromOutcomes,
+    Scores(Vec<f64>),
+    Utilities(Vec<f32>),
+}
+
+impl Forecast {
+    pub fn outcomes(outcomes: Vec<f32>) -> Self {
+        Self {
+            outcomes,
+            payoff: Payoff::FromOutcomes,
+        }
+    }
+}
+
 /// Allow float32 roundoff from softmax and incremental search means.
 pub(crate) fn check_probabilities(values: &[f32], classes: usize) -> Result<()> {
     if values.chunks_exact(classes).any(|row| {
@@ -25,7 +48,6 @@ pub trait Utility<G: Game>: Clone + Default + PartialEq + Serialize + Deserializ
             .map_err(|e| format!("Invalid utility settings: {e}"))
     }
 
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     fn settings(&self) -> Options {
         let Value::Object(fields) = serde_json::json!(self) else {
             unreachable!("Utility settings are objects")
@@ -35,12 +57,11 @@ pub trait Utility<G: Game>: Clone + Default + PartialEq + Serialize + Deserializ
 
     fn neutral(seats: usize) -> Vec<f32>;
 
-    fn predict(&self, game: &G, p: &Position<G::State>, values: Vec<f32>) -> Result<Estimate>;
+    fn project(&self, game: &G, p: &Position<G::State>, forecast: Forecast) -> Result<Estimate>;
 
     fn terminal(&self, game: &G, p: &Position<G::State>, result: &Outcome) -> Estimate;
 }
 
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 pub fn resolve(game: &str, options: &Options) -> Result<Options> {
     struct Resolve<'a>(&'a Options);
     impl crate::GameKindOperation for Resolve<'_> {
@@ -111,8 +132,10 @@ impl<G: Game> Utility<G> for WinLoss {
         vec![0.; seats]
     }
 
-    fn predict(&self, game: &G, _: &Position<G::State>, values: Vec<f32>) -> Result<Estimate> {
-        if values.len() != game.info().seats.len()
+    fn project(&self, game: &G, _: &Position<G::State>, forecast: Forecast) -> Result<Estimate> {
+        let values = forecast.outcomes;
+        if !matches!(forecast.payoff, Payoff::FromOutcomes)
+            || values.len() != game.info().seats.len()
             || !values.iter().all(|v| (-1.0..=1.0).contains(v))
         {
             return Err("Invalid seat values from evaluator.".into());

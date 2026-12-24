@@ -33,6 +33,9 @@ impl Replay<'_> {
     /// records. Without either override, reproduce the recorded codec.
     fn codec<G: Evaluate>(&self, game: &G, registry: &Registry<G>) -> Result<Option<Codec<G>>> {
         if let Some(spec) = self.learner {
+            if self.record.utility != spec.utility {
+                return Err("Record and learner use different game utility settings.".into());
+            }
             let encoder = registry
                 .training_encoder(Some(&spec.contract.encoder))?
                 .ok_or("No encoder for this learner.")?;
@@ -107,7 +110,7 @@ impl GameOperation for Replay<'_> {
         if r.utility != utility.settings() {
             return Err("Incomplete game utility settings.".into());
         }
-        let mut audit = Audit::<G>::new(r, &utility);
+        let mut audit = Audit::<G>::new(r, &utility)?;
         let mut groups = vec![];
         let mut p = game.initial()?;
         for (node, event) in r.events.iter().enumerate() {

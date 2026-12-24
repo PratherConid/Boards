@@ -59,8 +59,8 @@
       "setup": { "kind": "any" }
     }
   },
-  "encoder": "go-graph-v9",
-  "utility": { "punishEarlyResign": false },
+  "encoder": "go-graph-v10",
+  "utility": { "punishEarlyResign": false, "staticUtilityMultiplier": 1 },
   "encoderOptions": {
     "scoring": [
       { "territory": [true, false], "stones": [true, false], "captures": [null, [false, true]] },

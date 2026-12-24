@@ -1,4 +1,4 @@
-use super::registry::Registration;
+use super::{registry::Registration, Forecast};
 use crate::game::{Game, Position, Sampler};
 use crate::moves::Choice;
 use crate::Result;
@@ -7,7 +7,7 @@ use crate::Result;
 /// Only the adapter at the evaluator boundary applies the legal mask.
 pub struct Evaluation {
     /// Game-specific outcome predictions in a fixed order across actors.
-    pub values: Vec<f32>,
+    pub forecast: Forecast,
     pub logits: Vec<f32>,
 }
 
@@ -15,14 +15,14 @@ impl Evaluation {
     pub fn duel(lead: f32, logits: Vec<f32>) -> Self {
         let value = libm::tanhf(lead).clamp(-0.98, 0.98);
         Self {
-            values: vec![value, -value],
+            forecast: Forecast::outcomes(vec![value, -value]),
             logits,
         }
     }
 
     pub fn uniform(values: Vec<f32>, actions: &[usize]) -> Self {
         Self {
-            values,
+            forecast: Forecast::outcomes(values),
             logits: vec![0.; actions.len()],
         }
     }

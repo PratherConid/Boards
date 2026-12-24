@@ -172,10 +172,21 @@ impl<G: Evaluate> State<G> {
                 });
                 continue;
             }
-            let (entry, identity) = player.selection.resolve_mcts(&self.registry)?;
+            let (entry, mut identity) = player.selection.resolve_mcts(&self.registry)?;
             let binding = entry.prepare(game, player.spec())?;
+            let evaluator = binding.scorer(game, port.clone(), k, self.utility.clone());
+            if evaluator.utility != self.utility {
+                if training {
+                    return Err(
+                        "The self-play model and the game use different utility settings.".into(),
+                    );
+                }
+                if let Teacher::Mcts { model_utility, .. } = &mut identity {
+                    *model_utility = Some(evaluator.utility.settings());
+                }
+            }
             strategies.push(Strategy::Mcts {
-                evaluator: binding.scorer(game, port.clone(), k, self.utility.clone()),
+                evaluator,
                 tree: Box::default(),
             });
             teachers.push(identity);

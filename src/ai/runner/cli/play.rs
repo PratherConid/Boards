@@ -97,6 +97,10 @@ pub struct UtilityArgs {
     #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
     #[serde(skip_serializing_if = "Option::is_none")]
     punish_early_resign: Option<bool>,
+    /// Go and Quantum Go. Multiply the static term's default weight of 1/(players-1).
+    #[arg(long, value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    static_utility_multiplier: Option<f64>,
 }
 
 #[derive(Args)]

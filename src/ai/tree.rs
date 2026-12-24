@@ -63,7 +63,9 @@ impl Node {
     ) -> Result<Self> {
         let neutral = || {
             let values = G::Utility::neutral(game.info().seats.len());
-            evaluator.utility.predict(game, position, values)
+            evaluator
+                .utility
+                .project(game, position, super::Forecast::outcomes(values))
         };
         let mut node = Self {
             branch: Branch::Terminal { winner: None },
@@ -128,7 +130,7 @@ impl Node {
             let evaluation = evaluator.predict(game, position, draft, &actions).await?;
             node.estimate = evaluator
                 .utility
-                .predict(game, position, evaluation.values)?;
+                .project(game, position, evaluation.forecast)?;
             node.edges = actions
                 .into_iter()
                 .zip(evaluation.logits)

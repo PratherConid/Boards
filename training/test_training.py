@@ -208,26 +208,35 @@ class Training(RunnerCase):
         cfg = small_go()
         layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
                   "outputs": {"extras": ["finish"], "values": ["ab", "ac", "bc"],
-                              "valueClasses": ["ahead", "tied", "behind"], "ownership": ["empty", "a", "b"]}}
+                              "valueClasses": ["ahead", "tied", "behind"], "utilities": ["a", "b", "c"],
+                              "ownership": ["empty", "a", "b"]}}
         spec = dict(layout=layout, network=dict(cfg["network"], auxiliary=True, temporal=True))
         model = create_model(spec)
         inputs = dict(zip(input_names(spec), probe(spec, (3, 4)), strict=True))
         batch = Batch(inputs, dict(legal=torch.tensor([0, 7, 4, 6]), sample=torch.tensor([0, 0, 1, 1]),
                                    target=torch.full((4,), 0.5), weight=torch.ones(2),
                                    outcomes=torch.eye(3).repeat(2, 1, 1), temporal=torch.full((2, 3, 3, 3), 1/3),
+                                   utilities=torch.tensor([[0.9, -0.2, -0.7], [-0.3, 0.7, -0.4]]),
                                    owner=torch.zeros(7, dtype=torch.long)))
         output = model(*batch.inputs)
         probabilities = output.outcomes()
         torch.testing.assert_close(probabilities.sum(-1), torch.ones(2, 3))
         expected = -probabilities.diagonal(dim1=1, dim2=2).log().mean(1)
         torch.testing.assert_close(batch.losses(output)["value"], expected)
+        self.assertEqual(output.utilities.shape, (2, 3))
+        self.assertTrue((output.utilities.abs() <= 1).all())
+        expected = (output.utilities - batch.utilities).square().mean(1)
+        torch.testing.assert_close(batch.losses(output)["utility"], expected)
+        output.utilities.retain_grad()
         output.temporal.retain_grad()
         batch.objective(output, "separate", 0.2).loss.backward()
+        torch.testing.assert_close(output.utilities.grad, (output.utilities - batch.utilities) / 3)
         self.assertTrue((output.temporal.grad.abs().sum(dim=(0, 2, 3)) > 0).all())
         serving = model(*batch.inputs, ownership=False, temporal=False)
         self.assertIsNone(serving.ownership)
         self.assertIsNone(serving.temporal)
         torch.testing.assert_close(serving.values, output.values)
+        torch.testing.assert_close(serving.utilities, output.utilities)
         with self.assertRaisesRegex(ValueError, "Value head"):
             batch.losses(output._replace(values=output.values[:, :1]))
         mask = torch.ones(output[0].numel() + output[1].numel(), dtype=torch.bool)

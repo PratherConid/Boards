@@ -38,6 +38,7 @@ class Batch:
         self.target = labels["target"]
         self.weight = labels["weight"]
         self.outcomes = labels["outcomes"]
+        self.utilities = labels.get("utilities")
         self.temporal = labels["temporal"]
         self.owner = labels["owner"]
 
@@ -62,6 +63,12 @@ class Batch:
             loss = F.cross_entropy(labels, self.owner, reduction="none", ignore_index=-1)
             ownership = self.reduce(loss, self.graph) / self.sizes
         losses = dict(policy=policy, value=value, ownership=ownership)
+        if (output.utilities is None) != (self.utilities is None):
+            raise ValueError("Utility head and targets disagree")
+        if output.utilities is not None:
+            # Always learn the actual terminal payoff, independently of how
+            # the outcome distributions are blended across search horizons.
+            losses["utility"] = outcome_loss(output.utilities, self.utilities, categorical=False)
         if output.temporal is not None:
             errors = outcome_loss(output.temporal, self.temporal, output.categorical)
             losses.update(zip(HORIZONS, errors.unbind(1), strict=True))
@@ -91,6 +98,8 @@ class Batch:
                 divergence = self.reduce(self.target * (self.target.clamp_min(1e-12).log() - prior), self.sample)
                 weights = weights * (1 + divergence.clamp_min(0))
         combined = losses["policy"] + value_loss + ownership * losses["ownership"]
+        if "utility" in losses:
+            combined = combined + losses["utility"]
         loss = (combined * weights).sum() / weights.sum()
         sums = {key: (v.detach() * weights).sum() for key, v in losses.items()}
         return Objective(loss, sums, weights)

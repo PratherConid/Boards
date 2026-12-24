@@ -1,4 +1,4 @@
-"""Scalar values or categorical logits, with the same layout at every horizon."""
+"""Outcome predictions at each horizon and optional direct per-seat utilities."""
 
 from math import prod
 from typing import NamedTuple
@@ -14,6 +14,7 @@ class Predictions(NamedTuple):
     values: Tensor
     ownership: Tensor | None = None
     temporal: Tensor | None = None
+    utilities: Tensor | None = None
 
     @property
     def categorical(self):
@@ -22,6 +23,12 @@ class Predictions(NamedTuple):
 
     def outcomes(self):
         return self.values.softmax(dim=-1) if self.categorical else self.values
+
+
+def utility_head(width: int, outputs: dict):
+    """One bounded prediction for each seat in the game's declared order."""
+    seats = outputs.get("utilities")
+    return nn.Sequential(nn.Linear(width, len(seats)), nn.Tanh()) if seats else None
 
 
 def value_head(width: int, outputs: dict, *, temporal=False):

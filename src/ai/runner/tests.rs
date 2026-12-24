@@ -83,6 +83,7 @@ fn resume_only_accepts_training_and_search_controls() {
         "--past-occu 2",
         "--value-targets blend",
         "--punish-early-resign",
+        "--static-utility-multiplier 0",
         "--min-rows 0",
         "--saves-every 0",
     ] {
@@ -165,11 +166,16 @@ fn othello_rejects_go_only_sampler() {
 
 #[test]
 fn utility_flags_are_validated_by_the_source_game() {
-    let args = "match --sizes 4 --games 2 --against random --punish-early-resign";
-    assert!(game_options(args)
-        .prepare()
-        .unwrap_err()
-        .contains("punishEarlyResign"));
+    for (flag, field) in [
+        ("--punish-early-resign", "punishEarlyResign"),
+        ("--static-utility-multiplier 1", "staticUtilityMultiplier"),
+    ] {
+        let args = format!("match --sizes 4 --games 2 --against random {flag}");
+        assert!(game_options(&args).prepare().unwrap_err().contains(field));
+    }
+    let mut options = game_options("selfplay --output unused --static-utility-multiplier=-0.1");
+    options.pool = parse_pool(json!({"game":"quantum-go", "players":2})).unwrap();
+    assert!(options.prepare().unwrap_err().contains("nonnegative"));
 }
 
 #[test]

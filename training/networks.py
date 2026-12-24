@@ -3,7 +3,7 @@
 import torch
 from torch import Tensor, nn
 
-from outputs import Predictions, value_head
+from outputs import Predictions, utility_head, value_head
 
 
 def sum_rows(rows: Tensor, index: Tensor, like: Tensor) -> Tensor:
@@ -65,6 +65,7 @@ class GraphNetwork(nn.Module):
         self.policy = nn.Linear(width, 1)
         self.extras = nn.Linear(width, len(outputs["extras"]))
         self.values = value_head(width, outputs)
+        self.utilities = utility_head(width, outputs)
         self.ownership = nn.Linear(width, len(outputs["ownership"])) if auxiliary else None
         self.temporal = value_head(width, outputs, temporal=True) if temporal else None
 
@@ -76,7 +77,8 @@ class GraphNetwork(nn.Module):
         board = pool(h, graph, sizes)
         labels = self.ownership(h) if ownership and self.ownership is not None else None
         horizons = self.temporal(board) if temporal and self.temporal is not None else None
-        return Predictions(self.policy(h).flatten(), self.extras(board), self.values(board), labels, horizons)
+        utilities = self.utilities(board) if self.utilities is not None else None
+        return Predictions(self.policy(h).flatten(), self.extras(board), self.values(board), labels, horizons, utilities)
 
 
 class Inference(nn.Module):
@@ -86,4 +88,5 @@ class Inference(nn.Module):
 
     def forward(self, *inputs):
         prediction = self.model(*inputs, ownership=False, temporal=False)
-        return prediction.sites, prediction.extras, prediction.outcomes()
+        outputs = prediction.sites, prediction.extras, prediction.outcomes()
+        return outputs if prediction.utilities is None else (*outputs, prediction.utilities)

@@ -19,7 +19,8 @@ fn entry_bytes(input: &Input, value: &Prediction) -> usize {
             + input.features.context.len()
             + value.sites.len()
             + value.extras.len()
-            + value.values.len())
+            + value.values.len()
+            + value.utilities.len())
 }
 
 // Each retained input keeps its allocation alive. Count each allocation once,
@@ -101,6 +102,7 @@ mod tests {
             sites: vec![0.],
             extras: vec![],
             values: vec![0.],
+            utilities: vec![],
         });
         let a = input(grid(0.), 1.);
         let b = input(Arc::clone(&a.topology), 2.);

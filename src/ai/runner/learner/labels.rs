@@ -42,6 +42,7 @@ pub(super) fn append(
                 "target" => buffer.extend(policy.iter().flat_map(|(_, p)| p.to_le_bytes())),
                 "weight" => buffer.extend(decision.weight().to_le_bytes()),
                 "outcomes" => floats(buffer, &decision.outcomes),
+                "utilities" => floats(buffer, &pick.game.utilities),
                 "temporal" => floats(buffer, &decision.temporal),
                 "owner" => indices(buffer, &pick.game.owner),
                 "graph" => {

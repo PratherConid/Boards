@@ -20,7 +20,13 @@ fn go_inputs() -> encoding::EncoderArgs {
 }
 
 fn check_go(g: &Value, m: &Value) -> Result<ModelSpec> {
-    describe_model(&parse_pool(g.clone())?, &go_inputs(), None, m.clone())
+    describe_model(
+        &parse_pool(g.clone())?,
+        &go_inputs(),
+        None,
+        m.clone(),
+        &Default::default(),
+    )
 }
 
 #[test]
@@ -28,7 +34,7 @@ fn generated_rules_require_full_matcher_coverage() {
     let pool = parse_pool(json!({"sources":[go_source()]})).unwrap();
     let mut matcher = go_matcher();
     let inputs = go_inputs();
-    let check = |m: &Value| describe_model(&pool, &inputs, None, m.clone());
+    let check = |m: &Value| describe_model(&pool, &inputs, None, m.clone(), &Default::default());
     matcher["rules"]["komi"][1] = json!({"kind":"oneOf","values":[0.1,0.3]});
     assert!(check(&matcher).err().unwrap().contains("komi[1]"));
     matcher["rules"]["komi"][1]["values"] = json!([0.1, 0.2, 0.3]);
@@ -249,7 +255,7 @@ fn model_description_does_not_execute_a_resampled_program() {
     else {
         unreachable!()
     };
-    let spec = describe_model(&pool, &inputs.encoder, None, matcher).unwrap();
+    let spec = describe_model(&pool, &inputs.encoder, None, matcher, &Default::default()).unwrap();
     assert_eq!(spec.contract.encoder_options["nBound"], 25);
     let options = game_options("selfplay --output games.jsonl");
     assert!(pool.resolve(&options, 0).is_err());

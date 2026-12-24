@@ -59,6 +59,7 @@ fn independent_workers_can_reply_out_of_order_to_the_same_search_thread() {
                 sites: vec![0.; inputs[0].vertices()],
                 extras: vec![],
                 values: vec![],
+                utilities: vec![],
             })])
         })
     });

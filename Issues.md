@@ -34,7 +34,7 @@ See the [AI implementation review](#ai-implementation-review) for code structure
 
 - [ ] **09 · Compare time allocation strategies for live play.** Compare alternatives with the current share of remaining time and increment. Track playing strength and losses on time. [Live move budget](src/match/engine.ts)
 
-- [ ] **10 · Compare value targets and search corrections.** Test whether predicting score margins helps alongside [Go’s pairwise ranking targets](training/Readme.md#how-training-examples-are-formed). Test additional auxiliary heads, uncertainty weighting and correction of systematic errors in subtree values separately. [Existing losses](training/batches.py)
+- [ ] **10 · Compare value targets and search corrections.** Test whether predicting score margins helps alongside [Go’s pairwise ranks and per-seat utilities](training/Readme.md#how-training-examples-are-formed). Test additional auxiliary heads, uncertainty weighting and correction of systematic errors in subtree values separately. [Existing losses](training/batches.py)
 
 - [ ] **11 · Extend neural training beyond Go and Othello.** Reuse the [training loop](training/Readme.md) and [neural interface](Architecture.md#neural-evaluation). Give each game its own observation, action mapping, utility decoding and configuration match. Verify a replay, batched evaluation and exported model on the cases below.
 
@@ -85,7 +85,7 @@ These priorities reflect how directly each issue could affect play. The [self-pl
 
 - [ ] **21 · Test what the graph network and CNN can distinguish.** In the [review](AI_Review.md#where-features-mix), the three-layer graph network gave all nine central intersections of an empty 9×9 board the same policy logit. Test whether deeper message passing or counts of vertices at different distances resolve this limitation. Compare wider and deeper versions of both starter networks at equal cost.
 
-- [ ] **22 · Check value head initialization.** The [original initialization check](AI_Review.md#initial-scale-matters-before-the-first-update) found a second-seat prediction near +0.87 on three opening boards with seed 2301. Repeat it with the current pairwise head, measuring probabilities and implied seat utilities. Compare smaller output weights and zero biases across seeds. Check initial predictions, gradients and early learning while keeping the first self-play collection uniform.
+- [ ] **22 · Check value head initialization.** The [original initialization check](AI_Review.md#initial-scale-matters-before-the-first-update) found a second-seat prediction near +0.87 on three opening boards with seed 2301. Repeat it with the current heads, measuring pairwise probabilities and per-seat utilities. Compare smaller output weights and zero biases across seeds. Check initial predictions, gradients and early learning while keeping the first self-play collection uniform.
 
 ### Second priority
 
@@ -99,7 +99,7 @@ These Go experiments expand the work on [self-play strategies](#training-experim
 
 - [ ] **26 · Diversify self-play openings.** Compare uniformly random placements with openings sampled from the network policy. Separately test playing alternative branches to completion, using each branch’s own result and ownership labels. Keep related branches together when splitting training and validation data. [Openings](AI_Review.md#starting-partway-through-play) · [Forks](AI_Review.md#forks-side-searches-and-reanalysis)
 
-- [ ] **27 · Test additional auxiliary predictions.** Alongside the existing ownership and temporal predictions, test score margin and the opponent’s next move distribution one at a time. Keep the search objective fixed so the comparison measures how these extra training signals affect play. [Prediction targets](AI_Review.md#whose-result-and-which-objective) · [Policy targets](AI_Review.md#six-policy-predictions-from-two-stored-targets)
+- [ ] **27 · Test additional auxiliary predictions.** Alongside the existing utility, ownership and temporal predictions, test score margin and the opponent’s next move distribution one at a time. Keep the search objective fixed so the comparison measures how these extra training signals affect play. [Prediction targets](AI_Review.md#whose-result-and-which-objective) · [Policy targets](AI_Review.md#six-policy-predictions-from-two-stored-targets)
 
 ## AI implementation review
 

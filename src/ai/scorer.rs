@@ -3,7 +3,7 @@ use super::{
     policy::Policy,
     task::Port,
     tensors::{Features, Input, Prediction, Topology},
-    Evaluate, Evaluation, Evaluator,
+    Evaluate, Evaluation, Evaluator, Forecast, Payoff,
 };
 use crate::{
     game::{Game, Position},
@@ -44,8 +44,16 @@ impl ValueHead {
                 vec![first, -first]
             }
         };
+        let payoff = if prediction.utilities.is_empty() {
+            Payoff::FromOutcomes
+        } else {
+            Payoff::Utilities(prediction.utilities.clone())
+        };
         Ok(Evaluation {
-            values,
+            forecast: Forecast {
+                outcomes: values,
+                payoff,
+            },
             logits: prediction.masked(actions)?,
         })
     }
@@ -86,7 +94,7 @@ pub(super) type Build<G> = dyn Fn(&G) -> Box<dyn Evaluator<G>>;
 
 /// A player's prepared resources live across searches. A new search adds
 /// only its prediction port and player index, or a fresh built-in evaluator.
-pub(super) enum Binding<G: Game> {
+pub(super) enum Binding<G: Evaluate> {
     Builtin {
         policy: Policy,
         build: Rc<Build<G>>,
@@ -95,6 +103,7 @@ pub(super) enum Binding<G: Game> {
         policy: Policy,
         codec: Rc<Codec<G>>,
         topology: Arc<Topology>,
+        utility: G::Utility,
     },
 }
 
@@ -106,10 +115,18 @@ impl<G: Evaluate> Binding<G> {
         }
     }
 
-    pub fn scorer(&self, game: &G, port: Port, player: usize, utility: G::Utility) -> Scorer<G> {
+    /// Only a built-in evaluator can take its objective from the caller.
+    /// In particular a neural leaf and its terminal descendants must agree.
+    pub fn scorer(
+        &self,
+        game: &G,
+        port: Port,
+        player: usize,
+        builtin_utility: G::Utility,
+    ) -> Scorer<G> {
         match self {
             Self::Builtin { policy, build } => Scorer {
-                utility,
+                utility: builtin_utility,
                 policy: *policy,
                 backend: Backend::Builtin(build(game)),
             },
@@ -117,8 +134,9 @@ impl<G: Evaluate> Binding<G> {
                 policy,
                 codec,
                 topology,
-            } => Scorer {
                 utility,
+            } => Scorer {
+                utility: utility.clone(),
                 policy: *policy,
                 backend: Backend::Neural {
                     codec: Rc::clone(codec),

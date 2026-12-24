@@ -56,13 +56,13 @@ impl Quantum {
                 libm::logf(1. + open as f32) * 0.45
             })
             .collect();
-        let mut values = self.go.estimate(&p.state.world);
+        let mut forecast = self.go.estimate(&p.state.world);
         if p.state.pending.is_none() && p.state.retries > 0 {
             // Mix the retrying actor's prediction halfway toward a loss
             // against each opponent, preserving the other comparisons.
             let actor = p.actor.index();
-            for ((a, b), rank) in
-                crate::go::pairs(self.info().seats.len()).zip(values.as_chunks_mut::<3>().0)
+            for ((a, b), rank) in crate::go::pairs(self.info().seats.len())
+                .zip(forecast.outcomes.as_chunks_mut::<3>().0)
             {
                 if actor == a || actor == b {
                     for v in rank.iter_mut() {
@@ -72,6 +72,6 @@ impl Quantum {
                 }
             }
         }
-        Evaluation { values, logits }
+        Evaluation { forecast, logits }
     }
 }

@@ -6,7 +6,7 @@ import torch
 from torch import nn
 
 from ports import grid_shape
-from outputs import Predictions, value_head
+from outputs import Predictions, utility_head, value_head
 
 
 def pooling_indices(layers, count):
@@ -80,6 +80,7 @@ class GridNetwork(nn.Module):
         self.extras = nn.Linear(width, len(outputs["extras"]))
         self.value_features = nn.Sequential(nn.Linear(2 * width, width), nn.ReLU())
         self.values = value_head(width, outputs)
+        self.utilities = utility_head(width, outputs)
         self.ownership = nn.Linear(width, len(outputs["ownership"])) if cfg["auxiliary"] else None
         self.temporal = value_head(width, outputs, temporal=True) if cfg["temporal"] else None
 
@@ -111,4 +112,5 @@ class GridNetwork(nn.Module):
         board = self.value_features(torch.cat(mask.mean_max(h), dim=1))
         labels = self.ownership(vertices) if ownership and self.ownership is not None else None
         horizons = self.temporal(board) if temporal and self.temporal is not None else None
-        return Predictions(self.policy(vertices).flatten(), extras, self.values(board), labels, horizons)
+        utilities = self.utilities(board) if self.utilities is not None else None
+        return Predictions(self.policy(vertices).flatten(), extras, self.values(board), labels, horizons, utilities)

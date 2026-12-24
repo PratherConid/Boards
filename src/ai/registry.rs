@@ -4,7 +4,7 @@ use super::{
     model::ModelSpec,
     policy::Policy,
     scorer::{Binding, Build},
-    Evaluate, Evaluation, Evaluator,
+    Evaluate, Evaluation, Evaluator, Utility,
 };
 use crate::{
     game::{Game, Position},
@@ -119,6 +119,7 @@ impl<G: Evaluate> Registration<G> {
                     policy,
                     codec,
                     topology,
+                    utility: G::Utility::read(&model.utility)?,
                 })
             }
             (Factory::Network(_), None) => Err("Load a neural model before searching.".into()),

@@ -77,6 +77,7 @@ impl Selection {
             policy: entry.policy,
             encoder: entry.info.encoder.clone(),
             model: self.model.clone(),
+            model_utility: None,
         };
         Ok((entry, teacher))
     }

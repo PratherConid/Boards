@@ -35,7 +35,8 @@ def _point(spec):
     from networks import Pointwise
     layout = spec["layout"]
     outputs = layout["outputs"]
-    if len(outputs["extras"]) != 1 or len(outputs["values"]) != 1 or outputs.get("valueClasses"):
+    if (len(outputs["extras"]) != 1 or len(outputs["values"]) != 1
+            or outputs.get("valueClasses") or outputs.get("utilities")):
         raise ValueError("Pointwise needs one Finish slot and one value")
     net = spec["network"]
     return Pointwise(layout, net["width"], net["temporal"])

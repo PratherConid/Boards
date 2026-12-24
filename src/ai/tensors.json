@@ -26,6 +26,7 @@
     {"name":"owner", "dtype":"int64", "axis":"vertices", "dims":[]}
   ],
   "horizons": [["valueLong", 0.176], ["valueMedium", 0.056], ["valueShort", 0.016]],
+  "utilities": {"name":"utilities", "dtype":"float32", "axis":"boards", "dims":["outputs.utilities"]},
   "outputs": [
     {"name":"sites", "dtype":"float32", "axis":"vertices", "dims":[]},
     {"name":"extras", "dtype":"float32", "axis":"boards", "dims":["outputs.extras"]},

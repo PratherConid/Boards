@@ -81,6 +81,10 @@ pub enum Teacher {
         policy: crate::ai::policy::Policy,
         encoder: Option<String>,
         model: Option<String>,
+        /// A match opponent can optimize a different objective than the
+        /// common one used to report the game. Self-play has just one.
+        #[serde(rename = "modelUtility", skip_serializing_if = "Option::is_none")]
+        model_utility: Option<crate::ai::utility::Options>,
     },
     Sample {
         algorithm: String,
@@ -107,6 +111,7 @@ pub struct Record {
     pub teachers: Vec<Teacher>,
     pub seat_players: Vec<usize>,
     pub plan: SearchPlan,
+    /// Objective of the terminal labels. A paired match never trains on them.
     pub utility: crate::ai::utility::Options,
     pub plies: usize,
     pub events: Vec<Event>,

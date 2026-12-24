@@ -64,6 +64,7 @@ impl Othello {
             extras: vec!["finish".into()],
             values: vec!["actor".into()],
             value_classes: vec![],
+            utilities: vec![],
             ownership: vec![],
         };
         Ok(Codec::new(

@@ -146,7 +146,8 @@ fn prospective_liberties_match_played_positions() {
             if p.result.is_some() {
                 break;
             }
-            let (values, at) = position(&game, &p);
+            let (forecast, at) = position(&game, &p);
+            let values = forecast.outcomes;
             assert_eq!(values.len(), count * (count - 1) / 2 * 3);
             crate::ai::check_probabilities(&values, 3).unwrap();
             let mut prior = Prior::new(&game, &p, &at);

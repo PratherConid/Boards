@@ -6,7 +6,8 @@ use super::{
     replay::{Decoded, Replay},
 };
 use crate::{ai::ports::horizons, Result};
-use serde_json::{json, Value};
+use serde::{ser::SerializeMap, Serializer};
+use serde_json::Value;
 use std::{
     collections::HashSet,
     io::{self, BufRead, Write},
@@ -18,7 +19,7 @@ pub struct Args {
     /// JSONL game records. Reads standard input when omitted.
     #[arg(long, value_name = "FILE")]
     input: Option<String>,
-    /// Include observations, policy labels and value targets.
+    /// Include observations and training targets. The values field holds terminal seat utilities.
     #[arg(long, conflicts_with = "extract")]
     features: bool,
     /// Write one game as a Boards save file.
@@ -99,8 +100,8 @@ pub fn run(args: Args) -> Result<()> {
         if extract.is_some() {
             snapshot = Some(super::branch::snapshot(&game));
         } else {
-            let summary = summary(&game, decoded);
-            writeln!(writer, "{summary}").map_err(|e| e.to_string())?;
+            write_summary(&mut writer, &game, decoded).map_err(|e| e.to_string())?;
+            writeln!(writer).map_err(|e| e.to_string())?;
         }
     }
     if seen.is_empty() {
@@ -115,14 +116,23 @@ pub fn run(args: Args) -> Result<()> {
     writer.flush().map_err(|e| e.to_string())
 }
 
-/// Flatten only for consumers of the standalone JSON command.
-fn summary(r: &Record, decoded: Option<Decoded>) -> Value {
-    let mut summary = json!({"index":r.index,"samples":r.samples(),
-        "utility":r.utility, "values":r.values});
+/// Serialize the original f32 labels directly, with the same precision as the
+/// trajectory. Only the standalone JSON command flattens decision prefixes.
+fn write_summary(
+    writer: &mut impl Write,
+    r: &Record,
+    decoded: Option<Decoded>,
+) -> serde_json::Result<()> {
+    let mut serializer = serde_json::Serializer::new(writer);
+    let mut summary = serializer.serialize_map(None)?;
+    summary.serialize_entry("index", &r.index)?;
+    summary.serialize_entry("samples", &r.samples())?;
+    summary.serialize_entry("utility", &r.utility)?;
+    summary.serialize_entry("values", &r.values)?;
     if let Some(decoded) = decoded {
         let mut policies = vec![];
-        summary["topology"] = json!(decoded.game.topology);
-        summary["contract"] = json!(decoded.contract);
+        summary.serialize_entry("topology", &decoded.game.topology)?;
+        summary.serialize_entry("contract", &decoded.contract)?;
         let mut values = vec![];
         let mut features = vec![];
         let mut temporal = vec![vec![]; horizons().len()];
@@ -137,12 +147,15 @@ fn summary(r: &Record, decoded: Option<Decoded>) -> Value {
                 }
             }
         }
-        summary["policyTargets"] = json!(policies);
-        summary["valueTargets"] = json!(values);
-        for ((name, _), rows) in horizons().iter().zip(temporal) {
-            summary["temporalTargets"][name] = json!(rows);
-        }
-        summary["features"] = json!(features);
+        let temporal = horizons()
+            .iter()
+            .map(|(name, _)| name)
+            .zip(temporal)
+            .collect::<std::collections::BTreeMap<_, _>>();
+        summary.serialize_entry("policyTargets", &policies)?;
+        summary.serialize_entry("valueTargets", &values)?;
+        summary.serialize_entry("temporalTargets", &temporal)?;
+        summary.serialize_entry("features", &features)?;
     }
-    summary
+    summary.end()
 }

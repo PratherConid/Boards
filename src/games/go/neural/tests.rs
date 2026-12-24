@@ -218,6 +218,64 @@ fn longer_observations_distinguish_superko_branches_without_changing_legality() 
 }
 
 #[test]
+fn neural_search_uses_the_utility_head_and_the_models_terminal_objective() {
+    use crate::ai::{Analysis, Prediction};
+    use std::rc::Rc;
+    for limit in [1, 2] {
+        let mut rules = config(3);
+        rules["turns"][0]["stones"] = json!([1]);
+        rules["maxPlies"] = json!(limit);
+        let game = Rc::new(Go::new(rules).unwrap());
+        let mut search = Analysis::new(game.as_ref()).unwrap();
+        let codec = game.encoder().configure(&game, &options(0), None).unwrap();
+        let mut model = json!(ModelSpec::new(codec.contract, single_color_matcher()).unwrap());
+        model["network"] = json!({"kind": "residual-graph-v1"});
+        assert_eq!(model["utility"]["staticUtilityMultiplier"], 1.);
+        model["utility"]
+            .as_object_mut()
+            .unwrap()
+            .remove("staticUtilityMultiplier");
+        assert!(ModelSpec::read(model.clone()).is_err());
+        model["utility"]["staticUtilityMultiplier"] = json!(0.25);
+        search.select(&game, "neural", Some(model)).unwrap();
+        let start = |search: &mut Analysis<Go>, utility| {
+            let settings =
+                serde_json::from_value(json!({"seed":1, "visits":1, "utility":utility})).unwrap();
+            search.start(
+                Rc::clone(&game),
+                game.initial().unwrap(),
+                0usize.into(),
+                settings,
+                1usize.into(),
+            )
+        };
+        assert!(start(&mut search, json!({"staticUtilityMultiplier":1})).is_err());
+        start(&mut search, json!({})).unwrap();
+        let prediction = || Prediction {
+            sites: vec![10., 0., 0., 0., 0., 0., 0., 0., 0.],
+            extras: vec![0.; 3],
+            // The rank head disagrees with the directly predicted utility.
+            values: vec![0., 0., 1.],
+            utilities: vec![0.25, -0.25],
+        };
+        let mut reply = search
+            .resume(1usize.into(), prediction(), 2usize.into())
+            .unwrap();
+        if limit == 1 {
+            // A single black stone scores all nine points against zero.
+            let margin = std::f64::consts::FRAC_2_PI * 1.5f64.atan();
+            let win = ((1. + 0.25 * margin) / 1.25) as f32;
+            assert_eq!(reply["values"], json!([win, -win]));
+        } else {
+            reply = search
+                .resume(2usize.into(), prediction(), 3usize.into())
+                .unwrap();
+            assert_eq!(reply["values"], json!([0.25, -0.25]));
+        }
+    }
+}
+
+#[test]
 fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
     use crate::ai::{Analysis, Prediction};
     use std::rc::Rc;
@@ -266,6 +324,7 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
             sites,
             extras: vec![0.; 3],
             values: vec![0., 1., 0.],
+            utilities: vec![0.25, -0.25],
         };
         let leaf = analysis
             .resume(2usize.into(), prediction, 3usize.into())

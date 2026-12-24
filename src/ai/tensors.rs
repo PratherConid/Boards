@@ -299,6 +299,8 @@ pub struct Prediction {
     pub sites: Vec<f32>,
     pub extras: Vec<f32>,
     pub values: Vec<f32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub utilities: Vec<f32>,
 }
 
 impl Prediction {
@@ -306,23 +308,30 @@ impl Prediction {
         if self.sites.len() != vertices
             || self.extras.len() != outputs.extras.len()
             || self.values.len() != outputs.value_width()?
+            || self.utilities.len() != outputs.utilities.len()
             || !self.sites.iter().chain(&self.extras).all(|x| x.is_finite())
         {
             return Err("Invalid neural policy or output shape.".into());
         }
         if !outputs.value_classes.is_empty() {
             super::utility::check_probabilities(&self.values, outputs.value_classes.len())?;
-            return Ok(self);
+        } else {
+            Self::check_scalars(&mut self.values)?;
         }
+        Self::check_scalars(&mut self.utilities)?;
+        Ok(self)
+    }
+
+    fn check_scalars(values: &mut [f32]) -> Result<()> {
         // ONNX Runtime's float32 tanh can overshoot ±1 by two ULPs.
         // Enforce the exact utility range before caching or backing up.
-        for value in &mut self.values {
+        for value in values {
             if !value.is_finite() || value.abs() > 1. + 2. * f32::EPSILON {
                 return Err("Invalid neural seat value.".into());
             }
             *value = value.clamp(-1., 1.);
         }
-        Ok(self)
+        Ok(())
     }
 
     pub fn masked(&self, actions: &[usize]) -> Result<Vec<f32>> {

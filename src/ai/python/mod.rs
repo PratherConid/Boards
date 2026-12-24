@@ -153,7 +153,10 @@ impl Predictor {
         let outputs = &model.spec.contract.layout.outputs;
         let extras = outputs.extras.len();
         let values = outputs.value_width()?;
-        let expected = (n + b * (extras + values)) * 4;
+        let utilities = outputs.utilities.len();
+        let value_start = n + b * extras;
+        let utility_start = value_start + b * values;
+        let expected = (utility_start + b * utilities) * 4;
         let payload = self.0.exchange(expected)?;
         if payload.len() != expected {
             return Err("Prediction size does not match the batch.".into());
@@ -173,7 +176,8 @@ impl Predictor {
                 let prediction = Prediction {
                     sites: slice(offset, vertices),
                     extras: slice(n + i * extras, extras),
-                    values: slice(n + b * extras + i * values, values),
+                    values: slice(value_start + i * values, values),
+                    utilities: slice(utility_start + i * utilities, utilities),
                 };
                 offset += vertices;
                 prediction.checked(outputs, vertices).map(T::from)

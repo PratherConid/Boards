@@ -26,7 +26,7 @@ def replay_inputs(replay):
 def check_transport(case, model, positions):
     import torch
     from portable import probe
-    from ports import OUTPUTS, input_names, resolve
+    from ports import input_names, output_names, resolve
     from serve import Portable, PyTorch
 
     path = model.with_suffix(".onnx")
@@ -59,5 +59,5 @@ def check_transport(case, model, positions):
         for (_, expected), raw in zip(browser, json.loads(reply.stdout), strict=True):
             # JSON drops the float type for whole numbers, including Othello's zero pass logits.
             result = [torch.tensor(raw[k], dtype=t.dtype).reshape_as(t)
-                      for k, t in zip(OUTPUTS, expected, strict=True)]
+                      for k, t in zip(output_names(spec), expected, strict=True)]
             compare(expected, result)

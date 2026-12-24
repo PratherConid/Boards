@@ -19,7 +19,7 @@ const model = protobuf.parse(`
 `).root.lookupType("Model");
 
 const spec = {
-  format: "boards-model-v3", game: "othello", rulesRevision: 1, encoder: "othello-v1",
+  format: "boards-model-v4", game: "othello", rulesRevision: 1, encoder: "othello-v1", utility: {},
   gameConfigMatcher: { dimensions: { kind: "any" } },
   network: { kind: "pointwise-v1", width: 1 },
   layout: {
