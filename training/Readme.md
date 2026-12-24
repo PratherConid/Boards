@@ -777,17 +777,17 @@ Set `--nn-server-threads N` for the number of concurrent inference workers **per
 
 By default all workers use `--device` (`cpu` or `cuda`). With `--device cuda`, `--selfplay-gpus 0,1` assigns workers to visible CUDA devices in round-robin order. Specify at least as many workers as list entries. Indices follow `CUDA_VISIBLE_DEVICES`. The learner stays on the default CUDA device. Automatic promotion matches and export checks still use CPU. A standalone ONNX match on CUDA requires the CUDA execution provider.
 
-Start with one inference worker per GPU. With two GPUs, raising `--nn-server-threads` to 4 assigns the workers to devices 0, 1, 0, 1. You can change these flags when resuming. Uniform games need no inference workers.
+With `--selfplay-gpus 0,1 --nn-server-threads 4`, the four inference workers use devices 0, 1, 0, 1. You can change these flags when resuming. Uniform games need no inference workers.
 
 Each game can have one pending request. Workers take ready rows from a shared FIFO for their model. A worker starts as soon as one request is ready, without waiting for a full batch. Requests with identical inputs occupy separate rows. `--batch-size` caps rows per batch, and `--batch-mib` caps packed input bytes per batch (default 32 MiB). A row that would overflow the batch stays first in line. The optional `--inference-timeout-ms` applies to loading a model or exchanging one batch, excluding idle time. Keep total AI parallelism on this laptop [below 16](../Architecture.md#contract-checks), including library threads.
 
 The `inference` report gives per-model totals and a `workers` array in assignment order. `evaluated` counts rows, `batchSizes` counts batches by size and `meanQueueUs` averages the delay before each row starts evaluation. `forwardUs` includes packing, transport and inference. The total sums overlapping worker times. Use `playingSeconds` for elapsed play or `seconds` to include model loading.
 
-Adding workers can shrink batches. Compare elapsed play time and `meanBatch` on the intended workload. Task seeds stay fixed, but batch shapes can change floating-point results enough to alter a search. Use `--batch-size 1` to isolate that effect when debugging.
+Tune `--nn-server-threads` and `--batch-size` together. A worker that takes a large batch can leave few requests for the others. Compare evaluations per second, elapsed play time and the `batchSizes` distribution on the intended workload. Task seeds stay fixed, but batch shapes can change floating-point results enough to alter a search. Use `--batch-size 1` to isolate that effect when debugging.
 
 ### Go CNN on a server with about 100 CPU cores and two GPUs
 
-Use this command on a **Linux server with roughly 100 CPU cores and two CUDA GPUs**. The 128 search workers can keep up to 512 games live. Each GPU gets one inference worker with a maximum batch of 128. The learner trains on GPU 0. Keep the trainer running across iterations so unfinished games can continue after each update.
+Use this command on a **Linux server with roughly 100 CPU cores and two CUDA GPUs**. The 128 search workers run up to four games each, for 512 concurrent games. Each GPU runs two inference workers, each with a batch limit of 128. The learner trains on GPU 0. Keep the trainer running across iterations so unfinished games can continue after each update.
 
 For a **24-hour active-time budget**, run the command under a detached supervisor that enforces the budget. The large iteration limit lets the supervisor control the duration. If launching directly, choose a practical `--iterations` limit and a fresh run directory. The command alone has no time limit.
 
@@ -797,7 +797,7 @@ CUDA_VISIBLE_DEVICES=0,1 ./target/release/boards-ai train \
   --python /workspace/Boards/.venv/bin/python \
   --run /workspace/Boards/checkpoints/go-cnn/run \
   --config training/go-cnn-run.json \
-  --device cuda --selfplay-gpus 0,1 --nn-server-threads 2 \
+  --device cuda --selfplay-gpus 0,1 --nn-server-threads 4 \
   --workers 128 --games-per-worker 4 --batch-size 128 \
   --iterations 1000000 --verbosity 2 --progress-seconds 30
 ```
