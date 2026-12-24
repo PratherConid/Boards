@@ -1,4 +1,4 @@
-//! Resolve the Go vertex channels once per codec. All draws for a model use
+//! Resolve the Go vertex channels once per encoder. All draws for a model use
 //! its saved bound, even when their Cleg programs produce different sizes.
 use super::{
     bits, clamp_scale, color_fields, reserve_history, Descriptor, InputLayout, Result, State,

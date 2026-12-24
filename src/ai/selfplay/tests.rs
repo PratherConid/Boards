@@ -30,7 +30,7 @@ fn root_temperatures_halve_the_gap_after_sqrt_area_and_cheap_roots_stay_clean() 
             complete: None,
         },
         edges: vec![edge(0, 0.1, None), edge(1, 0.8, None), edge(2, 0.1, None)],
-        estimate: crate::ai::Estimate::seats(vec![0.]),
+        estimate: crate::ai::Estimate::projected(vec![0.], vec![]),
         visits: 0,
     });
     let mut rng = Sampler(19);
@@ -54,7 +54,7 @@ fn root_temperatures_halve_the_gap_after_sqrt_area_and_cheap_roots_stay_clean() 
         branch: Branch::Terminal { winner: Some(0) },
         edges: vec![],
         visits: 10,
-        estimate: crate::ai::Estimate::seats(vec![1.]),
+        estimate: crate::ai::Estimate::projected(vec![1.], vec![]),
     });
     let policy = Policy::default();
     assert_eq!(full.select(&tree.nodes, &mut rng, &policy), 1);
@@ -64,7 +64,7 @@ fn root_temperatures_halve_the_gap_after_sqrt_area_and_cheap_roots_stay_clean() 
         branch: Branch::Terminal { winner: None },
         edges: vec![],
         visits: 1,
-        estimate: crate::ai::Estimate::seats(vec![-1.]),
+        estimate: crate::ai::Estimate::projected(vec![-1.], vec![]),
     });
     assert_eq!(full.select(&tree.nodes, &mut rng, &policy), 2);
 }

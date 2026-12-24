@@ -23,7 +23,7 @@ from ports import input_names
 class Training(RunnerCase):
     def test_mixed_graphs_are_independent_and_equivariant(self):
         layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
-                  "outputs": {"extras": ["finish"], "values": ["actor"], "ownership": []}}
+                  "outputs": {"extras": ["finish"], "pairwiseAhead": ["pair.0.1"], "utilities": [], "ownership": []}}
         torch.manual_seed(27)
         network = GraphNetwork(layout, 16, 2, False).eval()
         inputs = sample(layout["inputs"], (1, 4, 2))
@@ -50,7 +50,7 @@ class Training(RunnerCase):
         cfg["network"] = resolve(dict(cfg["network"], width=1, kernelSize=5), cfg["grid"],
                                  ownership=False, temporal=False)
         cfg["layout"] = {"inputs": {"vertex": ["x"], "global": ["turn"]},
-                         "outputs": {"extras": ["finish"], "values": ["actor"], "ownership": []}}
+                         "outputs": {"extras": ["finish"], "pairwiseAhead": ["pair.0.1"], "utilities": [], "ownership": []}}
         model = create_model(cfg)
         with torch.no_grad():
             model.conv_spatial.weight.zero_()
@@ -106,8 +106,8 @@ class Training(RunnerCase):
 
     def test_grid_slots_preserve_vertices_and_isolate_boards(self):
         layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
-                  "outputs": {"extras": ["stone", "finish"], "values": ["a", "b"],
-                              "ownership": ["empty", "a", "b"]}}
+                  "outputs": {"extras": ["stone", "finish"], "pairwiseAhead": ["pair.0.1"],
+                              "utilities": [], "ownership": ["empty", "a", "b"]}}
         for sides in ([5, 3], [2, 3, 6]):
             with self.subTest(sides=sides):
                 grid = dict(sideLens=sides, embedScale=1, connPx=2)
@@ -207,22 +207,22 @@ class Training(RunnerCase):
     def test_sparse_policy_mask_and_temporal_gradients(self):
         cfg = small_go()
         layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
-                  "outputs": {"extras": ["finish"], "values": ["ab", "ac", "bc"],
-                              "valueClasses": ["ahead", "tied", "behind"], "utilities": ["a", "b", "c"],
+                  "outputs": {"extras": ["finish"], "pairwiseAhead": ["ab", "ac", "bc"],
+                              "utilities": ["a", "b", "c"],
                               "ownership": ["empty", "a", "b"]}}
         spec = dict(layout=layout, network=dict(cfg["network"], auxiliary=True, temporal=True))
         model = create_model(spec)
         inputs = dict(zip(input_names(spec), probe(spec, (3, 4)), strict=True))
         batch = Batch(inputs, dict(legal=torch.tensor([0, 7, 4, 6]), sample=torch.tensor([0, 0, 1, 1]),
                                    target=torch.full((4,), 0.5), weight=torch.ones(2),
-                                   outcomes=torch.eye(3).repeat(2, 1, 1), temporal=torch.full((2, 3, 3, 3), 1/3),
+                                   pairwiseAhead=torch.eye(3).repeat(2, 1, 1), temporal=torch.full((2, 3, 3, 3), 1/3),
                                    utilities=torch.tensor([[0.9, -0.2, -0.7], [-0.3, 0.7, -0.4]]),
                                    owner=torch.zeros(7, dtype=torch.long)))
         output = model(*batch.inputs)
-        probabilities = output.outcomes()
+        probabilities = output.inference()[2]
         torch.testing.assert_close(probabilities.sum(-1), torch.ones(2, 3))
         expected = -probabilities.diagonal(dim1=1, dim2=2).log().mean(1)
-        torch.testing.assert_close(batch.losses(output)["value"], expected)
+        torch.testing.assert_close(batch.losses(output)["pairwiseAhead"], expected)
         self.assertEqual(output.utilities.shape, (2, 3))
         self.assertTrue((output.utilities.abs() <= 1).all())
         expected = (output.utilities - batch.utilities).square().mean(1)
@@ -235,10 +235,10 @@ class Training(RunnerCase):
         serving = model(*batch.inputs, ownership=False, temporal=False)
         self.assertIsNone(serving.ownership)
         self.assertIsNone(serving.temporal)
-        torch.testing.assert_close(serving.values, output.values)
+        torch.testing.assert_close(serving.pairwise_ahead, output.pairwise_ahead)
         torch.testing.assert_close(serving.utilities, output.utilities)
-        with self.assertRaisesRegex(ValueError, "Value head"):
-            batch.losses(output._replace(values=output.values[:, :1]))
+        with self.assertRaisesRegex(ValueError, "pairwiseAhead"):
+            batch.losses(output._replace(pairwise_ahead=output.pairwise_ahead[:, :1]))
         mask = torch.ones(output[0].numel() + output[1].numel(), dtype=torch.bool)
         mask[batch.legal] = False
         self.assertTrue(mask.any())
@@ -303,25 +303,46 @@ class Training(RunnerCase):
         self.assertEqual(positions.keys(), {16, 20})
         check_transport(self, run / "models/000002", positions.values())
 
-    def test_latest_teacher_on_multiplayer_cnn(self):
+    @staticmethod
+    def cnn_for_seats(colors):
         cfg = small_go(cnn=True)
         cfg.pop("encoderOptions")  # The starter masks describe two seats and two colors.
-        cfg["network"]["layers"] = 3
+        n = len(colors)
         game = cfg["sources"][0]["gameConfigGenerator"]
-        game["rules"].update(seatCount=3, colorCount=3, turnCount=3, stones=["#112233", "#334455", "#667788"],
-                             komi=[0, 0, 0],
-                             turns=[{"player": i, "stones": [i + 1]} for i in range(3)])
-        game["rules"]["scoring"] = [
-            dict(territory=row, stones=row, captures=[[0] * 3] * 3)
-            for row in ([1, 0, 0], [0, 1, 0], [0, 0, 1])
-        ]
+        game["rules"].update(seatCount=n, colorCount=n, turnCount=n, stones=colors, komi=[0] * n,
+                             turns=[{"player": i, "stones": [i + 1]} for i in range(n)])
+        scoring = game["rules"]["scoring"] = []
+        for i in range(n):
+            row = [int(i == j) for j in range(n)]
+            scoring.append(dict(territory=row, stones=row, captures=[[0] * n] * n))
         game["board"]["source"] = "rectB(4, 5);"
         cfg["grid"] = {"sideLens": [4, 5]}
         matcher = cfg["gameConfigMatcher"]
         matcher["board"]["cleg"] = ["rectB(4, 5);", "rectB(randInt(4, 8), 5);"]
-        matcher["rules"].update(seatCount=3, colorCount=3, turnCount=3)
+        matcher["rules"].update(seatCount=n, colorCount=n, turnCount=n)
         for field in ("turns", "scoring", "komi", "playerLimits", "globalLimits"):
             matcher["rules"][field] = {"kind": "any"}
+        return cfg
+
+    def test_solo_has_no_outcome_predictions(self):
+        cfg = self.cnn_for_seats(["#112233"])
+        cfg["training"]["minRows"] = 1
+        cfg["search"].update(games=2, visits=2)
+        run = self.train("solo", cfg, "--iterations", 2)
+        self.assertFalse(load(run / "run.json")["spec"]["network"]["temporal"])
+        self.assertEqual(set(metrics(run, 2)["training"]["headSums"]), {"policy", "ownership"})
+        summary = self.invoke("replay", "--input", trajectory(run, 2), "--features", "--learner", run / "run.json")
+        replay = json.loads(summary.splitlines()[0])
+        heads = replay["contract"]["layout"]["outputs"]
+        self.assertEqual(heads["pairwiseAhead"], [])
+        self.assertEqual(heads["utilities"], [])
+        self.assertEqual(replay["pairwiseAhead"], [])
+        self.assertEqual(len(replay["utilities"]), 1)  # The rules still score the game.
+        check_transport(self, run / "models/000002", [replay_inputs(replay)])
+
+    def test_latest_teacher_on_multiplayer_cnn(self):
+        cfg = self.cnn_for_seats(["#112233", "#334455", "#667788"])
+        cfg["network"]["layers"] = 3
         cfg["training"].update(minRows=1, expandWindowPerRow=0, savesEvery=2, averageDecay=0)
         run = self.train("multi", cfg, "--iterations", 3)
         first = metrics(run, 1)
@@ -336,6 +357,20 @@ class Training(RunnerCase):
         for ext in ("pt", "onnx"):
             self.assertEqual(sorted(p.stem for p in (run / "models").glob(f"*.{ext}")), ["000002", "000003"])
         self.assertEqual(set(torch.load(run / "trainer/optimizer.pt", weights_only=True)), {"optimizer"})
+
+    def test_othello_pointwise_exports_one_pair(self):
+        cfg = load(ROOT / "training/othello-run.json")
+        cfg["sources"][0]["gameConfigGenerator"]["dimensions"] = dict(width=4, height=4)
+        cfg["search"] = dict(games=1, visits=2, cheapProbability=0)
+        cfg["training"].update(minRows=1, steps=1, batch=2, validation=0)
+        run = self.train("othello", cfg, "--iterations", 2)
+        spec = load(run / "run.json")["spec"]
+        self.assertEqual(spec["layout"]["inputs"]["global"], ["actor"])
+        self.assertEqual(spec["layout"]["outputs"], dict(extras=["finish"], pairwiseAhead=["pair.0.1"],
+                                                        utilities=[], ownership=[]))
+        replay = json.loads(self.invoke("replay", "--input", trajectory(run, 2), "--features"))
+        self.assertEqual({f["context"][0] for f in replay["features"]}, {0, 1})
+        check_transport(self, run / "models/000002", [replay_inputs(replay)])
 
     def test_match_coverage_is_independent_of_training_weights(self):
         cfg = load(ROOT / "training/othello-run.json")

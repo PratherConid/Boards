@@ -1,6 +1,8 @@
 //! Select a learner's observation independently of the players doing the search.
 use crate::{
-    ai::{grid::GridSpec, model::EncoderOptions, Codec, Contract, Encoder, Evaluate, Registry},
+    ai::{
+        grid::GridSpec, model::EncoderOptions, BoundEncoder, Contract, Encoder, Evaluate, Registry,
+    },
     Result,
 };
 use std::num::NonZeroU64;
@@ -83,7 +85,7 @@ impl EncoderArgs {
         game: &G,
         registry: &Registry<G>,
         fallback: Option<(&str, &EncoderOptions)>,
-    ) -> Result<Codec<G>> {
+    ) -> Result<BoundEncoder<G>> {
         let (encoder, options) = self.select(registry, fallback)?;
         encoder
             .ok_or("No encoder for this game.")?
@@ -99,7 +101,7 @@ impl EncoderArgs {
     ) -> Result<(Option<String>, EncoderOptions)> {
         let fallback = teacher.map(|m| (m.encoder.as_str(), &m.encoder_options));
         let (encoder, mut options) = self.select(registry, fallback)?;
-        // A neural teacher already validated its own codec and grid on binding.
+        // A neural teacher already validated its own encoder and grid on binding.
         // Check only learner requirements that differ from the teacher's.
         if let Some(encoder) = encoder {
             if fallback != Some((encoder.id, &options)) {

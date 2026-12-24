@@ -18,7 +18,7 @@ mod scoring;
 #[cfg(test)]
 pub(crate) use scoring::Scoring;
 mod utility;
-pub(crate) use utility::{pairs, GoScores, GoUtility};
+pub(crate) use utility::{GoScores, GoUtility};
 #[cfg(test)]
 mod tests;
 

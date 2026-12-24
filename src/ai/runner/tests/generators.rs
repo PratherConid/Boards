@@ -261,8 +261,8 @@ fn go_scores_the_tighter_ply_limit_and_replays_the_absolute_rule() {
         assert_eq!(result.winners, [crate::Id::from(winner)]);
         let margin = (9.0 - komi as f64).abs() / 6.;
         let value = (0.5 + margin.atan() / std::f64::consts::PI) as f32;
-        assert_eq!(record.values[winner], value);
-        assert_eq!(record.values[1 - winner], -value);
+        assert_eq!(record.utilities[winner], value);
+        assert_eq!(record.utilities[1 - winner], -value);
         assert_eq!(record.ownership.as_ref().unwrap().len(), 9);
         replay::validate(&record).unwrap();
         regenerate::check(&round.options.pool, &record).unwrap();

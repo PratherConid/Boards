@@ -6,8 +6,8 @@ fn history_counts_every_action_and_only_the_consumed_draft() {
     let game = Go::new(config(3)).unwrap();
     let mut opts = options(1);
     opts.insert("pastAction".into(), json!(5));
-    let codec = game.encoder().configure(&game, &opts, None).unwrap();
-    let layout = &codec.contract.layout;
+    let bound = game.encoder().configure(&game, &opts, None).unwrap();
+    let layout = &bound.contract.layout;
     let stride = layout.inputs.vertex.len();
     let first = channel(&layout.inputs.vertex, "pastAction.1");
     let extras = channel(&layout.inputs.global, "pastAction.1.stone.1");
@@ -21,7 +21,7 @@ fn history_counts_every_action_and_only_the_consumed_draft() {
 
     // Read each lag back in policy order: sites 0..9, colors 9 and 10, Finish 11.
     let check = |p, draft: &[usize], newest_first: &[usize]| {
-        let x = codec.features(&game, p, draft).unwrap();
+        let x = bound.features(&game, p, draft).unwrap();
         for k in 0..5 {
             let sites = x.nodes.chunks_exact(stride).map(|row| row[first + k]);
             let offset = extras + 3 * k;
@@ -50,14 +50,14 @@ fn self_capture_preserves_the_action_even_when_the_board_is_unchanged() {
     rules["allowSuicide"] = json!(true);
     let game = Go::new(rules).unwrap();
     let opts = [("pastAction".into(), json!(2))].into_iter().collect();
-    let codec = game.encoder().configure(&game, &opts, None).unwrap();
-    let channels = &codec.contract.layout.inputs.vertex;
+    let bound = game.encoder().configure(&game, &opts, None).unwrap();
+    let channels = &bound.contract.layout.inputs.vertex;
     let previous = channel(channels, "pastAction.2");
     let start = game.initial().unwrap();
     for site in [0, 1] {
         let next = play(&game, &start, &[site]);
         assert_eq!(start.state.world.cells(), next.state.world.cells());
-        let x = codec.features(&game, &next, &[]).unwrap();
+        let x = bound.features(&game, &next, &[]).unwrap();
         assert_eq!(x.nodes[site * channels.len() + previous], 1.);
         assert_eq!(x.nodes[(1 - site) * channels.len() + previous], 0.);
     }

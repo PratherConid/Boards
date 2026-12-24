@@ -9,7 +9,7 @@ use super::{
 };
 use crate::ai::tensors::StaticInputs;
 use crate::{
-    ai::{Codec, Contract, Evaluate, ModelSpec, Registry, Utility},
+    ai::{BoundEncoder, Contract, Evaluate, ModelSpec, Registry, Utility},
     GameOperation, Result,
 };
 use serde_json::json;
@@ -30,8 +30,12 @@ pub(super) struct Replay<'a> {
 
 impl Replay<'_> {
     /// A learner defines its complete input. Explicit settings re-encode old
-    /// records. Without either override, reproduce the recorded codec.
-    fn codec<G: Evaluate>(&self, game: &G, registry: &Registry<G>) -> Result<Option<Codec<G>>> {
+    /// records. Without either override, reproduce the recorded encoder.
+    fn bound_encoder<G: Evaluate>(
+        &self,
+        game: &G,
+        registry: &Registry<G>,
+    ) -> Result<Option<BoundEncoder<G>>> {
         if let Some(spec) = self.learner {
             if self.record.utility != spec.utility {
                 return Err("Record and learner use different game utility settings.".into());
@@ -39,13 +43,13 @@ impl Replay<'_> {
             let encoder = registry
                 .training_encoder(Some(&spec.contract.encoder))?
                 .ok_or("No encoder for this learner.")?;
-            let codec = encoder.bind(game, spec)?;
+            let bound = encoder.bind(game, spec)?;
             if !self.features {
-                if let Some(grid) = &codec.contract.grid {
+                if let Some(grid) = &bound.contract.grid {
                     grid.check(&game.info().board)?;
                 }
             }
-            return Ok(Some(codec));
+            return Ok(Some(bound));
         }
         if !self.features && !self.encoder.specified() {
             return Ok(None);
@@ -105,7 +109,9 @@ impl GameOperation for Replay<'_> {
                 return Err("Unexpected teacher for scheduled game.".into());
             }
         }
-        let encoding = self.codec(&game, &registry)?.filter(|_| self.features);
+        let encoding = self
+            .bound_encoder(&game, &registry)?
+            .filter(|_| self.features);
         let utility = G::Utility::read(&r.utility)?;
         if r.utility != utility.settings() {
             return Err("Incomplete game utility settings.".into());
@@ -117,9 +123,9 @@ impl GameOperation for Replay<'_> {
             let mut rows = vec![];
             let next = audit
                 .advance(&game, &p, node, event, |draft, legal, policy| {
-                    if let Some(codec) = &encoding {
+                    if let Some(bound) = &encoding {
                         rows.push(Row {
-                            features: codec.features(&game, &p, draft)?,
+                            features: bound.features(&game, &p, draft)?,
                             prefix: draft.len(),
                             policy: legal.into_iter().zip(policy.iter().copied()).collect(),
                         });
@@ -128,7 +134,7 @@ impl GameOperation for Replay<'_> {
                 })
                 .map_err(|e| format!("Event {node}: {e}"))?;
             if !rows.is_empty() {
-                groups.push((node, p.actor.index(), rows));
+                groups.push((node, rows));
             }
             p = next;
         }
@@ -137,24 +143,23 @@ impl GameOperation for Replay<'_> {
         let terminal = utility.terminal(&game, &p, result);
         if r.plies != p.ply
             || r.result.as_ref() != Some(result)
-            || r.values != terminal.utilities
+            || r.utilities != terminal.utilities
             || r.ownership != game.terminal_data(&p).ownership
         {
             return Err("Terminal result, utility or labels do not match the replay.".into());
         }
-        let Some(codec) = encoding else {
+        let Some(bound) = encoding else {
             return Ok(None);
         };
         let board = &game.info().board;
         Ok(Some(Decoded {
             game: GameRecord::finish(
                 r,
-                terminal.targets(),
-                &codec.head,
-                StaticInputs::new(board, codec.contract.grid.as_ref())?,
+                terminal,
+                StaticInputs::new(board, bound.contract.grid.as_ref())?,
                 groups,
             ),
-            contract: codec.contract,
+            contract: bound.contract,
         }))
     }
 }

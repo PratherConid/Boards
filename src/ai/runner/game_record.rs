@@ -1,20 +1,19 @@
 //! Finalized supervision. Each game owns its static inputs and final labels,
-//! each trained decision owns its value targets, and each non-forced prefix
+//! each trained decision owns its temporal targets, and each non-forced prefix
 //! owns just its observation and sparse policy.
 use super::record::{Decision as SearchDecision, Record};
-use crate::ai::{tensors::StaticInputs, Features, ValueHead};
+use crate::ai::{tensors::StaticInputs, Estimate, Features};
 
 pub struct GameRecord {
     pub topology: StaticInputs,
     pub owner: Vec<i64>,
-    /// Terminal search objective, once per game in absolute seat order.
-    pub utilities: Vec<f32>,
+    /// Final comparisons and utilities are always in fixed seat order.
+    pub terminal: Estimate,
     pub decisions: Vec<Decision>,
 }
 
 pub struct Decision {
     pub rows: Box<[Row]>,
-    pub outcomes: Box<[f32]>,
     pub temporal: Box<[f32]>,
     pub phase: usize,
 }
@@ -49,17 +48,21 @@ impl GameRecord {
     /// A rule event or a second action in a move never advances a horizon.
     pub fn finish(
         record: &Record,
-        terminal: &[f32],
-        head: &ValueHead,
+        terminal: Estimate,
         topology: StaticInputs,
-        groups: Vec<(usize, usize, Vec<Row>)>,
+        groups: Vec<(usize, Vec<Row>)>,
     ) -> Self {
         let sites = topology.vertices();
         let mut horizons: Vec<_> = crate::ai::ports::horizons()
             .iter()
             .map(|(_, k)| Horizon {
                 now: 1. / (1. + sites as f64 * k),
-                future: terminal.iter().copied().map(f64::from).collect(),
+                future: terminal
+                    .pairwise_ahead
+                    .iter()
+                    .copied()
+                    .map(f64::from)
+                    .collect(),
             })
             .collect();
         let mut decisions = Vec::with_capacity(groups.len());
@@ -67,26 +70,23 @@ impl GameRecord {
         let total = record.searches.iter().sum::<u64>() as usize;
         let mut turn = total;
         for (node, event) in record.events.iter().enumerate().rev() {
-            let Some(SearchDecision::Search { outcomes, .. }) =
+            let Some(SearchDecision::Search { pairwise_ahead, .. }) =
                 event.trace.as_ref().map(|t| &t.decision)
             else {
                 continue;
             };
             turn -= 1;
             for h in &mut horizons {
-                h.observe(outcomes);
+                h.observe(pairwise_ahead);
             }
-            if let Some((_, actor, rows)) = groups.next_if(|(index, ..)| *index == node) {
-                // Actor-relative heads pick a seat only after smoothing. All
-                // the prefixes in a decision share the actor and value labels.
+            if let Some((_, rows)) = groups.next_if(|(index, _)| *index == node) {
                 let temporal = horizons
                     .iter()
-                    .flat_map(|h| head.target(&h.future, actor))
+                    .flat_map(|h| &h.future)
                     .map(|&v| v as f32)
                     .collect();
                 decisions.push(Decision {
                     rows: rows.into_boxed_slice(),
-                    outcomes: head.target(terminal, actor).into(),
                     temporal,
                     // Center each decision in its third of the searched continuation.
                     phase: (2 * turn + 1) * 3 / (2 * total),
@@ -103,7 +103,7 @@ impl GameRecord {
         Self {
             topology,
             owner,
-            utilities: record.values.clone(),
+            terminal,
             decisions,
         }
     }

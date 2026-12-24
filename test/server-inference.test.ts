@@ -25,7 +25,7 @@ test("server play and review share a loading predictor across search cancellatio
     assert.equal(bytes, file.bytes);
     return {
       async predict(input) {
-        return JSON.stringify({ sites: JSON.parse(input).degree, extras: [0], values: [0.3] });
+        return JSON.stringify({ sites: JSON.parse(input).degree, extras: [0], pairwiseAhead: [0.65, 0, 0.35] });
       },
       async close() { closes++; },
     };

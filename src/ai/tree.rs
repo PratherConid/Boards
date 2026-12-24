@@ -62,10 +62,11 @@ impl Node {
         evaluator: &mut Scorer<G>,
     ) -> Result<Self> {
         let neutral = || {
-            let values = G::Utility::neutral(game.info().seats.len());
-            evaluator
-                .utility
-                .project(game, position, super::Forecast::outcomes(values))
+            evaluator.utility.project(
+                game,
+                position,
+                super::Forecast::uniform(game.info().seats.len()),
+            )
         };
         let mut node = Self {
             branch: Branch::Terminal { winner: None },

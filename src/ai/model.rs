@@ -5,7 +5,7 @@ use crate::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub(super) const FORMAT: &str = "boards-model-v4";
+pub(super) const FORMAT: &str = "boards-model-v5";
 
 pub type EncoderOptions = serde_json::Map<String, Value>;
 
@@ -23,34 +23,18 @@ pub struct InputLayout {
     pub global: Vec<String>,
 }
 
-/// The policy always has one score per vertex. Only the remaining action
-/// names, outcome channels, utility targets and ownership classes depend on the game.
+/// Sites always have one policy logit each. Other heads list their ordered
+/// channels explicitly. An empty list omits that tensor from the network.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
-#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OutputLayout {
     pub extras: Vec<String>,
-    /// One scalar per entry, or a distribution over the named classes.
-    pub values: Vec<String>,
-    #[serde(
-        rename = "valueClasses",
-        default,
-        skip_serializing_if = "Vec::is_empty"
-    )]
-    pub value_classes: Vec<String>,
+    /// One [ahead, tied, behind] distribution per unordered pair in seat order.
+    pub pairwise_ahead: Vec<String>,
     /// A separate scalar per seat when outcome probabilities alone do not
     /// determine the utility. The model fixes the objective for these values.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub utilities: Vec<String>,
     pub ownership: Vec<String>,
-}
-
-impl OutputLayout {
-    pub fn value_width(&self) -> Result<usize> {
-        self.values
-            .len()
-            .checked_mul(self.value_classes.len().max(1))
-            .ok_or_else(|| "Value head is too large.".into())
-    }
 }
 
 /// An encoder can describe the tensors for a game without claiming that a
@@ -120,12 +104,9 @@ impl ModelSpec {
             || contract.encoder.is_empty()
             || contract.layout.inputs.vertex.is_empty()
             || contract.layout.outputs.extras.last().map(String::as_str) != Some("finish")
-            || contract.layout.outputs.values.is_empty()
-            || contract.layout.outputs.value_classes.len() == 1
         {
             return Err("Unknown or incomplete model specification.".into());
         }
-        contract.layout.outputs.value_width()?;
         if let Some(grid) = &contract.grid {
             grid.shape()?;
         }

@@ -2,7 +2,7 @@
 //! turn it into a concrete player identity.
 use super::record::Teacher;
 use crate::{
-    ai::{policy::Policy, Evaluate, Evaluation, MoveSampler, Registration, Registry, Utility},
+    ai::{policy::Policy, Evaluate, Evaluation, MoveSampler, Registration, Registry},
     game::Position,
     Result,
 };
@@ -16,7 +16,7 @@ fn uniform<G: Evaluate>(
     _: &[usize],
     actions: &[usize],
 ) -> Evaluation {
-    Evaluation::uniform(G::Utility::neutral(game.info().seats.len()), actions)
+    Evaluation::uniform(game.info().seats.len(), actions)
 }
 
 /// The runner adds one training baseline without changing the game's interactive

@@ -1,6 +1,6 @@
 use super::*;
 use crate::ai::{
-    Codec, Encoder, Encoding, Features, GameConfigMatcher, InputLayout, OutputLayout, ValueHead,
+    BoundEncoder, Encoder, Encoding, Features, GameConfigMatcher, InputLayout, OutputLayout,
 };
 
 // A single declaration fixes both the encoded order and the public names.
@@ -30,7 +30,7 @@ channels! {
 }
 
 impl Othello {
-    const ENCODER: &'static str = "othello-v1";
+    const ENCODER: &'static str = "othello-v2";
 
     /// The channel layout is the same for every width and height.
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
@@ -38,7 +38,7 @@ impl Othello {
         request: crate::ai::ModelRequest<'_>,
     ) -> Result<crate::ai::Contract> {
         let encoding = request.encoding(GameId::Othello.into(), REVISION, Self::ENCODER, None)?;
-        Ok(Self::codec(encoding)?.contract)
+        Ok(Self::build_encoder(encoding)?.contract)
     }
 
     pub(super) fn encoder(&self) -> Encoder<Self> {
@@ -48,29 +48,28 @@ impl Othello {
             self.info.version,
             Self::ENCODER,
             move |m| matches!(m, GameConfigMatcher::Othello(filter) if filter.matches(grid)),
-            Self::codec,
+            Self::build_encoder,
         )
     }
 
-    fn codec(encoding: Encoding<'_>) -> Result<Codec<Self>> {
+    fn build_encoder(encoding: Encoding<'_>) -> Result<BoundEncoder<Self>> {
         if !encoding.options.is_empty() {
             return Err("The Othello encoder takes no options.".into());
         }
         let inputs = InputLayout {
             vertex: CHANNELS.iter().map(|&name| name.into()).collect(),
-            global: vec![],
+            // Vertex features describe the actor, pairwiseAhead always compares seats 0 and 1.
+            global: vec!["actor".into()],
         };
         let outputs = OutputLayout {
             extras: vec!["finish".into()],
-            values: vec!["actor".into()],
-            value_classes: vec![],
+            pairwise_ahead: crate::ai::pairwise::channels(2),
             utilities: vec![],
             ownership: vec![],
         };
-        Ok(Codec::new(
+        Ok(BoundEncoder::new(
             encoding.contract(inputs, outputs),
             Self::encode,
-            ValueHead::ActorZeroSum,
         ))
     }
 
@@ -119,7 +118,7 @@ impl Othello {
         }
         Ok(Features {
             nodes: features,
-            context: vec![],
+            context: vec![p.actor.index() as f32],
         })
     }
 }

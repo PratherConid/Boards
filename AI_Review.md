@@ -31,7 +31,7 @@ The [CNN](training/convolution.py) has a different limitation. With `connPx = 0`
 Fresh [uniform self-play](training/Readme.md#choose-the-self-play-teacher) bypasses the initial network. Its output scale still affects the learner’s first gradients.
 
 - **Go.** The historical graph model at seed 2301 predicted about **+0.87** for the second seat on three openings despite a nearly uniform policy. On the synthetic 9×9 input above, the newer graph starter gave **−0.55** at that seed and ranged from **−0.85 to +0.98** across seeds 0–15. Both checks used earlier scalar heads. Repeat the calibration check on the current pair probabilities and directly predicted seat utilities.
-- **Othello.** At seed 404801 the historical [pointwise model](training/networks.py) predicted −0.954, −0.990 and −0.995 for the actor on boards of 36, 64 and 80 sites. Its value head sums site contributions and divides by √N, so a common offset grows as √N. At a tanh output of magnitude 0.995, the derivative is about 0.01.
+- **Othello.** At seed 404801 the historical [pointwise model](training/networks.py) predicted −0.954, −0.990 and −0.995 for the actor on boards of 36, 64 and 80 sites. That model used a scalar tanh head. The current model pools hidden activations with the same √N divisor and predicts one ahead/tied/behind distribution. Repeat the scale check on all three probabilities for both actors.
 
 Compare smaller final weights and zero biases on fixed inputs. Measure gradients reaching the shared layers and calibration after the first updates. A zero weight matrix would block that head’s first gradient to those layers.
 

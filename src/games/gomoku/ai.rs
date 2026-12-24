@@ -16,7 +16,7 @@ impl Evaluate for Gomoku {
 impl Gomoku {
     fn line_threats(&self, p: &Position<State>, _: &[usize], actions: &[usize]) -> Evaluation {
         let Some(black) = p.state.black else {
-            return Evaluation::uniform(vec![0., 0.], actions);
+            return Evaluation::uniform(2, actions);
         };
         let side = if p.actor == black { 1 } else { 2 };
         let mut best = [0f32; 2];

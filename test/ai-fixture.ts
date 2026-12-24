@@ -19,21 +19,21 @@ const model = protobuf.parse(`
 `).root.lookupType("Model");
 
 const spec = {
-  format: "boards-model-v4", game: "othello", rulesRevision: 1, encoder: "othello-v1", utility: {},
+  format: "boards-model-v5", game: "othello", rulesRevision: 1, encoder: "othello-v2", utility: {},
   gameConfigMatcher: { dimensions: { kind: "any" } },
   network: { kind: "pointwise-v1", width: 1 },
   layout: {
     inputs: {
       vertex: ["own", "opponent", "empty", "legal", "reply", "corner", "edge", "exposed", "exposedDiagonal",
         "ownCornerNeighbor", "opponentCornerNeighbor", "adjacentOwn", "adjacentOpponent", "adjacentEmpty", "quarter", "flipsUpTo12"],
-      global: [],
+      global: ["actor"],
     },
-    outputs: { extras: ["finish"], values: ["actor"], ownership: [] },
+    outputs: { extras: ["finish"], pairwiseAhead: ["pair.0.1"], utilities: [], ownership: [] },
   },
 };
 
-function port(name: string, dtype: number, variable: string, width?: number) {
-  const dim = width === undefined ? [{ var: variable }] : [{ var: variable }, { size: width }];
+function port(name: string, dtype: number, variable: string, ...widths: number[]) {
+  const dim = [{ var: variable }, ...widths.map(size => ({ size }))];
   return { name, type: { tensor: { dtype, shape: { dim } } } };
 }
 
@@ -43,16 +43,17 @@ export function testCheckpoint(bias = 0.3, name = "test", channels = 16, gameCon
     // The exporter is free to discard unused context and adjacency tensors.
     input: [port("nodes", 1, "N", channels), port("degree", 1, "N", 1),
       port("graph", 7, "N"), port("sizes", 1, "B", 1)],
-    output: [port("sites", 1, "N"), port("extras", 1, "B", 1), port("values", 1, "B", 1)],
+    output: [port("sites", 1, "N"), port("extras", 1, "B", 1), port("pairwiseAhead", 1, "B", 1, 3)],
     init: [
       { name: "axis", dtype: 7, dims: [1], ints: [1] },
       { name: "zero", dtype: 1, floats: [0] },
-      { name: "bias", dtype: 1, floats: [bias] },
+      { name: "bias", dtype: 1, dims: [1, 1, 3], floats: [(1 + bias) / 2, 0, (1 - bias) / 2] },
     ],
     node: [
       { op: "Squeeze", input: ["degree", "axis"], output: ["sites"] },
       { op: "Mul", input: ["sizes", "zero"], output: ["extras"] },
-      { op: "Add", input: ["extras", "bias"], output: ["values"] },
+      { op: "Unsqueeze", input: ["extras", "axis"], output: ["expanded"] },
+      { op: "Add", input: ["expanded", "bias"], output: ["pairwiseAhead"] },
     ],
   };
   const metadata = [{ key: "boards", value: JSON.stringify({ ...spec, gameConfigMatcher }) }];

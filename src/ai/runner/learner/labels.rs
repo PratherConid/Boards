@@ -41,8 +41,8 @@ pub(super) fn append(
                     .extend(std::iter::repeat_n((i as i64).to_le_bytes(), policy.len()).flatten()),
                 "target" => buffer.extend(policy.iter().flat_map(|(_, p)| p.to_le_bytes())),
                 "weight" => buffer.extend(decision.weight().to_le_bytes()),
-                "outcomes" => floats(buffer, &decision.outcomes),
-                "utilities" => floats(buffer, &pick.game.utilities),
+                "pairwiseAhead" => floats(buffer, &pick.game.terminal.pairwise_ahead),
+                "utilities" => floats(buffer, &pick.game.terminal.utilities),
                 "temporal" => floats(buffer, &decision.temporal),
                 "owner" => indices(buffer, &pick.game.owner),
                 "graph" => {

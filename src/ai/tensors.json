@@ -21,15 +21,16 @@
     {"name":"sample", "dtype":"int64", "axis":"actions", "dims":[]},
     {"name":"target", "dtype":"float32", "axis":"actions", "dims":[]},
     {"name":"weight", "dtype":"float32", "axis":"boards", "dims":[]},
-    {"name":"outcomes", "dtype":"float32", "axis":"boards", "dims":["outputs.values","outputs.valueClasses"]},
-    {"name":"temporal", "dtype":"float32", "axis":"boards", "dims":["horizons","outputs.values","outputs.valueClasses"]},
-    {"name":"owner", "dtype":"int64", "axis":"vertices", "dims":[]}
+    {"name":"owner", "dtype":"int64", "axis":"vertices", "dims":[]},
+    {"name":"temporal", "dtype":"float32", "axis":"boards", "dims":["horizons","outputs.pairwiseAhead",3]}
   ],
   "horizons": [["valueLong", 0.176], ["valueMedium", 0.056], ["valueShort", 0.016]],
-  "utilities": {"name":"utilities", "dtype":"float32", "axis":"boards", "dims":["outputs.utilities"]},
-  "outputs": [
+  "boardHeads": [
+    {"name":"pairwiseAhead", "dtype":"float32", "axis":"boards", "dims":["outputs.pairwiseAhead",3]},
+    {"name":"utilities", "dtype":"float32", "axis":"boards", "dims":["outputs.utilities"]}
+  ],
+  "policy": [
     {"name":"sites", "dtype":"float32", "axis":"vertices", "dims":[]},
-    {"name":"extras", "dtype":"float32", "axis":"boards", "dims":["outputs.extras"]},
-    {"name":"values", "dtype":"float32", "axis":"boards", "dims":["outputs.values","outputs.valueClasses"]}
+    {"name":"extras", "dtype":"float32", "axis":"boards", "dims":["outputs.extras"]}
   ]
 }

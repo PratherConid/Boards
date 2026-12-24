@@ -13,7 +13,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v10";
+pub const FORMAT: &str = "boards-selfplay-v11";
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 #[serde(tag = "mode", rename_all = "camelCase", deny_unknown_fields)]
@@ -28,7 +28,8 @@ pub enum Decision {
         inherited: u32,
         added: u32,
         /// Mean outcome predictions in game order, including cheap decisions.
-        outcomes: Vec<f32>,
+        #[serde(rename = "pairwiseAhead")]
+        pairwise_ahead: Vec<f32>,
         /// Final policy per genuine choice, in played order. Cheap searches
         /// and paired matches supply outcomes without any training rows.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -118,7 +119,7 @@ pub struct Record {
     pub result: Option<Outcome>,
     /// Terminal utilities in seat order. Replaying the rules supplies the
     /// underlying outcome targets, including any score comparisons.
-    pub values: Vec<f32>,
+    pub utilities: Vec<f32>,
     pub ownership: Option<Vec<usize>>,
     pub searches: Vec<u64>,
     pub visits: Vec<u64>,
@@ -168,7 +169,7 @@ impl Record {
             events: vec![],
             plies: 0,
             result: None,
-            values: vec![],
+            utilities: vec![],
             ownership: None,
             searches: vec![0; count],
             visits: vec![0; count],
@@ -186,7 +187,7 @@ impl Record {
         let result = p.result.as_ref().ok_or("Incomplete game.")?;
         self.result = Some(result.clone());
         self.utility = utility.settings();
-        self.values = utility.terminal(game, p, result).utilities;
+        self.utilities = utility.terminal(game, p, result).utilities;
         let terminal = game.terminal_data(p);
         self.ownership = terminal.ownership;
         self.counts = terminal.counts;

@@ -42,7 +42,7 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
     let expected = ((2. + margin(1.) + margin(2.)) / 4.) as f32;
     assert_eq!(strong.utilities, [0., -expected, expected]);
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    assert_eq!(result.targets(), &[1., 0., 0., 0., 0., 1., 0., 0., 1.]);
+    assert_eq!(result.pairwise_ahead, &[1., 0., 0., 0., 0., 1., 0., 0., 1.]);
 
     let q = Quantum::new(json!({"players":3})).unwrap();
     let p = q.resign(&q.initial().unwrap(), 2).unwrap();
@@ -53,7 +53,7 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
         ..Default::default()
     };
     let estimate = rank_only
-        .project(&q, &p, Forecast::outcomes(values.clone()))
+        .project(&q, &p, Forecast::pairs(values.clone()))
         .unwrap();
     for (u, expected) in estimate.utilities.iter().zip([0.7, 0.3, -1.]) {
         assert!((u - expected).abs() < 1e-6);
@@ -63,7 +63,7 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
             &q,
             &p,
             Forecast {
-                outcomes: values,
+                pairwise_ahead: values,
                 payoff: Payoff::Utilities(vec![0.6, 0.2, 1.]),
             },
         )
@@ -110,7 +110,7 @@ fn prepared_evaluator_initializes_once_per_registration() {
             "test",
             "Test",
             move |_: &Othello| calls.set(calls.get() + 1),
-            |_, _, _, _, actions| Ok(Evaluation::uniform(vec![0., 0.], actions)),
+            |_, _, _, _, actions| Ok(Evaluation::uniform(2, actions)),
         );
         assert_eq!(count.get(), expected - 1);
         let binding = entry.prepare(&game, None).unwrap();
@@ -128,8 +128,8 @@ fn interactive_predictions_are_single_use_and_reusable_by_input() {
     let registry = Registry::new(&game).unwrap();
     let encoder = registry.get("neural").unwrap().encoder().unwrap();
     let options = Default::default();
-    let codec = encoder.configure(&game, &options, None).unwrap();
-    let mut spec = json!(codec.contract);
+    let bound = encoder.configure(&game, &options, None).unwrap();
+    let mut spec = json!(bound.contract);
     spec["gameConfigMatcher"] = json!({"dimensions":{"kind":"any"}});
     spec["utility"] = json!({});
     spec["network"] = json!({"kind":"pointwise-v1","width":4});
@@ -140,7 +140,7 @@ fn interactive_predictions_are_single_use_and_reusable_by_input() {
     let start = json!({"op":"analyze","position":info["root"]["handle"],"seed":7,"visits":8});
     let resume = |q: &serde_json::Value| {
         json!({"op":"resume","ticket":q["ticket"],
-        "prediction":{"sites":vec![0.;16],"extras":[0.],"values":[0.1]}})
+        "prediction":{"sites":vec![0.;16],"extras":[0.],"pairwiseAhead":[0.55,0.,0.45]}})
     };
     let first = send(start.clone()).unwrap();
     assert_eq!(first["evaluation"]["sizes"], json!([16.0]));
@@ -193,13 +193,13 @@ fn chance_follows_rule_weights_even_when_values_favor_the_rare_event() {
             },
         ],
         visits: 0,
-        estimate: super::Estimate::seats(vec![0., 0.]),
+        estimate: super::Estimate::projected(vec![0., 0.], vec![]),
     };
     let children = [1., -1.].map(|v| Node {
         branch: Branch::Terminal { winner: None },
         edges: vec![],
         visits: 1,
-        estimate: super::Estimate::seats(vec![v, -v]),
+        estimate: super::Estimate::projected(vec![v, -v], vec![]),
     });
     let mut rng = Sampler(11);
     let rare = (0..10_000)
@@ -261,27 +261,27 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
 fn saturated_onnx_utilities_allow_only_roundoff() {
     let outputs = super::OutputLayout {
         extras: vec![],
-        values: vec!["a".into(), "b".into()],
-        value_classes: vec![],
+        pairwise_ahead: super::pairwise::channels(2),
         utilities: vec!["seat.0".into(), "seat.1".into()],
         ownership: vec![],
     };
-    let check = |x: f32, utilities: Vec<f32>| {
+    let check = |pairwise_ahead, utilities| {
         super::Prediction {
             sites: vec![0.],
             extras: vec![],
-            values: vec![x, -x],
+            pairwise_ahead,
             utilities,
         }
         .checked(&outputs, 1)
     };
     let x = 1. + 2. * f32::EPSILON;
-    let prediction = check(x, vec![x, -x]).unwrap();
-    assert_eq!(prediction.values, [1., -1.]);
+    let prediction = check(vec![0., 1., 0.], vec![x, -x]).unwrap();
     assert_eq!(prediction.utilities, [1., -1.]);
-    assert!(check(0., vec![]).is_err());
+    assert!(check(vec![0., 1., 0.], vec![]).is_err());
+    for invalid in [vec![], vec![0.5], vec![0.5, 0.5, 0.5]] {
+        assert!(check(invalid, vec![0., 0.]).is_err());
+    }
     for x in [1. + 3. * f32::EPSILON, f32::NAN, f32::INFINITY] {
-        assert!(check(x, vec![0., 0.]).is_err());
-        assert!(check(0., vec![x, -x]).is_err());
+        assert!(check(vec![0., 1., 0.], vec![x, -x]).is_err());
     }
 }

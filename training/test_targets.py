@@ -58,13 +58,13 @@ class Targets(RunnerCase):
             self.assertEqual(decoded["contract"]["layout"]["outputs"]["utilities"],
                              ["seat.0", "seat.1", "seat.2", "seat.3"])
             # A resigned seat has zero static payoff, regardless of its komi.
-            self.assertEqual(decoded["values"], [0.5, 0.5, -0.75, -0.25] if ordered else [0.5, 0.5, -0.5, -0.5])
+            self.assertEqual(decoded["utilities"], [0.5, 0.5, -0.75, -0.25] if ordered else [0.5, 0.5, -0.5, -0.5])
             ahead, tied, behind = [1, 0, 0], [0, 1, 0], [0, 0, 1]
             last = behind if ordered else tied
-            self.assertEqual(decoded["valueTargets"][0], tied + ahead * 4 + last)
+            self.assertEqual(decoded["pairwiseAhead"], tied + ahead * 4 + last)
             for horizon in decoded["temporalTargets"].values():
                 self.assertEqual(horizon[0][-3:], last)
-            game["events"][2]["trace"]["decision"]["outcomes"][-3:] = ahead
+            game["events"][2]["trace"]["decision"]["pairwiseAhead"][-3:] = ahead
             save(path, game)
             self.invoke("replay", "--input", path, error="contradict")
 
@@ -84,20 +84,23 @@ class Targets(RunnerCase):
                 for policy in decision.get("policies", [])]
         self.assertTrue(rows)
         self.assertEqual(decoded["samples"], len(rows))
+        # Reconstruct all three probabilities in a fixed order even when the actor changes.
+        result = game["utilities"][0]
+        final = [int(result == v) for v in (1, 0, -1)]
+        self.assertEqual(decoded["pairwiseAhead"], final)
         for i, (parent, policy) in enumerate(rows):
-            # Independent forward expansion. Use this row's seat even as
-            # later turns change actor. Terminal utility absorbs the tail.
-            actor = game["events"][parent]["rule"]["actor"]
-            self.assertEqual(decoded["valueTargets"][i], [game["values"][actor]])
             for name, coeff in (("valueLong", .176), ("valueMedium", .056), ("valueShort", .016)):
                 factor = 1 / (1 + 16 * coeff)
-                total, rest = 0, 1
+                expected = [0., 0., 0.]
+                rest = 1.
                 for node, decision in searched.items():
                     if node >= parent:
-                        total += rest * factor * decision["outcomes"][actor]
+                        for j, p in enumerate(decision["pairwiseAhead"]):
+                            expected[j] += rest * factor * p
                         rest *= 1 - factor
-                expected = total + rest * game["values"][actor]
-                self.assertAlmostEqual(decoded["temporalTargets"][name][i][0], expected, places=6)
+                actual = decoded["temporalTargets"][name][i]
+                for j, p in enumerate(final):
+                    self.assertAlmostEqual(actual[j], expected[j] + rest * p, places=6)
             actions = decoded["policyTargets"][i]
             for (_, p), saved in zip(actions, policy, strict=True):
                 self.assertAlmostEqual(p, saved, places=7)

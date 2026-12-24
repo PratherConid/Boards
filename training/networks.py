@@ -3,7 +3,7 @@
 import torch
 from torch import Tensor, nn
 
-from outputs import Predictions, utility_head, value_head
+from outputs import BoardHeads
 
 
 def sum_rows(rows: Tensor, index: Tensor, like: Tensor) -> Tensor:
@@ -12,24 +12,24 @@ def sum_rows(rows: Tensor, index: Tensor, like: Tensor) -> Tensor:
     return dest.scatter_add(0, index[:, None].expand_as(rows), rows)
 
 
+def vertex_inputs(nodes, context, graph):
+    return torch.cat((nodes, context.index_select(0, graph)), dim=1) if context.shape[1] else nodes
+
+
 class Pointwise(nn.Module):
-    """Othello's original shared hidden layer and square-root value scaling."""
+    """Othello's site scorer pools hidden features with square-root size scaling."""
 
     def __init__(self, layout: dict, width: int, temporal: bool = False):
         super().__init__()
-        self.hidden = nn.Linear(len(layout["inputs"]["vertex"]), width)
+        inputs = layout["inputs"]
+        self.hidden = nn.Linear(len(inputs["vertex"]) + len(inputs["global"]), width)
         self.policy = nn.Linear(width, 1, bias=False)
-        self.value = nn.Linear(width, 1, bias=False)
-        self.value_bias = nn.Parameter(torch.zeros(()))
-        self.temporal = value_head(width, layout["outputs"], temporal=True) if temporal else None
+        self.heads = BoardHeads(width, layout["outputs"], temporal)
 
     def forward(self, nodes, context, sources, targets, degree, graph, sizes, *, ownership=True, temporal=True):
-        h = self.hidden(nodes).relu()
-        pooled = sum_rows(self.value(h), graph, sizes) / sizes.sqrt()
-        horizons = None
-        if temporal and self.temporal is not None:
-            horizons = self.temporal(sum_rows(h, graph, sizes) / sizes.sqrt())
-        return Predictions(self.policy(h).flatten(), sizes * 0, (pooled + self.value_bias).tanh(), temporal=horizons)
+        h = self.hidden(vertex_inputs(nodes, context, graph)).relu()
+        board = sum_rows(h, graph, sizes) / sizes.sqrt()
+        return self.heads(board, self.policy(h).flatten(), sizes * 0, temporal=temporal)
 
 
 def pool(rows, graph, sizes):
@@ -64,21 +64,16 @@ class GraphNetwork(nn.Module):
         self.blocks = nn.ModuleList(MessageBlock(width) for _ in range(layers))
         self.policy = nn.Linear(width, 1)
         self.extras = nn.Linear(width, len(outputs["extras"]))
-        self.values = value_head(width, outputs)
-        self.utilities = utility_head(width, outputs)
+        self.heads = BoardHeads(width, outputs, temporal)
         self.ownership = nn.Linear(width, len(outputs["ownership"])) if auxiliary else None
-        self.temporal = value_head(width, outputs, temporal=True) if temporal else None
 
     def forward(self, nodes, context, sources, targets, degree, graph, sizes, *, ownership=True, temporal=True):
-        x = torch.cat((nodes, context.index_select(0, graph)), dim=1)
-        h = self.input(x).relu()
+        h = self.input(vertex_inputs(nodes, context, graph)).relu()
         for block in self.blocks:
             h = block(h, sources, targets, degree, graph, sizes)
         board = pool(h, graph, sizes)
         labels = self.ownership(h) if ownership and self.ownership is not None else None
-        horizons = self.temporal(board) if temporal and self.temporal is not None else None
-        utilities = self.utilities(board) if self.utilities is not None else None
-        return Predictions(self.policy(h).flatten(), self.extras(board), self.values(board), labels, horizons, utilities)
+        return self.heads(board, self.policy(h).flatten(), self.extras(board), temporal=temporal, ownership=labels)
 
 
 class Inference(nn.Module):
@@ -87,6 +82,4 @@ class Inference(nn.Module):
         self.model = model
 
     def forward(self, *inputs):
-        prediction = self.model(*inputs, ownership=False, temporal=False)
-        outputs = prediction.sites, prediction.extras, prediction.outcomes()
-        return outputs if prediction.utilities is None else (*outputs, prediction.utilities)
+        return self.model(*inputs, ownership=False, temporal=False).inference()

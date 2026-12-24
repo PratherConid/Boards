@@ -38,20 +38,16 @@ def resolve(spec, *, training=False):
         widths["cells"], widths["channels"] = grid_shape(spec["grid"])
 
     def port(p):
-        dims = [widths[d] if isinstance(d, str) else d for d in p["dims"]
-                if d != "outputs.valueClasses" or widths.get(d)]
+        dims = [widths[d] if isinstance(d, str) else d for d in p["dims"]]
         return {"optional": False, **p, "dims": dims}
 
-    ports = {"inputs": list(map(port, inputs("grid" in spec))),
-             "outputs": list(map(port, _SCHEMA["outputs"]))}
-    utility = _SCHEMA["utilities"] if widths.get("outputs.utilities") else None
-    if utility:
-        ports["outputs"].append(port(utility))
+    def with_heads(group):
+        tensors = map(port, _SCHEMA[group] + _SCHEMA["boardHeads"])
+        return [p for p in tensors if 0 not in p["dims"]]
+
+    ports = {"inputs": list(map(port, inputs("grid" in spec))), "outputs": with_heads("policy")}
     if training:
-        labels = list(_SCHEMA["supervision"])
-        if utility:
-            labels.append(utility)
+        ports["supervision"] = with_heads("supervision")
         if "grid" in spec:
-            labels.extend(_SCHEMA["membership"])
-        ports["supervision"] = list(map(port, labels))
+            ports["supervision"].extend(map(port, _SCHEMA["membership"]))
     return ports

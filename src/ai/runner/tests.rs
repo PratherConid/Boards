@@ -143,7 +143,7 @@ fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
         for (prefix, count) in [(&[][..], 10), (&[0][..], 2)] {
             let node = Node::expand(&game, &position, prefix, &mut scorer).await?;
             assert_eq!(node.estimate.utilities, [0.; 3]);
-            assert_eq!(node.estimate.targets(), &[1. / 3.; 9]);
+            assert_eq!(node.estimate.pairwise_ahead, &[1. / 3.; 9]);
             assert_eq!(node.edges.len(), count);
             assert!(node.edges.iter().all(|e| e.prior == 1. / count as f32));
         }
@@ -226,8 +226,8 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     corrupt(&|r| r["events"][0]["trace"] = Value::Null);
     corrupt(&|r| r["events"][chance]["trace"] = r["events"][0]["trace"].clone());
     corrupt(&|r| r["events"][multi]["trace"]["path"][0] = json!(999999));
-    corrupt(&|r| r["values"][0] = json!(0.25));
-    corrupt(&|r| r["events"][multi]["trace"]["decision"]["outcomes"][0] = json!(1.5));
+    corrupt(&|r| r["utilities"][0] = json!(0.25));
+    corrupt(&|r| r["events"][multi]["trace"]["decision"]["pairwiseAhead"][0] = json!(1.5));
     corrupt(&|r| {
         r["events"][multi]["trace"]["decision"]["policies"]
             .as_array_mut()

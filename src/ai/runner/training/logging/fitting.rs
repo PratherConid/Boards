@@ -37,17 +37,18 @@ impl Log {
     pub fn validation(self, report: &Value, ownership: bool) {
         if let Some(held) = report.get("overall") {
             let mut extra = String::new();
-            if let Some(value) = held.get("utility") {
-                let _ = write!(extra, "   utility={}", number(value, 5));
+            for key in ["pairwiseAhead", "utility"] {
+                if let Some(value) = held.get(key) {
+                    let _ = write!(extra, "   {key}={}", number(value, 5));
+                }
             }
             if ownership {
                 let _ = write!(extra, "   ownership={}", number(&held["ownership"], 5));
             }
             self.line(format_args!(
-                "Validation   rows={}   policy={}   value={}{}",
+                "Validation   rows={}   policy={}{}",
                 held["rows"],
                 number(&held["policy"], 5),
-                number(&held["value"], 5),
                 extra
             ));
         } else {
@@ -82,7 +83,7 @@ impl FitLog<'_> {
             ("progress", eta(seconds, fraction))
         };
         let mut heads = String::new();
-        for name in ["policy", "valueLoss", "utility", "ownership"] {
+        for name in ["policy", "pairwiseAheadLoss", "utility", "ownership"] {
             if name == "ownership" && self.cfg.ownership == 0. {
                 continue;
             }

@@ -59,7 +59,7 @@
       "setup": { "kind": "any" }
     }
   },
-  "encoder": "go-graph-v10",
+  "encoder": "go-graph-v11",
   "utility": { "punishEarlyResign": false, "staticUtilityMultiplier": 1 },
   "encoderOptions": {
     "nBound": 169,

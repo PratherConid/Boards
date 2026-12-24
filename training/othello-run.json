@@ -14,7 +14,7 @@
   "gameConfigMatcher": {
     "dimensions": { "kind": "any" }
   },
-  "encoder": "othello-v1",
+  "encoder": "othello-v2",
   "network": {
     "kind": "pointwise-v1",
     "width": 32

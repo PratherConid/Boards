@@ -6,7 +6,7 @@ import torch
 from torch import nn
 
 from ports import grid_shape
-from outputs import Predictions, utility_head, value_head
+from outputs import BoardHeads
 
 
 def pooling_indices(layers, count):
@@ -78,11 +78,11 @@ class GridNetwork(nn.Module):
         self.policy = nn.Linear(width, 1)
         self.attention = nn.Linear(width, 1)
         self.extras = nn.Linear(width, len(outputs["extras"]))
-        self.value_features = nn.Sequential(nn.Linear(2 * width, width), nn.ReLU())
-        self.values = value_head(width, outputs)
-        self.utilities = utility_head(width, outputs)
+        self.heads = BoardHeads(width, outputs, cfg["temporal"])
+        self.board_features = None
+        if self.heads.needs_features:
+            self.board_features = nn.Sequential(nn.Linear(2 * width, width), nn.ReLU())
         self.ownership = nn.Linear(width, len(outputs["ownership"])) if cfg["auxiliary"] else None
-        self.temporal = value_head(width, outputs, temporal=True) if cfg["temporal"] else None
 
     def project_inputs(self, nodes, context, slots, geometry):
         """Return the initial feature grid and the mask of real vertices."""
@@ -109,8 +109,8 @@ class GridNetwork(nn.Module):
         # vertices contribute to attention, pooling and supervision.
         weights = self.attention(h).masked_fill(mask.holes, -torch.inf).softmax(dim=1)
         extras = self.extras((weights * h).sum(dim=1))
-        board = self.value_features(torch.cat(mask.mean_max(h), dim=1))
+        board = None
+        if self.board_features is not None:
+            board = self.board_features(torch.cat(mask.mean_max(h), dim=1))
         labels = self.ownership(vertices) if ownership and self.ownership is not None else None
-        horizons = self.temporal(board) if temporal and self.temporal is not None else None
-        utilities = self.utilities(board) if self.utilities is not None else None
-        return Predictions(self.policy(vertices).flatten(), extras, self.values(board), labels, horizons, utilities)
+        return self.heads(board, self.policy(vertices).flatten(), extras, temporal=temporal, ownership=labels)

@@ -142,7 +142,7 @@ test("online AI seats are server controlled and resume after a restart", { timeo
   assert.throws(() => matches.playEngine({ ...request, settings: { ...engine, visits: 9 } }, { fields: {} }), /turn has changed/);
   assert.throws(() => offline.playEngine(request, { fields: {} }), /turn has changed/);
   assert.equal(request.checkpoint?.id, trial.id);
-  assert.ok(!JSON.stringify(matches.view(room.id)).includes("othello-v1"));
+  assert.ok(!JSON.stringify(matches.view(room.id)).includes("othello-v2"));
   const moved = Promise.all([room.id, sampled.id].map(id => new Promise<void>(resolve => {
     matches.onCommit(current => { if (current.id === id && current.session.head > 0) resolve(); });
   })));

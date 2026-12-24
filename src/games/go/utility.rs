@@ -2,12 +2,14 @@
 //! Each triple is [first ahead, tied, second ahead].
 use super::{Go, State};
 use crate::{
-    ai::{Estimate, Forecast, Payoff, Utility, WinLoss},
+    ai::{
+        pairwise::{self, exact, pairs},
+        Estimate, Forecast, Payoff, Utility, WinLoss,
+    },
     game::{Game, Outcome, Position, Termination},
     Id, Result,
 };
 use serde::{Deserialize, Serialize};
-use std::cmp::Ordering;
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields, default)]
@@ -46,31 +48,13 @@ impl GoScores for Go {
     }
 }
 
-pub(crate) fn pairs(seats: usize) -> impl Iterator<Item = (usize, usize)> {
-    (0..seats).flat_map(move |a| (a + 1..seats).map(move |b| (a, b)))
-}
-
-fn exact(order: Ordering) -> [f32; 3] {
-    match order {
-        Ordering::Greater => [1., 0., 0.],
-        Ordering::Equal => [0., 1., 0.],
-        Ordering::Less => [0., 0., 1.],
-    }
-}
-
 /// A heuristic estimates a signed lead, with no separate draw prediction.
 pub(super) fn forecast(scores: Vec<f64>, lead: impl Fn(f64) -> f32) -> Forecast {
-    if scores.len() == 1 {
-        return Forecast::outcomes(vec![0.]);
-    }
-    let outcomes = pairs(scores.len())
-        .flat_map(|(a, b)| {
-            let v = lead(scores[a] - scores[b]);
-            [(1. + v) * 0.5, 0., (1. - v) * 0.5]
-        })
+    let pairwise_ahead = pairs(scores.len())
+        .flat_map(|(a, b)| pairwise::from_lead(lead(scores[a] - scores[b])))
         .collect();
     Forecast {
-        outcomes,
+        pairwise_ahead,
         payoff: Payoff::Scores(scores),
     }
 }
@@ -86,7 +70,7 @@ impl GoUtility {
         forecast: Forecast,
     ) -> Estimate {
         let Forecast {
-            outcomes: mut ranks,
+            pairwise_ahead: mut ranks,
             payoff,
         } = forecast;
         if resigned.is_empty() {
@@ -150,20 +134,12 @@ impl GoUtility {
 }
 
 impl<G: GoScores> Utility<G> for GoUtility {
-    fn neutral(seats: usize) -> Vec<f32> {
-        if seats == 1 {
-            return vec![0.];
-        }
-        vec![1. / 3.; seats * (seats - 1) / 2 * 3]
-    }
-
     fn project(&self, game: &G, p: &Position<G::State>, forecast: Forecast) -> Result<Estimate> {
         let seats = game.info().seats.len();
+        pairwise::validate(&forecast.pairwise_ahead, pairwise::count(seats))?;
         if seats == 1 {
-            return WinLoss {}.project(game, p, forecast);
-        }
-        if forecast.outcomes.len() != seats * (seats - 1) / 2 * 3 {
-            return Err("Invalid number of Go pair predictions.".into());
+            // No comparison can predict a lead. Exact terminal results still come from the rules.
+            return Ok(Estimate::projected(vec![0.], vec![]));
         }
         match &forecast.payoff {
             Payoff::Scores(points)
@@ -178,7 +154,6 @@ impl<G: GoScores> Utility<G> for GoUtility {
             }
             _ => {}
         }
-        crate::ai::check_probabilities(&forecast.outcomes, 3)?;
         Ok(self.combine(seats, game.info().board.len(), game.resigned(p), forecast))
     }
 
@@ -201,7 +176,7 @@ impl<G: GoScores> Utility<G> for GoUtility {
             game.info().board.len(),
             game.resigned(p),
             Forecast {
-                outcomes: ranks,
+                pairwise_ahead: ranks,
                 payoff: Payoff::Scores(scores),
             },
         )

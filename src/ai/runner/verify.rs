@@ -131,7 +131,7 @@ impl<'a, G: Evaluate> Audit<'a, G> {
             let Decision::Search {
                 full,
                 inherited,
-                outcomes,
+                pairwise_ahead,
                 added,
                 ..
             } = decision
@@ -146,9 +146,9 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                 return Err("Incorrect search budget.".into());
             }
             let estimate =
-                self.objectives[k].project(game, p, Forecast::outcomes(outcomes.clone()))?;
-            if estimate.targets() != outcomes {
-                return Err("Search values contradict the recorded position.".into());
+                self.objectives[k].project(game, p, Forecast::pairs(pairwise_ahead.clone()))?;
+            if &estimate.pairwise_ahead != pairwise_ahead {
+                return Err("Pairwise predictions contradict the recorded position.".into());
             }
             self.searches[k] += 1;
             self.visits[k] += u64::from(*added);

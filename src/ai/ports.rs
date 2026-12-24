@@ -23,13 +23,14 @@ pub struct Tensor<D = usize> {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct Schema {
     common: Vec<Tensor<Width>>,
     graph: Vec<Tensor<Width>>,
     membership: Vec<Tensor<Width>>,
     grid: Vec<Tensor<Width>>,
-    outputs: Vec<Tensor<Width>>,
-    utilities: Tensor<Width>,
+    policy: Vec<Tensor<Width>>,
+    board_heads: Vec<Tensor<Width>>,
     supervision: Vec<Tensor<Width>>,
     horizons: Vec<(String, f64)>,
 }
@@ -74,12 +75,8 @@ impl Ports {
                         "inputs.vertex" => layout.inputs.vertex.len(),
                         "inputs.global" => layout.inputs.global.len(),
                         "outputs.extras" => layout.outputs.extras.len(),
-                        "outputs.values" => layout.outputs.values.len(),
+                        "outputs.pairwiseAhead" => layout.outputs.pairwise_ahead.len(),
                         "outputs.utilities" => layout.outputs.utilities.len(),
-                        "outputs.valueClasses" if layout.outputs.value_classes.is_empty() => {
-                            continue
-                        }
-                        "outputs.valueClasses" => layout.outputs.value_classes.len(),
                         "horizons" => schema.horizons.len(),
                         "cells" => grid.as_ref().ok_or("Missing grid")?.cells,
                         "channels" => grid.as_ref().ok_or("Missing grid")?.channels,
@@ -95,24 +92,31 @@ impl Ports {
                 optional: port.optional,
             })
         };
+        // The same board heads are predictions in inference and labels in training.
+        // A zero-width head has neither a tensor nor a target. Inputs keep their axes.
+        let with_heads = |base: &[Tensor<Width>]| -> Result<Vec<Tensor>> {
+            let mut ports = base
+                .iter()
+                .chain(&schema.board_heads)
+                .map(resolve)
+                .collect::<Result<Vec<_>>>()?;
+            ports.retain(|p| !p.dims.contains(&0));
+            Ok(ports)
+        };
         let mut inputs: Vec<_> = schema.common.iter().collect();
-        let mut outputs: Vec<_> = schema.outputs.iter().collect();
-        let mut labels = vec![];
-        if training {
-            labels.extend(&schema.supervision);
-        }
-        if !layout.outputs.utilities.is_empty() {
-            outputs.push(&schema.utilities);
-            if training {
-                labels.push(&schema.utilities);
-            }
-        }
+        let mut supervision = if training {
+            with_heads(&schema.supervision)?
+        } else {
+            vec![]
+        };
         if grid.is_some() {
             inputs.extend(&schema.grid);
             // Ownership loss needs the vertex-to-board mapping even when the
             // CNN's forward pass gets its batch dimension from the grid.
             if training {
-                labels.extend(&schema.membership);
+                for port in &schema.membership {
+                    supervision.push(resolve(port)?);
+                }
             }
         } else {
             inputs.extend(&schema.graph);
@@ -120,8 +124,8 @@ impl Ports {
         }
         Ok(Self {
             inputs: inputs.into_iter().map(resolve).collect::<Result<_>>()?,
-            supervision: labels.into_iter().map(resolve).collect::<Result<_>>()?,
-            outputs: outputs.into_iter().map(resolve).collect::<Result<_>>()?,
+            supervision,
+            outputs: with_heads(&schema.policy)?,
         })
     }
 }

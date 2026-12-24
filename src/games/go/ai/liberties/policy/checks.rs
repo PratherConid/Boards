@@ -147,9 +147,8 @@ fn prospective_liberties_match_played_positions() {
                 break;
             }
             let (forecast, at) = position(&game, &p);
-            let values = forecast.outcomes;
-            assert_eq!(values.len(), count * (count - 1) / 2 * 3);
-            crate::ai::check_probabilities(&values, 3).unwrap();
+            crate::ai::pairwise::validate(&forecast.pairwise_ahead, count * (count - 1) / 2)
+                .unwrap();
             let mut prior = Prior::new(&game, &p, &at);
             for &m in &p.state.legal.placements {
                 let t = prior.read(m);

@@ -152,10 +152,10 @@ impl Predictor {
         batch.inputs(&mut self.0.buffer, &model.ports)?;
         let outputs = &model.spec.contract.layout.outputs;
         let extras = outputs.extras.len();
-        let values = outputs.value_width()?;
+        let ranks = 3 * outputs.pairwise_ahead.len();
         let utilities = outputs.utilities.len();
-        let value_start = n + b * extras;
-        let utility_start = value_start + b * values;
+        let rank_start = n + b * extras;
+        let utility_start = rank_start + b * ranks;
         let expected = (utility_start + b * utilities) * 4;
         let payload = self.0.exchange(expected)?;
         if payload.len() != expected {
@@ -176,7 +176,7 @@ impl Predictor {
                 let prediction = Prediction {
                     sites: slice(offset, vertices),
                     extras: slice(n + i * extras, extras),
-                    values: slice(value_start + i * values, values),
+                    pairwise_ahead: slice(rank_start + i * ranks, ranks),
                     utilities: slice(utility_start + i * utilities, utilities),
                 };
                 offset += vertices;

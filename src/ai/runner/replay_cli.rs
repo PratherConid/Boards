@@ -19,7 +19,7 @@ pub struct Args {
     /// JSONL game records. Reads standard input when omitted.
     #[arg(long, value_name = "FILE")]
     input: Option<String>,
-    /// Include observations and training targets. The values field holds terminal seat utilities.
+    /// Include observations and training targets. Final labels are in fixed seat order.
     #[arg(long, conflicts_with = "extract")]
     features: bool,
     /// Write one game as a Boards save file.
@@ -128,22 +128,21 @@ fn write_summary(
     summary.serialize_entry("index", &r.index)?;
     summary.serialize_entry("samples", &r.samples())?;
     summary.serialize_entry("utility", &r.utility)?;
-    summary.serialize_entry("values", &r.values)?;
+    summary.serialize_entry("utilities", &r.utilities)?;
     if let Some(decoded) = decoded {
         let mut policies = vec![];
         summary.serialize_entry("topology", &decoded.game.topology)?;
         summary.serialize_entry("contract", &decoded.contract)?;
-        let mut values = vec![];
+        let pairs = &decoded.game.terminal.pairwise_ahead;
+        summary.serialize_entry("pairwiseAhead", pairs)?;
         let mut features = vec![];
         let mut temporal = vec![vec![]; horizons().len()];
         for decision in &decoded.game.decisions {
             for row in &decision.rows {
-                values.push(&decision.outcomes);
                 features.push(&row.features);
                 policies.push(&row.policy);
-                let targets = decision.temporal.chunks_exact(decision.outcomes.len());
-                for (rows, target) in temporal.iter_mut().zip(targets) {
-                    rows.push(target);
+                for (i, rows) in temporal.iter_mut().enumerate() {
+                    rows.push(&decision.temporal[i * pairs.len()..(i + 1) * pairs.len()]);
                 }
             }
         }
@@ -153,7 +152,6 @@ fn write_summary(
             .zip(temporal)
             .collect::<std::collections::BTreeMap<_, _>>();
         summary.serialize_entry("policyTargets", &policies)?;
-        summary.serialize_entry("valueTargets", &values)?;
         summary.serialize_entry("temporalTargets", &temporal)?;
         summary.serialize_entry("features", &features)?;
     }

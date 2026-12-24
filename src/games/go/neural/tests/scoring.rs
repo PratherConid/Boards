@@ -24,8 +24,8 @@ fn scoring_uses_the_recipient_and_capture_counts_follow_the_branch() {
         "captureCounts".into(),
         json!([[false, true], null, [true, true]]),
     );
-    let codec = game.encoder().configure(&game, &opts, None).unwrap();
-    let global = &codec.contract.layout.inputs.global;
+    let bound = game.encoder().configure(&game, &opts, None).unwrap();
+    let global = &bound.contract.layout.inputs.global;
     let offset = channel(global, "allowSuicide") + 1;
     assert_eq!(
         &global[offset..],
@@ -39,7 +39,7 @@ fn scoring_uses_the_recipient_and_capture_counts_follow_the_branch() {
         ]
     );
     let inputs = |p: &crate::game::Position<State>| {
-        codec.features(&game, p, &[]).unwrap().context[offset..].to_vec()
+        bound.features(&game, p, &[]).unwrap().context[offset..].to_vec()
     };
     let start = game.initial().unwrap();
     let mut taken = play(&game, &start, &[1]);

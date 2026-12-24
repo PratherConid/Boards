@@ -55,8 +55,8 @@ fn liberty_ramps_count_distinct_friendly_sites_for_the_current_turn() {
                             {"player":1,"stones":[2],"friendly":[2]}]);
     let game = Go::new(rules).unwrap();
     let opts = [("nBound".into(), json!(8))].into_iter().collect();
-    let codec = game.encoder().configure(&game, &opts, None).unwrap();
-    let inputs = &codec.contract.layout.inputs;
+    let bound = game.encoder().configure(&game, &opts, None).unwrap();
+    let inputs = &bound.contract.layout.inputs;
     assert_eq!(
         &inputs.vertex[5..10],
         [
@@ -70,7 +70,7 @@ fn liberty_ramps_count_distinct_friendly_sites_for_the_current_turn() {
     let passes = channel(&inputs.global, "consecutivePasses.0");
     let mut p = game.initial().unwrap();
     for count in 0..=3 {
-        let x = codec.features(&game, &p, &[]).unwrap();
+        let x = bound.features(&game, &p, &[]).unwrap();
         let group = |i: usize| &x.nodes[i * inputs.vertex.len()..][5..10];
         let expected = if count == 1 {
             [1., 1., 1., 1., 0.25]
@@ -105,9 +105,9 @@ fn the_model_fixes_group_scale_and_liberty_width_across_cleg_draws() {
     assert_eq!(size, 5 + 5);
     for side in [3, 5] {
         let draw = Go::new(config(side)).unwrap();
-        let codec = draw.encoder().bind(&draw, &model).unwrap();
+        let bound = draw.encoder().bind(&draw, &model).unwrap();
         let after = super::super::tests::play(&draw, &draw.initial().unwrap(), &[0, side * side]);
-        let x = codec.features(&draw, &after, &[]).unwrap();
+        let x = bound.features(&draw, &after, &[]).unwrap();
         assert_eq!(x.nodes[size], 1. / 25.);
         assert_eq!(&x.nodes[5..size], [0., 0., 0.5, 0.75, 0.875]);
     }
@@ -138,12 +138,12 @@ fn past_occupancy_uses_complete_plies_and_repeats_the_opening() {
     let encoder = game.encoder();
     for n in [0, 1, 2, 8] {
         let options = options(n);
-        let codec = encoder.configure(&game, &options, None).unwrap();
-        let inputs = &codec.contract.layout.inputs;
+        let bound = encoder.configure(&game, &options, None).unwrap();
+        let inputs = &bound.contract.layout.inputs;
         let selected = channel(&inputs.vertex, "selected");
         assert_eq!(inputs.vertex.len(), 12 + 3 * n);
         for (ply, p) in positions.iter().enumerate() {
-            let x = codec.features(&game, p, &[]).unwrap();
+            let x = bound.features(&game, p, &[]).unwrap();
             for (i, row) in x.nodes.chunks_exact(inputs.vertex.len()).enumerate() {
                 for k in 0..=n {
                     let expected = positions[ply.saturating_sub(k)].state.world.cells()[i];
@@ -161,14 +161,14 @@ fn past_occupancy_uses_complete_plies_and_repeats_the_opening() {
                 }
             }
         }
-        let draft = codec.features(&game, &positions[0], &[3]).unwrap();
-        let mut expected = codec.features(&game, &positions[0], &[]).unwrap();
+        let draft = bound.features(&game, &positions[0], &[3]).unwrap();
+        let mut expected = bound.features(&game, &positions[0], &[]).unwrap();
         assert_eq!(draft.context, expected.context);
         expected.nodes[3 * inputs.vertex.len() + selected] = 1.;
         assert_eq!(draft.nodes, expected.nodes);
         let mut m = matcher();
         m["rules"]["globalLimits"][0] = json!({"kind":"any"});
-        let mut model = ModelSpec::new(codec.contract, m).unwrap();
+        let mut model = ModelSpec::new(bound.contract, m).unwrap();
         assert!(encoder.matches(model.target()));
         encoder.bind(&game, &model).unwrap();
         let mut wrong_inputs = model.clone();
@@ -204,9 +204,9 @@ fn longer_observations_distinguish_superko_branches_without_changing_legality() 
     let a = game.simulation_root(&a);
     let b = game.simulation_root(&b);
     for n in [2, 8] {
-        let codec = game.encoder().configure(&game, &options(n), None).unwrap();
-        let x = codec.features(&game, &a, &[]).unwrap();
-        let y = codec.features(&game, &b, &[]).unwrap();
+        let bound = game.encoder().configure(&game, &options(n), None).unwrap();
+        let x = bound.features(&game, &a, &[]).unwrap();
+        let y = bound.features(&game, &b, &[]).unwrap();
         assert_eq!(x.context, y.context);
         assert_eq!(x.nodes == y.nodes, n == 2);
     }
@@ -227,8 +227,8 @@ fn neural_search_uses_the_utility_head_and_the_models_terminal_objective() {
         rules["maxPlies"] = json!(limit);
         let game = Rc::new(Go::new(rules).unwrap());
         let mut search = Analysis::new(game.as_ref()).unwrap();
-        let codec = game.encoder().configure(&game, &options(0), None).unwrap();
-        let mut model = json!(ModelSpec::new(codec.contract, single_color_matcher()).unwrap());
+        let bound = game.encoder().configure(&game, &options(0), None).unwrap();
+        let mut model = json!(ModelSpec::new(bound.contract, single_color_matcher()).unwrap());
         model["network"] = json!({"kind": "residual-graph-v1"});
         assert_eq!(model["utility"]["staticUtilityMultiplier"], 1.);
         model["utility"]
@@ -255,7 +255,7 @@ fn neural_search_uses_the_utility_head_and_the_models_terminal_objective() {
             sites: vec![10., 0., 0., 0., 0., 0., 0., 0., 0.],
             extras: vec![0.; 3],
             // The rank head disagrees with the directly predicted utility.
-            values: vec![0., 0., 1.],
+            pairwise_ahead: vec![0., 0., 1.],
             utilities: vec![0.25, -0.25],
         };
         let mut reply = search
@@ -287,12 +287,12 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
     for depth in [2, 8] {
         let mut opts = options(depth);
         opts.insert("pastAction".into(), json!(4));
-        let codec = game.encoder().configure(&game, &opts, None).unwrap();
-        let channels = &codec.contract.layout.inputs.vertex;
+        let bound = game.encoder().configure(&game, &opts, None).unwrap();
+        let channels = &bound.contract.layout.inputs.vertex;
         let stride = channels.len();
         let past = channel(channels, "pastOccupancy.1.1");
         let action = channel(channels, "pastAction.2");
-        let mut model = json!(ModelSpec::new(codec.contract, single_color_matcher()).unwrap());
+        let mut model = json!(ModelSpec::new(bound.contract, single_color_matcher()).unwrap());
         model["network"] = json!({"kind":"residual-graph-v1"});
         analysis
             .select(&game, "neural", Some(model.clone()))
@@ -323,7 +323,7 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
         let prediction = Prediction {
             sites,
             extras: vec![0.; 3],
-            values: vec![0., 1., 0.],
+            pairwise_ahead: vec![0., 1., 0.],
             utilities: vec![0.25, -0.25],
         };
         let leaf = analysis

@@ -19,7 +19,7 @@ fn entry_bytes(input: &Input, value: &Prediction) -> usize {
             + input.features.context.len()
             + value.sites.len()
             + value.extras.len()
-            + value.values.len()
+            + value.pairwise_ahead.len()
             + value.utilities.len())
 }
 
@@ -101,7 +101,7 @@ mod tests {
         let answer = Arc::new(Prediction {
             sites: vec![0.],
             extras: vec![],
-            values: vec![0.],
+            pairwise_ahead: vec![0., 1., 0.],
             utilities: vec![],
         });
         let a = input(grid(0.), 1.);

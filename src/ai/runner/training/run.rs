@@ -124,7 +124,7 @@ fn initialize<'a>(store: &'a Store, args: &Args, mut session: Session) -> Result
         return Err("Choose an empty run directory or use --resume.".into());
     }
     let config = args.config.as_ref().ok_or("Missing configuration.")?;
-    let mut cfg = Settings::load(config, args, &mut session, args.offline())?;
+    let mut cfg = Settings::load(config, args, args.offline())?;
     let mut retrain = vec![];
     for path in &args.retrain {
         if fs::metadata(path)?.len() == 0 {
@@ -154,6 +154,12 @@ fn initialize<'a>(store: &'a Store, args: &Args, mut session: Session) -> Result
         &cfg.utility,
     )?;
     cfg.utility = model.utility.clone();
+    cfg.network = session.resolve(
+        &cfg.network,
+        &model.contract,
+        cfg.training.ownership > 0.,
+        cfg.training.value_targets,
+    )?;
     let mut spec = json!(model);
     spec["network"] = cfg.network.clone();
     let mut learner = create(session, &spec, &model.contract, &cfg)?;

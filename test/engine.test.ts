@@ -86,7 +86,7 @@ test("native and WebAssembly agents honor a live clock and resume suspended neur
   const config = { game: "othello", dimensions: { width: 6, height: 8 } };
   const { root, evaluators } = query({ op: "init", config }).Ok;
   assert.deepEqual(evaluators.map((e: { id: string }) => e.id), ["position-mobility", "mobility", "corners", "neural"]);
-  assert.equal(evaluators[3].encoder, "othello-v1");
+  assert.equal(evaluators[3].encoder, "othello-v2");
   const { spec } = testCheckpoint();
   const select = (id: string, checkpoint?: object) => query({ op: "evaluator", id, checkpoint });
   assert.ok(select("material").Err);
@@ -94,14 +94,18 @@ test("native and WebAssembly agents honor a live clock and resume suspended neur
   assert.ok(select("neural").Err);
   assert.ok(select("neural", { ...spec, encoder: "other" }).Err);
   assert.equal(select("neural", spec).Ok, null);
-  const prediction = { sites: Array(48).fill(0), extras: [0], values: [0.25] };
+  const prediction = { sites: Array(48).fill(0), extras: [0], pairwiseAhead: [0.625, 0, 0.375] };
   for (const timeMs of [0, undefined]) {
+    const actors = new Set<number>();
     let result = query({ op: "analyze", position: root.handle, seed: 23, visits: 48, reset: true, timeMs }).Ok;
     while ("evaluation" in result) {
       assert.equal(result.evaluation.nodes.length, 48 * 16);
+      actors.add(result.evaluation.context[0]);
       result = query({ op: "resume", ticket: result.ticket, prediction }).Ok;
     }
     assert.equal(result.visits, timeMs === 0 ? 1 : 48);
+    if (timeMs === undefined) assert.deepEqual(actors, new Set([0, 1]));
+    assert.deepEqual(result.values, [0.25, -0.25]);
   }
 });
 

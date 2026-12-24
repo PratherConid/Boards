@@ -3,19 +3,59 @@
 use super::{
     grid::GridSpec,
     model::{Contract, EncoderOptions, InputLayout, Layout, ModelSpec, ModelTarget, OutputLayout},
-    scorer::Codec,
+    tensors::{Features, Topology},
     GameConfigMatcher,
 };
-use crate::{game::Game, Result};
+use crate::{
+    game::{Game, Position},
+    Result,
+};
+use std::sync::Arc;
 
-type BuildCodec<G> = dyn Fn(Encoding<'_>) -> Result<Codec<G>>;
+type Encode<G> = dyn Fn(&G, &Position<<G as Game>::State>, &[usize]) -> Result<Features>;
+
+/// The contract and feature function for one resolved model layout.
+/// Search and replay use the same encoder for every action prefix.
+pub struct BoundEncoder<G: Game> {
+    pub contract: Contract,
+    encode: Box<Encode<G>>,
+}
+
+impl<G: Game> BoundEncoder<G> {
+    pub fn new(
+        contract: Contract,
+        encode: impl Fn(&G, &Position<G::State>, &[usize]) -> Result<Features> + 'static,
+    ) -> Self {
+        Self {
+            contract,
+            encode: Box::new(encode),
+        }
+    }
+
+    pub fn topology(&self, game: &G) -> Result<Arc<Topology>> {
+        Topology::new(&game.info().board, self.contract.grid.as_ref())
+    }
+
+    pub fn features(
+        &self,
+        game: &G,
+        position: &Position<G::State>,
+        prefix: &[usize],
+    ) -> Result<Features> {
+        let features = (self.encode)(game, position, prefix)?;
+        features.validate(game.info().board.len(), &self.contract.layout.inputs)?;
+        Ok(features)
+    }
+}
+
+type EncoderFactory<G> = dyn Fn(Encoding<'_>) -> Result<BoundEncoder<G>>;
 
 pub struct Encoder<G: Game> {
     pub id: &'static str,
     game: &'static str,
     revision: usize,
     accepts: Box<dyn Fn(&GameConfigMatcher) -> bool>,
-    build: Box<BuildCodec<G>>,
+    build: Box<EncoderFactory<G>>,
 }
 
 /// Each model fixes its own options. Describing a board program needs no
@@ -86,7 +126,7 @@ impl<G: Game> Encoder<G> {
         revision: usize,
         id: &'static str,
         accepts: impl Fn(&GameConfigMatcher) -> bool + 'static,
-        build: impl Fn(Encoding<'_>) -> Result<Codec<G>> + 'static,
+        build: impl Fn(Encoding<'_>) -> Result<BoundEncoder<G>> + 'static,
     ) -> Self {
         Self {
             game,
@@ -97,14 +137,14 @@ impl<G: Game> Encoder<G> {
         }
     }
 
-    fn codec(
+    fn prepare(
         &self,
         options: &EncoderOptions,
         grid: Option<&GridSpec>,
         vertices: Option<usize>,
         matcher: Option<&GameConfigMatcher>,
         expected_inputs: Option<&InputLayout>,
-    ) -> Result<Codec<G>> {
+    ) -> Result<BoundEncoder<G>> {
         (self.build)(Encoding {
             options: options.clone(),
             grid,
@@ -141,7 +181,7 @@ impl<G: Game> Encoder<G> {
         })
     }
 
-    pub fn bind(&self, game: &G, network: &ModelSpec) -> Result<Codec<G>> {
+    pub fn bind(&self, game: &G, network: &ModelSpec) -> Result<BoundEncoder<G>> {
         let model = &network.contract;
         if !self.compatible(
             &model.game,
@@ -154,22 +194,22 @@ impl<G: Game> Encoder<G> {
                 self.game
             ));
         }
-        let codec = self.codec(
+        let bound = self.prepare(
             &model.encoder_options,
             model.grid.as_ref(),
             Some(game.info().board.len()),
             Some(&network.game_config_matcher),
             Some(&model.layout.inputs),
         )?;
-        if codec.contract.layout.inputs != model.layout.inputs
-            || codec.contract.encoder_options != model.encoder_options
+        if bound.contract.layout.inputs != model.layout.inputs
+            || bound.contract.encoder_options != model.encoder_options
         {
             return Err("The model input layout does not match its encoder options.".into());
         }
-        if codec.contract.layout.outputs != model.layout.outputs {
+        if bound.contract.layout.outputs != model.layout.outputs {
             return Err("The model output layout does not match this game.".into());
         }
-        Ok(codec)
+        Ok(bound)
     }
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
@@ -190,7 +230,7 @@ impl<G: Game> Encoder<G> {
         game: &G,
         options: &EncoderOptions,
         grid: Option<&GridSpec>,
-    ) -> Result<Codec<G>> {
-        self.codec(options, grid, Some(game.info().board.len()), None, None)
+    ) -> Result<BoundEncoder<G>> {
+        self.prepare(options, grid, Some(game.info().board.len()), None, None)
     }
 }

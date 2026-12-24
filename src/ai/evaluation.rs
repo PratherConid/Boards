@@ -15,14 +15,14 @@ impl Evaluation {
     pub fn duel(lead: f32, logits: Vec<f32>) -> Self {
         let value = libm::tanhf(lead).clamp(-0.98, 0.98);
         Self {
-            forecast: Forecast::outcomes(vec![value, -value]),
+            forecast: Forecast::pairs(super::pairwise::from_lead(value).into()),
             logits,
         }
     }
 
-    pub fn uniform(values: Vec<f32>, actions: &[usize]) -> Self {
+    pub fn uniform(seats: usize, actions: &[usize]) -> Self {
         Self {
-            forecast: Forecast::outcomes(values),
+            forecast: Forecast::uniform(seats),
             logits: vec![0.; actions.len()],
         }
     }

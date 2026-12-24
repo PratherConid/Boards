@@ -58,7 +58,7 @@ fn independent_workers_can_reply_out_of_order_to_the_same_search_thread() {
             Ok(vec![Arc::new(Prediction {
                 sites: vec![0.; inputs[0].vertices()],
                 extras: vec![],
-                values: vec![],
+                pairwise_ahead: vec![],
                 utilities: vec![],
             })])
         })

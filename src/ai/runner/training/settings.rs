@@ -7,7 +7,7 @@ use super::{
     cli::Args,
     runner::{
         encoding::EncoderArgs,
-        learner::{Session, ValueTargets},
+        learner::ValueTargets,
         plan::{SearchPlan, SelfPlay},
         schedule::Pool,
         sources::{read_config, Declaration},
@@ -145,18 +145,12 @@ impl Settings {
         serde_json::from_value(data).map_err(|e| format!("Invalid run settings: {e}").into())
     }
 
-    pub fn load(path: &Path, args: &Args, session: &mut Session, offline: bool) -> Result<Self> {
+    pub fn load(path: &Path, args: &Args, offline: bool) -> Result<Self> {
         let mut data = read_config(path)?;
         args.apply(&mut data)?;
         let mut cfg = Self::from_config(data)?;
         args.generation.apply(&mut cfg.sources)?;
         cfg.validate(offline)?;
-        cfg.network = session.resolve(
-            &cfg.network,
-            cfg.grid.as_ref(),
-            cfg.training.ownership > 0.,
-            cfg.training.value_targets == ValueTargets::Separate,
-        )?;
         Ok(cfg)
     }
 

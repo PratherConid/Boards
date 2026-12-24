@@ -12,6 +12,7 @@ pub(crate) mod grid;
 pub(crate) mod matching;
 mod model;
 pub(crate) mod onnx;
+pub(crate) mod pairwise;
 mod policy;
 mod ports;
 mod predictions;
@@ -37,13 +38,12 @@ pub(crate) use analysis::{Analysis, Settings};
 pub(crate) use budget::Budget;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 pub(crate) use encoder::ModelRequest;
-pub(crate) use encoder::{Encoder, Encoding};
+pub(crate) use encoder::{BoundEncoder, Encoder, Encoding};
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 pub(crate) use evaluation::TerminalData;
 pub(crate) use evaluation::{Evaluate, Evaluation, Evaluator, MoveSampler};
 pub(crate) use model::{Contract, InputLayout, ModelSpec, ModelTarget, OutputLayout};
 pub(crate) use registry::{Descriptor, Registration, Registry};
-pub(crate) use scorer::{Codec, ValueHead};
 pub(crate) use search::Search;
 pub(crate) use tensors::{Features, Prediction};
-pub(crate) use utility::{check_probabilities, Estimate, Forecast, Payoff, Utility, WinLoss};
+pub(crate) use utility::{Estimate, Forecast, Payoff, Utility, WinLoss};

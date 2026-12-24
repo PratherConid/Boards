@@ -4,7 +4,6 @@ mod labels;
 use super::game_record::Pick;
 use crate::{
     ai::{
-        grid::GridSpec,
         ports::Ports,
         python::{pack::Packed, Pipe},
         Contract,
@@ -115,11 +114,13 @@ impl Session {
     pub fn resolve(
         &mut self,
         network: &Value,
-        grid: Option<&GridSpec>,
+        contract: &Contract,
         ownership: bool,
-        temporal: bool,
+        targets: ValueTargets,
     ) -> Result<Value> {
-        self.call(json!({"op":"resolve","network":network,"grid":grid,"ownership":ownership,"temporal":temporal}))
+        let temporal =
+            targets == ValueTargets::Separate && !contract.layout.outputs.pairwise_ahead.is_empty();
+        self.call(json!({"op":"resolve","network":network,"grid":contract.grid,"ownership":ownership,"temporal":temporal}))
     }
 
     pub fn create(
@@ -203,10 +204,7 @@ impl Learner {
     pub fn evaluate(&mut self, rows: &[Pick]) -> Result<BTreeMap<String, Vec<f64>>> {
         let losses: BTreeMap<String, Vec<f64>> =
             self.batch(json!({"op":"evaluate"}), rows, true)?;
-        if !losses.contains_key("policy")
-            || !losses.contains_key("value")
-            || losses.values().any(|v| v.len() != rows.len())
-        {
+        if !losses.contains_key("policy") || losses.values().any(|v| v.len() != rows.len()) {
             return Err("Learner losses disagree with the validation batch.".into());
         }
         Ok(losses)

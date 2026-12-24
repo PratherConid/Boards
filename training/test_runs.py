@@ -47,7 +47,7 @@ class Runs(RunnerCase):
         # A progress read after step one must leave the complete fit intact.
         self.assertIn("Training progress", self.training_output)
         self.assertEqual(metrics["steps"], 2)
-        for key in ("policy", "valueLoss", "utility", "ownership"):
+        for key in ("policy", "pairwiseAheadLoss", "utility", "ownership"):
             mean = metrics["headSums"][key] / metrics["effectiveWeight"]
             self.assertIn(f"{key}={mean:.5f}", self.training_output)
         self.assertEqual(second["collection"]["schedule"]["teacher"]["id"], "uniform")
@@ -231,8 +231,8 @@ class Runs(RunnerCase):
         metrics = third["training"]
         self.assertEqual((metrics["steps"], metrics["samples"], metrics["effectiveWeight"]), (1, 3, 2))
         heads = metrics["headSums"]
-        value = sum(heads[h] for h in ("value", "valueLong", "valueMedium", "valueShort")) / 4
-        self.assertAlmostEqual(heads["valueLoss"], value, places=5)
+        value = sum(heads[h] for h in ("pairwiseAhead", "valueLong", "valueMedium", "valueShort")) / 4
+        self.assertAlmostEqual(heads["pairwiseAheadLoss"], value, places=5)
         weighted = heads["policy"] + value + heads["utility"] + cfg["training"]["ownership"] * heads["ownership"]
         self.assertAlmostEqual(weighted / metrics["effectiveWeight"], metrics["loss"], places=5)
         self.assertEqual(metrics["batches"], [dict(decisions=2, rows=3, count=1)])
@@ -355,7 +355,7 @@ class Runs(RunnerCase):
         replay = self.invoke("replay", "--input", raw, "--features", "--past-occu", 4)
         deeper = json.loads(replay.splitlines()[0])
         self.assertEqual(deeper["contract"]["encoderOptions"], {**cfg["encoderOptions"], "pastOccu": 4})
-        self.assertEqual(deeper["values"], game["values"])
+        self.assertEqual(deeper["utilities"], game["utilities"])
         self.invoke("replay", "--input", raw, "--extract", game["index"], saved)
         tree = dict(load(saved), head=0)
         shorter = copy.deepcopy(tree)

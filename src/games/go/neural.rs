@@ -10,9 +10,7 @@ use super::{
     Go, State,
 };
 use crate::{
-    ai::{
-        Codec, Contract, Encoder, Encoding, GameConfigMatcher, InputLayout, OutputLayout, ValueHead,
-    },
+    ai::{BoundEncoder, Contract, Encoder, Encoding, GameConfigMatcher, InputLayout, OutputLayout},
     Result,
 };
 use descriptor::{Context, Descriptor};
@@ -53,7 +51,7 @@ fn clamp_scale(value: u64, width: usize) -> impl Iterator<Item = f32> {
     })
 }
 
-const ENCODER: &str = "go-graph-v10";
+const ENCODER: &str = "go-graph-v11";
 
 impl Go {
     pub(super) fn encoder(&self) -> Encoder<Self> {
@@ -65,7 +63,7 @@ impl Go {
             REVISION,
             ENCODER,
             move |m| matches!(m, GameConfigMatcher::Go(filter) if filter.matches(&program, &setup)),
-            move |input| rules.codec(input),
+            move |input| rules.build_encoder(input),
         )
     }
 }
@@ -101,64 +99,51 @@ fn layout(
     let mut ownership = vec!["neutral".into()];
     color_fields(&mut ownership, "stone", c.colors);
     color_fields(&mut ownership, "territory", c.colors);
-    let (values, value_classes) = if c.seats == 1 {
-        (vec!["seat.0".into()], vec![])
-    } else {
-        let pairs = super::pairs(c.seats)
-            .map(|(a, b)| format!("pair.{a}.{b}"))
-            .collect();
-        (pairs, vec!["ahead".into(), "tied".into(), "behind".into()])
-    };
     let outputs = OutputLayout {
         extras,
         ownership,
-        values,
+        pairwise_ahead: crate::ai::pairwise::channels(c.seats),
         utilities: if c.seats == 1 {
             vec![]
         } else {
             (0..c.seats).map(|i| format!("seat.{i}")).collect()
         },
-        value_classes,
     };
     Ok((encoding.contract(inputs, outputs), sites, context))
 }
 
 impl Rules {
-    fn codec(&self, encoding: Encoding<'_>) -> Result<Codec<Go>> {
+    fn build_encoder(&self, encoding: Encoding<'_>) -> Result<BoundEncoder<Go>> {
         let selection = self.turns.iter().any(|t| t.stones.len() > 1);
         let (contract, sites, mut context) = layout(self.counts, selection, encoding)?;
         context.bind(self)?;
-        Ok(Codec::new(
-            contract,
-            move |game: &Go, p, draft| {
-                let turns = &game.rules().turns;
-                let turn = &turns[p.ply % turns.len()];
-                let mut features = crate::ai::Features {
-                    nodes: sites.encode(&p.state, turn, draft)?,
-                    context: context.encode(&p.state.world, p.ply),
-                };
-                if sites.action_channels.is_empty() {
-                    return Ok(features);
+        Ok(BoundEncoder::new(contract, move |game: &Go, p, draft| {
+            let turns = &game.rules().turns;
+            let turn = &turns[p.ply % turns.len()];
+            let mut features = crate::ai::Features {
+                nodes: sites.encode(&p.state, turn, draft)?,
+                context: context.encode(&p.state.world, p.ply),
+            };
+            if sites.action_channels.is_empty() {
+                return Ok(features);
+            }
+            // Pair the site plane and policy extras for the same action.
+            // The draft belongs to this observation only.
+            let vertices = game.core.info.board.len();
+            let history = p.state.world.history.actions(game.core.info.finish());
+            let actions = draft.iter().rev().copied().chain(history);
+            let blocks = context.action_blocks(&mut features.context);
+            let slots = sites.action_channels.clone().zip(blocks);
+            for ((channel, block), action) in slots.zip(actions) {
+                if action < vertices {
+                    features.nodes[action * sites.stride + channel] = 1.;
+                } else {
+                    *block
+                        .get_mut(action - vertices)
+                        .ok_or("Invalid Go action.")? = 1.;
                 }
-                // Pair the site plane and policy extras for the same action.
-                // The draft belongs to this observation only.
-                let vertices = game.core.info.board.len();
-                let history = p.state.world.history.actions(game.core.info.finish());
-                let actions = draft.iter().rev().copied().chain(history);
-                let blocks = context.action_blocks(&mut features.context);
-                let slots = sites.action_channels.clone().zip(blocks);
-                for ((channel, block), action) in slots.zip(actions) {
-                    if action < vertices {
-                        features.nodes[action * sites.stride + channel] = 1.;
-                    } else {
-                        *block
-                            .get_mut(action - vertices)
-                            .ok_or("Invalid Go action.")? = 1.;
-                    }
-                }
-                Ok(features)
-            },
-            ValueHead::Absolute,
-        ))
+            }
+            Ok(features)
+        }))
     }
 }

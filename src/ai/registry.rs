@@ -113,11 +113,11 @@ impl<G: Evaluate> Registration<G> {
         let policy = self.policy;
         match (&self.factory, model) {
             (Factory::Network(encoder), Some(model)) => {
-                let codec = Rc::new(encoder.bind(game, model)?);
-                let topology = codec.topology(game)?;
+                let encoder = Rc::new(encoder.bind(game, model)?);
+                let topology = encoder.topology(game)?;
                 Ok(Binding::Neural {
                     policy,
-                    codec,
+                    encoder,
                     topology,
                     utility: G::Utility::read(&model.utility)?,
                 })

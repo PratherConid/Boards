@@ -16,14 +16,11 @@ class Objective:
     weights: torch.Tensor
 
 
-def outcome_loss(prediction, target, categorical):
-    """Return a loss per board and horizon, averaging over outcomes."""
+def pairwise_loss(prediction, target):
+    """Cross-entropy per board and horizon, averaged over unordered pairs."""
     if prediction.shape != target.shape:
-        raise ValueError(f"Value head {prediction.shape} and targets {target.shape} disagree")
-    if categorical:
-        # Temporal and blended targets are probability distributions.
-        return -(target * prediction.log_softmax(dim=-1)).sum(dim=-1).mean(dim=-1)
-    return (prediction - target).square().mean(dim=-1)
+        raise ValueError(f"pairwiseAhead head {prediction.shape} and targets {target.shape} disagree")
+    return -(target * prediction.log_softmax(dim=-1)).sum(dim=-1).mean(dim=-1)
 
 
 class Batch:
@@ -37,9 +34,9 @@ class Batch:
         self.sample = labels["sample"]
         self.target = labels["target"]
         self.weight = labels["weight"]
-        self.outcomes = labels["outcomes"]
+        self.pairwise_ahead = labels.get("pairwiseAhead")
         self.utilities = labels.get("utilities")
-        self.temporal = labels["temporal"]
+        self.temporal = labels.get("temporal")
         self.owner = labels["owner"]
 
     def reduce(self, values, ids):
@@ -55,51 +52,55 @@ class Batch:
         return centered - normalizer[self.sample]
 
     def losses(self, output: Predictions, *, compare_final=False):
-        values, labels = output.values, output.ownership
         policy = self.reduce(-self.target * self.log_probs(output), self.sample)
-        value = outcome_loss(values, self.outcomes, output.categorical)
-        ownership = torch.zeros_like(value)
-        if labels is not None:
-            loss = F.cross_entropy(labels, self.owner, reduction="none", ignore_index=-1)
+        ownership = torch.zeros_like(policy)
+        if output.ownership is not None:
+            loss = F.cross_entropy(output.ownership, self.owner, reduction="none", ignore_index=-1)
             ownership = self.reduce(loss, self.graph) / self.sizes
-        losses = dict(policy=policy, value=value, ownership=ownership)
+        losses = dict(policy=policy, ownership=ownership)
         if (output.utilities is None) != (self.utilities is None):
             raise ValueError("Utility head and targets disagree")
         if output.utilities is not None:
-            # Always learn the actual terminal payoff, independently of how
-            # the outcome distributions are blended across search horizons.
-            losses["utility"] = outcome_loss(output.utilities, self.utilities, categorical=False)
+            if output.utilities.shape != self.utilities.shape:
+                raise ValueError("Utility head and targets have different shapes")
+            losses["utility"] = (output.utilities - self.utilities).square().mean(dim=-1)
+        if (output.pairwise_ahead is None) != (self.pairwise_ahead is None):
+            raise ValueError("pairwiseAhead head and targets disagree")
+        if output.pairwise_ahead is not None:
+            losses["pairwiseAhead"] = pairwise_loss(output.pairwise_ahead, self.pairwise_ahead)
         if output.temporal is not None:
-            errors = outcome_loss(output.temporal, self.temporal, output.categorical)
+            errors = pairwise_loss(output.temporal, self.temporal)
             losses.update(zip(HORIZONS, errors.unbind(1), strict=True))
             if compare_final:
-                targets = self.outcomes.unsqueeze(1).expand_as(output.temporal)
-                final = outcome_loss(output.temporal, targets, output.categorical)
+                targets = self.pairwise_ahead.unsqueeze(1).expand_as(output.temporal)
+                final = pairwise_loss(output.temporal, targets)
                 losses.update((name + "Final", err) for name, err in zip(HORIZONS, final.unbind(1), strict=True))
         return losses
 
+    def pairwise_objective(self, output, losses, mode):
+        if (mode == "separate") != (output.temporal is not None):
+            raise ValueError("Value training mode and network heads disagree")
+        if mode == "separate":
+            return (losses["pairwiseAhead"] + sum(losses[h] for h in HORIZONS)) / (len(HORIZONS) + 1)
+        if mode == "blend":
+            target = (self.pairwise_ahead + self.temporal.sum(dim=1)) / (len(HORIZONS) + 1)
+            return pairwise_loss(output.pairwise_ahead, target)
+        return losses["pairwiseAhead"]
+
     def objective(self, output: Predictions, value_targets, ownership, reference=None):
         losses = self.losses(output)
-        if (value_targets == "separate") != (output.temporal is not None):
-            raise ValueError("Value training mode and network heads disagree")
-        if value_targets == "separate":
-            # Keep the total scale of value supervision constant across modes.
-            value_loss = (losses["value"] + sum(losses[key] for key in HORIZONS)) / (len(HORIZONS) + 1)
-        elif value_targets == "blend":
-            target = (self.outcomes + self.temporal.sum(dim=1)) / (len(HORIZONS) + 1)
-            value_loss = outcome_loss(output.values, target, output.categorical)
-        else:
-            value_loss = losses["value"]
-        losses["valueLoss"] = value_loss
+        combined = losses["policy"] + ownership * losses["ownership"]
+        if output.pairwise_ahead is not None:
+            losses["pairwiseAheadLoss"] = self.pairwise_objective(output, losses, value_targets)
+            combined = combined + losses["pairwiseAheadLoss"]
+        if "utility" in losses:
+            combined = combined + losses["utility"]
         weights = self.weight
         if reference is not None:
             with torch.no_grad():
                 prior = self.log_probs(reference(*self.inputs))
                 divergence = self.reduce(self.target * (self.target.clamp_min(1e-12).log() - prior), self.sample)
                 weights = weights * (1 + divergence.clamp_min(0))
-        combined = losses["policy"] + value_loss + ownership * losses["ownership"]
-        if "utility" in losses:
-            combined = combined + losses["utility"]
         loss = (combined * weights).sum() / weights.sum()
         sums = {key: (v.detach() * weights).sum() for key, v in losses.items()}
         return Objective(loss, sums, weights)

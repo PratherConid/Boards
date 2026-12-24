@@ -75,7 +75,8 @@ export class Network implements Predictor {
       return Array.from(tensor.data as Float32Array);
     };
     return {
-      sites: scores("sites"), extras: scores("extras"), values: scores("values"),
+      sites: scores("sites"), extras: scores("extras"),
+      ...(result.pairwiseAhead && { pairwiseAhead: scores("pairwiseAhead") }),
       ...(result.utilities && { utilities: scores("utilities") }),
     };
   }

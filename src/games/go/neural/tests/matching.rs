@@ -97,11 +97,11 @@ fn global_rules_follow_the_game_in_absolute_seat_order() {
             rules["komi"] = json!(komi);
             rules["allowSuicide"] = json!(allow_suicide);
             let game = Go::new(rules).unwrap();
-            let codec = game.encoder().bind(&game, &model).unwrap();
+            let bound = game.encoder().bind(&game, &model).unwrap();
             let root = game.initial().unwrap();
             let passed = game.play(&root, &Choice::pass()).unwrap();
             for position in [&root, &passed] {
-                let x = codec.features(&game, position, &[]).unwrap();
+                let x = bound.features(&game, position, &[]).unwrap();
                 let (flag, rest) = x.context[start..].split_last().unwrap();
                 assert_eq!(rest, expected);
                 assert_eq!(*flag, bit);
@@ -133,8 +133,8 @@ fn placement_matchers_are_independent_of_the_models_budget_channels() {
     m["rules"]["globalLimits"][0] = json!({"kind":"any"});
     let mut model = ModelSpec::new(contract, m.clone()).unwrap();
     let context = |game: &Go| {
-        let codec = game.encoder().bind(game, &model).unwrap();
-        codec
+        let bound = game.encoder().bind(game, &model).unwrap();
+        bound
             .features(game, &game.initial().unwrap(), &[])
             .unwrap()
             .context[budgets..]
@@ -150,10 +150,10 @@ fn placement_matchers_are_independent_of_the_models_budget_channels() {
     cfg["globalLimits"] = json!([1, null]);
     let game = Go::new(cfg.clone()).unwrap();
     assert_eq!(context(&game), [1., 0., 0., 0.5, 1., 1., 0., 0.5]);
-    let codec = game.encoder().bind(&game, &model).unwrap();
+    let bound = game.encoder().bind(&game, &model).unwrap();
     let placed = play(&game, &game.initial().unwrap(), &[0]);
     assert_eq!(
-        codec.features(&game, &placed, &[]).unwrap().context[budgets..],
+        bound.features(&game, &placed, &[]).unwrap().context[budgets..],
         [1., 0., 0.5, 0.75, 1., 1., 1., 1.]
     );
     cfg["playerLimits"][0][0] = json!(3);
@@ -171,6 +171,6 @@ fn placement_matchers_are_independent_of_the_models_budget_channels() {
         .contract;
     let limited = ModelSpec::new(no_budgets, m).unwrap();
     assert!(!source.encoder().matches(limited.target()));
-    let codec = game.encoder().bind(&game, &limited).unwrap();
-    assert_eq!(codec.contract.layout.inputs.global.len(), budgets);
+    let bound = game.encoder().bind(&game, &limited).unwrap();
+    assert_eq!(bound.contract.layout.inputs.global.len(), budgets);
 }

@@ -64,7 +64,7 @@ pub(super) async fn search<G: Evaluate>(
     };
 
     let added = tree.visits() - inherited;
-    let outcomes = tree.nodes[0].estimate.targets().to_vec();
+    let pairwise_ahead = tree.nodes[0].estimate.pairwise_ahead.clone();
     if !plan.paired() {
         // Only paired matches promote search statistics across moves.
         tree.clear();
@@ -79,7 +79,7 @@ pub(super) async fn search<G: Evaluate>(
             full,
             inherited,
             added,
-            outcomes,
+            pairwise_ahead,
             policies,
         },
     ))

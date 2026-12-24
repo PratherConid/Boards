@@ -61,8 +61,8 @@ impl Quantum {
             // Mix the retrying actor's prediction halfway toward a loss
             // against each opponent, preserving the other comparisons.
             let actor = p.actor.index();
-            for ((a, b), rank) in crate::go::pairs(self.info().seats.len())
-                .zip(forecast.outcomes.as_chunks_mut::<3>().0)
+            for ((a, b), rank) in crate::ai::pairwise::pairs(self.info().seats.len())
+                .zip(forecast.pairwise_ahead.as_chunks_mut::<3>().0)
             {
                 if actor == a || actor == b {
                     for v in rank.iter_mut() {
