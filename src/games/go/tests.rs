@@ -64,10 +64,26 @@ fn merging_deduplicates_liberties_and_capture_is_simultaneous() {
     );
 }
 
-fn rules(graph: Value) -> Value {
+// Express the small irregular graphs used by rule and policy tests in Cleg.
+pub(super) fn rules(size: usize, edges: &[[usize; 2]]) -> Value {
+    let mut neighbors = std::collections::BTreeMap::<usize, Vec<[usize; 1]>>::new();
+    for &[a, b] in edges {
+        neighbors.entry(a).or_default().push([b]);
+    }
+    let mut source =
+        String::from("bool keep(number[] p) { return true; } number[][] adj(number[] p) {");
+    for (a, row) in neighbors {
+        source.push_str(&format!("if (p[0] == {a}) {{ return {row:?}; }}"));
+    }
+    source.push_str(&format!(
+        "return [p]; }} subHcublatB([[0, {}]], keep, adj);",
+        size - 1
+    ));
+    let graph = crate::cleg::preset(&source).unwrap();
     json!({
-        "board":graph, "seatCount":2, "koRule":"positional",
-        "stones":["#000000","#ffffff"],
+        "board":graph.definition(), "cleg":{"source":source, "seed":0},
+        "seatCount":2, "koRule":"positional",
+        "stones":["#000000","#ffffff"], "scoring":Scoring::area(2),
         "turns":[{"player":0,"stones":[1]}, {"player":1,"stones":[2]}]
     })
 }
@@ -78,9 +94,24 @@ pub(super) fn play(go: &Go, p: &Position<State>, prefix: &[usize]) -> Position<S
 }
 
 #[test]
+fn concrete_go_requires_a_program_and_explicit_scoring() {
+    let valid = rules(2, &[[0, 1]]);
+    for name in ["cleg", "scoring"] {
+        let mut cfg = valid.clone();
+        cfg.as_object_mut().unwrap().remove(name);
+        assert!(Go::new(cfg.clone()).is_err(), "missing {name}");
+        cfg[name] = Value::Null;
+        assert!(Go::new(cfg).is_err(), "null {name}");
+    }
+    let mut cfg = valid;
+    cfg["cleg"]["source"] = json!("");
+    assert!(Go::new(cfg).is_err());
+}
+
+#[test]
 fn large_board_preserves_placement_and_group_ids() {
     let site = 1 << 16;
-    let go = Go::new(rules(board(site + 1, &[[site - 1, site]]))).unwrap();
+    let go = Go::new(rules(site + 1, &[[site - 1, site]])).unwrap();
     let start = go.initial().unwrap();
     let placed = play(&go, &start, &[site]);
     let group = placed.state.world.board.group_at(site).unwrap();
@@ -90,27 +121,27 @@ fn large_board_preserves_placement_and_group_ids() {
 
 #[test]
 fn equal_positions_share_ids_but_only_the_played_line_forbids_recapture() {
-    let go = Go::new(rules(board(2, &[[0, 1]]))).unwrap();
+    let go = Go::new(rules(2, &[[0, 1]])).unwrap();
     let root = go.initial().unwrap();
     assert_eq!(root.state.legal.placements.len(), 2);
-    assert_eq!(go.history.len(), 1);
+    assert_eq!(go.core.history.len(), 1);
     let black = play(&go, &root, &[0]);
     let captured = play(&go, &black, &[1]);
     let passed = play(&go, &root, &[]);
     let direct = play(&go, &passed, &[1]);
-    assert_eq!(go.history.len(), 3);
+    assert_eq!(go.core.history.len(), 3);
     assert_eq!(captured.state.world.cells(), direct.state.world.cells());
     assert_eq!(go.inspect(&direct, &[]).next, [0]);
     assert!(go.inspect(&captured, &[]).next.is_empty());
     assert_eq!(root.state.legal.placements.len(), 2);
     go.after_rollback(std::slice::from_ref(&root));
-    assert_eq!(go.history.len(), 1);
+    assert_eq!(go.core.history.len(), 1);
     assert_eq!(play(&go, &root, &[1]).state.world.cells(), [0, 1]);
 }
 
 #[test]
 fn hypothetical_histories_share_ancestors_and_only_intern_within_their_batch() {
-    let go = Go::new(rules(board(2, &[[0, 1]]))).unwrap();
+    let go = Go::new(rules(2, &[[0, 1]])).unwrap();
     let start = go.initial().unwrap();
     let root = go.simulation_root(&start);
     let black = play(&go, &root, &[0]);
@@ -128,12 +159,12 @@ fn hypothetical_histories_share_ancestors_and_only_intern_within_their_batch() {
     assert_eq!(boards(&direct), [[0, 2], [0, 0], [0, 0]]);
     assert!(go.inspect(&capture, &[]).next.is_empty());
     assert_eq!(go.inspect(&direct, &[]).next, [0]);
-    assert_eq!(go.history.len(), 1);
+    assert_eq!(go.core.history.len(), 1);
 
     // Record a distinct position while the fork is still alive. Its IDs are
     // private to that fork, even if the real game now assigns the same number.
     let real = play(&go, &start, &[1]);
-    assert_eq!(go.history.len(), 2);
+    assert_eq!(go.core.history.len(), 2);
     assert_eq!(boards(&real), [[0, 1], [0, 0]]);
     assert!(go.inspect(&play(&go, &black, &[1]), &[]).next.is_empty());
 }
@@ -145,7 +176,7 @@ fn passing_advances_simple_ko_but_preserves_superko_history() {
         ("positional", false),
         ("situational", false),
     ] {
-        let mut config = rules(board(2, &[[0, 1]]));
+        let mut config = rules(2, &[[0, 1]]);
         config["koRule"] = json!(rule);
         // The fourth turn returns to the same slot as the first placement.
         config["turns"] = json!([
@@ -165,7 +196,7 @@ fn passing_advances_simple_ko_but_preserves_superko_history() {
 
 #[test]
 fn scoring_combines_color_counts_with_the_capturing_seats_row() {
-    let mut config = rules(board(3, &[[0, 1], [1, 2]]));
+    let mut config = rules(3, &[[0, 1], [1, 2]]);
     config["setup"] = json!([2, 0, 0]);
     config["komi"] = json!([1, 2]);
     config["maxPlies"] = json!(1);
@@ -177,23 +208,23 @@ fn scoring_combines_color_counts_with_the_capturing_seats_row() {
     let end = play(&go, &go.initial().unwrap(), &[1]);
     // One black stone, two points of black territory, one white stone taken by seat 0.
     assert_eq!(end.state.world.captures, [[0, 0], [1, 0]]);
-    assert_eq!(go.score(&end.state.world).seats, [5.25, 6.]);
+    assert_eq!(go.core.score(&end.state.world).seats, [5.25, 6.]);
     assert_eq!(end.result.unwrap().winners, [Id::from(1usize)]);
 
     config["scoring"][1]["captures"][0] = json!([1]);
     assert!(Go::new(config).is_err());
-    let mut invalid = rules(board(1, &[]));
+    let mut invalid = rules(1, &[]);
     invalid["scoreRule"] = json!("stone");
     assert!(Go::new(invalid).is_err());
 }
 
 #[test]
 fn ko_allows_self_capture_when_cleanup_changes_the_position() {
-    let mut config = rules(board(3, &[]));
+    let mut config = rules(3, &[]);
     config["setup"] = json!([2, 0, 1]);
     config["allowSuicide"] = json!(true);
     // Give the opponent credit when seat 0 removes one of its own stones.
-    let mut scoring = scoring::Scoring::area(2, 2);
+    let mut scoring = Scoring::area(2);
     scoring[0].captures[0][1] = 1.;
     config["scoring"] = json!(scoring);
     let go = Go::new(config).unwrap();
@@ -202,13 +233,13 @@ fn ko_allows_self_capture_when_cleanup_changes_the_position() {
     let placed = play(&go, &root, &[1]);
     assert_eq!(placed.state.world.cells(), [0, 0, 0]);
     assert_eq!(placed.state.world.captures, [[2, 0], [1, 0]]);
-    assert_eq!(go.score(&placed.state.world).seats, [0., 2.]);
+    assert_eq!(go.core.score(&placed.state.world).seats, [0., 2.]);
     let passed = play(&go, &root, &[]);
     assert_eq!(passed.state.world.cells(), placed.state.world.cells());
     assert_eq!(passed.state.world.captures, [[1, 0], [1, 0]]);
-    assert_eq!(go.score(&passed.state.world).seats, [0., 1.]);
+    assert_eq!(go.core.score(&passed.state.world).seats, [0., 1.]);
     assert_eq!(root.state.world.captures, [[0; 2]; 2]);
-    assert_eq!(go.history.len(), 2);
+    assert_eq!(go.core.history.len(), 2);
     let end = play(&go, &passed, &[]);
     assert!(end.result.is_some() && !end.state.legal.pass_allowed);
     assert!(end.state.legal.placements.is_empty());
@@ -217,7 +248,7 @@ fn ko_allows_self_capture_when_cleanup_changes_the_position() {
 #[test]
 fn ko_rejects_repetition_created_by_expiring_protection() {
     for rule in ["simple", "positional", "situational"] {
-        let mut config = rules(board(2, &[]));
+        let mut config = rules(2, &[]);
         config["koRule"] = json!(rule);
         config["turns"][0]["protected"] = json!([1]);
         config["allowSuicide"] = json!(true);
@@ -232,11 +263,15 @@ fn ko_rejects_repetition_created_by_expiring_protection() {
 #[test]
 fn ko_counts_a_group_rescued_by_recapture() {
     // On 3–0–1–2, color 3 grants Black at 0 a liberty only on White's turn.
-    let mut config = rules(board(4, &[[3, 0], [0, 1], [1, 2]]));
+    let mut config = rules(4, &[[3, 0], [0, 1], [1, 2]]);
     config["stones"]
         .as_array_mut()
         .unwrap()
         .push(json!("#ff0000"));
+    config["scoring"]
+        .as_array_mut()
+        .unwrap()
+        .push(json!(Scoring::area(2)[0]));
     config["setup"] = json!([1, 0, 1, 3]);
     config["turns"] = json!([
         {"player":1,"stones":[2],"friendly":[3],"protected":[3]},
@@ -251,7 +286,7 @@ fn ko_counts_a_group_rescued_by_recapture() {
 
 #[test]
 fn joining_a_group_does_not_grant_a_friendly_liberty_from_the_new_stone() {
-    let mut config = rules(board(3, &[[0, 1], [1, 2]]));
+    let mut config = rules(3, &[[0, 1], [1, 2]]);
     config["setup"] = json!([1, 0, 2]);
     config["turns"][0]["friendly"] = json!([2]);
     config["turns"][0]["protected"] = json!([2]);

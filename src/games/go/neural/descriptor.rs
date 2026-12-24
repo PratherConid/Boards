@@ -1,6 +1,6 @@
 //! Go input settings and the global channels shared by graph networks and CNNs.
 use super::{
-    bits, clamp_scale, reserve_history, Encoding, GameConfigMatcher, InputLayout, Result, Shape,
+    bits, clamp_scale, reserve_history, Counts, Encoding, GameConfigMatcher, InputLayout, Result,
 };
 use crate::go::{
     config::{Ko, Rules, MAX_LIMIT},
@@ -22,10 +22,10 @@ pub(super) struct Descriptor {
 }
 
 impl Descriptor {
-    pub fn resolve(c: Shape, encoding: &mut Encoding<'_>) -> Result<Self> {
+    pub fn resolve(selection: bool, encoding: &mut Encoding<'_>) -> Result<Self> {
         let selection = match encoding.matcher {
             Some(GameConfigMatcher::Go(m)) => m.needs_selection(),
-            _ => c.selection,
+            _ => selection,
         };
         let options = &mut encoding.options;
         if selection && encoding.expected_inputs.is_none() {
@@ -106,7 +106,7 @@ impl Context {
     }
 
     pub fn new(
-        c: Shape,
+        c: Counts,
         input: &Descriptor,
         extras: &[String],
         expected: Option<&InputLayout>,

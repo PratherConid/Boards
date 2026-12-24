@@ -1,6 +1,6 @@
 //! One color's contributions to the scores of all seats. Capture rows
 //! describe who made the capture, columns describe who receives the points.
-use super::{Go, World};
+use super::{GoCore, World};
 use crate::Result;
 use serde::{Deserialize, Serialize};
 
@@ -13,11 +13,12 @@ pub struct Scoring {
 }
 
 impl Scoring {
-    pub fn area(seats: usize, colors: usize) -> Vec<Self> {
-        (0..colors)
+    /// Quantum Go gives each seat exactly one color with area scoring.
+    pub fn area(seats: usize) -> Vec<Self> {
+        (0..seats)
             .map(|color| {
                 let mut weights = vec![0.; seats];
-                weights[color % seats] = 1.;
+                weights[color] = 1.;
                 Self {
                     territory: weights.clone(),
                     stones: weights,
@@ -50,7 +51,7 @@ impl Scoring {
     }
 }
 
-impl Go {
+impl GoCore {
     /// Exact scores and heuristic estimates use the same linear map.
     /// Each entry supplies (stones, territory) for one color in palette order.
     pub(super) fn seat_scores(
@@ -58,9 +59,9 @@ impl Go {
         world: &World,
         counts: impl IntoIterator<Item = (f64, f64)>,
     ) -> Vec<f64> {
-        let mut scores = self.rules().komi.clone();
+        let mut scores = self.rules.komi.clone();
         for ((weights, removed), (stones, territory)) in
-            self.rules().scoring.iter().zip(&world.captures).zip(counts)
+            self.rules.scoring.iter().zip(&world.captures).zip(counts)
         {
             for (seat, score) in scores.iter_mut().enumerate() {
                 *score += stones * weights.stones[seat] + territory * weights.territory[seat];

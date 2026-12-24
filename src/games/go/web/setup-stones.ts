@@ -1,4 +1,4 @@
-import { defaultScoring, goStonePalette, type ColorScoring, type GoOptions } from "../config.js";
+import { goStonePalette, type ColorScoring, type GoOptions } from "../config.js";
 import { addGoStone, checkGoSeatCount, removeGoStone } from "../setup-options.js";
 import { scoringSection } from "./scoring.js";
 import { button, element, label } from "../../../web/dom.js";
@@ -33,8 +33,7 @@ export function installGoStones(read: () => GoOptions, write: (options: GoOption
     if (!panel.open) return entries.replaceChildren();
     try {
       const rules = settings();
-      const scoring = defaultScoring(rules);
-      entries.replaceChildren(...rules.stones.map((stone, index) => renderStone(stone, index, rules, scoring[index])));
+      entries.replaceChildren(...rules.stones.map((stone, index) => renderStone(stone, index, rules, rules.scoring[index])));
       error.textContent = "";
     } catch (failure) {
       entries.replaceChildren();
@@ -101,7 +100,7 @@ export function installGoStones(read: () => GoOptions, write: (options: GoOption
     const details = scoringSection(color, weights, {
       limits,
       change: (key, seat, points) => edit(options => {
-        const all = defaultScoring(options);
+        const all = options.scoring;
         const current = all[color];
         const updated = typeof key === "number"
           ? { ...current, captures: replace(current.captures, key, replace(current.captures[key], seat, points)) }

@@ -1,12 +1,29 @@
 //! Numeric domains support exact validation without sampling. A list of
 //! permitted values can have holes, so checking only its endpoints won't do.
 use super::{Generator, Interval, Resolve};
-use crate::{ai::matching::Number, game::Sampler, Result};
+use crate::{game::Sampler, Result};
 use bigdecimal::{BigDecimal, ToPrimitive};
 
 pub trait Numeric<T>: Interval<T> {
     fn bounds(&self) -> (T, T);
-    fn contained_in(&self, allowed: &[T]) -> bool;
+    /// First value at or above the threshold, or strictly above it.
+    fn first(&self, threshold: T, strict: bool) -> Option<T>;
+}
+
+/// Binary search a monotone predicate over a potentially 64-bit domain.
+pub fn first_index(mut lo: u64, mut hi: u64, ok: impl Fn(u64) -> bool) -> Option<u64> {
+    if lo > hi || !ok(hi) {
+        return None;
+    }
+    while lo < hi {
+        let mid = lo + (hi - lo) / 2;
+        if ok(mid) {
+            hi = mid;
+        } else {
+            lo = mid + 1;
+        }
+    }
+    Some(lo)
 }
 
 impl<T: Resolve + Copy + PartialOrd> Generator<T>
@@ -46,13 +63,15 @@ where
         }
     }
 
-    pub fn covered_by<N: Copy + PartialOrd>(&self, matcher: &Number<N, T>) -> bool
-    where
-        T: Into<Option<N>>,
-    {
-        match (self, matcher) {
-            (Self::Range(r), Number::OneOf { values }) => r.contained_in(values),
-            _ => self.within(|n| matcher.matches(n)),
+    pub fn first_at_least(&self, x: T) -> Option<T> {
+        match self {
+            Self::Fixed(v) => (*v >= x).then_some(*v),
+            Self::WeightedChoice { values, .. } => values
+                .iter()
+                .copied()
+                .filter(|&v| v >= x)
+                .reduce(|a, b| if a < b { a } else { b }),
+            Self::Range(r) => r.first(x, false),
         }
     }
 }
@@ -67,7 +86,7 @@ pub struct Steps {
 
 /// Use a wider signed type for arithmetic on both signed piece codes and
 /// unsigned IDs. Every sampled point lies between the two typed endpoints.
-pub trait Integer: Copy + PartialEq {
+pub trait Integer: Copy + PartialOrd {
     fn number(self) -> Option<i128>;
     fn from_number(n: i128) -> Self;
 }
@@ -128,8 +147,12 @@ impl<T: Integer> Numeric<T> for Steps {
         (self.at(0), self.at(self.count - 1))
     }
 
-    fn contained_in(&self, allowed: &[T]) -> bool {
-        self.count <= allowed.len() as u64 && (0..self.count).all(|i| allowed.contains(&self.at(i)))
+    fn first(&self, x: T, strict: bool) -> Option<T> {
+        first_index(0, self.count - 1, |i| {
+            let v = self.at::<T>(i);
+            v > x || (!strict && v == x)
+        })
+        .map(|i| self.at(i))
     }
 }
 
@@ -205,34 +228,24 @@ impl Interval<f64> for RealRange {
     }
 }
 
-impl Generator<f64> {
-    /// Check every distinct result of rounding a monotone continuous
-    /// expression to an integer. A discrete range can skip integers or
-    /// have many steps that round to the same value.
-    pub fn all_rounded(&self, project: impl Fn(f64) -> u64, accepts: impl Fn(u64) -> bool) -> bool {
+impl RealRange {
+    /// Find the first rounded value at or above a threshold under a
+    /// nondecreasing projection. For a stepped range also return the
+    /// preceding input, the next candidate if the projection increases.
+    pub fn first_rounded(
+        &self,
+        threshold: u64,
+        project: impl Fn(f64) -> u64,
+    ) -> Option<(u64, Option<f64>)> {
         match self {
-            Self::Range(RealRange::Uniform { min, max }) => {
-                (project(*min)..=project(*max)).all(accepts)
+            Self::Uniform { min, max } => {
+                (project(*max) >= threshold).then(|| (threshold.max(project(*min)), None))
             }
-            Self::Range(RealRange::Discrete { min, step, count }) => {
-                // Whole spans that round to a single value need one check,
-                // even when the generator has trillions of tiny steps.
-                fn check(
-                    lo: u64,
-                    hi: u64,
-                    at: &impl Fn(u64) -> u64,
-                    ok: &impl Fn(u64) -> bool,
-                ) -> bool {
-                    let first = at(lo);
-                    if first == at(hi) {
-                        return ok(first);
-                    }
-                    let mid = lo + (hi - lo) / 2;
-                    check(lo, mid, at, ok) && check(mid + 1, hi, at, ok)
-                }
-                check(0, count - 1, &|i| project(point(min, step, i)), &accepts)
+            Self::Discrete { min, step, count } => {
+                let at = |i| point(min, step, i);
+                let i = first_index(0, count - 1, |i| project(at(i)) >= threshold)?;
+                Some((project(at(i)), i.checked_sub(1).map(at)))
             }
-            _ => self.within(|v| accepts(project(v))),
         }
     }
 }
@@ -247,12 +260,13 @@ impl Numeric<f64> for RealRange {
         }
     }
 
-    fn contained_in(&self, allowed: &[f64]) -> bool {
+    fn first(&self, x: f64, strict: bool) -> Option<f64> {
+        let low = if strict { x.next_up() } else { x };
         match self {
-            Self::Uniform { min, max } => min == max && allowed.contains(min),
+            Self::Uniform { min, max } => (low <= *max).then(|| low.max(*min)),
             Self::Discrete { min, step, count } => {
-                *count <= allowed.len() as u64
-                    && (0..*count).all(|i| allowed.contains(&point(min, step, i)))
+                let at = |i| point(min, step, i);
+                first_index(0, count - 1, |i| at(i) >= low).map(at)
             }
         }
     }

@@ -12,8 +12,7 @@
     }
   ],
   "gameConfigMatcher": {
-    "width": { "kind": "any" },
-    "height": { "kind": "any" }
+    "dimensions": { "kind": "any" }
   },
   "encoder": "othello-v1",
   "network": {

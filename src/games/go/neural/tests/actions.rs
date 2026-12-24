@@ -1,5 +1,5 @@
 use super::*;
-use crate::go::tests::{board, play};
+use crate::go::tests::{play, rules};
 
 #[test]
 fn history_counts_every_action_and_only_the_consumed_draft() {
@@ -45,10 +45,9 @@ fn history_counts_every_action_and_only_the_consumed_draft() {
 
 #[test]
 fn self_capture_preserves_the_action_even_when_the_board_is_unchanged() {
-    let mut rules = config(3);
-    rules["board"] = board(2, &[]);
+    let mut rules = rules(2, &[]);
+    rules["koRule"] = json!("situational");
     rules["allowSuicide"] = json!(true);
-    rules["turns"][0]["stones"] = json!([1]);
     let game = Go::new(rules).unwrap();
     let opts = [("pastAction".into(), json!(2))].into_iter().collect();
     let codec = game.encoder().configure(&game, &opts, None).unwrap();

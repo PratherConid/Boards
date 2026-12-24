@@ -100,5 +100,5 @@ export function goStatus(rules: Rules, seats: readonly string[]) {
     const choices = rules.turns[index].stones.filter(stone => playable[stone - 1]);
     return choices.length ? markers(rules, choices) : label("span", "Pass only");
   }
-  return { panel, boardProgram: rules.cleg?.source, scoreColors, update };
+  return { panel, boardProgram: rules.cleg.source, scoreColors, update };
 }

@@ -47,7 +47,7 @@ pub(super) struct Prior<'a> {
 
 impl<'a> Prior<'a> {
     pub(super) fn new(game: &'a Go, p: &Position<State>, at: &'a [Option<Chain<'a>>]) -> Self {
-        let turn = &game.rules().turns[p.ply % game.rules().turns.len()];
+        let turn = &game.rules().turns[p.ply % game.rules().counts.turns];
         Self {
             game,
             turn,
@@ -68,7 +68,7 @@ impl<'a> Prior<'a> {
         }
         let mut empty = Liberties::default();
         let mut access = 0.;
-        for i in self.game.info.board.adjacent(site) {
+        for i in self.game.core.info.board.adjacent(site) {
             if let Some(c) = self.at[i] {
                 if !std::mem::replace(&mut self.marked[c.group.root().index()], true) {
                     self.neighbors.push(c);
@@ -76,7 +76,7 @@ impl<'a> Prior<'a> {
             } else {
                 // Every empty neighbor shares one unit across its incident
                 // edges. A degree-one neighbor contributes all of it here.
-                access += 1. / self.game.info.board.neighbors[i].len() as f32;
+                access += 1. / self.game.core.info.board.neighbors[i].len() as f32;
                 empty.add(i);
             }
         }
@@ -90,7 +90,7 @@ impl<'a> Prior<'a> {
             if libs.full() {
                 break;
             }
-            if self.game.info.board.adjacent(j.index()).any(|i| {
+            if self.game.core.info.board.adjacent(j.index()).any(|i| {
                 i == site
                     || self.at[i].is_some_and(|c| {
                         c.group.color == stone && self.marked[c.group.root().index()]
@@ -124,7 +124,7 @@ impl<'a> Prior<'a> {
         }
         if empty.count == 1 && self.neighbors.len() == 1 && stone == rim.group.color {
             let other = empty.sites[0];
-            let graph = &self.game.info.board;
+            let graph = &self.game.core.info.board;
             if graph.neighbors[other].len() > 1
                 && graph.adjacent(other).all(|i| {
                     i == site || self.at[i].is_some_and(|c| c.group.root() == rim.group.root())

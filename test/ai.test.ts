@@ -10,7 +10,7 @@ import { currentRoot, requestSearch } from "../src/match/engine.js";
 import type { Response } from "../src/ai/protocol.js";
 import { parseCommand } from "../src/core/commands.js";
 import { compileClegBoard } from "../src/core/cleg/index.js";
-import { standardGo } from "../src/games/go/config.js";
+import { goBoard, standardGo, standardGoOptions } from "../src/games/go/config.js";
 import { MatchSession } from "../src/match/session.js";
 
 const mcts = () => nativeAlgorithms(new WorkerGame()).mcts;
@@ -23,13 +23,13 @@ function request(session: MatchSession, visits: number, draft: number[] = [], no
 test("checkpoint choices depend on the declared Cleg program across different board sizes", () => {
   const source = "rectB(randInt(3,4),4);";
   const start = (seed: number) => {
-    const rules = { ...standardGo(9, compileClegBoard(source, seed)), komi: [0, 0], cleg: { source, seed } };
+    const rules = { ...standardGoOptions(), ...goBoard(source, seed), komi: [0, 0] };
     return new MatchSession({ game: "go", rules }, "Rectangle");
   };
   const small = start(0), large = start(1);
   const { encoder, gameConfigMatcher } = JSON.parse(readFileSync("training/go-run.json", "utf8"));
   const target = { game: "go", rulesRevision: small.game.info.version, encoder,
-    gameConfigMatcher: { ...gameConfigMatcher, cleg: [source] } };
+    gameConfigMatcher: { ...gameConfigMatcher, board: { cleg: [source] } } };
   const graph = { name: "Graph", id: "graph", target };
   const cnn = { ...graph, name: "CNN", id: "cnn" };
   const files = [graph, cnn, { ...graph, id: "other", target: { ...target, gameConfigMatcher } }];
@@ -42,7 +42,7 @@ test("checkpoint choices depend on the declared Cleg program across different bo
 test("Othello checks both axes of the ONNX matcher in discovery and when loading the network", async () => {
   const width = { kind: "oneOf", values: [6, 10] };
   const height = { kind: "range", min: 4, max: 8 };
-  const checkpoint = testCheckpoint(0.1, "rectangles", 16, { width, height });
+  const checkpoint = testCheckpoint(0.1, "rectangles", 16, { dimensions: { width, height } });
   const agent = mcts();
   for (const [w, h, matches] of [[6, 4, true], [10, 8, true], [8, 6, false], [6, 10, false]] as const) {
     const session = new MatchSession({ game: "othello", dimensions: { width: w, height: h } }, "Othello");
@@ -54,8 +54,8 @@ test("Othello checks both axes of the ONNX matcher in discovery and when loading
     if (matches) await result;
     else await assert.rejects(result, /does not match/);
   }
-  assert.throws(() => testCheckpoint(0, "incomplete", 16, { width }), /gameConfigMatcher/);
-  assert.throws(() => testCheckpoint(0, "reversed", 16, { width, height: { ...height, min: 10 } }), /height/);
+  assert.throws(() => testCheckpoint(0, "incomplete", 16, { dimensions: { width } }), /gameConfigMatcher/);
+  assert.throws(() => testCheckpoint(0, "reversed", 16, { dimensions: { width, height: { ...height, min: 10 } } }), /height/);
 });
 
 test("search stays outside the recorded tree and returns complete legal moves in all games", async () => {

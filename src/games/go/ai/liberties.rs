@@ -21,8 +21,8 @@ fn position<'a>(game: &Go, p: &'a Position<State>) -> (Vec<f32>, Vec<Option<Chai
     let n = world.cells().len();
     let density = world.board.occupied() as f64 / n as f64;
     let mut at = vec![None; n];
-    let mut points = vec![(0., 0.); cfg.stones.len()];
-    let turn = &cfg.turns[p.ply % cfg.turns.len()];
+    let mut points = vec![(0., 0.); cfg.counts.colors];
+    let turn = &cfg.turns[p.ply % cfg.counts.turns];
     for group in world.board.groups() {
         let k = Id::new(group.color - 1).index();
         let scoring = &cfg.scoring[k];
@@ -49,7 +49,7 @@ fn position<'a>(game: &Go, p: &'a Position<State>) -> (Vec<f32>, Vec<Option<Chai
         *stones += group.members.len() as f64 * (1. - risk);
         *territory += 0.8 * (liberties - 2.).max(0.);
     }
-    let scores = game.seat_scores(world, points);
+    let scores = game.core.seat_scores(world, points);
     let magnitude = 0.36 + 0.54 * density;
     let scale = 0.9 * (n as f64).sqrt();
     let values = super::utility::forecast(&scores, |lead| {
@@ -60,9 +60,9 @@ fn position<'a>(game: &Go, p: &'a Position<State>) -> (Vec<f32>, Vec<Option<Chai
 
 fn pass(game: &Go, p: &Position<State>) -> f32 {
     let world = &p.state.world;
-    if world.passes + 1 >= game.rules().turns.len() {
+    if world.passes + 1 >= game.rules().counts.turns {
         // A final pass skips cleanup. Its outcome can be read directly.
-        let scores = game.score(world).seats;
+        let scores = game.core.score(world).seats;
         if scores.iter().enumerate().all(|(i, &s)| {
             i == p.actor.index()
                 || world.resigned.contains(&i.into())
@@ -82,11 +82,11 @@ pub(super) fn evaluate(
 ) -> Evaluation {
     let (values, at) = position(game, p);
     let site = prefix.first().copied();
-    let n = game.info.board.len();
+    let n = game.core.info.board.len();
     let mut weights = vec![
         f32::NEG_INFINITY;
         if site.is_some() {
-            game.rules().stones.len()
+            game.rules().counts.colors
         } else {
             n
         }
@@ -112,7 +112,7 @@ pub(super) fn evaluate(
     let logits = actions
         .iter()
         .map(|&action| {
-            if action == game.info.finish() {
+            if action == game.core.info.finish() {
                 pass(game, p)
             } else if site.is_some() {
                 weights[action - n]

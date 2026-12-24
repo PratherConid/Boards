@@ -1,4 +1,4 @@
-import { areaScoring, defaultScoring, type GoOptions } from "./config.js";
+import { areaScoring, type GoOptions } from "./config.js";
 
 // Check the engine's allocation limit before building per-seat inputs or arrays.
 export function checkGoSeatCount(count: number, colors: number): void {
@@ -18,7 +18,7 @@ export function resizeGoSeats(options: GoOptions, seatCount: number): GoOptions 
   return {
     ...options, seatCount, turns,
     komi: Array.from({ length: seatCount }, (_, i) => options.komi?.[i] ?? 0),
-    scoring: options.scoring?.map(({ territory, stones, captures }) => ({
+    scoring: options.scoring.map(({ territory, stones, captures }) => ({
       territory: resize(territory), stones: resize(stones),
       captures: Array.from({ length: seatCount }, (_, i) => resize(captures[i] ?? [])),
     })),
@@ -38,7 +38,7 @@ export function addGoStone(options: GoOptions, color: string): GoOptions {
   checkGoSeatCount(options.seatCount, options.stones.length + 1);
   return {
     ...options, stones: [...options.stones, color],
-    scoring: [...defaultScoring(options), areaScoring(options.seatCount, [])],
+    scoring: [...options.scoring, areaScoring(options.seatCount, [])],
     globalLimits: options.globalLimits && [...options.globalLimits, null],
     playerLimits: options.playerLimits && [...options.playerLimits, Array<number | null>(options.seatCount).fill(null)],
   };
@@ -49,7 +49,7 @@ export function removeGoStone(options: GoOptions, index: number): GoOptions {
   if (options.stones.length <= 1) throw new Error("Go needs at least one stone color.");
   const id = index + 1;
   return {
-    ...options, stones: without(options.stones, index), scoring: without(defaultScoring(options), index),
+    ...options, stones: without(options.stones, index), scoring: without(options.scoring, index),
     globalLimits: options.globalLimits && without(options.globalLimits, index),
     playerLimits: options.playerLimits && without(options.playerLimits, index),
     turns: options.turns.map(turn => ({

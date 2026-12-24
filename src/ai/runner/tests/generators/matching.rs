@@ -1,0 +1,244 @@
+use super::*;
+
+fn go_matcher() -> Value {
+    serde_json::from_str::<Value>(include_str!("../../../../../training/go-run.json")).unwrap()
+        ["gameConfigMatcher"]
+        .take()
+}
+
+fn fixed_board() -> Value {
+    serde_json::from_str(include_str!("../../../../../training/go-9x9.json")).unwrap()
+}
+
+fn go_inputs() -> encoding::EncoderArgs {
+    let mut run: Value =
+        serde_json::from_str(include_str!("../../../../../training/go-run.json")).unwrap();
+    encoding::EncoderArgs::new(
+        run["encoder"].as_str().unwrap().into(),
+        serde_json::from_value(run["encoderOptions"].take()).unwrap(),
+    )
+}
+
+fn check_go(g: &Value, m: &Value) -> Result<ModelSpec> {
+    describe_model(&parse_pool(g.clone())?, &go_inputs(), None, m.clone())
+}
+
+#[test]
+fn generated_rules_require_full_matcher_coverage() {
+    let pool = parse_pool(json!({"sources":[go_source()]})).unwrap();
+    let mut matcher = go_matcher();
+    let inputs = go_inputs();
+    let check = |m: &Value| describe_model(&pool, &inputs, None, m.clone());
+    matcher["rules"]["komi"][1] = json!({"kind":"oneOf","values":[0.1,0.3]});
+    assert!(check(&matcher).err().unwrap().contains("komi[1]"));
+    matcher["rules"]["komi"][1]["values"] = json!([0.1, 0.2, 0.3]);
+    let spec = check(&matcher).unwrap();
+    let mut limited = matcher.clone();
+    limited["rules"]["maxPlies"] = json!({"kind":"range","min":0,"max":591});
+    check(&limited).unwrap();
+    limited["rules"]["maxPlies"]["max"] = json!(590);
+    assert!(check(&limited).err().unwrap().contains("maxPlies"));
+    let saved = json!(spec.game_config_matcher);
+    assert_eq!(saved["rules"]["komi"][1], matcher["rules"]["komi"][1]);
+    let mut mismatched = matcher.clone();
+    mismatched["rules"]["scoring"][0]["captures"][1][0] = json!(-0.5);
+    assert!(check(&mismatched).err().unwrap().contains("scoring"));
+    for (field, value) in [
+        ("koRule", json!("situational")),
+        ("allowSuicide", json!(false)),
+    ] {
+        assert_eq!(saved["rules"][field], matcher["rules"][field]);
+        let mut restricted = matcher.clone();
+        restricted["rules"][field] = json!({"kind":"oneOf","values":[value]});
+        assert!(check(&restricted).err().unwrap().contains(field));
+    }
+
+    let mut source = go_source();
+    source["gameConfigGenerator"]["rules"]["komi"][0] =
+        json!({"kind":"uniform","min":0,"max":1e64});
+    let pool = parse_pool(json!({"sources":[source]})).unwrap();
+    let error = describe(&pool, &inputs, None, None).err().unwrap();
+    assert!(error.contains("komi[0] exceeds the neural input range"));
+}
+
+#[test]
+fn move_bounds_match_only_reachable_caps_on_a_fixed_board() {
+    let mut g = fixed_board();
+    let mut m = go_matcher();
+    g["rules"]["moveBounds"] = json!({
+        "maxPlies":{"kind":"weightedChoice","values":[null, 4],"weights":[1,1]},
+        "plyBoundByNumNode":{"kind":"discreteUniform","min":0.04,"max":0.08,"step":0.02}
+    });
+    // The factors produce 3, 4 and 6 on 81 vertices. A continuous
+    // interval with the same endpoints could also produce 5.
+    m["rules"]["maxPlies"] = json!({"kind":"oneOf","values":[3,4,6]});
+    check_go(&g, &m).unwrap();
+    g["rules"]["moveBounds"]["plyBoundByNumNode"] = json!({"kind":"uniform","min":0.04,"max":0.08});
+    assert!(check_go(&g, &m).err().unwrap().contains("maxPlies"));
+    g["rules"]["moveBounds"]["maxPlies"] = json!(4);
+    m["rules"]["maxPlies"]["values"] = json!([3, 4]);
+    check_go(&g, &m).unwrap();
+}
+
+#[test]
+fn opening_length_and_ply_limit_use_the_same_board_draw() {
+    let mut g = go_source()["gameConfigGenerator"].take();
+    let mut m = go_matcher();
+    g["board"]["source"] = json!("rectB(randInt(1, 169), 1);");
+    g["rules"]["moveBounds"] = json!({"plyBoundByNumNode":1});
+    m["board"]["cleg"] = json!([g["board"]["source"]]);
+    let mut single = m["rules"].take();
+    let mut larger = single.clone();
+    single["setup"] = json!([0]);
+    single["maxPlies"] = json!(1);
+    larger["setup"] = json!([]);
+    larger["maxPlies"] = json!({"kind":"range","min":2});
+    m["rules"] = json!({"kind":"oneOf","values":[single, larger]});
+    check_go(&g, &m).unwrap();
+    m["rules"]["values"][1]["maxPlies"]["min"] = json!(3);
+    assert!(check_go(&g, &m).err().unwrap().contains("maxPlies"));
+}
+
+#[test]
+fn nested_limits_and_turns_keep_joint_choices_and_check_every_combination() {
+    let mut g: Value =
+        serde_json::from_str(include_str!("../../../../../training/go.json")).unwrap();
+    let choice =
+        |a: Value, b: Value| json!({"kind":"weightedChoice","values":[a,b],"weights":[999,1]});
+    let cell = json!({"kind":"discreteUniform","min":1,"max":6,"step":2});
+    let row = choice(json!([null, null]), json!([cell, null]));
+    g["rules"]["playerLimits"] =
+        choice(json!([[null, null], [null, null]]), json!([row, [null, 4]]));
+    let first = json!({"player":0, "stones":[1]});
+    let second = json!({"player":1, "stones":[2,1,2]});
+    g["rules"]["turns"][0] = choice(first.clone(), second);
+    let mut m = go_matcher();
+    m["rules"]["turns"][0] = json!({"kind":"oneOf", "values":[first,{"player":1, "stones":[1,2]}]});
+    m["rules"]["playerLimits"][1][1] = json!({"kind":"oneOf","values":[null, 4]});
+    m["rules"]["playerLimits"][0][0] = json!({"kind":"oneOf","values":[null, 1, 5]});
+    assert!(check_go(&g, &m).err().unwrap().contains("playerLimits"));
+    m["rules"]["playerLimits"][0][0] = json!({"kind":"oneOf","values":[null, 1, 3, 5]});
+    let model = check_go(&g, &m).unwrap();
+    assert_eq!(model.contract.encoder_options["includeSelection"], true);
+    // Independent fields can also produce player 0 offering both colors.
+    g["rules"]["turns"][0] = json!({
+        "player":choice(json!(0),json!(1)),
+        "stones":choice(json!([1]),json!([2,1]))
+    });
+    assert!(check_go(&g, &m).err().unwrap().contains("turns"));
+}
+
+#[test]
+fn nested_scoring_checks_whole_rows_and_individual_coefficients() {
+    let mut g = fixed_board();
+    let mut m = go_matcher();
+    let any = json!({"kind":"any"});
+    let cell = json!({"kind":"discreteUniform","min":-1.0,"max":0.0,"step":0.5});
+    g["rules"]["scoring"][0]["captures"][1] = json!({
+        "kind":"weightedChoice","values":[[cell, 1], [0, 0]],"weights":[1,999]
+    });
+    m["rules"]["scoring"][0]["captures"] = json!([any, {
+        "kind":"oneOf","values":[[{"kind":"range","min":-1,"max":0},1],[0,0]]
+    }]);
+    let spec = check_go(&g, &m).unwrap();
+    let GameConfigMatcher::Go(matcher) = spec.game_config_matcher else {
+        unreachable!()
+    };
+    let pool = parse_pool(g.clone()).unwrap();
+    let options = game_options("selfplay --output unused");
+    let GameConfig::Go((_, mut config)) = pool.resolve(&options, 0).unwrap().config else {
+        unreachable!()
+    };
+    assert!(matcher.matches(&config.program, &config.rules));
+    config.rules.scoring[0].captures[1] = vec![-0.5, 1.];
+    assert!(matcher.matches(&config.program, &config.rules));
+    config.rules.scoring[0].captures[1] = vec![-0.5, 0.];
+    assert!(!matcher.matches(&config.program, &config.rules));
+
+    // Independent coefficients can form the same rejected row.
+    g["rules"]["scoring"][0]["captures"][1] = json!([cell,
+        {"kind":"weightedChoice","values":[0,1],"weights":[1,1]}]);
+    assert!(check_go(&g, &m)
+        .err()
+        .unwrap()
+        .contains("scoring[0].captures[1]"));
+}
+
+#[test]
+fn whole_rule_alternatives_keep_correlations_and_cover_ranges_together() {
+    let mut g = fixed_board();
+    let mut m = go_matcher();
+    let mut left = m["rules"].take();
+    let mut right = left.clone();
+    left["komi"] = json!([{"kind":"range","max":5}, {"kind":"any"}]);
+    right["komi"] = json!([{"kind":"range","min":5}, {"kind":"any"}]);
+    m["rules"] = json!({"kind":"oneOf","values":[left,right]});
+    check_go(&g, &m).unwrap();
+    m["rules"]["values"][1]["komi"][0]["min"] = json!(5.1);
+    assert!(check_go(&g, &m).is_err());
+
+    m["rules"]["values"][1]["komi"][0]["min"] = json!(5);
+    m["rules"]["values"][0]["allowSuicide"] = json!(false);
+    m["rules"]["values"][1]["allowSuicide"] = json!(true);
+    assert!(check_go(&g, &m).is_err());
+    let mut left = g["rules"].take();
+    let mut right = left.clone();
+    left["komi"][0] = json!(1);
+    left["allowSuicide"] = json!(false);
+    right["komi"][0] = json!(9);
+    right["allowSuicide"] = json!(true);
+    g["rules"] = json!({"kind":"weightedChoice","values":[left,right],"weights":[1,1]});
+    check_go(&g, &m).unwrap();
+}
+
+#[test]
+fn explicit_counts_constrain_even_unrestricted_lists() {
+    let mut g = fixed_board();
+    let mut m = go_matcher();
+    for key in [
+        "stones",
+        "turns",
+        "komi",
+        "scoring",
+        "playerLimits",
+        "globalLimits",
+    ] {
+        m["rules"][key] = json!({"kind":"any"});
+    }
+    let model = check_go(&g, &m).unwrap();
+    assert_eq!(model.contract.encoder_options["includeSelection"], true);
+    for key in ["seatCount", "colorCount", "turnCount"] {
+        let mut other = m.clone();
+        other["rules"][key] = json!(3);
+        assert!(check_go(&g, &other).is_err(), "{key}");
+        let mut invalid = g.clone();
+        invalid["rules"][key] = json!(3);
+        assert!(parse_pool(invalid).is_err(), "{key}");
+    }
+    let mut invalid = m["rules"].clone();
+    invalid["turnCount"] = json!(3);
+    m["rules"] = json!({"kind":"oneOf","values":[m["rules"],invalid]});
+    assert!(GameConfigMatcher::read("go", m).is_err());
+    g["rules"].as_object_mut().unwrap().remove("scoring");
+    assert!(parse_pool(g).err().unwrap().contains("scoring"));
+}
+
+#[test]
+fn model_description_does_not_execute_a_resampled_program() {
+    let mut generator: Value =
+        serde_json::from_str(include_str!("../../../../../training/go.json")).unwrap();
+    // Syntactically valid, but no execution can produce a board.
+    generator["board"]["source"] = json!("rectB(0, randInt(1, 3));");
+    let mut matcher = go_matcher();
+    matcher["board"]["cleg"] = json!([generator["board"]["source"]]);
+    let pool = parse_pool(generator).unwrap();
+    let Command::Describe { inputs, .. } =
+        Command::try_parse_from(["describe", "--n-bound", "25"]).unwrap()
+    else {
+        unreachable!()
+    };
+    let spec = describe_model(&pool, &inputs.encoder, None, matcher).unwrap();
+    assert_eq!(spec.contract.encoder_options["nBound"], 25);
+    let options = game_options("selfplay --output games.jsonl");
+    assert!(pool.resolve(&options, 0).is_err());
+}

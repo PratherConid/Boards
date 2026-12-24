@@ -1,6 +1,8 @@
 //! Typed templates for fresh games. A choice at a container selects one
 //! template. Only then do the fields of the selected template draw.
+pub mod coverage;
 mod range;
+pub use range::first_index;
 
 use crate::{game::Sampler, sampling::WeightedIndex, Result};
 use range::{RealRange, Steps};

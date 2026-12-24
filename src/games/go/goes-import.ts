@@ -1,5 +1,4 @@
-import { compileClegBoard } from "../../core/cleg/index.js";
-import { goStonePalette, type GoConfig, type KoRule } from "./config.js";
+import { goBoard, goStonePalette, type GoConfig, type KoRule } from "./config.js";
 import { boardWeights, isExternalScoring, type ExternalScoring } from "./external-scoring.js";
 
 function flags(marked: number[] | undefined, count: number): number[] {
@@ -50,8 +49,7 @@ export function goesRules(preset: GoesPreset, seed: number | null): GoConfig {
   if (typeof preset.boardDescr !== "string" || !Array.isArray(preset.turnList)) throw new Error("Invalid Goes game preset.");
   const stones = Array.from({ length: numStones }, (_, index) => goStonePalette[index % goStonePalette.length]);
   return {
-    board: compileClegBoard(preset.boardDescr, seed),
-    cleg: { source: preset.boardDescr, seed },
+    ...goBoard(preset.boardDescr, seed),
     seatCount: numPlayers,
     stones,
     turns: preset.turnList.map(turn => ({

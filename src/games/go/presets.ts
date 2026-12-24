@@ -1,4 +1,4 @@
-import { areaScoring, defaultScoring, goStonePalette, standardGoOptions, territoryScoring, type GoOptions } from "./config.js";
+import { areaScoring, goStonePalette, standardGoOptions, territoryScoring, type GoOptions } from "./config.js";
 
 const standard = standardGoOptions();
 const twoSeats: GoOptions = { ...standard, komi: [0, 0] };
@@ -6,12 +6,14 @@ const [first, second] = twoSeats.turns;
 const threeSeats: GoOptions = {
   seatCount: 3,
   stones: goStonePalette.slice(0, 3),
+  scoring: [0, 1, 2].map(seat => areaScoring(3, [seat])),
   turns: [first, second, { player: 2, stones: [3] }],
   komi: [0, 0, 0],
 };
 const fourColors: GoOptions = {
   ...twoSeats,
   stones: [...twoSeats.stones, goStonePalette[3], goStonePalette[4]],
+  scoring: [...twoSeats.scoring, ...twoSeats.scoring],
   turns: [first, second, { player: 0, stones: [3] }, { player: 1, stones: [4] }],
 };
 
@@ -26,7 +28,7 @@ const coin: GoOptions = {
   stones: [...twoSeats.stones, "#b78233"],
   turns: twoSeats.turns.map(turn => ({ ...turn, stones: [...turn.stones, 3], protected: [3], friendly: [] })),
   playerLimits: [[null, null], [null, null], [3, 3]],
-  scoring: [...defaultScoring(twoSeats), areaScoring(twoSeats.seatCount, [])],
+  scoring: [...twoSeats.scoring, areaScoring(twoSeats.seatCount, [])],
 };
 
 export const goRulePresets: Readonly<Record<string, { label: string; rules: GoOptions }>> = {

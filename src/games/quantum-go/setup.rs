@@ -96,7 +96,8 @@ impl Quantum {
         } else {
             vec![0.; players]
         };
-        let mut go = Go::alternating(board, stones.iter().map(|s| s.to_string()).collect(), komi)?;
+        let mut go =
+            GoCore::alternating(board, stones.iter().map(|s| s.to_string()).collect(), komi)?;
         go.info.id = GameId::QuantumGo;
         go.info.title = "Quantum Go".into();
         go.info.version = 3;

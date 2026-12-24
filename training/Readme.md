@@ -99,7 +99,7 @@ The same encoder also supports multiplayer Go, multiple color choices and finite
 Choose one positive `nBound` large enough for every board covered by the matcher. As in Goes, the [Go encoder](../Architecture.md#go-observations-and-history) uses its bit length for the number of liberty channels and divides group sizes by the bound. The run and each exported model store the resolved value. Smaller boards use the same channels and scale. Boards checks each actual draw against the bound.
 
 - A CNN defaults to the product of its grid side lengths. The 13×13 starter grid gives `nBound = 169` and eight liberty channels.
-- A fixed graph defaults to its vertex count. For a graph model with multiple sizes or per-game board sampling, set a shared bound explicitly. The [graph starter](go-run.json) uses 169 and follows [Goes’ graph defaults](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/src/train.cpp#L51-L58) with nine message-passing blocks of width 128. To include 19×19, set `--n-bound 361` and add `rectB(19, 19);` to `gameConfigMatcher.cleg`. Add a corresponding source to train on it.
+- A fixed graph defaults to its vertex count. For a graph model with multiple sizes or per-game board sampling, set a shared bound explicitly. The [graph starter](go-run.json) uses 169 and follows [Goes’ graph defaults](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/src/train.cpp#L51-L58) with nine message-passing blocks of width 128. To include 19×19, set `--n-bound 361` and add `rectB(19, 19);` to `gameConfigMatcher.board.cleg`. Add a corresponding source to train on it.
 
 Each game checks the selected model when preparing its inputs. An oversized board stops that task and reports the task index, run seed and Cleg seed. Training never resamples a board to make it fit. Changing the bound changes group-size inputs even when the channel count stays the same. Start a new run for a new bound. You can [replay raw games](#continue-initialize-or-reuse-data) with the new encoder.
 
@@ -204,7 +204,7 @@ $cfg = Get-Content training/go-cnn-run.json -Raw | ConvertFrom-Json
 $game = Get-Content training/go.json -Raw | ConvertFrom-Json
 $game.board.source = "cublatB(3, 4, 2);"
 $cfg.sources = @(@{ gameConfigGenerator = $game })
-$cfg.gameConfigMatcher.cleg = @($game.board.source)
+$cfg.gameConfigMatcher.board.cleg = @($game.board.source)
 $cfg.grid = @{ sideLens = @(5, 7, 3); embedScale = 2; connPx = 2 }
 $path = Join-Path $PWD 'checkpoints/cube.json'
 [IO.File]::WriteAllText($path, ($cfg | ConvertTo-Json -Depth 20), [Text.UTF8Encoding]::new($false))
@@ -322,7 +322,7 @@ All nine games use the same generator forms. A field can be a number, flag, stri
 | --- | --- | --- |
 | Weighted choice | `{"kind":"weightedChoice","values":[false,true],"weights":[1,3]}` | Choose one alternative. Each value needs a positive integer weight. Here `true` has probability ¾. |
 | Discrete uniform | `{"kind":"discreteUniform","min":5,"max":10,"step":2}` | Draw 5, 7 or 9 with equal probability. Use ordered bounds and a positive step. The last value is at most `max`. |
-| Continuous uniform | `{"kind":"uniform","min":5,"max":8}` | Draw a real value in this interval. Go komi and `plyBoundByNumNode` support this form. |
+| Continuous uniform | `{"kind":"uniform","min":5,"max":8}` | Draw a real value in this interval. Go komi, scoring coefficients and `plyBoundByNumNode` support this form. |
 
 Use `discreteUniform` on numeric fields. Integer fields require integer bounds and steps. For a nullable limit, use `null` for unlimited, or include it among the values of a weighted choice. A numeric range always gives a finite value. Enum names, text and flags accept literals, `fixed` and `weightedChoice`.
 
@@ -330,7 +330,7 @@ A choice at a parent keeps related settings together. Only the selected template
 
 #### Go rules
 
-A Go generator owns `game`, `board` and `rules`. Give each seat one nonnegative komi in seat order. The ko rule accepts `simple`, `positional` and `situational`. Both fields are required even for fixed values. Omitting `scoring` gives cyclic area scoring. Keep `seatCount`, the number of stone colors and the length of the turn cycle constant across alternatives. Those counts determine the neural layout.
+A Go generator owns `game`, `board` and `rules`. Every `rules` alternative declares the same positive integers `seatCount`, `colorCount` and `turnCount`. They fix the neural layout. Supply one nonnegative komi per seat, one scoring table per color and a ko rule of `simple`, `positional` or `situational`. These fields are required even for fixed values.
 
 For example, the following complete generator keeps area scoring, draws White’s komi from ten equally likely half-point values and chooses simple ko with probability ¼ or situational superko with probability ¾. Save it alongside your run settings and reference it by filename, or put the object directly in `gameConfigGenerator`.
 
@@ -344,6 +344,8 @@ For example, the following complete generator keeps area scoring, draws White’
   },
   "rules": {
     "seatCount": 2,
+    "colorCount": 2,
+    "turnCount": 2,
     "stones": ["#282929", "#f9f5e8"],
     "turns": [{ "player": 0, "stones": [1] }, { "player": 1, "stones": [2] }],
     "komi": [
@@ -363,7 +365,7 @@ For example, the following complete generator keeps area scoring, draws White’
 }
 ```
 
-The starter matchers already cover this example. To narrow eligibility to these rules, replace the following fields **inside the existing `gameConfigMatcher`**. The range matcher also accepts intermediate komi values at play time. Use `oneOf` to restrict it to the ten training values.
+The starter matchers already cover this example. To narrow eligibility to these rules, replace the following fields **inside the existing `gameConfigMatcher.rules`**. The range matcher also accepts intermediate komi values at play time. Use `oneOf` to restrict it to the ten training values.
 
 ```json
 {
@@ -373,23 +375,31 @@ The starter matchers already cover this example. To narrow eligibility to these 
   ],
   "koRule": { "kind": "oneOf", "values": ["simple", "situational"] },
   "scoring": [
-    { "kind": "oneOf", "values": [
-      { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] }
-    ] },
-    { "kind": "oneOf", "values": [
-      { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-    ] }
+    { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
+    { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
   ],
-  "allowSuicide": { "kind": "oneOf", "values": [false] }
+  "allowSuicide": false
 }
 ```
 
-- **Boards.** Cleg can generate a new board per game or use a fixed seed. The [9×9 generator](go-9x9.json) fixes the board and uses the same rule and komi distributions as [go.json](go.json). For an explicit graph, use `"board": {"kind": "graph", "graph": {"vertices": [...], "edges": [...]}}` and declare its ordered adjacency in the matcher’s `graphs` field.
-- **Rules.** You can choose a complete `rules` template or vary `stones`, `turns`, `scoring`, `komi`, `playerLimits`, `globalLimits`, `koRule`, `forcedPassOnly`, `allowSuicide`, `moveBounds` and `setup`. Lists allow choices of the whole list and its elements. Each turn also allows choices of `player`, `stones`, `friendly` and `protected`. Each scoring entry is one complete set of weights for a color. The seat count is a fixed integer.
+- **Boards.** Every Go generator requires a Cleg program. It can draw a new board per game or use a fixed seed. The [9×9 generator](go-9x9.json) fixes the board and uses the same rule and komi distributions as [go.json](go.json).
+- **Rules.** You can choose a complete `rules` template or vary `stones`, `turns`, `scoring`, `komi`, `playerLimits`, `globalLimits`, `koRule`, `forcedPassOnly`, `allowSuicide`, `moveBounds` and `setup`. Lists allow choices of the whole list and its elements. Each turn also allows choices of `player`, `stones`, `friendly` and `protected`. For scoring you can choose the entire list, the table for a single color, a points vector, the capture matrix, one of its rows, or an individual coefficient.
 - **Indexing.** Seat IDs start at 0. Stone IDs start at 1. Rows of `playerLimits` follow the stone array and columns follow seat order. A nonempty `setup` needs one entry per vertex of the generated board. Use 0 for an empty vertex.
 - **Validation.** Every possible value must satisfy the [model matcher](#game-configuration-matchers), including every combination of independent choices inside a single matched turn. The trainer checks this before play. The generator stays in `run.json`, the model carries the matcher, and each trajectory records its concrete rules. Ordinary replay uses those rules directly. `replay --audit` also repeats the draws.
 
-For example, add this field to `rules` to choose a matrix, then a row, then a cell. Half the games have no limits. In the second matrix, stone 2 has a limit of 4 for seat 1. The first row then gives seat 0 either an unlimited supply of stone 1 or a limit drawn from 1, 3 and 5.
+For example, set `rules.scoring[0].captures[1]` to the following object to vary the credit for seat 1 capturing a stone of color 1. The first row awards no points. The second draws a penalty for seat 0 and awards one point to seat 1.
+
+```json
+{
+  "kind": "weightedChoice",
+  "weights": [3, 1],
+  "values": [[0, 0], [{ "kind": "uniform", "min": -1, "max": 0 }, 1]]
+}
+```
+
+The corresponding `gameConfigMatcher.rules.scoring[0].captures[1]` can accept exactly those rows with `{"kind":"oneOf","values":[[0,0],[{"kind":"range","min":-1,"max":0},1]]}`. A row like `[-0.5,0]` fails this predicate. The network does not receive scoring coefficients as inputs. Both Go starters use fixed area weights.
+
+For a placement-limit example, add this field to `rules` to choose a matrix, then a row, then a cell. Half the games have no limits. In the second matrix, stone 2 has a limit of 4 for seat 1. The first row then gives seat 0 either an unlimited supply of stone 1 or a limit drawn from 1, 3 and 5.
 
 ```json
 {
@@ -414,7 +424,7 @@ For example, add this field to `rules` to choose a matrix, then a row, then a ce
 }
 ```
 
-For this example set `gameConfigMatcher.playerLimits[0][0]` to `{"kind":"oneOf","values":[null,1,3,5]}` and `[1][1]` to `{"kind":"oneOf","values":[null,4]}`. The [optional budget inputs](#go-placement-budget-inputs) use the actual limits for each draw. Changing a field’s distribution leaves the channel layout unchanged.
+For this example set `gameConfigMatcher.rules.playerLimits[0][0]` to `{"kind":"oneOf","values":[null,1,3,5]}` and `[1][1]` to `{"kind":"oneOf","values":[null,4]}`. The [optional budget inputs](#go-placement-budget-inputs) use the actual limits for each draw. Changing a field’s distribution leaves the channel layout unchanged.
 
 Every Go graph network and CNN receives [global rule channels](../Architecture.md#go-observations-and-history), even for fixed rules. After the turn and pass channels, the encoder supplies each seat’s komi divided by 20, then the three `koRule` bits in the order `simple`, `positional`, `situational`, then `allowSuicide`. For example, komi `[0, 7.5]`, situational superko and no suicide give `[0, 0.375, 0, 0, 1, 0]`. The encoder omits scoring inputs. Keep scoring fixed across training sources and restrict the matcher accordingly so the network can distinguish the training conditions it needs to play.
 
@@ -496,30 +506,37 @@ Every training JSON must declare `gameConfigMatcher`. The [Go](go-run.json) and 
 
 | Predicate | Example | Meaning |
 | --- | --- | --- |
+| Literal | `7.5`, `false`, `null` | That exact value. An object or array fixes the structure and can contain predicates. |
 | Any | `{"kind":"any"}` | Every valid value for this field, including `null` where the game permits it |
-| One of | `{"kind":"oneOf","values":[7.5]}` | Exactly one of the listed values. Use a nonempty list. |
+| One of | `{"kind":"oneOf","values":[7.5]}` | Accept a value if it satisfies any listed alternative. Use a nonempty list. |
 | Range | `{"kind":"range","min":5.5,"max":8.5}` | Numeric fields only, inclusive, with at least one endpoint. Excludes `null`. |
 
-**Othello** has a predicate for each dimension. For example, this accepts widths 6 and 8 with any valid height up to 10. It also accepts 6×7, although the starter only generates even heights.
+**Othello** accepts a complete `dimensions` predicate. This example accepts only two square boards.
 
 ```json
 {
   "gameConfigMatcher": {
-    "width": { "kind": "oneOf", "values": [6, 8] },
-    "height": { "kind": "range", "max": 10 }
+    "dimensions": {
+      "kind": "oneOf",
+      "values": [{ "width": 6, "height": 6 }, { "width": 8, "height": 8 }]
+    }
   }
 }
 ```
 
-**Go** uses a list of programs and field predicates. Missing game settings take their usual defaults before matching. Supply every matcher field shown in [go-run.json](go-run.json), including the ones set to `any`.
+Use `"dimensions": {"width":{"kind":"oneOf","values":[6,8]},"height":{"kind":"range","max":10}}` to test the two axes independently. The [starter](othello-run.json) accepts every valid rectangle with `"dimensions":{"kind":"any"}`.
 
-- `cleg` lists source strings. The [parser](../src/core/cleg/syntax/print.rs) normalizes spelling without running a program or drawing a seed. For boards without a program, the optional `graphs` list accepts exact adjacency lists in vertex order with each neighbor list sorted. Supply at least one program or graph.
-- `turns` has one predicate per turn in order. A listed turn includes `player`, `stones` and optional `friendly` and `protected` sets. Seat IDs start at 0 and stone IDs at 1. `stones` matches the whole display palette. `setup` matches initial occupancy in vertex order. Use `{"kind":"oneOf","values":[[]]}` for an empty board of any size.
-- `scoring` has one predicate per color. Each value in `oneOf` specifies an entire table of weights. For each color, `territory[p]` and `stones[p]` award points to seat p. The entry `captures[s][p]` awards points to p per stone of that color removed by seat s. The [Go run](go-run.json) and [CNN run](go-cnn-run.json) list exactly one allowed table per color.
-- `komi` has one numeric predicate per seat. `koRule`, `allowSuicide` and `forcedPassOnly` accept `any` or `oneOf`. Komi, the ko rule and `allowSuicide` have dedicated global inputs.
-- `playerLimits[color][seat]`, `globalLimits[color]` and `maxPlies` each accept a separate predicate. Array indices start at 0. `{"kind":"oneOf","values":[null,0,10]}` accepts unlimited, zero or ten. Use `[null]` in the list for unlimited alone, `{"kind":"range","min":0}` for every finite limit, or `{"kind":"any"}` for both.
-- `maxPlies` matches the resolved integer or `null` stored in the game. For a size-dependent limit, generator validation uses the exact size of a fixed board. For a per-game Cleg program it checks the range of possible vertex counts from 1 through `nBound` without sampling the program. Both starters use `any` so the exported model also plays unlimited games.
-- Array lengths fix seat, color and turn counts across the model. When any accepted turn can offer several colors, the encoder saves `includeSelection: true` so that all sources use the same pending-site channel.
+**Go** requires `board` and `rules`. See [go-run.json](go-run.json) for the complete structure.
+
+- `board.cleg` must list at least one source string. The [parser](../src/core/cleg/syntax/print.rs) normalizes spelling without executing programs or drawing seeds.
+- `rules` is one object or a `oneOf` list of complete rule objects. Each object must declare the same `seatCount`, `colorCount` and `turnCount`. All other rule fields are required predicates. An array accepts `any`, a list of predicates in index order, or `oneOf` complete lists. Each alternative must respect the declared counts.
+- `turns` follows the turn cycle. Each turn has a `player`, offered `stones`, and optional `friendly` and `protected` sets that default to empty. A literal set ignores order and duplicates. Predicates within a set match distinct color IDs in ascending order. Seat IDs start at 0 and color IDs at 1.
+- `stones` matches the display palette. `setup` matches initial occupancy in vertex order. Use `[]` for an empty board of any size.
+- `scoring` follows color order. For each color, `territory[p]` and `stones[p]` award points to seat p. The entry `captures[s][p]` awards points to p per stone removed by seat s. Predicates can constrain the whole list, a color, a matrix, a row or an individual weight.
+- `komi` follows seat order. Komi, `koRule` and `allowSuicide` have dedicated global inputs. The matcher also checks `forcedPassOnly`.
+- `playerLimits[color][seat]`, `globalLimits[color]` and `maxPlies` accept `null` for unlimited, `{"kind":"range","min":0}` for every finite limit, or `{"kind":"any"}` for both. Array indices start at 0.
+- `maxPlies` matches the resolved integer or `null` stored in the game. For a size-dependent limit, generator validation uses the exact size of a fixed board. For per-game Cleg, validation considers sizes from 1 through `nBound` without sampling the program. It checks `setup` and `maxPlies` together at each size. A nonempty setup fixes the required number of vertices. Both starters use `any` for `maxPlies` so the exported model also plays unlimited games.
+- When any accepted turn can offer several colors, the encoder saves `includeSelection: true` so that all sources use the same pending-site channel.
 
 ### Go placement budget inputs
 
@@ -675,7 +692,7 @@ $cfg.sources = @(foreach ($name in $presets) {
   $game.board.source = [IO.File]::ReadAllText((Join-Path $PWD "public/board_presets/$name.cleg")).Trim()
   @{ gameConfigGenerator = $game }
 })
-$cfg.gameConfigMatcher.cleg = @(foreach ($source in $cfg.sources) { $source.gameConfigGenerator.board.source })
+$cfg.gameConfigMatcher.board.cleg = @(foreach ($source in $cfg.sources) { $source.gameConfigGenerator.board.source })
 $cfg.search.games = 90
 $cfg.encoderOptions.nBound = 2 * 13 * 13
 $path = Join-Path $PWD 'checkpoints/graphs.json'
@@ -683,7 +700,7 @@ $path = Join-Path $PWD 'checkpoints/graphs.json'
 & $runner train --python $python --config $path --run checkpoints/graphs
 ```
 
-This model accepts new seeds of those programs. To accept a fixed 9×9 rectangle as well, append `"rectB(9, 9);"` to `gameConfigMatcher.cleg`. A random rectangle that produces a 9×9 board has a different program identity.
+This model accepts new seeds of those programs. To accept a fixed 9×9 rectangle as well, append `"rectB(9, 9);"` to `gameConfigMatcher.board.cleg`. A random rectangle that produces a 9×9 board has a different program identity.
 
 ## Run the native tools directly
 

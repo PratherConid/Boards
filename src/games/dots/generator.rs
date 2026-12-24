@@ -46,7 +46,7 @@ impl Fields for Rules {
 
     fn validate(&self, board: Option<&Board>) -> Result<()> {
         match (board, &self.selector, &self.faces) {
-            (None, None, None) | (Some(Board::Cleg { .. }), Some(_), None) => Ok(()),
+            (None, None, None) | (Some(Board::Cleg(_)), Some(_), None) => Ok(()),
             (Some(Board::Graph(graph)), None, Some(faces)) => {
                 for group in faces.alternatives() {
                     if group.is_empty() {

@@ -5,7 +5,7 @@ mod tests;
 mod vertex;
 
 use super::{
-    config::{Config, REVISION},
+    config::{Counts, Rules, REVISION},
     Go, State,
 };
 use crate::{
@@ -62,36 +62,36 @@ pub(super) fn komi_channel(komi: f64) -> Option<f32> {
 
 impl Go {
     pub(super) fn encoder(&self) -> Encoder<Self> {
-        let graph = self
-            .config
-            .program
-            .is_none()
-            .then(|| self.info.board.neighbors.clone());
-        self.config.encoder(graph)
+        let program = Rc::clone(&self.program);
+        let setup = Rc::clone(&self.core.rules);
+        let rules = Rc::clone(&setup);
+        Encoder::new(
+            "go",
+            REVISION,
+            ENCODER,
+            move |m| matches!(m, GameConfigMatcher::Go(filter) if filter.matches(&program, &setup)),
+            move |input| rules.codec(input),
+        )
     }
-}
-
-/// Everything the network needs before a concrete game has been drawn.
-#[derive(Clone, Copy)]
-pub(super) struct Shape {
-    pub seats: usize,
-    pub colors: usize,
-    pub turns: usize,
-    pub selection: bool,
 }
 
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 pub(super) fn describe(
-    shape: Shape,
+    counts: Counts,
+    selection: bool,
     request: crate::ai::ModelRequest<'_>,
     vertices: Option<usize>,
 ) -> Result<Contract> {
     let input = request.encoding("go", REVISION, ENCODER, vertices)?;
-    Ok(layout(shape, input)?.0)
+    Ok(layout(counts, selection, input)?.0)
 }
 
-fn layout(c: Shape, mut encoding: Encoding<'_>) -> Result<(Contract, VertexLayout, Context)> {
-    let input = Descriptor::resolve(c, &mut encoding)?;
+fn layout(
+    c: Counts,
+    selection: bool,
+    mut encoding: Encoding<'_>,
+) -> Result<(Contract, VertexLayout, Context)> {
+    let input = Descriptor::resolve(selection, &mut encoding)?;
     let mut extras = Vec::new();
     color_fields(&mut extras, "stone", c.colors);
     extras.push("finish".into());
@@ -118,28 +118,11 @@ fn layout(c: Shape, mut encoding: Encoding<'_>) -> Result<(Contract, VertexLayou
     Ok((encoding.contract(inputs, outputs), sites, context))
 }
 
-impl Config {
-    fn encoder(self: &Rc<Self>, graph: Option<Vec<Vec<crate::Id>>>) -> Encoder<Go> {
-        let setup = Rc::clone(self);
-        let rules = Rc::clone(self);
-        Encoder::new(
-            "go",
-            REVISION,
-            ENCODER,
-            move |m| matches!(m, GameConfigMatcher::Go(filter) if filter.matches(&setup, graph.as_ref())),
-            move |input| rules.codec(input),
-        )
-    }
-
+impl Rules {
     fn codec(&self, encoding: Encoding<'_>) -> Result<Codec<Go>> {
-        let shape = Shape {
-            seats: self.rules.seat_count,
-            colors: self.rules.stones.len(),
-            turns: self.rules.turns.len(),
-            selection: self.rules.turns.iter().any(|t| t.stones.len() > 1),
-        };
-        let (contract, sites, mut context) = layout(shape, encoding)?;
-        context.bind(&self.rules)?;
+        let selection = self.turns.iter().any(|t| t.stones.len() > 1);
+        let (contract, sites, mut context) = layout(self.counts, selection, encoding)?;
+        context.bind(self)?;
         Ok(Codec::new(
             contract,
             move |game: &Go, p, draft| {
@@ -154,8 +137,8 @@ impl Config {
                 }
                 // Pair the site plane and policy extras for the same action.
                 // The draft belongs to this observation only.
-                let vertices = game.info.board.len();
-                let history = p.state.world.history.actions(game.info.finish());
+                let vertices = game.core.info.board.len();
+                let history = p.state.world.history.actions(game.core.info.finish());
                 let actions = draft.iter().rev().copied().chain(history);
                 let blocks = context.action_blocks(&mut features.context);
                 let slots = sites.action_channels.clone().zip(blocks);

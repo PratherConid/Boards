@@ -25,12 +25,12 @@ export interface ColorScoring {
 
 export interface GoConfig {
   readonly board: GraphDefinition;
-  readonly cleg?: { readonly source: string; readonly seed: number | null };
+  readonly cleg: { readonly source: string; readonly seed: number | null };
   readonly seatCount: number;
   /** Hex colors in stone number order. Stone 1 uses the first entry. */
   readonly stones: readonly string[];
   readonly turns: readonly GoTurn[];
-  readonly scoring?: readonly ColorScoring[];
+  readonly scoring: readonly ColorScoring[];
   readonly playerLimits?: readonly (readonly (number | null)[])[];
   readonly globalLimits?: readonly (number | null)[];
   readonly forcedPassOnly?: boolean;
@@ -50,8 +50,10 @@ export interface GoGameConfig {
 
 export interface GoDefinition {
   readonly game: "go";
-  readonly rules: Required<Omit<GoConfig, "cleg" | "board" | "turns">> & Pick<GoConfig, "cleg"> & {
+  readonly rules: Required<Omit<GoConfig, "board" | "turns">> & {
     readonly board: EmbeddedGraph;
+    readonly colorCount: number;
+    readonly turnCount: number;
     readonly turns: readonly Required<GoTurn>[];
   };
 }
@@ -68,32 +70,27 @@ export const territoryScoring: readonly ColorScoring[] = [
   { territory: [0, 1], stones: [0, 0], captures: [[1, 0], [1, 0]] },
 ];
 
-export function defaultScoring(options: GoOptions): readonly ColorScoring[] {
-  const n = options.seatCount;
-  return options.scoring ?? options.stones.map((_, color) => areaScoring(n, [color % n]));
-}
-
 export function standardGoOptions(): GoOptions {
   return {
     seatCount: 2,
     stones: goStonePalette.slice(0, 2),
+    scoring: [areaScoring(2, [0]), areaScoring(2, [1])],
     turns: [{ player: 0, stones: [1] }, { player: 1, stones: [2] }],
     komi: [0, 7.5],
   };
 }
 
-export function standardGo(size = 9, board?: GraphDefinition): GoConfig {
-  if (board) return { ...standardGoOptions(), board };
-  return { ...standardGoOptions(), board: goRectangle(size, size), cleg: { source: rectangleSource(size, size), seed: 0 } };
+export function goBoard(source: string, seed: number | null = 0) {
+  return { board: compileClegBoard(source, seed), cleg: { source, seed } };
+}
+
+export function standardGo(width = 9, height = width): GoConfig {
+  return { ...standardGoOptions(), ...goBoard(rectangleSource(width, height)) };
 }
 
 export function rectangleSource(width: number, height: number) {
-  return `rectB(${width}, ${height});`;
-}
-
-export function goRectangle(width: number, height: number): GraphDefinition {
   if (![width, height].every(size => Number.isSafeInteger(size) && size > 0)) {
     throw new Error("Board width and height must be positive integers.");
   }
-  return compileClegBoard(rectangleSource(width, height));
+  return `rectB(${width}, ${height});`;
 }

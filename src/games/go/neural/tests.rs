@@ -4,7 +4,7 @@ use serde_json::{json, Value};
 
 fn config(size: usize) -> Value {
     json!({
-        "seatCount":2,"stones":["#223344","#feeeff"],
+        "seatCount":2, "scoring":crate::go::Scoring::area(2), "stones":["#223344","#feeeff"],
         "turns":[{"player":0,"stones":[1,2]},{"player":1,"stones":[2]}],
         "board":Grid::square(size).graph().unwrap(),
         "cleg":{"source":"rectB(randInt(3,6), randInt(3,6));","seed":size},
@@ -15,14 +15,15 @@ fn single_color_matcher() -> Value {
     let mut m = serde_json::from_str::<Value>(include_str!("../../../../training/go-run.json"))
         .unwrap()["gameConfigMatcher"]
         .take();
-    m["cleg"] = json!(["rectB(randInt(3,6), randInt(3,6));"]);
-    m["komi"][1] = json!({"kind":"range","min":0,"max":0.5});
+    m["board"]["cleg"] = json!(["rectB(randInt(3,6), randInt(3,6));"]);
+    m["rules"]["komi"][1] = json!({"kind":"range","min":0,"max":0.5});
     m
 }
 
 fn matcher() -> Value {
     let mut m = single_color_matcher();
-    m["turns"][0]["values"] = json!([{"player":0,"stones":[1]}, {"player":0,"stones":[1,2]}]);
+    m["rules"]["turns"][0] =
+        json!({"kind":"oneOf","values":[{"player":0,"stones":[1]}, {"player":0,"stones":[1,2]}]});
     m
 }
 
@@ -45,14 +46,13 @@ fn channel(names: &[String], name: &str) -> usize {
 fn liberty_ramps_count_distinct_friendly_sites_for_the_current_turn() {
     // Both members of the group touch vertex 2. Its color grants a single
     // liberty on turn zero. Protection on the next turn grants none.
-    let game = Go::new(json!({
-        "board":super::super::tests::board(4, &[[0,1],[0,2],[1,2],[2,3]]),
-        "seatCount":2, "stones":["#000000","#ffffff"], "setup":[1,1,2,0],
-        "turns":[{"player":0,"stones":[1],"friendly":[2]},
-                 {"player":1,"stones":[2],"protected":[1]},
-                 {"player":1,"stones":[2],"friendly":[2]}]
-    }))
-    .unwrap();
+    let mut rules = super::super::tests::rules(4, &[[0, 1], [0, 2], [1, 2], [2, 3]]);
+    rules["setup"] = json!([1, 1, 2, 0]);
+    rules["koRule"] = json!("situational");
+    rules["turns"] = json!([{"player":0,"stones":[1],"friendly":[2]},
+                            {"player":1,"stones":[2],"protected":[1]},
+                            {"player":1,"stones":[2],"friendly":[2]}]);
+    let game = Go::new(rules).unwrap();
     let opts = [("nBound".into(), json!(8))].into_iter().collect();
     let codec = game.encoder().configure(&game, &opts, None).unwrap();
     let inputs = &codec.contract.layout.inputs;
@@ -166,7 +166,7 @@ fn past_occupancy_uses_complete_plies_and_repeats_the_opening() {
         expected.nodes[3 * inputs.vertex.len() + selected] = 1.;
         assert_eq!(draft.nodes, expected.nodes);
         let mut m = matcher();
-        m["globalLimits"][0] = json!({"kind":"any"});
+        m["rules"]["globalLimits"][0] = json!({"kind":"any"});
         let mut model = ModelSpec::new(codec.contract, m).unwrap();
         assert!(encoder.matches(model.target()));
         encoder.bind(&game, &model).unwrap();
@@ -184,14 +184,12 @@ fn past_occupancy_uses_complete_plies_and_repeats_the_opening() {
 
 #[test]
 fn longer_observations_distinguish_superko_branches_without_changing_legality() {
-    use super::super::tests::{board, play};
-    let game = Go::new(json!({
-        "seatCount":2,"stones":["#000000","#ffffff"],
-        "turns":[{"player":0,"stones":[1]},{"player":1,"stones":[2]}],
-        "board":board(5, &[[0,1],[1,2],[2,3],[3,4]]),
-        "koRule":"situational","forcedPassOnly":true, "maxPlies":9
-    }))
-    .unwrap();
+    use super::super::tests::{play, rules};
+    let mut config = rules(5, &[[0, 1], [1, 2], [2, 3], [3, 4]]);
+    config["koRule"] = json!("situational");
+    config["forcedPassOnly"] = json!(true);
+    config["maxPlies"] = json!(9);
+    let game = Go::new(config).unwrap();
     let start = game.initial().unwrap();
     let common = play(&game, &play(&game, &start, &[0]), &[4]);
     let branch = |sites: [usize; 5]| {
@@ -201,7 +199,7 @@ fn longer_observations_distinguish_superko_branches_without_changing_legality() 
     };
     let a = branch([2, 1, 3, 4, 3]);
     let b = branch([3, 1, 2, 4, 3]);
-    let committed = game.history.len();
+    let committed = game.core.history.len();
     let a = game.simulation_root(&a);
     let b = game.simulation_root(&b);
     for n in [2, 8] {
@@ -215,7 +213,7 @@ fn longer_observations_distinguish_superko_branches_without_changing_legality() 
     let b = play(&game, &b, &[2]);
     assert_eq!(game.inspect(&a, &[]).next, [0]);
     assert!(game.inspect(&b, &[]).next.is_empty());
-    assert_eq!(game.history.len(), committed);
+    assert_eq!(game.core.history.len(), committed);
 }
 
 #[test]
@@ -278,8 +276,8 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
         assert_eq!(nodes[past + 3 + 2], 1.0); // Empty two plies ago.
         assert_eq!(nodes[stride + action], 1.0); // Simulation site, after Finish.
         assert_eq!(nodes[action + 2], 1.0); // Recorded site, after the preceding Finish.
-        assert_eq!(game.history.len(), 2);
+        assert_eq!(game.core.history.len(), 2);
         analysis.cancel();
-        assert_eq!(game.history.len(), 2);
+        assert_eq!(game.core.history.len(), 2);
     }
 }

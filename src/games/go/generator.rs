@@ -5,7 +5,7 @@ mod validate;
 use bounds::MoveBounds;
 
 use super::{
-    config::{Ko, Rules, Turn},
+    config::{Counts, Ko, Rules, Turn},
     neural,
     scoring::Scoring,
 };
@@ -14,7 +14,7 @@ use crate::{
         generation::{Draw, GeneratedVec, Generator, Literal, Resolve},
         Contract, GameConfigMatcher, ModelRequest,
     },
-    generated::{self, Board, Generate, Origin},
+    generated::{self, Board, ClegBoard, Generate, Origin},
     graph::Graph,
     Id, Result,
 };
@@ -23,28 +23,29 @@ use serde_json::Value;
 use std::convert::Infallible;
 
 impl Literal for Ko {}
-impl Literal for Scoring {}
 
 pub(super) type Ids = GeneratedVec<Generator<u64>>;
+pub(super) type Points = GeneratedVec<Generator<f64>>;
 type Limit = Generator<Option<u64>>;
 
 pub(crate) struct ConfigGenerator {
-    board: Board,
+    board: ClegBoard,
     rules: Generator<RuleGenerator>,
-    shape: neural::Shape,
+    counts: Counts,
 }
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct RuleGenerator {
-    pub seat_count: usize,
+    #[serde(flatten)]
+    pub counts: Counts,
     pub stones: GeneratedVec<Generator<String>>,
     pub turns: GeneratedVec<Generator<TurnGenerator>>,
-    pub scoring: GeneratedVec<Generator<Scoring>>,
+    pub scoring: GeneratedVec<Generator<ScoringGenerator>>,
     pub player_limits: GeneratedVec<GeneratedVec<Limit>>,
     pub global_limits: GeneratedVec<Limit>,
     pub setup: Ids,
-    pub komi: GeneratedVec<Generator<f64>>,
+    pub komi: Points,
     pub ko_rule: Generator<Ko>,
     #[serde(default)]
     pub forced_pass_only: Generator<bool>,
@@ -52,6 +53,27 @@ pub(super) struct RuleGenerator {
     pub allow_suicide: Generator<bool>,
     #[serde(default)]
     pub move_bounds: Generator<MoveBounds>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+pub(super) struct ScoringGenerator {
+    pub territory: Points,
+    pub stones: Points,
+    pub captures: GeneratedVec<Points>,
+}
+
+impl Resolve for ScoringGenerator {
+    type Output = Scoring;
+    type Range = Infallible;
+
+    fn resolve(&self, draw: &mut Draw<'_>) -> Scoring {
+        Scoring {
+            territory: draw.field("territory", &self.territory),
+            stones: draw.field("stones", &self.stones),
+            captures: draw.field("captures", &self.captures),
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -86,7 +108,7 @@ impl Resolve for RuleGenerator {
     fn resolve(&self, draw: &mut Draw<'_>) -> Self::Output {
         let (max_plies, per_node) = draw.field("moveBounds", &self.move_bounds);
         let rules = Rules {
-            seat_count: self.seat_count,
+            counts: self.counts,
             stones: draw.field("stones", &self.stones),
             turns: draw.field("turns", &self.turns),
             scoring: draw.field("scoring", &self.scoring),
@@ -117,15 +139,14 @@ impl Generate for ConfigGenerator {
 
         let Source { board, rules } = serde_json::from_value(value).map_err(|e| e.to_string())?;
         let rules = Generator::read_with(rules, RuleGenerator::read)?;
-        let vertices = match &board {
-            Board::Graph(g) => Some(g.len()),
-            Board::Cleg { .. } => None,
+        let counts = Counts::common(rules.alternatives().iter().map(|r| r.counts))?;
+        let Board::Cleg(board) = board else {
+            return Err("Go needs a Cleg board generator.".into());
         };
-        let shape = validate::shape(&rules, vertices)?;
         Ok(Self {
             board,
             rules,
-            shape,
+            counts,
         })
     }
 
@@ -142,22 +163,12 @@ impl Generate for ConfigGenerator {
         if rules.setup.is_empty() {
             rules.setup.resize(board.len(), 0);
         }
-        let cleg = origin.as_ref().map(|source| source.program.clone());
-        let program = match &self.board {
-            Board::Graph(_) => None,
-            Board::Cleg { identity, .. } => Some(identity.clone()),
+        let config = super::Config {
+            rules,
+            cleg: origin.program.clone(),
+            program: self.board.identity.clone(),
         };
-        Ok((
-            (
-                board,
-                super::Config {
-                    rules,
-                    cleg,
-                    program,
-                },
-            ),
-            origin,
-        ))
+        Ok(((board, config), Some(origin)))
     }
 
     fn build((board, config): Self::Config) -> Result<super::Go> {
@@ -185,14 +196,18 @@ impl ConfigGenerator {
         }
         // A fixed board can supply its exact size. Never sample a per-game
         // program to check a rule or infer the network's input layout.
-        let vertices = match &self.board {
-            Board::Graph(g) => Some(g.len()),
-            Board::Cleg { program: p, .. } if p.seed.is_some() => {
-                Some(generated::generate(p)?.0.len())
-            }
-            Board::Cleg { .. } => None,
+        let program = &self.board.program;
+        let vertices = if program.seed.is_some() {
+            Some(generated::generate(program)?.0.len())
+        } else {
+            None
         };
-        let contract = neural::describe(self.shape, request, vertices)?;
+        let selection = self
+            .rules
+            .alternatives()
+            .iter()
+            .any(RuleGenerator::needs_selection);
+        let contract = neural::describe(self.counts, selection, request, vertices)?;
         if let Some(m) = matcher {
             let sizes = match vertices {
                 Some(n) => n as u64..=n as u64,
@@ -202,7 +217,7 @@ impl ConfigGenerator {
                         .expect("resolved Go descriptor")
                 }
             };
-            m.covers(&self.board, &self.rules, sizes)?;
+            m.covers(self.counts, &self.board.identity, &self.rules, sizes)?;
         }
         Ok(contract)
     }

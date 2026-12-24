@@ -4,42 +4,39 @@
     { "gameConfigGenerator": "go.json" }
   ],
   "gameConfigMatcher": {
-    "cleg": [
-      "rectB(randInt(7, 13), randInt(7, 13));",
-      "rectB(7, 7);",
-      "rectB(9, 9);",
-      "rectB(13, 13);"
-    ],
-    "stones": { "kind": "any" },
-    "turns": [
-      { "kind": "oneOf", "values": [{ "player": 0, "stones": [1] }] },
-      { "kind": "oneOf", "values": [{ "player": 1, "stones": [2] }] }
-    ],
-    "scoring": [
-      { "kind": "oneOf", "values": [
-        { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] }
-      ] },
-      { "kind": "oneOf", "values": [
+    "board": {
+      "cleg": [
+        "rectB(randInt(7, 13), randInt(7, 13));",
+        "rectB(7, 7);",
+        "rectB(9, 9);",
+        "rectB(13, 13);"
+      ]
+    },
+    "rules": {
+      "seatCount": 2,
+      "colorCount": 2,
+      "turnCount": 2,
+      "stones": { "kind": "any" },
+      "turns": [
+        { "player": 0, "stones": [1] },
+        { "player": 1, "stones": [2] }
+      ],
+      "scoring": [
+        { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
         { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-      ] }
-    ],
-    "komi": [
-      { "kind": "range", "min": 0, "max": 10 },
-      { "kind": "range", "min": 0, "max": 10 }
-    ],
-    "playerLimits": [
-      [{ "kind": "oneOf", "values": [null] }, { "kind": "oneOf", "values": [null] }],
-      [{ "kind": "oneOf", "values": [null] }, { "kind": "oneOf", "values": [null] }]
-    ],
-    "globalLimits": [
-      { "kind": "oneOf", "values": [null] },
-      { "kind": "oneOf", "values": [null] }
-    ],
-    "koRule": { "kind": "oneOf", "values": ["simple", "positional", "situational"] },
-    "forcedPassOnly": { "kind": "oneOf", "values": [false] },
-    "allowSuicide": { "kind": "oneOf", "values": [false, true] },
-    "maxPlies": { "kind": "any" },
-    "setup": { "kind": "any" }
+      ],
+      "komi": [
+        { "kind": "range", "min": 0, "max": 10 },
+        { "kind": "range", "min": 0, "max": 10 }
+      ],
+      "playerLimits": [[null, null], [null, null]],
+      "globalLimits": [null, null],
+      "koRule": { "kind": "oneOf", "values": ["simple", "positional", "situational"] },
+      "forcedPassOnly": false,
+      "allowSuicide": { "kind": "oneOf", "values": [false, true] },
+      "maxPlies": { "kind": "any" },
+      "setup": { "kind": "any" }
+    }
   },
   "encoder": "go-graph-v9",
   "utility": { "punishEarlyResign": false },

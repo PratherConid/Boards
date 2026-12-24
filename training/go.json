@@ -7,6 +7,8 @@
   },
   "rules": {
     "seatCount": 2,
+    "colorCount": 2,
+    "turnCount": 2,
     "moveBounds": {
       "plyBoundByNumNode": { "kind": "uniform", "min": 2.5, "max": 3.5 }
     },

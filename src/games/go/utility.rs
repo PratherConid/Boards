@@ -21,7 +21,7 @@ pub trait GoScores: Game {
 
 impl GoScores for Go {
     fn final_scores(&self, p: &Position<State>) -> Vec<f64> {
-        self.score(&p.state.world).seats
+        self.core.score(&p.state.world).seats
     }
 }
 

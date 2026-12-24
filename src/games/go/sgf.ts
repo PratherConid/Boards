@@ -2,7 +2,7 @@ import { pass, type Move } from "../../core/move.js";
 import { placeStone } from "./move.js";
 import type { GameResult } from "../../core/rules.js";
 import { gameRecordHeader, openGame, type SavedGame } from "../catalog.js";
-import { goRectangle, rectangleSource, standardGoOptions } from "./config.js";
+import { standardGo } from "./config.js";
 import { readSgfRules } from "./sgf-rules.js";
 import { readSgfTree, type SgfNode } from "./sgf-tree.js";
 
@@ -77,7 +77,7 @@ export function importSgf(source: string, fallbackTitle: string): SavedGame {
   const komi = Number(single(root, "KM") ?? "0");
   if (!Number.isFinite(komi)) throw new Error("Invalid SGF komi.");
   const rules = readSgfRules(single(root, "RU"));
-  const base = { ...standardGoOptions(), board: goRectangle(width, height), cleg: { source: rectangleSource(width, height), seed: 0 } };
+  const base = standardGo(width, height);
   const game = openGame({ game: "go", rules: {
     ...base, setup: rootStones(root, width, height), turns: first === "W" ? [...base.turns].reverse() : base.turns,
     komi: [Math.max(0, -komi), Math.max(0, komi)], ...rules,

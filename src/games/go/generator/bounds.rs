@@ -2,7 +2,13 @@
 //! Only the resulting absolute limit belongs to the rules and trajectory.
 use super::{ConfigGenerator, Draw, Generator, Limit, Resolve, Result};
 use crate::{
-    ai::{generation::templates_mut, matching::Number},
+    ai::{
+        generation::{
+            coverage::{number, partition, Coverage},
+            first_index, templates_mut,
+        },
+        matching::Number,
+    },
     go::config::MAX_LIMIT,
 };
 use serde::Deserialize;
@@ -44,59 +50,59 @@ fn scaled(absolute: Option<u64>, factor: f64, nodes: u64) -> u64 {
 }
 
 impl MoveBounds {
-    pub(in crate::go) fn covered_by(
+    pub(in crate::go) fn coverage(
         &self,
-        matcher: &Number<u64, Option<u64>>,
+        ms: &[&Number<u64, Option<u64>>],
         sizes: &RangeInclusive<u64>,
-    ) -> bool {
+    ) -> Coverage {
         let Some(factor) = &self.ply_bound_by_num_node else {
-            return self.max_plies.covered_by(matcher);
+            return number(&self.max_plies, ms);
         };
-        if matches!(matcher, Number::Any {}) {
-            return true;
-        }
+        let (start, end) = (*sizes.start(), *sizes.end());
         let (lo, hi) = factor.bounds();
-        if matches!(matcher, Number::Range { .. }) {
-            return self.max_plies.within(|cap| {
-                matcher.matches(Some(scaled(cap, lo, *sizes.start())))
-                    && matcher.matches(Some(scaled(cap, hi, *sizes.end())))
-            });
-        }
-
-        // For independent caps A and B, min(A, B) can take exactly the
-        // values of either cap up to min(max A, max B). Null is unlimited.
         let (first, last) = self.max_plies.bounds();
-        let largest_cap = if first.is_none() { None } else { last };
-        let top = scaled(largest_cap, hi, *sizes.end());
-        let accepts = |n| matcher.matches(Some(n));
-        if !accepts(top) {
-            return false;
-        }
-        let below_top = match &self.max_plies {
-            Generator::Range(_) => self
-                .max_plies
-                .values()
-                .take_while(|&n| n < Some(top))
-                .all(|n| matcher.matches(n)),
-            other => other.within(|n| n.is_none_or(|n| n >= top || accepts(n))),
-        };
-        if !below_top {
-            return false;
-        }
-        let (start, mut end) = (*sizes.start(), *sizes.end());
-        if start == 1 && end > top {
-            // Avoid walking up to a potentially huge nBound. Factors >= 1
-            // reach the cap by size 'top'. Smaller ones visit every integer
-            // from zero to their final value, so the first gap decides.
-            let Some(gap) = (0..top).find(|&n| !accepts(n)) else {
-                return true;
-            };
-            if !factor.all_rounded(|k| scaled(Some(end), k, end), |v| v == end || v < gap) {
-                return false;
+        // Null is unlimited. The minimum of two independent caps can be
+        // any value of either cap up to the smaller of their two maxima.
+        // Option orders null first, so its presence removes the absolute ceiling.
+        let ceiling = if first.is_none() { None } else { last };
+        let top = scaled(ceiling, hi, end);
+        let absolute = |n| self.max_plies.first_at_least(Some(n)).flatten();
+        let low = scaled(absolute(0), lo, start);
+        partition(ms, Some(low), |x, strict| {
+            let x = x?.checked_add(u64::from(strict))?;
+            if x > top {
+                return None;
             }
-            end = top;
-        }
-        (start..=end).all(|n| factor.all_rounded(|k| scaled(Some(top), k, n), accepts))
+            let mut best = absolute(x).unwrap_or(top).min(top);
+            if best > x {
+                let first_size = |k| first_index(start, end, |n| scaled(None, k, n) >= x);
+                match factor {
+                    Generator::Fixed(k) => best = best.min(scaled(None, *k, first_size(*k)?)),
+                    Generator::WeightedChoice { values, .. } => {
+                        for &k in values {
+                            if let Some(n) = first_size(k) {
+                                best = best.min(scaled(None, k, n));
+                            }
+                        }
+                    }
+                    Generator::Range(range) => {
+                        // A larger board can only improve the minimum if a
+                        // smaller multiplier becomes eligible. Jump to it.
+                        let mut next = first_size(hi);
+                        while let Some(n) = next {
+                            let (value, smaller) =
+                                range.first_rounded(x, |k| scaled(None, k, n))?;
+                            best = best.min(value);
+                            if best == x {
+                                break;
+                            }
+                            next = smaller.and_then(first_size);
+                        }
+                    }
+                }
+            }
+            Some(Some(best))
+        })
     }
 }
 

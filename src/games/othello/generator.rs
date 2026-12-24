@@ -45,9 +45,7 @@ impl ConfigGenerator {
             let GameConfigMatcher::Othello(m) = matcher else {
                 return Err("Expected an Othello gameConfigMatcher.".into());
             };
-            for dims in self.dimensions.alternatives() {
-                m.covers(&dims.width, &dims.height)?;
-            }
+            m.covers(&self.dimensions)?;
         }
         Othello::describe(request)
     }

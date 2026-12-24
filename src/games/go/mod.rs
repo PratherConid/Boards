@@ -1,6 +1,8 @@
 mod ai;
 mod algo;
 mod config;
+mod core;
+pub(crate) use core::GoCore;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 mod generator;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
@@ -13,6 +15,8 @@ pub(crate) use matcher::ModelMatcher;
 mod neural;
 mod regions;
 mod scoring;
+#[cfg(test)]
+pub(crate) use scoring::Scoring;
 mod utility;
 pub(crate) use utility::{pairs, GoScores, GoUtility};
 #[cfg(test)]
@@ -28,9 +32,9 @@ use serde_json::json;
 use serde_json::Value;
 
 pub struct Go {
-    pub info: Info,
-    config: std::rc::Rc<Config>,
-    history: std::rc::Rc<HistoryManager>,
+    core: GoCore,
+    cleg: crate::cleg::Origin,
+    program: std::rc::Rc<str>,
 }
 
 #[derive(serde::Serialize)]
@@ -104,101 +108,29 @@ impl Go {
         Self::on_board(board, config)
     }
 
-    pub(crate) fn alternating(
-        board: crate::graph::Graph,
-        stones: Vec<String>,
-        komi: Vec<f64>,
-    ) -> Result<Self> {
-        let rules = config::Rules::alternating(board.len(), stones, komi);
-        Self::on_board(
-            board,
-            Config {
-                cleg: None,
-                program: None,
-                rules,
-            },
-        )
-    }
-
-    fn on_board(board: crate::graph::Graph, mut config: Config) -> Result<Self> {
-        config.validate(board.len())?;
-        let info = config.info(board);
-        let history = HistoryManager::new(config.rules.ko_rule);
+    fn on_board(board: crate::graph::Graph, config: Config) -> Result<Self> {
         Ok(Self {
-            config: std::rc::Rc::new(config),
-            info,
-            history,
+            core: GoCore::new(board, config.rules)?,
+            cleg: config.cleg,
+            program: config.program.into(),
         })
     }
+
     fn rules(&self) -> &config::Rules {
-        &self.config.rules
+        &self.core.rules
     }
-    pub fn start(&self) -> World {
-        let n = self.rules().seat_count;
-        let m = self.rules().stones.len();
-        let board = GoAlgoState::new(&self.info.board, &self.rules().setup);
-        World {
-            history: self.history.start(&board),
-            board,
-            placements: vec![vec![0; n]; m],
-            totals: vec![0; m],
-            captures: vec![vec![0; n]; m],
-            passes: 0,
-            resigned: vec![],
-        }
-    }
-    pub fn retain_worlds<'a>(&self, worlds: impl Iterator<Item = &'a World>) {
-        self.history.after_rollback(worlds.map(|w| &w.history))
-    }
-    pub(crate) fn record_resignation(&self, world: &mut World, actor: usize) -> Result<()> {
-        if actor >= self.rules().seat_count || world.resigned.contains(&actor.into()) {
-            return Err("That seat cannot resign.".into());
-        }
-        world.resigned.push(actor.into());
-        Ok(())
-    }
-    pub fn outcome(&self, world: &World, ply: usize) -> Option<Outcome> {
-        let cfg = self.rules();
-        let remaining: Vec<_> = (0..cfg.seat_count)
-            .filter(|&s| !world.resigned.contains(&s.into()))
-            .collect();
-        let limited = cfg.max_plies.is_some_and(|n| ply as u64 >= n);
-        if !world.resigned.is_empty() && remaining.len() <= 1 {
-            Some(Outcome::new(
-                Termination::Resignation,
-                remaining,
-                "Resignation",
-            ))
-        } else if limited || world.passes >= cfg.turns.len() {
-            let scores = self.score(world).seats;
-            let best = remaining
-                .iter()
-                .map(|&i| scores[i])
-                .fold(f64::NEG_INFINITY, f64::max);
-            let winners = remaining
-                .into_iter()
-                .filter(|&i| scores[i] == best)
-                .collect();
-            Some(if limited {
-                Outcome::new(Termination::MoveLimit, winners, "Move limit reached")
-            } else {
-                Outcome::new(Termination::Passes, winners, "All turns passed")
-            })
-        } else {
-            None
-        }
-    }
+
     fn position(&self, world: World, ply: usize) -> Position<State> {
         let cfg = self.rules();
-        let result = self.outcome(&world, ply);
+        let result = self.core.outcome(&world, ply);
         let legal = if result.is_some() {
             Legal::default()
         } else {
-            self.legal(&world, ply)
+            self.core.legal(&world, ply)
         };
         Position {
             state: State { world, legal },
-            actor: cfg.turns[ply % cfg.turns.len()].player,
+            actor: cfg.turns[ply % cfg.counts.turns].player,
             ply,
             result,
         }
@@ -209,24 +141,24 @@ impl Go {
         match actions {
             [_] => moves.next().filter(|_| moves.next().is_none()),
             [_, color] if moves.clone().nth(1).is_some() => {
-                moves.find(|m| self.info.board.len() + m.color_index() == *color)
+                moves.find(|m| self.core.info.board.len() + m.color_index() == *color)
             }
             _ => None,
         }
     }
     fn complete_placement(&self, p: &Position<State>, m: &Placement) -> Choice {
         let mut actions = vec![m.site()];
-        let turn = &self.rules().turns[p.ply % self.rules().turns.len()];
+        let turn = &self.rules().turns[p.ply % self.rules().counts.turns];
         if turn.stones.len() > 1 && self.selected(&p.state.legal, &actions).is_none() {
-            actions.push(self.info.board.len() + m.color_index());
+            actions.push(self.core.info.board.len() + m.color_index());
         }
         self.placement_choice(m, &actions)
     }
     fn placement_choice(&self, m: &Placement, actions: &[usize]) -> Choice {
-        let MoveOption { id, label: number } = &self.info.palette[m.color_index()];
+        let MoveOption { id, label: number } = &self.core.info.palette[m.color_index()];
         Choice::new(
             actions,
-            format!("Color {number} · {}", self.info.board.name(m.site())),
+            format!("Color {number} · {}", self.core.info.board.name(m.site())),
             [("at", vertex(m.site())), ("stone", option(id))],
         )
     }
@@ -236,20 +168,29 @@ impl Game for Go {
     fn setup(&self) -> impl serde::Serialize + '_ {
         #[derive(serde::Serialize)]
         struct Setup<'a> {
-            rules: crate::graph::OnBoard<'a, &'a Config>,
+            rules: crate::graph::OnBoard<'a, Definition<'a>>,
+        }
+        #[derive(serde::Serialize)]
+        struct Definition<'a> {
+            cleg: &'a crate::cleg::Origin,
+            #[serde(flatten)]
+            rules: &'a config::Rules,
         }
         Setup {
             rules: crate::graph::OnBoard {
-                board: self.info.board.definition(),
-                rules: &self.config,
+                board: self.core.info.board.definition(),
+                rules: Definition {
+                    cleg: &self.cleg,
+                    rules: self.rules(),
+                },
             },
         }
     }
     fn info(&self) -> &Info {
-        &self.info
+        &self.core.info
     }
     fn initial(&self) -> Result<Position<State>> {
-        Ok(self.position(self.start(), 0))
+        Ok(self.position(self.core.start(), 0))
     }
     fn simulation_root(&self, p: &Position<State>) -> Position<State> {
         let mut root = p.clone();
@@ -257,14 +198,15 @@ impl Game for Go {
         root
     }
     fn after_rollback(&self, retained: &[Position<State>]) {
-        self.retain_worlds(retained.iter().map(|p| &p.state.world))
+        self.core
+            .retain_worlds(retained.iter().map(|p| &p.state.world))
     }
     fn resigned<'p>(&self, p: &'p Position<State>) -> &'p [Id] {
         &p.state.world.resigned
     }
     fn view<'a>(&'a self, p: &'a Position<State>) -> BoardView<'a> {
         let world = &p.state.world;
-        let score = self.score(world);
+        let score = self.core.score(world);
         let mut playable = vec![false; score.counts.len()];
         for placement in &p.state.legal.placements {
             playable[placement.color_index()] = true;
@@ -281,7 +223,7 @@ impl Game for Go {
         view
     }
     fn actions(&self, p: &Position<State>, m: &Move) -> Result<Vec<usize>> {
-        let mut a = m.actions(&self.info, &["at", "stone"])?;
+        let mut a = m.actions(&self.core.info, &["at", "stone"])?;
         if a.len() == 2 && self.selected(&p.state.legal, &a[..1]).is_some() {
             a.pop();
         }
@@ -306,7 +248,7 @@ impl Game for Go {
     fn draft(&self, p: &Position<State>, a: &[usize]) -> Draft {
         let legal = &p.state.legal;
         if a.is_empty() {
-            let mut seen = vec![false; self.info.board.len()];
+            let mut seen = vec![false; self.core.info.board.len()];
             let mut draft = Draft::next(
                 legal
                     .placements
@@ -329,7 +271,7 @@ impl Game for Go {
                     .placements
                     .iter()
                     .filter(|m| m.site() == site)
-                    .map(|m| self.info.board.len() + m.color_index())
+                    .map(|m| self.core.info.board.len() + m.color_index())
                     .collect(),
             );
         }
@@ -339,12 +281,14 @@ impl Game for Go {
         let world = &p.state.world;
         let legal = &p.state.legal;
         let next = if choice.selections.is_empty() && legal.pass_allowed {
-            self.pass(world, p.ply, world.passes + 1 < self.rules().turns.len())
+            self.core
+                .pass(world, p.ply, world.passes + 1 < self.rules().counts.turns)
         } else {
             let m = self
                 .selected(legal, &choice.offsets())
                 .ok_or("Illegal Go placement.")?;
-            self.place(world, p.ply, m, choice.selections.get(1).copied())
+            self.core
+                .place(world, p.ply, m, choice.selections.get(1).copied())
         };
         Ok(self.position(next, p.ply + 1))
     }
@@ -353,7 +297,7 @@ impl Game for Go {
         if p.result.is_some() {
             return Err("That seat cannot resign.".into());
         }
-        self.record_resignation(&mut world, actor)?;
+        self.core.record_resignation(&mut world, actor)?;
         Ok(self.position(world, p.ply))
     }
     fn automatic(&self, p: &Position<State>) -> Option<Automatic> {

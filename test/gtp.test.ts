@@ -6,7 +6,7 @@ import { engineMove } from "../src/ai/decision.js";
 import { engineOptions } from "../src/ai/options.js";
 import { availableAlgorithms, describeEngine, effectiveEngine, readEngine } from "../src/ai/settings.js";
 import { pass } from "../src/core/move.js";
-import { goRectangle, standardGo } from "../src/games/go/config.js";
+import { standardGo } from "../src/games/go/config.js";
 import { gtpPositionIssue, inspectGtpGame } from "../src/games/go/gtp/compatibility.js";
 import { kataSnapshot } from "../src/games/go/gtp/analysis.js";
 import { resolveGtpCapabilities } from "../src/games/go/gtp/capabilities.js";
@@ -121,7 +121,7 @@ test("GTP launch options follow capabilities, board size and the process reuse k
 });
 
 test("GTP extensions replay the selected branch, setup and rules and must return a legal move", async () => {
-  const rules = { ...standardGo(9, goRectangle(9, 5)), setup: [2, ...Array(44).fill(0)],
+  const rules = { ...standardGo(9, 5), setup: [2, ...Array(44).fill(0)],
     koRule: "positional" as const, komi: [1, 6.5] };
   const session = new MatchSession({ game: "go", rules }, "Branches");
   const live = session.submit(0, placeStone(9, 1)).node;

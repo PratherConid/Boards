@@ -1,6 +1,6 @@
 import { terminalClegBoard } from "../../terminal/cleg-files.js";
 import type { TerminalPresentation } from "../../terminal/presentation.js";
-import { goBoardDefaults, goRectangle } from "../go/config.js";
+import { goBoardDefaults, rectangleSource } from "../go/config.js";
 import { parseGroupSizes, type QuantumGoGameConfig } from "./rules.js";
 
 export async function startQuantumGo(...args: string[]): Promise<QuantumGoGameConfig> {
@@ -20,9 +20,8 @@ export async function startQuantumGo(...args: string[]): Promise<QuantumGoGameCo
   if (contact !== undefined && contact !== "all-colors" && contact !== "opponents-only") {
     throw new Error("Choose all-colors or opponents-only for contact.");
   }
-  const board = /^\d+$/.test(boardArg)
-    ? goRectangle(Number(boardArg), Number(boardArg))
-    : await terminalClegBoard(boardArg);
+  const source = /^\d+$/.test(boardArg) ? rectangleSource(Number(boardArg), Number(boardArg)) : boardArg;
+  const board = await terminalClegBoard(source);
   return {
     game: "quantum-go", board, resolution, resolutionOrder, failedPlacement,
     ...(args.includes(disableAutocollapse) && { touchAutocollapse: false }),

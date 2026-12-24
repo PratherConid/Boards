@@ -23,6 +23,7 @@ export const installGoSetup: InstallGameSetup = (host, changed) => {
   const settings = (): GoOptions => {
     const rules = JSON.parse(ruleField.value) as GoOptions;
     if (!rules || Array.isArray(rules) || typeof rules !== "object") throw new Error("Go rules must be a JSON object.");
+    if (!Array.isArray(rules.scoring)) throw new Error("Go rules need scoring weights for each color.");
     return rules;
   };
   const write = (options: GoOptions) => { ruleField.value = JSON.stringify(options, null, 2); };

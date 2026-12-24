@@ -10,8 +10,8 @@ fn matching_uses_parsed_program_and_declared_fields_across_draws() {
         .unwrap()
         .contract;
     let mut restricted = matcher();
-    restricted["koRule"] = json!({"kind":"oneOf","values":["situational"]});
-    restricted["allowSuicide"] = json!({"kind":"oneOf","values":[false]});
+    restricted["rules"]["koRule"] = json!({"kind":"oneOf","values":["situational"]});
+    restricted["rules"]["allowSuicide"] = json!({"kind":"oneOf","values":[false]});
     let model = ModelSpec::new(contract.clone(), restricted).unwrap();
     let accepts = |settings| Go::new(settings).unwrap().encoder().matches(model.target());
     assert!(accepts(config(3)));
@@ -24,12 +24,11 @@ fn matching_uses_parsed_program_and_declared_fields_across_draws() {
     changed["turns"][0]["stones"] = json!([2, 1]);
     changed["komi"] = json!([0, 0.5]);
     assert!(accepts(changed.clone()));
-    let mut weights = crate::go::scoring::Scoring::area(2, 2);
+    let mut weights = crate::go::Scoring::area(2);
     let mut captures = weights.clone();
     weights[1].territory[0] = -0.25;
     captures[0].captures[1][0] = 0.5;
     for (field, value) in [
-        ("cleg", Value::Null),
         ("forcedPassOnly", json!(true)),
         ("allowSuicide", json!(true)),
         ("scoring", json!(weights)),
@@ -54,16 +53,11 @@ fn matching_uses_parsed_program_and_declared_fields_across_draws() {
     assert!(!accepts(changed));
 
     let mut m = matcher();
-    m["graphs"] = json!([game.info.board.neighbors]);
-    let raw = ModelSpec::new(contract, m).unwrap();
-    for n in [3, 4] {
-        let mut cfg = config(n);
-        cfg["cleg"] = Value::Null;
-        assert_eq!(
-            Go::new(cfg).unwrap().encoder().matches(raw.target()),
-            n == 3
-        );
-    }
+    m["board"]["graphs"] = json!([]);
+    assert!(ModelSpec::new(contract.clone(), m).is_err());
+    let mut m = matcher();
+    m["board"]["cleg"] = json!([]);
+    assert!(ModelSpec::new(contract, m).is_err());
 }
 
 #[test]
@@ -88,9 +82,9 @@ fn global_rules_follow_the_game_in_absolute_seat_order() {
         ]
     );
     let mut m = matcher();
-    m["komi"] = json!([{"kind":"any"}, {"kind":"any"}]);
-    m["koRule"] = json!({"kind":"any"});
-    m["allowSuicide"] = json!({"kind":"any"});
+    m["rules"]["komi"] = json!([{"kind":"any"}, {"kind":"any"}]);
+    m["rules"]["koRule"] = json!({"kind":"any"});
+    m["rules"]["allowSuicide"] = json!({"kind":"any"});
     let model = ModelSpec::new(contract, m).unwrap();
     for (ko, komi, expected) in [
         ("simple", [0., 7.5], [0., 0.375, 1., 0., 0.]),
@@ -134,9 +128,9 @@ fn placement_matchers_are_independent_of_the_models_budget_channels() {
         "playerStoneBudget.1.0.limited",
     );
     let mut m = single_color_matcher();
-    m["playerLimits"][0][0] = json!({"kind":"oneOf","values":[null,0,2]});
-    m["playerLimits"][1][1] = json!({"kind":"any"});
-    m["globalLimits"][0] = json!({"kind":"any"});
+    m["rules"]["playerLimits"][0][0] = json!({"kind":"oneOf","values":[null,0,2]});
+    m["rules"]["playerLimits"][1][1] = json!({"kind":"any"});
+    m["rules"]["globalLimits"][0] = json!({"kind":"any"});
     let mut model = ModelSpec::new(contract, m.clone()).unwrap();
     let context = |game: &Go| {
         let codec = game.encoder().bind(game, &model).unwrap();
@@ -169,7 +163,7 @@ fn placement_matchers_are_independent_of_the_models_budget_channels() {
     model.contract.encoder_options.remove("globalStoneBudget");
     assert!(game.encoder().bind(&game, &model).is_err());
 
-    m["playerLimits"][0][0] = json!({"kind":"range","min":0});
+    m["rules"]["playerLimits"][0][0] = json!({"kind":"range","min":0});
     let no_budgets = source
         .encoder()
         .configure(&source, &options(0), None)

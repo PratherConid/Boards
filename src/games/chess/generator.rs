@@ -183,7 +183,7 @@ pub(crate) fn layout(
     default: LayoutKind,
 ) -> Result<()> {
     use LayoutKind::*;
-    if matches!(board, Some(Board::Cleg { .. })) {
+    if matches!(board, Some(Board::Cleg(_))) {
         return if variant.is_none() && dimensions.is_none() && size.is_none() {
             Ok(())
         } else {
@@ -217,7 +217,7 @@ pub(crate) fn shuffle(
     if seed.is_some_and(|v| v.bounds().1 > u32::MAX as u64) {
         return Err("An opening seed must fit in 32 bits.".into());
     }
-    if randomized.is_some() && !matches!(board, Some(Board::Cleg { .. })) {
+    if randomized.is_some() && !matches!(board, Some(Board::Cleg(_))) {
         return Err(
             "Use randomized with a Cleg board, or supply a seed for a fixed layout.".into(),
         );

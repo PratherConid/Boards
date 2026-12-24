@@ -124,7 +124,8 @@ fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
     };
 
     let game = Go::new(json!({
-        "board":Grid::square(3).graph().unwrap(), "seatCount":3,
+        "board":Grid::square(3).graph().unwrap(), "cleg":{"source":"rectB(3,3);","seed":0},
+        "seatCount":3, "scoring":crate::go::Scoring::area(3),
         "stones":["#000000","#ffffff","#ff0000"],
         "turns":[{"player":0,"stones":[1,2]}, {"player":1,"stones":[2]}, {"player":2,"stones":[3]}]
     }))

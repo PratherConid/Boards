@@ -5,7 +5,7 @@ import { applyMatchPatch, type AccountView, type MatchUpdate, type OnlineMatchPa
 import { vertices } from "../src/core/move.js";
 import { parseSquare } from "../src/games/chess/position.js";
 import { chessDefaults } from "../src/games/chess/rules.js";
-import { standardGo } from "../src/games/go/config.js";
+import { areaScoring, standardGo } from "../src/games/go/config.js";
 import { MatchSession } from "../src/match/session.js";
 import { players, serverFixture, type BrowserSession } from "./server-fixture.js";
 
@@ -299,7 +299,8 @@ test("a three-seat Go vote applies concurrent approvals only once", { timeout: 1
   const { data: multi } = await request<OnlineMatchView>("/matches", {
     title: "Three seats", seats: ["host", "open", "open"], listed: true, randomizeSeats: true,
     config: { game: "go", rules: {
-      ...rules, seatCount: 3, turns: [...rules.turns, { player: 2, stones: [1] }], komi: [0, 0, 0],
+      ...rules, seatCount: 3, scoring: [areaScoring(3, [0]), areaScoring(3, [1])],
+      turns: [...rules.turns, { player: 2, stones: [1] }], komi: [0, 0, 0],
     } },
   }, host, 201);
   const multiplayer = `/matches/${multi.id}`;

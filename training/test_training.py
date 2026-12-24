@@ -142,7 +142,7 @@ class Training(RunnerCase):
         cfg["network"].update(globalPoolingBlocks=1, globalPoolingChannels=3)
         generator = cfg["sources"][0]["gameConfigGenerator"]
         generator["board"]["source"] = "cublatB(3, 2, 2);"
-        cfg["gameConfigMatcher"]["cleg"] = ["cublatB(3, 2, 2);"]
+        cfg["gameConfigMatcher"]["board"]["cleg"] = ["cublatB(3, 2, 2);"]
         generator["rules"].update({
             "komi": [{"kind": "fixed", "value": 0}, {"kind": "discreteUniform", "min": 0.5, "max": 9.5, "step": 1}],
             "koRule": {"kind": "weightedChoice", "values": ["simple", "positional"], "weights": [1, 3]},
@@ -151,10 +151,10 @@ class Training(RunnerCase):
         })
         budgets = [[3, None], [None, None]]
         cfg["encoderOptions"] = {"playerStoneBudget": budgets}
-        cfg["gameConfigMatcher"]["playerLimits"][0][0] = {"kind": "range", "min": 1, "max": 3}
-        cfg["gameConfigMatcher"]["komi"][1] = {"kind": "range", "min": 0.5, "max": 9.5}
-        cfg["gameConfigMatcher"]["koRule"] = {"kind": "any"}
-        cfg["gameConfigMatcher"]["allowSuicide"] = {"kind": "oneOf", "values": [True]}
+        cfg["gameConfigMatcher"]["rules"]["playerLimits"][0][0] = {"kind": "range", "min": 1, "max": 3}
+        cfg["gameConfigMatcher"]["rules"]["komi"][1] = {"kind": "range", "min": 0.5, "max": 9.5}
+        cfg["gameConfigMatcher"]["rules"]["koRule"] = {"kind": "any"}
+        cfg["gameConfigMatcher"]["rules"]["allowSuicide"] = {"kind": "oneOf", "values": [True]}
         cfg["grid"] = dict(sideLens=[5, 3, 3], connPx=2, embedScale=2)
         source = self.base / "cube-generator.json"
         save(source, generator)
@@ -165,7 +165,7 @@ class Training(RunnerCase):
         spec = manifest["spec"]
         self.assertNotIn("gameConfigGenerator", spec)
         for field in ("komi", "koRule", "scoring", "allowSuicide"):
-            self.assertEqual(spec["gameConfigMatcher"][field], cfg["gameConfigMatcher"][field])
+            self.assertEqual(spec["gameConfigMatcher"]["rules"][field], cfg["gameConfigMatcher"]["rules"][field])
         self.assertEqual(spec["network"]["globalPoolingChannels"], 3)
         self.assertEqual(spec["encoderOptions"], {"nBound": 45, "pastOccu": 8, "pastAction": 4,
                                                   "playerStoneBudget": budgets})
@@ -231,9 +231,9 @@ class Training(RunnerCase):
         second["gameConfigGenerator"]["board"]["source"] = "rectB(4, 5);"
         second["gameConfigGenerator"]["rules"]["turns"][0]["stones"] = [1, 2]
         second["gameConfigGenerator"]["rules"]["globalLimits"] = [3, None]
-        cfg["gameConfigMatcher"]["cleg"].append("rectB(4, 5);")
-        cfg["gameConfigMatcher"]["turns"][0] = {"kind": "any"}
-        cfg["gameConfigMatcher"]["globalLimits"][0] = {"kind": "oneOf", "values": [None, 3]}
+        cfg["gameConfigMatcher"]["board"]["cleg"].append("rectB(4, 5);")
+        cfg["gameConfigMatcher"]["rules"]["turns"][0] = {"kind": "any"}
+        cfg["gameConfigMatcher"]["rules"]["globalLimits"][0] = {"kind": "oneOf", "values": [None, 3]}
         cfg["encoderOptions"]["globalStoneBudget"] = [2, None]
         cfg["encoderOptions"]["pastAction"] = 5
         cfg["sources"].append(second)
@@ -285,16 +285,20 @@ class Training(RunnerCase):
         cfg = small_go(cnn=True)
         cfg["network"]["layers"] = 3
         game = cfg["sources"][0]["gameConfigGenerator"]
-        game["rules"].update(seatCount=3, stones=["#112233", "#334455", "#667788"],
+        game["rules"].update(seatCount=3, colorCount=3, turnCount=3, stones=["#112233", "#334455", "#667788"],
                              komi=[0, 0, 0],
                              turns=[{"player": i, "stones": [i + 1]} for i in range(3)])
-        del game["rules"]["scoring"]  # Use the default three-seat area weights.
+        game["rules"]["scoring"] = [
+            dict(territory=row, stones=row, captures=[[0] * 3] * 3)
+            for row in ([1, 0, 0], [0, 1, 0], [0, 0, 1])
+        ]
         game["board"]["source"] = "rectB(4, 5);"
         cfg["grid"] = {"sideLens": [4, 5]}
-        slots = [{"kind": "any"} for _ in range(3)]
-        cfg["gameConfigMatcher"].update(cleg=["rectB(4, 5);", "rectB(randInt(4, 8), 5);"],
-                                        turns=slots, scoring=slots, komi=slots,
-                                        playerLimits=[slots] * 3, globalLimits=slots)
+        matcher = cfg["gameConfigMatcher"]
+        matcher["board"]["cleg"] = ["rectB(4, 5);", "rectB(randInt(4, 8), 5);"]
+        matcher["rules"].update(seatCount=3, colorCount=3, turnCount=3)
+        for field in ("turns", "scoring", "komi", "playerLimits", "globalLimits"):
+            matcher["rules"][field] = {"kind": "any"}
         cfg["training"].update(minRows=1, expandWindowPerRow=0, savesEvery=2, averageDecay=0)
         run = self.train("multi", cfg, "--iterations", 3)
         first = metrics(run, 1)

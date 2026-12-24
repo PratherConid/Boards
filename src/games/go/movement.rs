@@ -2,7 +2,7 @@ use super::{
     algo::{Captured, GoAlgoState, Group},
     config::Turn,
     history::{Played, Repetition},
-    Go, World,
+    GoCore, World,
 };
 use crate::Id;
 use std::collections::BTreeSet;
@@ -110,10 +110,10 @@ impl<'a> Cleanup<'a> {
     }
 }
 
-impl Go {
+impl GoCore {
     pub(super) fn legal(&self, world: &World, ply: usize) -> Legal {
         let placements = self.placements(world, ply);
-        let pass_allowed = !self.rules().forced_pass_only || placements.is_empty();
+        let pass_allowed = !self.rules.forced_pass_only || placements.is_empty();
         Legal {
             placements: placements.into_boxed_slice(),
             pass_allowed,
@@ -122,8 +122,8 @@ impl Go {
 
     /// Read only the groups touching each candidate.
     fn placements(&self, world: &World, ply: usize) -> Vec<Placement> {
-        let cfg = self.rules();
-        let t = &cfg.turns[ply % cfg.turns.len()];
+        let cfg = &self.rules;
+        let t = &cfg.turns[ply % cfg.counts.turns];
         if world.resigned.contains(&t.player) {
             return vec![];
         }
@@ -139,7 +139,7 @@ impl Go {
             .collect();
         let mut ko = world
             .history
-            .check(&world.board, (ply + 1) % cfg.turns.len());
+            .check(&world.board, (ply + 1) % cfg.counts.turns);
         let mut legal = vec![];
         let mut removed = vec![];
         let mut adjacent: Vec<&Group> = vec![];
@@ -230,7 +230,7 @@ impl Go {
         m: &Placement,
         color_action: Option<Id>,
     ) -> World {
-        let t = &self.rules().turns[ply % self.rules().turns.len()];
+        let t = &self.rules.turns[ply % self.rules.counts.turns];
         let graph = &self.info.board;
         let stone = m.stone;
         let placed = world.board.raw_place(graph, m.site(), stone);
@@ -263,7 +263,7 @@ impl Go {
         stone: u64,
         played: Option<Played>,
     ) -> World {
-        let actor = self.rules().turns[ply % self.rules().turns.len()]
+        let actor = self.rules.turns[ply % self.rules.counts.turns]
             .player
             .index();
         let mut next = self.advance(world, ply, board, captures, played);
@@ -284,7 +284,7 @@ impl Go {
         cells: &[u64],
     ) -> Result<World, &'static str> {
         let graph = &self.info.board;
-        let turns = &self.rules().turns;
+        let turns = &self.rules.turns;
         let actor = turns[ply % turns.len()].player.value();
         let board = GoAlgoState::new(graph, cells);
         let (board, removed) = board.capture(graph, |color| color != actor + 1);
@@ -309,7 +309,7 @@ impl Go {
     }
 
     pub fn pass(&self, world: &World, ply: usize, cleanup: bool) -> World {
-        let t = &self.rules().turns[ply % self.rules().turns.len()];
+        let t = &self.rules.turns[ply % self.rules.counts.turns];
         let (board, removed) = if cleanup {
             self.capture(world.board.clone(), t, None)
         } else {
@@ -338,7 +338,7 @@ impl Go {
         captures: &[Captured],
         played: Option<Played>,
     ) -> World {
-        let turns = &self.rules().turns;
+        let turns = &self.rules.turns;
         let mut next = world.clone();
         next.history = world
             .history

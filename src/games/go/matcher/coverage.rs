@@ -1,198 +1,141 @@
-//! Check generators against the same per-field predicates used at play time.
-//! Only fields matched as a single object (a turn, palette, scoring table
-//! or opening) need joint choices. Independent columns are checked directly.
-use super::{indexed, Choice, ModelMatcher, Result, Turn};
-use crate::{
-    ai::generation::{GeneratedVec, Generator, Literal, Resolve},
-    generated::Board,
-    go::generator::{Ids, RuleGenerator, TurnGenerator},
-    Id,
+//! The training side of Go matching. Check whole rule, turn and scoring
+//! alternatives together. No boards or random choices are drawn here.
+mod sets;
+
+use super::{
+    fields::{ScoringMatcher, TurnMatcher},
+    Counts, ModelMatcher, Number, Result, RuleMatcher,
 };
-use itertools::Itertools;
-use std::{collections::BTreeSet, ops::RangeInclusive};
-
-fn check(field: &str, covered: bool) -> Result<()> {
-    covered
-        .then_some(())
-        .ok_or_else(|| format!("Generated {field} is outside gameConfigMatcher."))
-}
-
-fn choices<T: Literal + PartialEq>(input: &Generator<T>, matcher: &Choice<T>) -> bool {
-    input.alternatives().iter().all(|v| matcher.matches(v))
-}
-
-fn rows<T: Resolve, M>(
-    input: &GeneratedVec<T>,
-    matchers: &[M],
-    test: impl Fn(&M, &T) -> bool,
-) -> bool {
-    input
-        .alternatives()
-        .iter()
-        .all(|row| indexed(matchers, row, &test))
-}
+use crate::{
+    ai::generation::{
+        coverage::{categorical, check, choices, fields, number, vector, Cases, Coverage},
+        Generator,
+    },
+    go::generator::{RuleGenerator, ScoringGenerator, TurnGenerator},
+};
+use std::ops::RangeInclusive;
 
 impl ModelMatcher {
     pub(in crate::go) fn covers(
         &self,
-        board: &Board,
+        counts: Counts,
+        program: &str,
         rules: &Generator<RuleGenerator>,
         sizes: RangeInclusive<u64>,
     ) -> Result<()> {
-        let covered = match board {
-            Board::Cleg { identity, .. } => self.matches_board(Some(identity), None),
-            Board::Graph(graph) => self.matches_board(None, Some(&graph.neighbors)),
-        };
-        check("board", covered)?;
-        for r in rules.alternatives() {
-            self.covers_rules(r, &sizes)?;
+        if !self.board.matches(program) {
+            return Err("Generated board is outside gameConfigMatcher.".into());
         }
-        Ok(())
-    }
-
-    fn covers_rules(&self, r: &RuleGenerator, sizes: &RangeInclusive<u64>) -> Result<()> {
-        for row in r.komi.alternatives() {
-            check("komi", row.len() == self.komi.len())?;
-            for (seat, (k, m)) in row.iter().zip(&self.komi).enumerate() {
-                check(&format!("komi[{seat}]"), k.covered_by(m))?;
-            }
+        if !self.rules.accepts(|r| r.counts == counts) {
+            return Err(
+                "Generated seatCount, colorCount or turnCount differs from gameConfigMatcher."
+                    .into(),
+            );
         }
-        check("koRule", choices(&r.ko_rule, &self.ko_rule))?;
-        check(
-            "scoring",
-            rows(&r.scoring, &self.scoring, |m, w| choices(w, m)),
-        )?;
-        check(
-            "forcedPassOnly",
-            choices(&r.forced_pass_only, &self.forced_pass_only),
-        )?;
-        check(
-            "allowSuicide",
-            choices(&r.allow_suicide, &self.allow_suicide),
-        )?;
-        for bounds in r.move_bounds.alternatives() {
-            check("maxPlies", bounds.covered_by(&self.max_plies, sizes))?;
-        }
-        check(
-            "playerLimits",
-            rows(&r.player_limits, &self.player_limits, |limits, row| {
-                rows(row, limits, |m, limit| limit.covered_by(m))
-            }),
-        )?;
-        check(
-            "globalLimits",
-            rows(&r.global_limits, &self.global_limits, |m, limit| {
-                limit.covered_by(m)
-            }),
-        )?;
-        check(
-            "turns",
-            rows(&r.turns, &self.turns, |m, turn| {
-                turn.alternatives().iter().all(|t| covers_turn(m, t))
-            }),
-        )?;
-        if let Choice::OneOf { values } = &self.stones {
-            for row in r.stones.alternatives() {
-                let mut palettes = row
-                    .iter()
-                    .map(|color| color.alternatives().iter().unique().cloned())
-                    .multi_cartesian_product();
-                check("stones", palettes.all(|v| values.contains(&v)))?;
-            }
-        }
-        if let Choice::OneOf { values } = &self.setup {
-            for row in r.setup.alternatives() {
-                let mut openings = row
-                    .iter()
-                    .map(|id| id.values().unique())
-                    .multi_cartesian_product();
-                check(
-                    "setup",
-                    openings.all(|mut v| {
-                        if v.iter().all(|&s| s == 0) {
-                            v.clear();
-                        }
-                        values.contains(&v)
-                    }),
-                )?;
-            }
-        }
-        Ok(())
+        check(rules, &self.rules, |r, ms| cover_rules(r, ms, &sizes))
     }
 }
 
-// Go normalizes these lists as sets. Fold mandatory IDs first, then walk
-// the remaining choices depth first. Equal prefixes at the same depth have
-// identical continuations. Stop at the first uncovered set, even for a row
-// with far more combinations than the model can accept.
-fn sets<'a>(
-    input: &Ids,
-    allowed: impl Iterator<Item = &'a Vec<u64>>,
-) -> Option<BTreeSet<Vec<u64>>> {
-    let allowed: BTreeSet<_> = allowed.collect();
-    let mut results = BTreeSet::new();
-    for row in input.alternatives() {
-        let (fixed, variable): (Vec<_>, Vec<_>) = row.iter().partition(|id| {
-            let (lo, hi) = id.bounds();
-            lo == hi
-        });
-        let required = fixed
-            .into_iter()
-            .map(|id| id.bounds().0)
-            .sorted()
-            .dedup()
-            .collect_vec();
-        let mut stack = vec![(0, required)];
-        let mut seen = BTreeSet::new();
-        while let Some((i, set)) = stack.pop() {
-            let Some(cell) = variable.get(i) else {
-                if !allowed.contains(&set) {
-                    return None;
-                }
-                results.insert(set);
-                continue;
-            };
-            for value in cell.values().unique() {
-                let mut next = set.clone();
-                if let Err(at) = next.binary_search(&value) {
-                    next.insert(at, value);
-                }
-                if !allowed
-                    .iter()
-                    .any(|v| next.iter().all(|id| v.binary_search(id).is_ok()))
-                {
-                    return None;
-                }
-                if seen.insert((i, next.clone())) {
-                    stack.push((i + 1, next));
-                }
-            }
-        }
-    }
-    Some(results)
+fn cover_rules(r: &RuleGenerator, ms: &[&RuleMatcher], sizes: &RangeInclusive<u64>) -> Coverage {
+    let mut cases = openings(r, ms, sizes)?;
+    cases.and("komi", vector(&r.komi, &fields(ms, |m| &m.komi), number))?;
+    cases.and(
+        "koRule",
+        categorical(&r.ko_rule, &fields(ms, |m| &m.ko_rule)),
+    )?;
+    cases.and(
+        "forcedPassOnly",
+        categorical(&r.forced_pass_only, &fields(ms, |m| &m.forced_pass_only)),
+    )?;
+    cases.and(
+        "allowSuicide",
+        categorical(&r.allow_suicide, &fields(ms, |m| &m.allow_suicide)),
+    )?;
+    cases.and(
+        "stones",
+        vector(&r.stones, &fields(ms, |m| &m.stones), categorical),
+    )?;
+    cases.and(
+        "scoring",
+        vector(&r.scoring, &fields(ms, |m| &m.scoring), |g, ms| {
+            choices(g.alternatives(), ms, scoring)
+        }),
+    )?;
+    cases.and(
+        "playerLimits",
+        vector(
+            &r.player_limits,
+            &fields(ms, |m| &m.player_limits),
+            |row, ms| vector(row, ms, number),
+        ),
+    )?;
+    cases.and(
+        "globalLimits",
+        vector(&r.global_limits, &fields(ms, |m| &m.global_limits), number),
+    )?;
+    cases.and(
+        "turns",
+        vector(&r.turns, &fields(ms, |m| &m.turns), |g, ms| {
+            choices(g.alternatives(), ms, turn)
+        }),
+    )?;
+    Ok(cases)
 }
 
-fn covers_turn(m: &Choice<Turn>, t: &TurnGenerator) -> bool {
-    let Choice::OneOf { values } = m else {
-        return true;
-    };
-    let Some(stones) = sets(&t.stones, values.iter().map(|v| &v.stones)) else {
-        return false;
-    };
-    let Some(protected) = sets(&t.protected, values.iter().map(|v| &v.protected)) else {
-        return false;
-    };
-    let Some(friendly) = sets(&t.friendly, values.iter().map(|v| &v.friendly)) else {
-        return false;
-    };
-    itertools::iproduct!(t.player.values().unique(), &stones, &protected, &friendly).all(
-        |(player, s, p, f)| {
-            values.iter().any(|v| {
-                v.player == Id::new(player)
-                    && &v.stones == s
-                    && &v.protected == p
-                    && &v.friendly == f
-            })
-        },
-    )
+// A blank opening expands to one zero per vertex. Its length and a
+// size-dependent ply limit must be checked on the same board.
+fn openings(r: &RuleGenerator, ms: &[&RuleMatcher], sizes: &RangeInclusive<u64>) -> Coverage {
+    let setups = fields(ms, |m| &m.setup);
+    let limits = fields(ms, |m| &m.max_plies);
+    let mut result = Cases::default();
+    for row in r.setup.alternatives() {
+        for span in sets::opening_sizes(row.len(), &setups, sizes)? {
+            let mut cases = Cases::all(ms.len());
+            cases.and("setup", sets::setup(row, &setups, *span.start()))?;
+            let mut plies = Cases::default();
+            for bounds in r.move_bounds.alternatives() {
+                plies.extend(bounds.coverage(&limits, &span).map_err(|_| "maxPlies")?);
+            }
+            cases.and("maxPlies", Ok(plies))?;
+            result.extend(cases);
+        }
+    }
+    Ok(result)
+}
+
+fn scoring(g: &ScoringGenerator, ms: &[&ScoringMatcher]) -> Coverage {
+    let mut cases = Cases::all(ms.len());
+    cases.and(
+        "territory",
+        vector(&g.territory, &fields(ms, |m| &m.territory), number),
+    )?;
+    cases.and(
+        "stones",
+        vector(&g.stones, &fields(ms, |m| &m.stones), number),
+    )?;
+    cases.and(
+        "captures",
+        vector(&g.captures, &fields(ms, |m| &m.captures), |row, ms| {
+            vector(row, ms, number)
+        }),
+    )?;
+    Ok(cases)
+}
+
+fn turn(g: &TurnGenerator, ms: &[&TurnMatcher]) -> Coverage {
+    let mut cases = Cases::all(ms.len());
+    cases.and("player", number(&g.player, &fields(ms, |m| &m.player)))?;
+    cases.and(
+        "stones",
+        sets::colors(&g.stones, &fields(ms, |m| &m.stones)),
+    )?;
+    cases.and(
+        "protected",
+        sets::colors(&g.protected, &fields(ms, |m| &m.protected)),
+    )?;
+    cases.and(
+        "friendly",
+        sets::colors(&g.friendly, &fields(ms, |m| &m.friendly)),
+    )?;
+    Ok(cases)
 }

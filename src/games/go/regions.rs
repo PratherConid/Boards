@@ -1,4 +1,4 @@
-use super::{Go, World};
+use super::{GoCore, World};
 use crate::Id;
 use std::collections::BTreeSet;
 
@@ -51,7 +51,7 @@ pub fn regions(cells: &[u64], neighbors: &[Vec<Id>], include: impl Fn(u64) -> bo
     }
     result
 }
-impl Go {
+impl GoCore {
     pub(super) fn territory<'a>(
         &self,
         cells: &'a [u64],
@@ -86,7 +86,7 @@ impl Go {
 
     /// A region's owner depends only on its border, independently of weights.
     pub(crate) fn score(&self, world: &World) -> Score {
-        let mut counts = vec![ColorCount::default(); self.rules().stones.len()];
+        let mut counts = vec![ColorCount::default(); self.rules.counts.colors];
         for group in world.board.groups() {
             counts[Id::new(group.color - 1).index()].stones += group.members.len();
         }

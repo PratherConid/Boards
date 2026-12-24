@@ -4,13 +4,12 @@ import { compileClegBoard, selectClegFaces } from "../src/core/cleg/index.js";
 import { id64 } from "../src/core/id.js";
 import { readPick, writePick } from "../src/web/board/picking.js";
 import { GameTree } from "../src/core/game-tree.js";
-import { gridBoard } from "../src/engine/graph.js";
 import { openGame, type GameRequest } from "../src/games/catalog.js";
 import { checkersRules } from "../src/games/checkers/rules.js";
 import { pieceNames } from "../src/games/chess/pieces.js";
 import { xiangqiBoard, xiangqiOpening } from "../src/games/chess/position.js";
 import { chessPiece } from "../src/games/chess/web/piece-meshes.js";
-import { standardGo } from "../src/games/go/config.js";
+import { goBoard, standardGo, standardGoOptions } from "../src/games/go/config.js";
 import { scoringWeights } from "../src/games/go/external-scoring.js";
 import { BoardCamera, project } from "../src/web/board/camera.js";
 import { cross, faceTriangles, sub, type Vec3 } from "../src/web/board/geometry.js";
@@ -68,7 +67,7 @@ test("all game boards provide selectable WebGL geometry at the fitted camera pos
   const games: GameRequest[] = [
     { game: "chess" }, { game: "chess", variant: "hexagonal", size: 6 }, { game: "checkers" }, { game: "othello" },
     { game: "amazons" }, { game: "hex" }, { game: "dots" }, { game: "gomoku" }, { game: "quantum-go" },
-    { game: "go", rules: standardGo() }, { game: "go", rules: standardGo(3, compileClegBoard("hcubB(4, [3, 3, 3, 2]);")) },
+    { game: "go", rules: standardGo() }, { game: "go", rules: { ...standardGoOptions(), ...goBoard("hcubB(4, [3, 3, 3, 2]);") } },
   ];
   for (const config of games) {
     const game = openGame(config);
@@ -297,10 +296,10 @@ test("Gomoku and Quantum Go switch ordinary stones between billboards and sphere
 });
 
 test("Go territory marks owned empty regions by stone color and leaves the picking targets intact", () => {
-  const graph = gridBoard(5, 1);
+  const rules = standardGo(5, 1);
   const games: GameRequest[] = [
-    { game: "go", rules: { ...standardGo(5, graph), scoring: scoringWeights("stone") } },
-    { game: "quantum-go", board: graph },
+    { game: "go", rules: { ...rules, scoring: scoringWeights("stone") } },
+    { game: "quantum-go", board: rules.board },
   ];
   for (const config of games) {
     const game = openGame(config);
@@ -358,14 +357,14 @@ test("Quantum Go anchors the disc, number and resolution ring together until the
 });
 
 test("Go uses the same stone geometry and picking targets across embeddings", () => {
-  const grid = gridBoard(9, 9);
+  const game = openGame({ game: "go", rules: standardGo(9) });
+  const grid = game.info.board;
   const marked = 40;
+  const head = game.branch(0, [marked, game.actions(0).finish]);
+  const presenter = boardPresenter(game.info);
   const scene = (embed: (position: readonly number[], id: number) => readonly number[]) => {
     const board = { ...grid, vertices: grid.vertices.map((vertex, id) => ({ ...vertex, position: embed(vertex.position, id) })) };
-    const game = openGame({ game: "go", rules: standardGo(9, board) });
-    const head = game.branch(0, [marked, game.actions(0).finish]);
-    const presenter = boardPresenter(game.info);
-    const prepared = presenter.prepare(game.info);
+    const prepared = presenter.prepare({ ...game.info, board });
     const { layout, base } = prepared;
     const input = { position: game.view(head), enabled: [], selected: [] };
     const billboard = prepared.frame(input, 0);
@@ -415,9 +414,9 @@ test("Go uses the same stone geometry and picking targets across embeddings", ()
 
 test("Go and Quantum Go billboard rings on every projection, Dots and Boxes only on spatial ones", () => {
   for (let i = 2; i < boardMeshes.ring.length; i += 8) assert.equal(boardMeshes.ring[i], 0);
-  const board = compileClegBoard("cublatB(3, 3, 3);");
+  const { board, cleg } = goBoard("cublatB(3, 3, 3);");
   const games: GameRequest[] = [
-    { game: "go", rules: standardGo(3, board) },
+    { game: "go", rules: { ...standardGoOptions(), board, cleg } },
     { game: "quantum-go", board },
     { game: "dots", board, faces: selectClegFaces(board, "(all quad)", 0) },
   ];
@@ -441,7 +440,7 @@ test("Go and Quantum Go billboard rings on every projection, Dots and Boxes only
 });
 
 test("a graph projection remaps higher dimensions for drawing and picking", () => {
-  const game = openGame({ game: "go", rules: standardGo(2, compileClegBoard("hcubB(4, [2, 2, 2, 2]);")) });
+  const game = openGame({ game: "go", rules: { ...standardGoOptions(), ...goBoard("hcubB(4, [2, 2, 2, 2]);") } });
   const present = boardPresenter(game.info).prepare;
   const standard = present(game.info);
   const projected = present(game.info, [[1, 0, 0, 0], [0, 1, 0, 1], [0, 0, 1, 0]]);

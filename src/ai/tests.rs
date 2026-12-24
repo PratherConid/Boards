@@ -21,8 +21,9 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
 
     let go = Go::new(json!({
         "board":crate::graph::Grid::square(3).graph().unwrap(),
+        "cleg":{"source":"rectB(3,3);","seed":0},
         "seatCount":3, "stones":["#000000"], "turns":[{"player":0,"stones":[1]}],
-        "komi":[1,0,2]
+        "komi":[1,0,2], "scoring":[crate::go::Scoring::area(3)[0]]
     }))
     .unwrap();
     let objective = GoUtility::default();
@@ -99,7 +100,7 @@ fn interactive_predictions_are_single_use_and_reusable_by_input() {
     let options = Default::default();
     let codec = encoder.configure(&game, &options, None).unwrap();
     let mut spec = json!(codec.contract);
-    spec["gameConfigMatcher"] = json!({"width":{"kind":"any"},"height":{"kind":"any"}});
+    spec["gameConfigMatcher"] = json!({"dimensions":{"kind":"any"}});
     spec["network"] = json!({"kind":"pointwise-v1","width":4});
     let mut session = crate::Session::default();
     let mut send = |x: serde_json::Value| session.execute(&x.to_string());

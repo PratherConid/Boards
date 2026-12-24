@@ -2,7 +2,7 @@ mod liberties;
 use super::*;
 use crate::ai::{Evaluate, Evaluation, MoveSampler, Registration};
 
-impl Go {
+impl GoCore {
     pub(crate) fn control(&self, cells: &[u64]) -> Vec<u64> {
         let mut control = cells.to_vec();
         for (color, region) in self.territory(cells) {
@@ -54,7 +54,7 @@ impl Evaluate for Go {
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     fn terminal_data(&self, p: &Position<State>) -> crate::ai::TerminalData {
         let world = &p.state.world;
-        let score = self.score(world);
+        let score = self.core.score(world);
         let counts = &score.counts;
         // A resignation has observable counts but no ownership target.
         let ownership = match p.result.as_ref().map(|r| r.kind) {
@@ -84,7 +84,7 @@ impl Evaluate for Go {
     }
 
     fn ownership(&self, p: &Position<State>) -> Option<Vec<u64>> {
-        Some(self.control(p.state.world.cells()))
+        Some(self.core.control(p.state.world.cells()))
     }
 }
 
@@ -93,7 +93,7 @@ impl Go {
     /// Group roots include connections of any length, even outside the neighborhood.
     fn own_eye(&self, p: &Position<State>, site: usize) -> bool {
         let board = &p.state.world.board;
-        let mut neighbors = self.info.board.adjacent(site);
+        let mut neighbors = self.core.info.board.adjacent(site);
         let Some(group) = neighbors.next().and_then(|i| board.group_at(i)) else {
             return false;
         };
@@ -162,7 +162,7 @@ impl Go {
         let logits = actions
             .iter()
             .map(|&site| {
-                if site == self.info.finish() {
+                if site == self.core.info.finish() {
                     return -1.5;
                 }
                 if !prefix.is_empty() {
@@ -170,7 +170,7 @@ impl Go {
                 }
                 let mut urgent = 0f32;
                 let mut open = 0;
-                for neighbor in self.info.board.adjacent(site) {
+                for neighbor in self.core.info.board.adjacent(site) {
                     match world.board.group_at(neighbor) {
                         Some(group) if group.liberties.len() == 1 => {
                             urgent = urgent.max(1.0 + libm::logf(group.members.len() as f32));
@@ -183,7 +183,7 @@ impl Go {
             })
             .collect();
         Evaluation {
-            values: self.estimate(world),
+            values: self.core.estimate(world),
             logits,
         }
     }
@@ -201,6 +201,7 @@ mod tests {
         }
         Go::new(json!({
             "board": Grid::square(side).graph().unwrap(),
+            "cleg": {"source":format!("rectB({side},{side});"),"seed":0},
             "seatCount": 2, "turns":[{"player":0,"stones":[2]}, {"player":1,"stones":[1]}],
             "stones":["#000000","#ffffff"],
             "scoring":[

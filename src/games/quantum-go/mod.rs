@@ -8,7 +8,7 @@ mod view;
 
 use crate::{
     game::*,
-    go::{Go, World},
+    go::{GoCore, World},
     moves::*,
     Result,
 };
@@ -18,7 +18,7 @@ use std::rc::Rc;
 use turn::{Group, Turn};
 
 pub struct Quantum {
-    go: Go,
+    go: GoCore,
     group_sizes: Vec<usize>,
     rules: setup::Settings,
 }

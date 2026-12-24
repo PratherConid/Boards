@@ -1,20 +1,9 @@
 //! Check every declared branch without generating games or visiting the
 //! Cartesian product of unrelated rules.
-use super::{GeneratedVec, Generator, Ids, Limit, Result, RuleGenerator, Rules, Value};
-use crate::go::{
-    config::{check_colors, valid_komi, MAX_LIMIT},
-    neural::Shape,
+use super::{
+    Counts, Generator, Ids, Limit, Points, Result, RuleGenerator, Rules, ScoringGenerator, Value,
 };
-
-impl RuleGenerator {
-    pub(super) fn read(mut value: Value) -> Result<Self> {
-        // Indexed defaults need a color count even when the palette itself
-        // is a choice. Every alternative is checked against this count below.
-        let stones = GeneratedVec::<Generator<String>>::read(value["stones"].clone())?;
-        Rules::defaults(&mut value, stones.alternatives()[0].len(), None)?;
-        serde_json::from_value(value).map_err(|e| e.to_string())
-    }
-}
+use crate::go::config::{check_colors, valid_komi, MAX_LIMIT};
 
 fn length<T>(row: &[T], count: usize, name: &str) -> Result<()> {
     if row.len() != count {
@@ -44,34 +33,60 @@ fn limit(x: &Limit) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn shape(rules: &Generator<RuleGenerator>, vertices: Option<usize>) -> Result<Shape> {
-    let first = &rules.alternatives()[0];
-    let mut shape = Shape {
-        seats: first.seat_count,
-        colors: first.stones.alternatives()[0].len(),
-        turns: first.turns.alternatives()[0].len(),
-        selection: false,
-    };
-    if shape.turns == 0 {
-        return Err("Set up at least one turn.".into());
+fn points(input: &Points, seats: usize, field: &str, valid: fn(f64) -> bool) -> Result<()> {
+    for row in input.alternatives() {
+        length(row, seats, field)?;
+        if row.iter().any(|g| !g.within(valid)) {
+            return Err(format!("Invalid generated {field} value."));
+        }
     }
-    for r in rules.alternatives() {
-        r.validate(&mut shape, vertices)?;
+    Ok(())
+}
+
+impl ScoringGenerator {
+    fn validate(&self, seats: usize) -> Result<()> {
+        points(&self.territory, seats, "scoring.territory", f64::is_finite)?;
+        points(&self.stones, seats, "scoring.stones", f64::is_finite)?;
+        for matrix in self.captures.alternatives() {
+            length(matrix, seats, "scoring.captures")?;
+            for row in matrix {
+                points(row, seats, "scoring.captures row", f64::is_finite)?;
+            }
+        }
+        Ok(())
     }
-    Ok(shape)
 }
 
 impl RuleGenerator {
-    fn validate(&self, shape: &mut Shape, vertices: Option<usize>) -> Result<()> {
-        let Shape {
+    pub(super) fn read(mut value: Value) -> Result<Self> {
+        Rules::defaults(&mut value, None)?;
+        let rules: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        rules.validate()?;
+        Ok(rules)
+    }
+
+    pub(super) fn needs_selection(&self) -> bool {
+        self.turns
+            .alternatives()
+            .iter()
+            .flatten()
+            .flat_map(Generator::alternatives)
+            .flat_map(|turn| turn.stones.alternatives())
+            .any(|row| {
+                // Repeated offers of one fixed ID collapse to one choice.
+                row.len() > 1 && {
+                    let first = row[0].bounds().0;
+                    row.iter().any(|id| id.bounds() != (first, first))
+                }
+            })
+    }
+
+    fn validate(&self) -> Result<()> {
+        let Counts {
             seats,
             colors,
             turns,
-            ..
-        } = *shape;
-        if self.seat_count != seats {
-            return Err("All Go rule alternatives need the same seatCount.".into());
-        }
+        } = self.counts;
         for row in self.stones.alternatives() {
             length(row, colors, "stones")?;
             for cell in row {
@@ -87,14 +102,6 @@ impl RuleGenerator {
                 ids(&turn.stones, 1, colors as u64, "offered stones")?;
                 ids(&turn.protected, 1, colors as u64, "protected stones")?;
                 ids(&turn.friendly, 1, colors as u64, "friendly stones")?;
-                shape.selection |= turn.stones.alternatives().iter().any(|row| {
-                    if row.len() < 2 {
-                        return false;
-                    }
-                    // Repeated offers of one fixed ID collapse to one choice.
-                    let first = row[0].bounds().0;
-                    row.iter().any(|id| id.bounds() != (first, first))
-                });
             }
         }
         for colors_scoring in self.scoring.alternatives() {
@@ -122,17 +129,8 @@ impl RuleGenerator {
                 }
             }
         }
-        for row in self.komi.alternatives() {
-            length(row, seats, "komi")?;
-            if row.iter().any(|k| !k.within(valid_komi)) {
-                return Err("Each seat needs a nonnegative komi.".into());
-            }
-        }
-        if let Some(n) = vertices {
-            for cells in self.setup.alternatives().iter().filter(|s| !s.is_empty()) {
-                length(cells, n, "setup")?;
-            }
-        }
-        ids(&self.setup, 0, colors as u64, "setup color")
+        points(&self.komi, seats, "komi", valid_komi)?;
+        ids(&self.setup, 0, colors as u64, "setup color")?;
+        Ok(())
     }
 }

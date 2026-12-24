@@ -1,6 +1,6 @@
 use super::*;
 use crate::game::{Game, Sampler};
-use crate::go::tests::{board, play};
+use crate::go::tests::{play, rules};
 use serde_json::{json, Value};
 
 fn setup(stones: &[u64], edges: &[[usize; 2]], players: usize, options: Value) -> Go {
@@ -8,8 +8,13 @@ fn setup(stones: &[u64], edges: &[[usize; 2]], players: usize, options: Value) -
         .map(|i| json!({"player":i,"stones":[i+1]}))
         .collect();
     let palette = ["#101010", "#eeeeee", "#ea5116", "#47a2c4"];
-    let mut base = json!({"board":board(stones.len(), edges),"seatCount":players,
-        "stones":&palette[..players],"turns":turns,"setup":stones});
+    let mut base = rules(stones.len(), edges);
+    base["seatCount"] = json!(players);
+    base["scoring"] = json!(crate::go::Scoring::area(players));
+    base["stones"] = json!(&palette[..players]);
+    base["turns"] = json!(turns);
+    base["setup"] = json!(stones);
+    base["koRule"] = json!("situational");
     base.as_object_mut()
         .unwrap()
         .extend(options.as_object().unwrap().clone());

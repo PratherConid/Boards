@@ -28,22 +28,61 @@ pub enum Ko {
     Situational,
 }
 
-#[derive(Clone, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone)]
 pub struct Config {
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub cleg: Option<crate::cleg::Origin>,
-    #[serde(skip)]
-    pub program: Option<String>,
-    #[serde(flatten)]
+    pub cleg: crate::cleg::Origin,
+    pub program: String,
     pub rules: Rules,
+}
+
+/// Shared by resolved rules, generator templates and model predicates.
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+pub(super) struct Counts {
+    #[serde(rename = "seatCount")]
+    pub seats: usize,
+    #[serde(rename = "colorCount")]
+    pub colors: usize,
+    #[serde(rename = "turnCount")]
+    pub turns: usize,
+}
+
+impl Counts {
+    pub fn common(mut alternatives: impl Iterator<Item = Self>) -> Result<Self> {
+        let counts = alternatives
+            .next()
+            .ok_or("Go rules must declare seatCount, colorCount and turnCount.")?;
+        if alternatives.any(|other| counts != other) {
+            return Err(
+                "Go rule alternatives must agree on seatCount, colorCount and turnCount.".into(),
+            );
+        }
+        Ok(counts)
+    }
+
+    pub fn validate(self) -> Result<()> {
+        if self.seats == 0 {
+            return Err("Go seat count must be a positive integer.".into());
+        }
+        if self.colors == 0 {
+            return Err("Go needs at least one stone color.".into());
+        }
+        // Capture coefficients require a seat-by-seat matrix per color.
+        if self.seats > 1_000_000 / self.seats / self.colors {
+            return Err("Too many seat and stone combinations.".into());
+        }
+        if self.turns == 0 {
+            return Err("Set up at least one turn.".into());
+        }
+        Ok(())
+    }
 }
 
 /// Concrete rules after resolving any self-play choices.
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Rules {
-    pub seat_count: usize,
+    #[serde(flatten)]
+    pub(super) counts: Counts,
     pub stones: Vec<String>,
     pub turns: Vec<Turn>,
     pub komi: Vec<f64>,
@@ -107,19 +146,27 @@ pub(super) fn valid_komi(n: f64) -> bool {
 
 impl Config {
     pub(super) fn read(mut raw: Value, vertices: usize) -> Result<Self> {
-        let colors = raw["stones"].as_array().map_or(0, Vec::len);
-        let n = Rules::defaults(&mut raw, colors, Some(vertices))?;
+        let fields = raw.as_object_mut().ok_or("Expected Go rules.")?;
+        let origin = fields
+            .remove("cleg")
+            .ok_or("Go needs a Cleg board program.")?;
+        let cleg: crate::cleg::Origin =
+            serde_json::from_value(origin).map_err(|e| format!("Invalid Go Cleg program. {e}"))?;
+        let program = crate::cleg::program_identity(&cleg.source)?;
+
+        // A concrete board editor already supplies both lists. Only
+        // generators and matchers need to declare their lengths up front.
+        for (name, list) in [("colorCount", "stones"), ("turnCount", "turns")] {
+            let len = fields
+                .get(list)
+                .and_then(Value::as_array)
+                .map_or(0, Vec::len);
+            fields.entry(name).or_insert(len.into());
+        }
+        let n = Rules::defaults(&mut raw, Some(vertices))?.seats;
         if raw["komi"].is_null() {
             raw["komi"] = json!(vec![0; n]);
         }
-        let origin = raw.as_object_mut().and_then(|r| r.remove("cleg"));
-        let cleg: Option<crate::cleg::Origin> =
-            serde_json::from_value(origin.unwrap_or(Value::Null))
-                .map_err(|e| format!("Invalid Go board program. {e}"))?;
-        let program = cleg
-            .as_ref()
-            .map(|origin| crate::cleg::program_identity(&origin.source))
-            .transpose()?;
         let rules = serde_json::from_value(raw).map_err(|e| format!("Invalid Go settings. {e}"))?;
         Ok(Self {
             cleg,
@@ -127,45 +174,31 @@ impl Config {
             rules,
         })
     }
+}
 
-    pub(super) fn validate(&mut self, vertices: usize) -> Result<()> {
-        self.rules.validate(vertices)?;
-        if self.rules.komi.len() != self.rules.seat_count
-            || !self.rules.komi.iter().copied().all(valid_komi)
-        {
-            return Err("Each seat needs a nonnegative komi.".into());
-        }
-        Ok(())
-    }
-
-    pub fn info(&self, board: Graph) -> Info {
+impl Rules {
+    pub(super) fn info(&self, board: Graph) -> Info {
         let mut info = Info::new(GameId::Go, "Go", board);
         info.version = REVISION;
-        info.seats = (1..=self.rules.seat_count)
+        info.seats = (1..=self.counts.seats)
             .map(|seat| format!("Seat {seat}"))
             .collect();
-        info.colors = self.rules.stones.clone();
-        info.palette = (1..=self.rules.stones.len())
+        info.colors = self.stones.clone();
+        info.palette = (1..=self.counts.colors)
             .map(|id| MoveOption::new(format!("stone-{id}"), id.to_string()))
             .collect();
         info.features.retained = true;
         info.settings = self.settings(&info.seats);
         info
     }
-}
 
-impl Rules {
     // For a resampled board the empty opening expands once its size is known.
-    pub(super) fn defaults(raw: &mut Value, m: usize, vertices: Option<usize>) -> Result<usize> {
-        let n = raw["seatCount"]
-            .as_u64()
-            .and_then(|value| usize::try_from(value).ok())
-            .filter(|&count| count > 0)
-            .ok_or("Go seat count must be a positive integer.")?;
-        Self::check_counts(n, m)?;
-        if raw.get("scoring").is_none() {
-            raw["scoring"] = json!(Scoring::area(n, m));
-        }
+    pub(super) fn defaults(raw: &mut Value, vertices: Option<usize>) -> Result<Counts> {
+        let counts = Counts::deserialize(&*raw).map_err(|e| {
+            format!("Expected positive integer seatCount, colorCount and turnCount. {e}")
+        })?;
+        counts.validate()?;
+        let (n, m) = (counts.seats, counts.colors);
         if raw["playerLimits"].is_null() {
             raw["playerLimits"] = json!(vec![vec![Value::Null; n]; m])
         }
@@ -175,21 +208,7 @@ impl Rules {
         if raw["setup"].is_null() {
             raw["setup"] = json!(vec![0; vertices.unwrap_or(0)])
         }
-        Ok(n)
-    }
-
-    fn check_counts(n: usize, m: usize) -> Result<()> {
-        if n == 0 {
-            return Err("Go seat count must be a positive integer.".into());
-        }
-        if m == 0 {
-            return Err("Go needs at least one stone color.".into());
-        }
-        // The largest default allocation is one seat-by-seat matrix per color.
-        if n > 1_000_000 / n / m {
-            return Err("Too many seat and stone combinations.".into());
-        }
-        Ok(())
+        Ok(counts)
     }
 
     /// One color per seat in cyclic order. Quantum Go uses this ordinary
@@ -197,7 +216,11 @@ impl Rules {
     pub(super) fn alternating(vertices: usize, stones: Vec<String>, komi: Vec<f64>) -> Self {
         let n = stones.len();
         Self {
-            seat_count: n,
+            counts: Counts {
+                seats: n,
+                colors: n,
+                turns: n,
+            },
             stones,
             komi,
             turns: (0..n)
@@ -208,7 +231,7 @@ impl Rules {
                     friendly: vec![],
                 })
                 .collect(),
-            scoring: Scoring::area(n, n),
+            scoring: Scoring::area(n),
             player_limits: vec![vec![None; n]; n],
             global_limits: vec![None; n],
             setup: vec![0; vertices],
@@ -219,14 +242,20 @@ impl Rules {
         }
     }
 
-    fn validate(&mut self, vertices: usize) -> Result<()> {
-        let n = self.seat_count;
-        let m = self.stones.len();
-        Self::check_counts(n, m)?;
-        check_colors(&self.stones)?;
-        if self.turns.is_empty() {
-            return Err("Set up at least one turn.".into());
+    pub(super) fn validate(&mut self, vertices: usize) -> Result<()> {
+        self.counts.validate()?;
+        let Counts {
+            seats: n,
+            colors: m,
+            turns,
+        } = self.counts;
+        if self.stones.len() != m || self.turns.len() != turns {
+            return Err("Go colorCount and turnCount must match stones and turns.".into());
         }
+        if self.komi.len() != n || !self.komi.iter().copied().all(valid_komi) {
+            return Err("Each seat needs a nonnegative komi.".into());
+        }
+        check_colors(&self.stones)?;
         for t in &mut self.turns {
             t.validate(n, m)?;
         }
@@ -256,15 +285,13 @@ impl Rules {
         }
         Ok(())
     }
-}
 
-impl Config {
     fn settings(&self, seats: &[String]) -> Vec<Setting> {
         let mut settings = vec![];
         let mut add = |label, value: String| settings.push(Setting::new(label, value));
         add(
             "Ko",
-            match self.rules.ko_rule {
+            match self.ko_rule {
                 Ko::Simple => "Simple ko",
                 Ko::Situational => "Situational superko",
                 Ko::Positional => "Positional superko",
@@ -275,18 +302,18 @@ impl Config {
             "Komi",
             seats
                 .iter()
-                .zip(&self.rules.komi)
+                .zip(&self.komi)
                 .map(|(seat, komi)| format!("{seat} +{komi}"))
                 .collect::<Vec<_>>()
                 .join(", "),
         );
-        if self.rules.forced_pass_only {
+        if self.forced_pass_only {
             add("Passing", "Only when forced".into())
         }
-        if self.rules.allow_suicide {
+        if self.allow_suicide {
             add("Self-capture", "Allowed".into())
         }
-        if let Some(limit) = self.rules.max_plies {
+        if let Some(limit) = self.max_plies {
             add("Move limit", limit.to_string())
         }
         settings

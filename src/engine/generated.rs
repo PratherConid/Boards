@@ -85,11 +85,14 @@ enum BoardSpec {
 #[derive(Deserialize)]
 #[serde(try_from = "BoardSpec")]
 pub enum Board {
-    Cleg {
-        program: cleg::Origin,
-        identity: String,
-    },
+    Cleg(ClegBoard),
     Graph(Graph),
+}
+
+/// A board generator whose every draw has a program and a concrete seed.
+pub struct ClegBoard {
+    pub program: cleg::Origin,
+    pub identity: String,
 }
 
 impl TryFrom<BoardSpec> for Board {
@@ -108,10 +111,10 @@ impl TryFrom<BoardSpec> for Board {
                 ) {
                     return Err("Choose per-game sampling or a fixed Cleg seed.".into());
                 }
-                Ok(Self::Cleg {
+                Ok(Self::Cleg(ClegBoard {
                     identity: cleg::program_identity(&source)?,
                     program: cleg::Origin { source, seed },
-                })
+                }))
             }
             BoardSpec::Graph { graph } => Ok(Self::Graph(graph)),
         }
@@ -146,25 +149,31 @@ impl Board {
     pub fn draw(&self, board_seed: u32) -> Result<(Graph, Option<Origin>)> {
         match self {
             Self::Graph(graph) => Ok((graph.clone(), None)),
-            Self::Cleg { program, .. } => {
-                let seed = program.seed.unwrap_or(board_seed);
-                let program = cleg::Origin {
-                    source: program.source.clone(),
-                    seed: Some(seed),
-                };
-                let (graph, assets) = generate(&program)
-                    .map_err(|e| format!("Cleg seed {seed}, source {}: {e}", program.source))?;
-                Ok((
-                    graph,
-                    Some(Origin {
-                        program,
-                        assets,
-                        selector: None,
-                        opening_seed: None,
-                    }),
-                ))
-            }
+            Self::Cleg(board) => board
+                .draw(board_seed)
+                .map(|(graph, origin)| (graph, Some(origin))),
         }
+    }
+}
+
+impl ClegBoard {
+    pub fn draw(&self, board_seed: u32) -> Result<(Graph, Origin)> {
+        let seed = self.program.seed.unwrap_or(board_seed);
+        let program = cleg::Origin {
+            source: self.program.source.clone(),
+            seed: Some(seed),
+        };
+        let (graph, assets) = generate(&program)
+            .map_err(|e| format!("Cleg seed {seed}, source {}: {e}", program.source))?;
+        Ok((
+            graph,
+            Origin {
+                program,
+                assets,
+                selector: None,
+                opening_seed: None,
+            },
+        ))
     }
 }
 

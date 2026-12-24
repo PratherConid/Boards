@@ -12,7 +12,7 @@ class Runs(RunnerCase):
         cfg["search"]["games"] = 1
         cfg["training"].update(validation=0, steps=2)
         cfg["sources"][0]["gameConfigGenerator"]["rules"]["forcedPassOnly"] = True
-        cfg["gameConfigMatcher"]["forcedPassOnly"]["values"] = [True]
+        cfg["gameConfigMatcher"]["rules"]["forcedPassOnly"] = True
         run = self.train("threshold", cfg, "--min-rows", 4, "--verbosity", 0,
                          "--ply-bound-by-num-node", 2.5, 3.5)
         source, = load(run / "run.json")["settings"]["sources"]
@@ -114,7 +114,7 @@ class Runs(RunnerCase):
         cfg = small_go()
         long, = cfg["sources"]
         long["gameConfigGenerator"]["rules"].update(forcedPassOnly=True, moveBounds={"maxPlies": 2})
-        cfg["gameConfigMatcher"]["forcedPassOnly"]["values"] = [True]
+        cfg["gameConfigMatcher"]["rules"]["forcedPassOnly"] = True
         short = copy.deepcopy(long)
         short["gameConfigGenerator"]["rules"]["moveBounds"]["maxPlies"] = 1
         # Draw 0 trains the first network. Draw 2 finishes before draw 1,
@@ -208,9 +208,9 @@ class Runs(RunnerCase):
         rules = cfg["sources"][0]["gameConfigGenerator"]["rules"]
         rules.update(forcedPassOnly=True, moveBounds={"maxPlies": 2})
         rules["turns"][0]["stones"] = [1, 2]
-        matcher = cfg["gameConfigMatcher"]
-        matcher["forcedPassOnly"]["values"] = [True]
-        matcher["turns"][0]["values"] = [rules["turns"][0]]
+        matcher = cfg["gameConfigMatcher"]["rules"]
+        matcher["forcedPassOnly"] = True
+        matcher["turns"][0] = rules["turns"][0]
         cfg["search"]["games"] = 1
         cfg["training"].update(validation=0, minRows=2, expandWindowPerRow=0,
                                samplesPerFresh=0.5, sampleBy="game", averageDecay=0)
@@ -253,7 +253,7 @@ class Runs(RunnerCase):
             generator["board"]["source"] = f"rectB({width}, 4);"
             return generator
 
-        cfg["gameConfigMatcher"]["cleg"] = [rectangle(n)["board"]["source"] for n in (4, 5, 6)]
+        cfg["gameConfigMatcher"]["board"]["cleg"] = [rectangle(n)["board"]["source"] for n in (4, 5, 6)]
         cfg["sources"] = [dict(gameConfigGenerator=rectangle(n)) for n in (4, 5)]
         cfg["training"].update(minRows=9, sampleBy="decision")
         parent = self.train("coverage", cfg)
@@ -262,7 +262,7 @@ class Runs(RunnerCase):
         dataset = report["dataset"]
         self.assertEqual(dataset["totals"], dict(training=9, uniform=9, validation=3))
         coverage = dataset["coverage"]
-        self.assertEqual(len(load(parent / "run.json")["spec"]["gameConfigMatcher"]["cleg"]), 3)
+        self.assertEqual(len(load(parent / "run.json")["spec"]["gameConfigMatcher"]["board"]["cleg"]), 3)
         # Both board sizes have two games. Only one game goes to validation.
         self.assertCountEqual([(s["train"], s["valid"]) for s in coverage["sources"]], [(2, 0), (1, 1)])
         self.assertEqual(report["training"]["sampleLimit"], 9)
@@ -304,7 +304,7 @@ class Runs(RunnerCase):
         raw = trajectory(parent, 1)
         model = parent / "models/000001.pt"
         restricted = copy.deepcopy(cfg)
-        restricted["gameConfigMatcher"]["maxPlies"] = {"kind": "oneOf", "values": [7]}
+        restricted["gameConfigMatcher"]["rules"]["maxPlies"] = {"kind": "oneOf", "values": [7]}
         for item in restricted["sources"]:
             item["gameConfigGenerator"]["rules"]["moveBounds"]["maxPlies"] = 7
         self.train("outside-import", restricted, "--retrain", raw, error="does not match this go setup")

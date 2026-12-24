@@ -42,7 +42,7 @@ def small_go(*, cnn=False):
     cfg = load(ROOT / "training" / ("go-cnn-run.json" if cnn else "go-run.json"))
     generator = load(ROOT / "training/go.json")
     generator["board"]["source"] = "rectB(4, 4);"
-    cfg["gameConfigMatcher"]["cleg"] = [generator["board"]["source"]]
+    cfg["gameConfigMatcher"]["board"]["cleg"] = [generator["board"]["source"]]
     generator["rules"]["moveBounds"] = {"maxPlies": 3}
     cfg.update(sources=[{"gameConfigGenerator": generator}], evaluation=None)
     # Keep the test workload independent of the full self-play schedule.
