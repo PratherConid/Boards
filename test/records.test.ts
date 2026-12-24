@@ -17,6 +17,24 @@ test("played Go placements match both SGF and Goes records", () => {
   assert.deepEqual(goes.game.record(), played.game.record());
 });
 
+test("shared Goes scoring survives Boards JSON and cannot be mislabeled as SGF", () => {
+  const imported = readMatchFile("shared.json", JSON.stringify({
+    config: {
+      boardDescr: "rectB(3,3);", numPlayers: 2, numStones: 2,
+      turnList: [{ player: 1, stones: [1, 0] }, { player: 2, stones: [0, 1] }],
+      stoneToPlayerMap: { 1: [1, 2], 2: [] }, scoreRule: "territory", koRule: "simple",
+    },
+    moves: [],
+  }));
+  assert.ok(imported.config.game === "go");
+  assert.deepEqual(imported.config.rules.scoring, [
+    { territory: [1, 1], stones: [0, 0], captures: [[1, 0], [0, 1]] },
+    { territory: [0, 0], stones: [0, 0], captures: [[1, 0], [0, 1]] },
+  ]);
+  assert.deepEqual(readMatchFile("go.json", writeMatchFile("go.json", imported)).config, imported.config);
+  assert.throws(() => writeMatchFile("go.sgf", imported), /compatible rule profile/);
+});
+
 test("recorded outcomes export independently of their display labels", () => {
   for (const [name, source, expected] of [
     ["score.sgf", "(;SZ[9]RE[B+2.5])", /RE\[B\+2\.5\]/],
@@ -93,8 +111,11 @@ test("SGF rule names match whole aliases and round-trip through one canonical pr
     const session = readMatchFile("game.sgf", `(;SZ[3]${input === undefined ? "" : `RU[${input}]`})`);
     const { config } = session;
     assert.ok(config.game === "go");
-    const { scoreRule, koRule, allowSuicide } = config.rules;
-    assert.deepEqual([scoreRule, koRule, allowSuicide], [score, ko, suicide]);
+    const { scoring, koRule, allowSuicide } = config.rules;
+    assert.deepEqual([koRule, allowSuicide], [ko, suicide]);
+    assert.deepEqual(scoring[0], score === "area"
+      ? { territory: [1, 0], stones: [1, 0], captures: [[0, 0], [0, 0]] }
+      : { territory: [1, 0], stones: [0, 0], captures: [[0, 1], [0, 1]] });
     const exported = writeMatchFile("game.sgf", session);
     assert.ok(exported.includes(`RU[${name}]`));
     assert.deepEqual(readMatchFile("game.sgf", exported).config, config);

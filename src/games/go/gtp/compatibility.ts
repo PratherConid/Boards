@@ -1,5 +1,6 @@
 import type { BoardGraph } from "../../../core/board.js";
-import type { GoDefinition, KoRule, ScoreRule } from "../config.js";
+import type { GoDefinition, KoRule } from "../config.js";
+import { externalScoring, type ExternalScoring } from "../external-scoring.js";
 import { gtpBoard } from "./board.js";
 import type { GtpCapabilities } from "./capabilities.js";
 
@@ -9,7 +10,7 @@ export interface GtpPosition {
   readonly width: number;
   readonly height: number;
   readonly ko: KoRule;
-  readonly scoring: ScoreRule;
+  readonly scoring: ExternalScoring;
   readonly suicide: boolean;
   readonly komi: number;
   readonly initial: readonly string[];
@@ -33,10 +34,11 @@ function validSetup(stones: readonly number[], board: BoardGraph) {
 }
 
 function inspect(rules: Rules, board: BoardGraph) {
-  if (rules.seatCount !== 2 || rules.stones.length !== 2
-    || rules.stoneOwners.some((owners, i) => owners.length !== 1 || owners[0] !== i)) {
+  if (rules.seatCount !== 2 || rules.stones.length !== 2) {
     return { error: "GTP needs two players, each owning one stone color." } as const;
   }
+  const scoring = externalScoring(rules.scoring);
+  if (!scoring) return { error: "GTP cannot represent these scoring weights." } as const;
   if (rules.turns.length !== 2 || rules.turns[0].player === rules.turns[1].player
     || rules.turns.some(t => t.stones.length !== 1 || t.stones[0] !== t.player + 1 || t.friendly.length || t.protected.length)) {
     return { error: "GTP needs alternating turns with ordinary captures." } as const;
@@ -52,7 +54,7 @@ function inspect(rules: Rules, board: BoardGraph) {
   }
   const position: GtpPosition = {
     width: grid.width, height: grid.height, ko: rules.koRule,
-    scoring: rules.scoreRule, suicide: rules.allowSuicide,
+    scoring, suicide: rules.allowSuicide,
     komi: rules.komi[1] - rules.komi[0],
     initial: rules.setup.flatMap((stone, i) => stone ? [gtpColor(stone - 1) + " " + grid.points[i]] : []),
   };

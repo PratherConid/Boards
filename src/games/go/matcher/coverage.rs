@@ -1,6 +1,6 @@
 //! Check generators against the same per-field predicates used at play time.
-//! Only fields matched as a single object (a turn, palette, owner set or
-//! opening) need joint choices. Independent columns are checked directly.
+//! Only fields matched as a single object (a turn, palette, scoring table
+//! or opening) need joint choices. Independent columns are checked directly.
 use super::{indexed, Choice, ModelMatcher, Result, Turn};
 use crate::{
     ai::generation::{GeneratedVec, Generator, Literal, Resolve},
@@ -58,7 +58,10 @@ impl ModelMatcher {
             }
         }
         check("koRule", choices(&r.ko_rule, &self.ko_rule))?;
-        check("scoreRule", choices(&r.score_rule, &self.score_rule))?;
+        check(
+            "scoring",
+            rows(&r.scoring, &self.scoring, |m, w| choices(w, m)),
+        )?;
         check(
             "forcedPassOnly",
             choices(&r.forced_pass_only, &self.forced_pass_only),
@@ -86,13 +89,6 @@ impl ModelMatcher {
             "turns",
             rows(&r.turns, &self.turns, |m, turn| {
                 turn.alternatives().iter().all(|t| covers_turn(m, t))
-            }),
-        )?;
-        check(
-            "stoneOwners",
-            rows(&r.stone_owners, &self.stone_owners, |m, row| match m {
-                Choice::Any {} => true,
-                Choice::OneOf { values } => sets(row, values.iter()).is_some(),
             }),
         )?;
         if let Choice::OneOf { values } = &self.stones {

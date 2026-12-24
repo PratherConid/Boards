@@ -3,12 +3,6 @@ export const fields = `
     <legend>Rule settings</legend>
     <label>Rules preset<select id="go-preset"></select></label>
     <div class="rule-fields">
-      <label>Scoring
-        <select id="go-scoring">
-          <option value="area">Area</option><option value="territory">Territory and captures</option>
-          <option value="stone">Stones only</option><option value="territoryonly">Territory only</option>
-        </select>
-      </label>
       <label>Ko rule
         <select id="go-ko">
           <option value="situational">Situational superko</option><option value="positional">Positional superko</option>

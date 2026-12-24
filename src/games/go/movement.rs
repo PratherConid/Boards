@@ -251,7 +251,7 @@ impl Go {
             site: m.site,
             color_action,
         };
-        self.commit_placement(world, ply, board, removed.len(), stone, Some(played))
+        self.commit_placement(world, ply, board, &removed, stone, Some(played))
     }
 
     fn commit_placement(
@@ -259,7 +259,7 @@ impl Go {
         world: &World,
         ply: usize,
         board: GoAlgoState,
-        captures: usize,
+        captures: &[Captured],
         stone: u64,
         played: Option<Played>,
     ) -> World {
@@ -299,13 +299,13 @@ impl Go {
         {
             return Err("Superko");
         }
-        Ok(self.commit_placement(world, ply, board, removed.len(), actor + 1, None))
+        Ok(self.commit_placement(world, ply, board, &removed, actor + 1, None))
     }
 
     /// Losing alternatives to resolution changes occupancy without scoring captures.
     pub fn pass_after_removals(&self, world: &World, ply: usize, cells: &[u64]) -> World {
         let board = GoAlgoState::new(&self.info.board, cells);
-        self.commit_pass(world, ply, board, 0)
+        self.commit_pass(world, ply, board, &[])
     }
 
     pub fn pass(&self, world: &World, ply: usize, cleanup: bool) -> World {
@@ -315,10 +315,16 @@ impl Go {
         } else {
             (world.board.clone(), vec![])
         };
-        self.commit_pass(world, ply, board, removed.len())
+        self.commit_pass(world, ply, board, &removed)
     }
 
-    fn commit_pass(&self, world: &World, ply: usize, board: GoAlgoState, captures: usize) -> World {
+    fn commit_pass(
+        &self,
+        world: &World,
+        ply: usize,
+        board: GoAlgoState,
+        captures: &[Captured],
+    ) -> World {
         let mut next = self.advance(world, ply, board, captures, Some(Played::Pass));
         next.passes += 1;
         next
@@ -329,7 +335,7 @@ impl Go {
         world: &World,
         ply: usize,
         board: GoAlgoState,
-        captures: usize,
+        captures: &[Captured],
         played: Option<Played>,
     ) -> World {
         let turns = &self.rules().turns;
@@ -338,7 +344,10 @@ impl Go {
             .history
             .advance(&board, (ply + 1) % turns.len(), played);
         next.board = board;
-        next.captures[turns[ply % turns.len()].player.index()] += captures;
+        let actor = turns[ply % turns.len()].player.index();
+        for captured in captures {
+            next.captures[Id::new(captured.color - 1).index()][actor] += 1;
+        }
         next
     }
 }

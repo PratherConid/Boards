@@ -1,6 +1,6 @@
 import type { PositionView } from "../core/rules.js";
 import type { GameDefinition, OpenGame } from "../games/catalog.js";
-import { goScoring } from "../games/go/rules.js";
+import { goCaptureTotals } from "../games/go/rules.js";
 import { goStatus } from "../games/go/web/status.js";
 import { detailRow, disclosure, element, label } from "./dom.js";
 import type { MatchAccess } from "./match-access.js";
@@ -108,7 +108,7 @@ function prepareSummary(game: OpenGame, pointName: string) {
     cursor.textContent = `Position ${viewed}`;
     live.textContent = viewed === head ? "Live" : `Live position ${head}`;
     scores.hidden = !position.scores;
-    const counts = goScoring(position)?.captures;
+    const counts = goCaptureTotals(position);
     captures.hidden = !counts;
     time.hidden = !timed;
     columns.hidden = scores.hidden && captures.hidden && time.hidden;

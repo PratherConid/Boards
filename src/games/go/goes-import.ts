@@ -1,5 +1,6 @@
 import { compileClegBoard } from "../../core/cleg/index.js";
-import { goStonePalette, type GoConfig, type KoRule, type ScoreRule } from "./config.js";
+import { goStonePalette, type GoConfig, type KoRule } from "./config.js";
+import { boardWeights, isExternalScoring, type ExternalScoring } from "./external-scoring.js";
 
 function flags(marked: number[] | undefined, count: number): number[] {
   if (marked === undefined) return [];
@@ -18,11 +19,26 @@ export interface GoesPreset {
   readonly globalStonePlaceLimit?: readonly (number | null)[];
   readonly stoneToPlayerMap?: Readonly<Record<string, number[]>>;
   readonly forcedPassOnly?: boolean;
-  readonly scoreRule?: ScoreRule;
+  readonly scoreRule?: ExternalScoring;
   readonly komi?: readonly number[];
   readonly koRule?: KoRule;
   readonly allowSuicide?: boolean;
   readonly maxPlies?: number | null;
+}
+
+function goesScoring({ scoreRule = "area", numPlayers, numStones, stoneToPlayerMap }: GoesPreset) {
+  if (!isExternalScoring(scoreRule)) throw new Error("Unknown Goes scoring convention.");
+  return Array.from({ length: numStones }, (_, i) => {
+    const players = stoneToPlayerMap ? (stoneToPlayerMap[String(i + 1)] ?? []).map(seat => seat - 1) : [i % numPlayers];
+    if (players.some(id => !Number.isInteger(id) || id < 0 || id >= numPlayers)) {
+      throw new Error("Unknown scoring seat in Goes preset.");
+    }
+    const weights = boardWeights(scoreRule, numPlayers, players);
+    if (scoreRule !== "territory") return weights;
+    // Preserve Goes records, which credit the mover even for self-captures.
+    const captures = weights.captures.map((row, actor) => row.map((_, seat) => Number(seat === actor)));
+    return { ...weights, captures };
+  });
 }
 
 export function goesRules(preset: GoesPreset, seed: number | null): GoConfig {
@@ -42,10 +58,9 @@ export function goesRules(preset: GoesPreset, seed: number | null): GoConfig {
       player: turn.player - 1, stones: flags(turn.stones, numStones),
       protected: flags(turn.protected, numStones), friendly: flags(turn.friendly, numStones),
     })),
-    stoneOwners: preset.stoneToPlayerMap && stones.map((_, index) =>
-      (preset.stoneToPlayerMap?.[String(index + 1)] ?? []).map(seat => seat - 1)),
+    scoring: goesScoring(preset),
     playerLimits: preset.playerStonePlaceLimit, globalLimits: preset.globalStonePlaceLimit,
-    forcedPassOnly: preset.forcedPassOnly, scoreRule: preset.scoreRule, komi: preset.komi,
+    forcedPassOnly: preset.forcedPassOnly, komi: preset.komi,
     koRule: preset.koRule, allowSuicide: preset.allowSuicide, maxPlies: preset.maxPlies,
   };
 }

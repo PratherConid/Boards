@@ -34,3 +34,11 @@
 .go-color + .go-color { border-top: 1px solid var(--divider); }
 .go-color > :first-child { font-weight: 600; }
 .go-color dl { margin-top: 3px; }
+.go-scoring { min-width: 0; max-width: 100%; overflow-x: auto; }
+.go-scoring table { width: 100%; border-spacing: 0 3px; font-size: .85rem; font-variant-numeric: tabular-nums; }
+.go-scoring th, .go-scoring td { padding: 1px 4px; text-align: center; white-space: nowrap; }
+.go-scoring th { color: var(--muted); font-weight: 500; }
+.go-scoring th:first-child {
+  position: sticky; left: 0; min-width: 5rem; background: var(--surface);
+  white-space: normal; text-align: left;
+}

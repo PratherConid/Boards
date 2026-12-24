@@ -97,10 +97,10 @@ impl RuleGenerator {
                 });
             }
         }
-        for owners in self.stone_owners.alternatives() {
-            length(owners, colors, "stoneOwners")?;
-            for row in owners {
-                ids(row, 0, seats as u64 - 1, "stone owner")?;
+        for colors_scoring in self.scoring.alternatives() {
+            length(colors_scoring, colors, "scoring")?;
+            for weights in colors_scoring.iter().flat_map(Generator::alternatives) {
+                weights.validate(seats)?;
             }
         }
         for matrix in self.player_limits.alternatives() {

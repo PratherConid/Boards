@@ -114,7 +114,7 @@ test("indirect captures remove entangled sites and leave a lone survivor fixed",
   const head = moves.reduce((node, sites) => tree.branch(node, [...sites, 9]), 0);
   const view = tree.view(head);
   assert.equal(view.game, "quantum-go");
-  assert.deepEqual(view.details.captures, [0, 3]);
+  assert.deepEqual(view.details.captures, [[0, 3], [0, 0]]);
   assert.equal(view.pieces[0], null);
   assert.equal(view.pieces[8]?.kind, "stone");
   assert.ok(tree.actions(head).vertices.includes(0));
@@ -251,7 +251,7 @@ test("capture and suicide are evaluated after resolution, including contact with
   const captured = play(3);
   assert.equal(captured.pieces[0], null);
   assert.equal(captured.game, "quantum-go");
-  assert.deepEqual(captured.details.captures, [0, 1]);
+  assert.deepEqual(captured.details.captures, [[0, 1], [0, 0]]);
 });
 
 test("failed placements pass, optionally preserving earlier resolutions, and never score captures", () => {
@@ -268,7 +268,7 @@ test("failed placements pass, optionally preserving earlier resolutions, and nev
     const failed = play(0); // Both neighboring groups kept the stones next to 0.
     assert.match(failed.notice!, /Suicide/);
     assert.equal(failed.game, "quantum-go");
-    assert.deepEqual(failed.details.captures, [0, 0]);
+    assert.deepEqual(failed.details.captures, [[0, 0], [0, 0]]);
     if (failedPlacement === "restore") assert.deepEqual(failed.pieces, before.pieces);
     else assert.deepEqual(failed.pieces.map(p => p?.kind ?? null),
       [null, "stone", null, "stone", null, null, null, null, null]);
@@ -310,7 +310,7 @@ test("superko checks the settled board after captures and retry preserves the pr
     play(0, 8);
     const capture = play(0);
     assert.equal(capture.game, "quantum-go");
-    assert.deepEqual(capture.details.captures, [1, 0]);
+    assert.deepEqual(capture.details.captures, [[0, 0], [1, 0]]);
     play(1, 7);
     const recapture = play(1);
     assert.match(recapture.notice!, /Superko/);

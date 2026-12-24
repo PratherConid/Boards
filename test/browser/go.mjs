@@ -12,6 +12,13 @@ export async function touch(page) {
   await click("#games-toggle");
   await click("#new-game");
   await setupFields({ "setup-game": "go" });
+  const selectedRules = `[document.getElementById("go-preset").selectedOptions[0].text,
+    document.getElementById("go-ko").value, document.getElementById("go-komi").value,
+    document.getElementById("go-suicide").checked]`;
+  assert.deepEqual(await evaluate(selectedRules), ["Go (area scoring)", "situational", "0, 7.5", false]);
+  await setupFields({ "go-preset": "territory" });
+  assert.deepEqual(await evaluate(selectedRules), ["Go (territory scoring)", "simple", "0, 6.5", false]);
+  await setupFields({ "go-preset": "standard" });
   const files = readdirSync(new URL("../../public/board_presets/", import.meta.url)).filter(name => name.endsWith(".cleg"));
   const presets = await evaluate('Array.from(document.getElementById("go-board-preset").options, o => o.value)');
   assert.deepEqual(presets.sort(), ["", ...files.map(name => name.slice(0, -5))].sort());
@@ -60,12 +67,33 @@ export async function touch(page) {
   assert.ok(await evaluate('document.querySelector("label:has(> #go-plies) + label > #go-seat-count")?.checkVisibility()'));
   await click("#go-stone-editor > summary");
   await waitFor('document.querySelectorAll("#go-stones > fieldset").length === 2');
+  const initialRules = await evaluate('document.getElementById("setup-rules").value');
+  await setupFields({ "setup-rules": JSON.stringify({ ...JSON.parse(initialRules), scoring: [{}] }) });
+  assert.match(await evaluate('document.getElementById("go-stone-error").textContent'), /color 1/);
+  await setupFields({ "setup-rules": initialRules });
+  await click("#go-stones > fieldset:first-child summary");
+  const weights = '#go-stones > fieldset:first-child .go-scoring';
+  await waitFor(`document.querySelector("${weights} input")`);
+  assert.deepEqual(await evaluate(`Array.from(document.querySelectorAll("${weights} input"), el => el.valueAsNumber)`),
+    [1, 0, 1, 0, 0, 0, 0, 0]);
+  await evaluate(`(() => {
+    const cells = document.querySelectorAll("${weights} input");
+    for (const [index, value] of [[1, -0.5], [4, 2.25]]) {
+      cells[index].value = value;
+      cells[index].dispatchEvent(new Event("change"));
+    }
+  })()`);
+  assert.deepEqual(await evaluate('JSON.parse(document.getElementById("setup-rules").value).scoring[0]'),
+    { territory: [1, -0.5], stones: [1, 0], captures: [[2.25, 0], [0, 0]] });
   await click("#go-add-stone");
   assert.deepEqual(await evaluate('[...document.querySelectorAll("#go-stones > fieldset > legend")].map(item => item.textContent)'), ["1", "2", "3"]);
   assert.equal(await evaluate('document.querySelectorAll("#go-stones input:not([type])").length'), 0);
   await click("#go-stones > fieldset:last-child button");
   await setupFields({ "go-seat-count": 12, "setup-title": "Custom Go with twelve seats and a long title" });
-  assert.equal(await evaluate('document.querySelectorAll("#go-stones > fieldset:first-child .choice").length'), 12);
+  assert.equal(await evaluate('document.querySelectorAll("#go-stones .go-scoring").length'), 0);
+  await click("#go-stones > fieldset:first-child summary");
+  await waitFor(`document.querySelector("${weights} input")`);
+  assert.equal(await evaluate(`document.querySelectorAll("${weights} input").length`), 12 * (2 + 12));
   await click("#go-turn-editor > summary");
   await waitFor('document.querySelector("#go-turns input[type=number]")?.max === "12"');
   await evaluate(`(() => {
@@ -113,7 +141,11 @@ export async function localHistory(page) {
   await waitFor(`${viewedNode} === "2" && document.getElementById("turn-status").textContent.includes("Seat 2 to move")`);
 
   const rules = {
-    seatCount: 2, stones: ["#113366", "#eecc99"], stoneOwners: [[0, 1], []],
+    seatCount: 2, stones: ["#113366", "#eecc99"],
+    scoring: [
+      { territory: [1, 1], stones: [1, 1], captures: [[0, 0], [0, 0]] },
+      { territory: [0, 0], stones: [0, 0], captures: [[0, 0], [0, 0]] },
+    ],
     turns: [{ player: 0, stones: [1, 2], protected: [1], friendly: [2] },
       { player: 0, stones: [1, 2] }, { player: 1, stones: [1] }],
     playerLimits: [[1, null], [null, null]], globalLimits: [2, null],
@@ -129,7 +161,7 @@ export async function localHistory(page) {
   const openSections = 'document.querySelectorAll("#game-summary details[open]").length';
   assert.equal(await evaluate(openSections), 0);
   assert.deepEqual(await evaluate('Array.from(document.querySelectorAll("#game-summary summary"), el => el.textContent)'),
-    ["Board · 25 vertices", "Turn cycle", "Stone colors"]);
+    ["Board · 25 vertices", "Turn cycle", "Stone colors", "Scoring", "Scoring"]);
   await click(".game-setup summary");
   assert.equal(await evaluate('document.querySelector(".board-program").textContent'), program);
   await click(".go-status details:first-child summary");
@@ -140,17 +172,22 @@ export async function localHistory(page) {
   assert.deepEqual(await evaluate(choices), ["Color 1", "Color 2"]);
   assert.match(await evaluate(`${active}.textContent`), /Protected⬤\(1\)Friendly⬤\(2\)/);
   assert.match(await evaluate('document.querySelector(".go-color").textContent'), /Scores for Seat 1, Seat 2/);
+  await click(".go-color summary");
+  await waitFor('document.querySelector(".go-color .go-scoring")');
+  assert.deepEqual(await evaluate('Array.from(document.querySelectorAll(".go-color .go-scoring td"), el => Number(el.textContent))'),
+    [1, 1, 1, 1, 0, 0, 0, 0]);
+  await click(".go-color summary");
   await square("A1");
   await click("#move-options button");
   await waitFor(`${viewedNode} === "1"`);
   assert.equal(await evaluate(openSections), 3, "playing preserves the expanded sections");
   assert.ok(await evaluate(`${active}.matches("li:nth-child(2)")`), "same player, next turn");
   assert.deepEqual(await evaluate(choices), ["Color 2"]);
-  assert.deepEqual(await evaluate(counts), ["1", "24", "1 / 2", "1 / 1", "0 / ∞"]);
+  assert.deepEqual(await evaluate(counts), ["1", "24", "0", "0", "1 / 2", "1 / 1", "0 / ∞"]);
   await click("#first-node");
   assert.equal(await evaluate(openSections), 3, "review preserves the expanded sections");
   assert.deepEqual(await evaluate(choices), ["Color 1", "Color 2"]);
-  assert.deepEqual(await evaluate(counts), ["0", "0", "0 / 2", "0 / 1", "0 / ∞"]);
+  assert.deepEqual(await evaluate(counts), ["0", "0", "0", "0", "0 / 2", "0 / 1", "0 / ∞"]);
 }
 
 export async function projection(page) {

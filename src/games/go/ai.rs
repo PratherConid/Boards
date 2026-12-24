@@ -13,7 +13,7 @@ impl Go {
         control
     }
 
-    /// Score from the configured ownership mapping. Reduce the influence of
+    /// Score from the configured weights. Reduce the influence of
     /// unsettled territory early, when one stone can surround a whole board.
     pub(crate) fn estimate(&self, world: &World) -> Vec<f32> {
         let scores = self.score(world).seats;
@@ -98,8 +98,7 @@ impl Go {
             return false;
         };
         board.cells()[site] == 0
-            && self.rules().stone_owners[Id::new(group.color - 1).index()]
-                .contains(&p.actor.value())
+            && self.rules().scoring[Id::new(group.color - 1).index()].benefits(p.actor.index())
             && neighbors.all(|i| board.group_root(i) == Some(group.root()))
     }
 
@@ -203,7 +202,11 @@ mod tests {
         Go::new(json!({
             "board": Grid::square(side).graph().unwrap(),
             "seatCount": 2, "turns":[{"player":0,"stones":[2]}, {"player":1,"stones":[1]}],
-            "stones":["#000000","#ffffff"], "stoneOwners":[[1],[0]],
+            "stones":["#000000","#ffffff"],
+            "scoring":[
+                {"stones":[0,1],"territory":[0,1],"captures":[[0,0],[0,0]]},
+                {"stones":[1,0],"territory":[1,0],"captures":[[0,0],[0,0]]}
+            ],
             "setup": cells, "forcedPassOnly": forced,
         }))
         .unwrap()

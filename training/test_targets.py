@@ -28,7 +28,8 @@ class Targets(RunnerCase):
     def test_go_pair_order_and_resignation_history(self):
         # No stone scores, so even random play must leave the active seats tied.
         generator = small_go()["sources"][0]["gameConfigGenerator"]
-        generator["rules"].update(seatCount=4, stoneOwners=[[], []], komi=[0, 0, 2, 1])
+        neutral = dict(territory=[0] * 4, stones=[0] * 4, captures=[[0] * 4] * 4)
+        generator["rules"].update(seatCount=4, scoring=[neutral, neutral], komi=[0, 0, 2, 1])
         source = self.base / "go.json"
         save(source, generator)
         args = ("--config", source, "--games", 1, "--visits", 4, "--cheap-probability", 0)

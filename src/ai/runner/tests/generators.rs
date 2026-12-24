@@ -119,7 +119,7 @@ fn a_fresh_source_has_one_complete_generator() {
     let rules = &mut shorthand["gameConfigGenerator"]["rules"];
     rules["koRule"] = json!("simple");
     rules["komi"] = json!([0, 7.5]);
-    rules["scoreRule"] = json!({"kind":"fixed","value":"area"});
+    rules["scoring"] = json!({"kind":"fixed","value":rules["scoring"]});
     rules["allowSuicide"] = json!({"kind":"weightedChoice","values":[true,false],"weights":[1,1]});
     parse(shorthand).unwrap();
     for (name, invalid) in [
@@ -127,8 +127,8 @@ fn a_fresh_source_has_one_complete_generator() {
         ("maxPlies", json!(100)),
         ("moveBounds", json!({"plyBoundByNumNode":-0.01})),
         (
-            "scoreRule",
-            json!({"kind":"weightedChoice","values":["area","invalid"],"weights":[100,1]}),
+            "scoring",
+            json!({"kind":"weightedChoice","values":[valid["gameConfigGenerator"]["rules"]["scoring"],[]],"weights":[100,1]}),
         ),
         (
             "komi",
@@ -192,7 +192,7 @@ fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
         assert_eq!(fixed.rules.komi, vec![1., 7.5]);
         assert_eq!(fixed.rules.max_plies, rules.max_plies);
         assert!(fixed.rules.ko_rule == rules.ko_rule);
-        assert!(fixed.rules.score_rule == rules.score_rule);
+        assert!(fixed.rules.scoring == rules.scoring);
         assert_eq!(fixed.rules.allow_suicide, rules.allow_suicide);
         assert_eq!(json!(board.definition()), json!(other_board.definition()));
     }
@@ -202,7 +202,6 @@ fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
 fn go_scores_the_tighter_ply_limit_and_replays_the_absolute_rule() {
     let mut g = go_source()["gameConfigGenerator"].take();
     g["board"]["source"] = json!("rectB(3, 3);");
-    g["rules"]["scoreRule"] = json!("area");
     g["rules"]["forcedPassOnly"] = json!(true);
     // Black plays once and owns all nine vertices. Komi decides who wins.
     for (absolute, factor, komi, winner) in [(2, 0.2, 10, 1usize), (1, 3.5, 0, 0)] {
@@ -249,9 +248,11 @@ fn generated_rules_require_full_matcher_coverage() {
     assert!(check(&limited).err().unwrap().contains("maxPlies"));
     let saved = json!(spec.game_config_matcher);
     assert_eq!(saved["komi"][1], matcher["komi"][1]);
+    let mut mismatched = matcher.clone();
+    mismatched["scoring"][0]["values"][0]["captures"][1][0] = json!(-0.5);
+    assert!(check(&mismatched).err().unwrap().contains("scoring"));
     for (field, value) in [
         ("koRule", json!("situational")),
-        ("scoreRule", json!("area")),
         ("allowSuicide", json!(false)),
     ] {
         assert_eq!(saved[field], matcher[field]);

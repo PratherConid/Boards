@@ -106,7 +106,10 @@ export type GameResult = {
     readonly margin?: number;
 };
 export type GoScoringView = {
-    readonly captures: ReadonlyArray<number>;
+    /**
+     * Stones removed, indexed first by color and then by capturing seat.
+     */
+    readonly captures: ReadonlyArray<ReadonlyArray<number>>;
     /**
      * Stone number at each owned empty vertex, zero elsewhere.
      */
@@ -114,7 +117,7 @@ export type GoScoringView = {
 };
 export type GoView = {
     /**
-     * Indexed by stone color, independently of the scoring rule.
+     * Indexed by stone color, independently of the scoring weights.
      */
     readonly counts: ReadonlyArray<ColorCount>;
     /**
@@ -126,7 +129,10 @@ export type GoView = {
      * Whether each color has a legal placement anywhere on this turn.
      */
     readonly playable: ReadonlyArray<boolean>;
-    readonly captures: ReadonlyArray<number>;
+    /**
+     * Stones removed, indexed first by color and then by capturing seat.
+     */
+    readonly captures: ReadonlyArray<ReadonlyArray<number>>;
     /**
      * Stone number at each owned empty vertex, zero elsewhere.
      */

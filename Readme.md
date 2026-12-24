@@ -102,7 +102,7 @@ Go and Othello can play with a self-contained `.onnx` file exported by [Boards t
 
 - Browser inference uses WebAssembly by default. To try WebGPU, open Boards with `?inference=webgpu` at the end of its URL. It falls back to WebAssembly on unsupported devices.
 - In the **Games** panel, choose **Import AI resources → Import browser networks**. Select one or more Boards `.onnx` files, including files for different games. Each import adds new networks and skips duplicates. They are available to local AI seats and position analysis, including review of online matches. They stay in memory until you reload or close the tab. Boards excludes them from game exports and requests to the server.
-- **Go** models list Cleg programs and specify which rules, komi, limits and initial stones they accept. The [Go starters](training/Readme.md#first-run) accept the [random rectangle program](training/go.json) and fixed 7×7, 9×9 and 13×13 boards. They accept all 24 combinations of ko, scoring and suicide rules. Each seat’s komi can range from 0 to 10 inclusive. **Othello** models can restrict width and height independently. See [game configuration matchers](training/Readme.md#game-configuration-matchers).
+- **Go** models list Cleg programs and specify which rules, komi, limits and initial stones they accept. The [Go starters](training/Readme.md#first-run) accept the [random rectangle program](training/go.json) and fixed 7×7, 9×9 and 13×13 boards. They require standard two-seat area scoring and accept all six combinations of ko and suicide settings. Each seat’s komi can range from 0 to 10 inclusive. **Othello** models can restrict width and height independently. See [game configuration matchers](training/Readme.md#game-configuration-matchers).
 - Both games always offer **Neural network** under **MCTS → Evaluator**. **Checkpoint** lists matches on the selected host. A single match is selected for a new choice. If several match or a previous file is missing, choose one. If none match, load a compatible file or choose a different evaluator. The short code beside each name identifies the file contents.
 - The list stays the same across seeds. When used, the model must fit the actual board. A **graph network** uses exact adjacency. Every Go model has a [vertex bound](training/Readme.md#go-vertex-bound). A **CNN** also requires a distinct [grid cell](training/Readme.md#size-a-grid) for each vertex. Boards reports an error if the selected model cannot represent that board.
 - For **server and terminal** play, put `.onnx` files directly in `models/` or any of its subfolders and restart the process. Boards reads the game from each file's metadata. Git ignores `models/`. Set `BOARDS_MODEL_DIR` to change the scan root. In the terminal, use `model list`, `model neural=trial`, `model path.onnx` or `model default`. For duplicate names, `model list` gives the full content ID to use in place of the name.
@@ -149,7 +149,7 @@ For Go, select **Run AI on → Server**, then **Algorithm → GTP Engines**. Cho
 - **Live analysis updates** streams estimates during review when available. Use **Stop** to interrupt the search. Boards stops at the first update reaching the visit target or time allowance, so the final count can exceed the target.
 - **Suggest move** appears for installations with move selection only. **Play AI move** always asks the engine for a fresh choice. The tab keeps completed evaluations for review at the same node with the same settings. They stay out of the database and game exports.
 
-Use a rectangular grid of orthogonal edges, at least two rows and columns, with two alternating players, one color each, ordinary captures, voluntary passes and no placement or ply limits. The resolved Cleg graph determines eligibility. Select an engine to see any further restrictions for your position.
+Use a rectangular grid of orthogonal edges, at least two rows and columns, with two alternating players, one color each, ordinary captures, voluntary passes and no placement or ply limits. The resolved Cleg graph determines eligibility. Select an engine to see any further restrictions for your position. The scoring weights must exactly match the convention declared by the engine.
 
 #### GTP capabilities
 
@@ -288,7 +288,7 @@ Use the Rust command `boards-ai train` with a Python environment containing PyTo
 
 Each fresh self-play source uses one [game configuration generator](training/Readme.md#game-configuration-generators). All nine games support choices at individual fields and at groups of related fields. For example, [Go](training/go.json) can vary a single placement limit or a whole matrix of limits. [Othello](training/Readme.md#othello-dimensions) can draw each side independently or choose a complete rectangle. Neural training is available for Go and Othello. The [model matcher](training/Readme.md#game-configuration-matchers) specifies which setups a network accepts.
 
-Go graph networks and CNNs always receive the current board, each seat’s komi, the ko rule, the scoring rule and whether suicide is allowed. Add [`--past-occu 8`](training/Readme.md#go-occupancy-history) for eight previous boards or [`--past-action 8`](training/Readme.md#go-action-history) for eight serialized actions, including every Finish. You can combine the options. Each model carries its own history depths. The [`go-graph-v8` encoder](Architecture.md#go-observations-and-history) can distinguish unlimited play from a finite placement budget of zero. Both games use [`boards-model-v3`](Architecture.md#the-inference-contract) exports.
+Go graph networks and CNNs always receive the current board, each seat’s komi, the ko rule and whether suicide is allowed. The matcher checks scoring weights separately. They are absent from the network inputs. Add [`--past-occu 8`](training/Readme.md#go-occupancy-history) for eight previous boards or [`--past-action 8`](training/Readme.md#go-action-history) for eight serialized actions, including every Finish. You can combine the options. Each model carries its own history depths. The [`go-graph-v9` encoder](Architecture.md#go-observations-and-history) can distinguish unlimited play from a finite placement budget of zero. Both games use [`boards-model-v3`](Architecture.md#the-inference-contract) exports.
 
 The Go starters train one value prediction against a [blend of three search horizons and the final result](training/Readme.md#how-training-examples-are-formed). See [self-play exploration](training/Readme.md#self-play-exploration) for root noise, forced visits and temperature settings. The trainer keeps [model exports](training/Readme.md#saving-models) every 8 iterations and at the final iteration by default. Use `--saves-every N` to change the interval.
 
@@ -381,6 +381,8 @@ Choose **Rules preset** to load a starting set of rules for the current board. Y
 
 | Preset | How it plays |
 | --- | --- |
+| Go (area scoring) | The default. Count surviving stones and territory. Seat 2 receives 7.5 komi. Uses situational superko. |
+| Go (territory scoring) | Count territory and prisoners. Seat 2 receives 6.5 komi. Uses simple ko and disables self-capture. |
 | Three-player Protected Go | Each color is protected on its own turn. Two players can fill the two eyes of a third player's group on successive turns. |
 | Four-color Protected Go | Seat 1 plays colors 1 and 3, and seat 2 plays colors 2 and 4. Each color is protected on its own ply and the next, including color 4 on color 1's ply. |
 | Free-color Go and Three-player Free-color Go | Every seat can place any color. Each color still scores for its matching seat. |
@@ -389,13 +391,23 @@ Choose **Rules preset** to load a starting set of rules for the current board. Y
 | Asymmetric Two-ply Go | Seats move in the repeating order 2, 1, 2. Seat 2 plays twice across the boundary between cycles. |
 | Three-player Forced-pass Go | Each seat can pass only when it has no legal placement. |
 
+The territory preset is based on the [Japanese rules](https://www.cs.cmu.edu/~wjh/go/rules/Japanese.html). Each removed black stone gives White a point and vice versa, even if you enable self-capture. Boards scores the final position as played. It has no separate dead-stone agreement phase or special treatment of seki.
+
 In **Rule settings**, set **Number of seats** just after **Ply limit**. **Turn schedule** uses seat numbers starting at 1. Changing the count keeps the same number of turns, so add turns as needed for new seats. For solo play, set the count to 1 and play every turn.
 
-**Stone Colors** numbers colors independently of seats. Choose a color for each number, the seats that score for it, and their placement limits. In **Advanced rules JSON**, `stones` lists hex values in order, starting with color 1. `seatCount` is the number of seats and the indices in `turns[].player` and `stoneOwners` start at 0.
+**Stone Colors** numbers colors independently of seats. Expand **Scoring and limits** under any color. Each column names the seat receiving points. Enter the points per territory intersection, per surviving stone and per stone of this color removed by each seat. Negative and fractional values are allowed. A color with all weights set to zero still takes up space and affects liberties.
+
+With no explicit weights, each stone and each territory intersection is worth one point for the corresponding seat, cycling through seats in color order. Captures are worth zero. **Add color** starts the new color with all weights at zero. Each seat starts with its own komi. Only empty regions bordered by a single color count as territory.
+
+In **Advanced rules JSON**, `stones` lists hex colors starting with color 1. `scoring` follows the same order. Seat indices in `turns[].player` and the scoring arrays start at 0. For example, this entry for color 1 awards territory to Seat 1 and gives Seat 2 a point whenever a stone of color 1 is removed, including by Seat 1’s self-capture.
+
+```json
+{ "territory": [1, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] }
+```
 
 Before selecting an intersection, look beside **to move** for the colors with at least one legal placement. After selecting an intersection, choose a color if more than one is legal there. In **Control → Game**, expand **Board** to read the saved Cleg program when available. Expand **Turn cycle** to see the full schedule with the current turn highlighted, including offered, protected and friendly colors.
 
-Expand **Stone colors** to see who scores for each color, how many stones remain on the board and how much territory they surround. Placement counts show **used / limit** globally and by seat. A captured stone still counts as a placement. Setup stones and passes use no placements. The current scores, captures and counts follow the position you are reviewing. A seat has a color dot when it scores for exactly one color.
+Expand **Stone colors** to see who scores for each color, its scoring weights, how many of its stones each seat captured, and its current stone and territory counts. Placement counts show **used / limit** globally and by seat. A captured stone still counts as a placement. Setup stones and passes use no placements. The current scores, captures and counts follow the position you are reviewing. A seat has a color dot if exactly one color gives it positive stone or territory points.
 
 In Go, Gomoku, and Quantum Go, open **Control → Game → Display preferences**. Set **Stone display** to **Billboard** (the default) for flat circles that always face you, or **Sphere** for shaded 3D stones. Unresolved Quantum Go groups keep their numbered disks in both modes. Each game remembers its selection in this tab until you reload.
 
@@ -447,7 +459,7 @@ Run `npm run test:browser -- /path/to/chromium` for a browser smoke test using a
 
 **Import game or preset** and the terminal `record` command accept one PGN or Go SGF game per file. PGN imports Chess and Chess960 moves, including FEN starts and nested variations. Go SGF imports rectangular boards, root setup stones, komi, passes, and variations. SGF coordinates support up to 52 points per side. Use Boards JSON for larger boards. Both import the declared main-line result. Comments and board markup are omitted. [PGN specification](https://www.saremba.de/chessgml/standards/pgn/pgn-complete.htm) · [SGF specification](https://www.red-bean.com/sgf/sgf4.html) · [Go SGF properties](https://www.red-bean.com/sgf/go.html)
 
-The SGF `RU` property selects one [Boards rule profile](src/games/go/sgf-rules.ts) for the whole game. Put it in the root node or omit it to use **Boards situational superko**. Matching ignores case and extra whitespace. An empty, unrecognized or misplaced name stops import and reports the value. Export uses the canonical name. These profiles cover scoring, ko and suicide. Komi comes from `KM` and defaults to zero.
+The SGF `RU` property selects one [Boards rule profile](src/games/go/sgf-rules.ts) for the whole game. Put it in the root node or omit it to use **Boards situational superko**. Matching ignores case and extra whitespace. An empty, unrecognized or misplaced name stops import and reports the value. Export uses the canonical name. These profiles cover scoring, ko and suicide. Komi comes from `KM` and defaults to zero. Use Boards JSON for custom scoring weights that no SGF profile can represent.
 
 | Exported name | Other accepted names | Scoring | Ko | Suicide |
 | --- | --- | --- | --- | --- |

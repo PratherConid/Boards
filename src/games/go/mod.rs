@@ -12,6 +12,7 @@ mod movement;
 pub(crate) use matcher::ModelMatcher;
 mod neural;
 mod regions;
+mod scoring;
 mod utility;
 pub(crate) use utility::{pairs, GoScores, GoUtility};
 #[cfg(test)]
@@ -35,7 +36,8 @@ pub struct Go {
 #[derive(serde::Serialize)]
 #[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
 pub struct GoScoringView<'a> {
-    captures: &'a [usize],
+    /// Stones removed, indexed first by color and then by capturing seat.
+    captures: &'a [Vec<usize>],
     /// Stone number at each owned empty vertex, zero elsewhere.
     territory: Vec<u64>,
 }
@@ -45,7 +47,7 @@ pub struct GoScoringView<'a> {
 pub struct GoView<'a> {
     #[serde(flatten)]
     scoring: GoScoringView<'a>,
-    /// Indexed by stone color, independently of the scoring rule.
+    /// Indexed by stone color, independently of the scoring weights.
     counts: Vec<regions::ColorCount>,
     /// Cumulative placements by color and seat, including captured stones.
     placements: &'a [Vec<u64>],
@@ -60,7 +62,7 @@ pub struct World {
     history: History,
     placements: Vec<Vec<u64>>,
     totals: Vec<u64>,
-    pub(crate) captures: Vec<usize>,
+    captures: Vec<Vec<usize>>,
     pub(crate) passes: usize,
     pub(crate) resigned: Vec<Id>,
 }
@@ -76,13 +78,6 @@ impl World {
     }
     pub fn cells(&self) -> &[u64] {
         self.board.cells()
-    }
-    pub fn resign(&mut self, actor: usize) -> Result<()> {
-        if actor >= self.captures.len() || self.resigned.contains(&actor.into()) {
-            return Err("That seat cannot resign.".into());
-        }
-        self.resigned.push(actor.into());
-        Ok(())
     }
     pub fn retained_resignations(&self, target: &Self) -> Vec<Id> {
         self.resigned
@@ -147,13 +142,20 @@ impl Go {
             board,
             placements: vec![vec![0; n]; m],
             totals: vec![0; m],
-            captures: vec![0; n],
+            captures: vec![vec![0; n]; m],
             passes: 0,
             resigned: vec![],
         }
     }
     pub fn retain_worlds<'a>(&self, worlds: impl Iterator<Item = &'a World>) {
         self.history.after_rollback(worlds.map(|w| &w.history))
+    }
+    pub(crate) fn record_resignation(&self, world: &mut World, actor: usize) -> Result<()> {
+        if actor >= self.rules().seat_count || world.resigned.contains(&actor.into()) {
+            return Err("That seat cannot resign.".into());
+        }
+        world.resigned.push(actor.into());
+        Ok(())
     }
     pub fn outcome(&self, world: &World, ply: usize) -> Option<Outcome> {
         let cfg = self.rules();
@@ -351,7 +353,7 @@ impl Game for Go {
         if p.result.is_some() {
             return Err("That seat cannot resign.".into());
         }
-        world.resign(actor)?;
+        self.record_resignation(&mut world, actor)?;
         Ok(self.position(world, p.ply))
     }
     fn automatic(&self, p: &Position<State>) -> Option<Automatic> {

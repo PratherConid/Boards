@@ -1,11 +1,7 @@
 //! Estimate the security of existing chains and prioritize local tactics.
 //! Unsettled territory can change owners with one move, so we leave exact
 //! region scoring to the game and to the check for a winning final pass.
-use super::super::{
-    algo::Group,
-    config::{Scoring, Turn},
-    Go, Placement, State,
-};
+use super::super::{algo::Group, config::Turn, Go, Placement, State};
 use crate::{ai::Evaluation, game::Position, Id};
 mod policy;
 
@@ -25,19 +21,15 @@ fn position<'a>(game: &Go, p: &'a Position<State>) -> (Vec<f32>, Vec<Option<Chai
     let n = world.cells().len();
     let density = world.board.occupied() as f64 / n as f64;
     let mut at = vec![None; n];
-    let mut points = vec![0.; cfg.stone_owners.len()];
+    let mut points = vec![(0., 0.); cfg.stones.len()];
     let turn = &cfg.turns[p.ply % cfg.turns.len()];
-    let stone = match cfg.score_rule {
-        Scoring::Stone | Scoring::Area => 1.,
-        Scoring::Territory | Scoring::Territoryonly => 0.25 * (1. - density),
-    };
     for group in world.board.groups() {
         let k = Id::new(group.color - 1).index();
-        let owners = &cfg.stone_owners[k];
+        let scoring = &cfg.scoring[k];
         let chain = Chain {
             group,
-            mine: owners.contains(&p.actor.value()),
-            scores: !owners.is_empty(),
+            mine: scoring.benefits(p.actor.index()),
+            scores: scoring.has_beneficiary(),
             guarded: !turn.capturable(group, world.cells()),
         };
         for i in &group.members {
@@ -51,7 +43,11 @@ fn position<'a>(game: &Go, p: &'a Position<State>) -> (Vec<f32>, Vec<Option<Chai
         } else {
             1.25 / liberties.max(1.).powi(2)
         };
-        points[k] += group.members.len() as f64 * (stone - risk) + 0.8 * (liberties - 2.).max(0.);
+        // Survival contributes to the stone estimate and spare liberties
+        // to potential territory. Area scoring adds the two as before.
+        let (stones, territory) = &mut points[k];
+        *stones += group.members.len() as f64 * (1. - risk);
+        *territory += 0.8 * (liberties - 2.).max(0.);
     }
     let scores = game.seat_scores(world, points);
     let magnitude = 0.36 + 0.54 * density;

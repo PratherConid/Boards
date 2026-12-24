@@ -13,7 +13,6 @@ export const installGoSetup: InstallGameSetup = (host, changed) => {
   const rulePreset = element<HTMLSelectElement>("go-preset");
   rulePreset.append(...Object.entries(goRulePresets).map(([id, preset]) => new Option(preset.label, id)));
   const ruleField = element<HTMLTextAreaElement>("setup-rules");
-  const scoring = element<HTMLSelectElement>("go-scoring");
   const ko = element<HTMLSelectElement>("go-ko");
   const komi = element<HTMLInputElement>("go-komi");
   const seatCount = element<HTMLInputElement>("go-seat-count");
@@ -34,7 +33,6 @@ export const installGoSetup: InstallGameSetup = (host, changed) => {
   const fillControls = (options: GoOptions) => {
     seatCount.value = options.seatCount?.toString() ?? "";
     seatCount.setCustomValidity("");
-    scoring.value = options.scoreRule ?? "area";
     ko.value = options.koRule ?? "situational";
     komi.value = Array.isArray(options.komi) ? options.komi.join(", ") : "";
     forced.checked = options.forcedPassOnly ?? false;
@@ -74,7 +72,6 @@ export const installGoSetup: InstallGameSetup = (host, changed) => {
       changed();
     });
   };
-  set(scoring, "scoreRule", () => scoring.value as GoOptions["scoreRule"]);
   set(ko, "koRule", () => ko.value as GoOptions["koRule"]);
   set(komi, "komi", () => {
     if (!komi.value.trim()) return undefined;

@@ -1,9 +1,9 @@
-import { defaultStoneOwners, type GoOptions } from "./config.js";
+import { areaScoring, defaultScoring, type GoOptions } from "./config.js";
 
 // Check the engine's allocation limit before building per-seat inputs or arrays.
 export function checkGoSeatCount(count: number, colors: number): void {
   if (!Number.isSafeInteger(count) || count < 1) throw new Error("Go seat count must be a positive integer.");
-  if (count * Math.max(1, colors) > 1_000_000) throw new Error("Too many seat and stone combinations.");
+  if (count * count * Math.max(1, colors) > 1_000_000) throw new Error("Too many seat and stone combinations.");
 }
 
 export function resizeGoSeats(options: GoOptions, seatCount: number): GoOptions {
@@ -14,10 +14,14 @@ export function resizeGoSeats(options: GoOptions, seatCount: number): GoOptions 
   const cyclic = options.turns.every((turn, slot) => turn.player === slot % options.seatCount);
   const turns = options.turns.map((turn, slot) => cyclic || turn.player >= seatCount
     ? { ...turn, player: slot % seatCount } : turn);
+  const resize = (row: readonly number[]) => Array.from({ length: seatCount }, (_, i) => row[i] ?? 0);
   return {
     ...options, seatCount, turns,
     komi: Array.from({ length: seatCount }, (_, i) => options.komi?.[i] ?? 0),
-    stoneOwners: options.stoneOwners?.map(owners => owners.filter(id => id < seatCount)),
+    scoring: options.scoring?.map(({ territory, stones, captures }) => ({
+      territory: resize(territory), stones: resize(stones),
+      captures: Array.from({ length: seatCount }, (_, i) => resize(captures[i] ?? [])),
+    })),
     playerLimits: options.playerLimits?.map(row => Array.from({ length: seatCount }, (_, i) => row[i] ?? null)),
   };
 }
@@ -31,9 +35,10 @@ function withoutId(ids: readonly number[], removed: number): number[] {
 }
 
 export function addGoStone(options: GoOptions, color: string): GoOptions {
+  checkGoSeatCount(options.seatCount, options.stones.length + 1);
   return {
     ...options, stones: [...options.stones, color],
-    stoneOwners: [...defaultStoneOwners(options), []],
+    scoring: [...defaultScoring(options), areaScoring(options.seatCount, [])],
     globalLimits: options.globalLimits && [...options.globalLimits, null],
     playerLimits: options.playerLimits && [...options.playerLimits, Array<number | null>(options.seatCount).fill(null)],
   };
@@ -44,7 +49,7 @@ export function removeGoStone(options: GoOptions, index: number): GoOptions {
   if (options.stones.length <= 1) throw new Error("Go needs at least one stone color.");
   const id = index + 1;
   return {
-    ...options, stones: without(options.stones, index), stoneOwners: without(defaultStoneOwners(options), index),
+    ...options, stones: without(options.stones, index), scoring: without(defaultScoring(options), index),
     globalLimits: options.globalLimits && without(options.globalLimits, index),
     playerLimits: options.playerLimits && without(options.playerLimits, index),
     turns: options.turns.map(turn => ({

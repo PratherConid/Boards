@@ -38,7 +38,7 @@ struct Tactics {
 pub(super) struct Prior<'a> {
     game: &'a Go,
     turn: &'a Turn,
-    actor: u64,
+    actor: usize,
     at: &'a [Option<Chain<'a>>],
     neighbors: Vec<Chain<'a>>,
     marked: Vec<bool>,
@@ -51,7 +51,7 @@ impl<'a> Prior<'a> {
         Self {
             game,
             turn,
-            actor: p.actor.value(),
+            actor: p.actor.index(),
             at,
             neighbors: Vec::new(),
             marked: vec![false; at.len()],
@@ -197,8 +197,8 @@ impl<'a> Prior<'a> {
 
     pub(super) fn weight(&mut self, m: Placement) -> f32 {
         let mut t = self.read(m);
-        let owners = &self.game.rules().stone_owners[m.color_index()];
-        let mine = owners.contains(&self.actor);
+        let scoring = &self.game.rules().scoring[m.color_index()];
+        let mine = scoring.benefits(self.actor);
         let live = t.guarded || t.liberties > 1;
         if !mine || !live {
             t.saved = 0;
@@ -209,7 +209,7 @@ impl<'a> Prior<'a> {
         let urgent = 3 * (t.taken + t.saved) + t.attacked + t.defended;
         let mut prior = libm::logf(1. + urgent as f32) + 0.16 * t.liberties as f32;
         if !mine {
-            prior -= if owners.is_empty() { 2. } else { 4. };
+            prior -= if scoring.has_beneficiary() { 4. } else { 2. };
         }
         prior -= t.eye_cost;
         if m.self_capture {

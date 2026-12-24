@@ -269,7 +269,7 @@ impl Game for Quantum {
             return Err("That seat cannot resign.".into());
         }
         let mut next = p.clone();
-        next.state.world.resign(actor)?;
+        self.go.record_resignation(&mut next.state.world, actor)?;
         next.result = self.go.outcome(&next.state.world, p.ply);
         if next.result.is_some() {
             next.state.pending = None;

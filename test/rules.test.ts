@@ -6,7 +6,8 @@ import { gridBoard } from "../src/engine/graph.js";
 import { parseSquare } from "../src/games/chess/position.js";
 import { chessRules } from "../src/games/chess/rules.js";
 import { MatchSession } from "../src/match/session.js";
-import { standardGo, type GoConfig } from "../src/games/go/config.js";
+import { areaScoring, standardGo, type GoConfig } from "../src/games/go/config.js";
+import { scoringWeights } from "../src/games/go/external-scoring.js";
 import { placeStone } from "../src/games/go/move.js";
 import { goRulePresets } from "../src/games/go/presets.js";
 import { goRules } from "../src/games/go/rules.js";
@@ -222,9 +223,24 @@ test("Go supports multiple offered colors, placement caps, forced pass, and scor
   assert.deepEqual(alternate.actions(0, [0]).options.map(option => option.label), ["1", "2"]);
 });
 
+test("Go territory scoring awards prisoners to the opponent even if self-capture is enabled", () => {
+  const opening = { board: gridBoard(4, 1), setup: [1, 0, 2, 0] };
+  const area = new GameTree(goRules({ ...goRulePresets.standard.rules, ...opening }));
+  const config = { ...goRulePresets.territory.rules, ...opening };
+  const territory = new GameTree(goRules(config));
+  assert.deepEqual(area.view(0).scores, [1, 9.5]);
+  assert.deepEqual(territory.view(0).scores, [0, 7.5]);
+  assert.ok(!territory.actions(0).vertices.includes(1));
+
+  const variant = new GameTree(goRules({ ...config, allowSuicide: true }));
+  const after = variant.branch(0, placeStone(1, 1));
+  // White has three points of territory, two prisoners and 6.5 komi.
+  assert.deepEqual(variant.view(after).scores, [0, 11.5]);
+});
+
 test("Go counts territory separately from scoring and retains placements on the reviewed line", () => {
   const rules = goRules({
-    ...standardGo(3, gridBoard(3, 1)), scoreRule: "stone", komi: [0, 0],
+    ...standardGo(3, gridBoard(3, 1)), scoring: scoringWeights("stone"), komi: [0, 0],
     globalLimits: [1, null], playerLimits: [[1, null], [null, 2]],
   });
   const tree = new GameTree(rules);
@@ -237,7 +253,7 @@ test("Go counts territory separately from scoring and retains placements on the 
   const setupFields = new Set(["rules", "settings", ...Object.keys(tree.config.rules)]);
   assert.deepEqual(Object.keys(taken).filter(key => setupFields.has(key)), [], "the view keeps setup data on the game");
   assert.deepEqual(taken.scores, [0, 1]);
-  assert.deepEqual(taken.details.captures, [0, 1]);
+  assert.deepEqual(taken.details.captures, [[0, 1], [0, 0]]);
   assert.deepEqual(taken.details.counts, [{ stones: 0, territory: 0 }, { stones: 1, territory: 2 }]);
   assert.deepEqual(taken.details.territory, [2, 0, 2]);
   assert.deepEqual(taken.details.placements, [[1, 0], [0, 1]]);
@@ -293,11 +309,13 @@ test("editing Go setup remaps scheduled seats, colors, placement caps, and initi
   assert.deepEqual(extended.komi, [0, 7.5, 0]);
   const afterColor = removeGoStone({
     ...extended, turns: [extended.turns[0], { player: 2, stones: [2, 3], protected: [3] }],
-    stoneOwners: [[0], [1], [1, 2]], setup: [1, 0, 2, 0, 0, 0, 3, 0, 0], globalLimits: [1, 2, 3],
+    scoring: [areaScoring(3, [0]), areaScoring(3, [1]),
+      { ...areaScoring(3, [1, 2]), captures: [[1, -2, 3], [0.5, 0, 1], [0, 1, 1]] }],
+    setup: [1, 0, 2, 0, 0, 0, 3, 0, 0], globalLimits: [1, 2, 3],
     playerLimits: [[1, 2, 3], [2, 2, 2], [3, null, 1]],
   }, 1);
   const afterSeat = resizeGoSeats(afterColor, 2);
-  assert.deepEqual(afterSeat.stoneOwners, [[0], [1]]);
+  assert.deepEqual(afterSeat.scoring, [areaScoring(2, [0]), { ...areaScoring(2, [1]), captures: [[1, -2], [0.5, 0]] }]);
   assert.deepEqual(afterSeat.playerLimits, [[1, 2], [3, null]]);
   assert.deepEqual(afterSeat.globalLimits, [1, 3]);
   assert.deepEqual(afterSeat.turns[1], { player: 1, stones: [2], protected: [2], friendly: undefined });

@@ -1,4 +1,4 @@
-import { goStonePalette, standardGoOptions, type GoOptions } from "./config.js";
+import { areaScoring, defaultScoring, goStonePalette, standardGoOptions, territoryScoring, type GoOptions } from "./config.js";
 
 const standard = standardGoOptions();
 const twoSeats: GoOptions = { ...standard, komi: [0, 0] };
@@ -26,11 +26,15 @@ const coin: GoOptions = {
   stones: [...twoSeats.stones, "#b78233"],
   turns: twoSeats.turns.map(turn => ({ ...turn, stones: [...turn.stones, 3], protected: [3], friendly: [] })),
   playerLimits: [[null, null], [null, null], [3, 3]],
-  stoneOwners: [[0], [1], []],
+  scoring: [...defaultScoring(twoSeats), areaScoring(twoSeats.seatCount, [])],
 };
 
 export const goRulePresets: Readonly<Record<string, { label: string; rules: GoOptions }>> = {
-  standard: { label: "Go", rules: standard },
+  standard: { label: "Go (area scoring)", rules: standard },
+  territory: {
+    label: "Go (territory scoring)",
+    rules: { ...standard, komi: [0, 6.5], koRule: "simple", allowSuicide: false, scoring: territoryScoring },
+  },
   forced: { label: "Forced-pass-only Go", rules: { ...twoSeats, forcedPassOnly: true } },
   "two-ply": { label: "Two-ply Go", rules: { ...twoSeats, turns: [first, second, second, first] } },
   "asymmetric-two-ply": {

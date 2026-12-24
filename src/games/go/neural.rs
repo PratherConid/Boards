@@ -52,7 +52,7 @@ fn clamp_scale(value: u64, width: usize) -> impl Iterator<Item = f32> {
     })
 }
 
-const ENCODER: &str = "go-graph-v8";
+const ENCODER: &str = "go-graph-v9";
 
 /// Use KataGo's 20-point scale for both declared ranges and actual inputs.
 pub(super) fn komi_channel(komi: f64) -> Option<f32> {

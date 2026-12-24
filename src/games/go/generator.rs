@@ -5,8 +5,9 @@ mod validate;
 use bounds::MoveBounds;
 
 use super::{
-    config::{Ko, Rules, Scoring, Turn},
+    config::{Ko, Rules, Turn},
     neural,
+    scoring::Scoring,
 };
 use crate::{
     ai::{
@@ -39,14 +40,12 @@ pub(super) struct RuleGenerator {
     pub seat_count: usize,
     pub stones: GeneratedVec<Generator<String>>,
     pub turns: GeneratedVec<Generator<TurnGenerator>>,
-    pub stone_owners: GeneratedVec<Ids>,
+    pub scoring: GeneratedVec<Generator<Scoring>>,
     pub player_limits: GeneratedVec<GeneratedVec<Limit>>,
     pub global_limits: GeneratedVec<Limit>,
     pub setup: Ids,
     pub komi: GeneratedVec<Generator<f64>>,
     pub ko_rule: Generator<Ko>,
-    #[serde(default)]
-    pub score_rule: Generator<Scoring>,
     #[serde(default)]
     pub forced_pass_only: Generator<bool>,
     #[serde(default)]
@@ -90,13 +89,12 @@ impl Resolve for RuleGenerator {
             seat_count: self.seat_count,
             stones: draw.field("stones", &self.stones),
             turns: draw.field("turns", &self.turns),
-            stone_owners: draw.field("stoneOwners", &self.stone_owners),
+            scoring: draw.field("scoring", &self.scoring),
             player_limits: draw.field("playerLimits", &self.player_limits),
             global_limits: draw.field("globalLimits", &self.global_limits),
             setup: draw.field("setup", &self.setup),
             komi: draw.field("komi", &self.komi),
             ko_rule: draw.field("koRule", &self.ko_rule),
-            score_rule: draw.field("scoreRule", &self.score_rule),
             forced_pass_only: draw.field("forcedPassOnly", &self.forced_pass_only),
             allow_suicide: draw.field("allowSuicide", &self.allow_suicide),
             max_plies,

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { standardGo } from "../src/games/go/config.js";
+import { areaScoring, standardGo } from "../src/games/go/config.js";
 import type { ArchivePage, ChatMessage, MatchDirectory, OnlineMatchView } from "../src/match/protocol.js";
 import { players } from "./server-fixture.js";
 
@@ -11,7 +11,7 @@ test("reservations, moves and resignations belong to seats, rewind votes belong 
     title: "Partners", listed: true, randomizeSeats: true,
     seats: ["host", { invite: "Morgan" }, "host", { invite: "MORGAN" }],
     config: { game: "go", rules: {
-      ...standardGo(3), seatCount: 4, komi: [0, 0, 0, 0], stoneOwners: [[0, 2], [1, 3]],
+      ...standardGo(3), seatCount: 4, komi: [0, 0, 0, 0], scoring: [areaScoring(4, [0, 2]), areaScoring(4, [1, 3])],
       turns: [0, 1, 2, 3].map(player => ({ player, stones: [player % 2 + 1] })),
     } },
   };

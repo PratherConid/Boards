@@ -49,6 +49,8 @@ test("Go offers GTP only on the server and checks the resolved grid independentl
   assert.ok(inspectGtpGame({ ...rules, setup }, board).grid);
   setup[6] = 2;
   assert.match(inspectGtpGame({ ...rules, setup }, board).error!, /liberty/);
+  const scoring = [{ ...rules.scoring[0], captures: [[0, 0], [0, 0.5]] }, rules.scoring[1]];
+  assert.match(inspectGtpGame({ ...rules, scoring }, board).error!, /scoring weights/);
   for (const invalid of [{ forcedPassOnly: true }, { maxPlies: 20 },
     { turns: [...rules.turns, rules.turns[0]] }, { globalLimits: [1, null] }]) {
     assert.ok(inspectGtpGame({ ...rules, ...invalid }, board).error);

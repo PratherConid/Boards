@@ -1,5 +1,6 @@
-import { defaultStoneOwners, goStonePalette, type GoOptions } from "../config.js";
+import { defaultScoring, goStonePalette, type ColorScoring, type GoOptions } from "../config.js";
 import { addGoStone, checkGoSeatCount, removeGoStone } from "../setup-options.js";
+import { scoringSection } from "./scoring.js";
 import { button, element, label } from "../../../web/dom.js";
 
 function addColor(rules: GoOptions): GoOptions {
@@ -32,8 +33,8 @@ export function installGoStones(read: () => GoOptions, write: (options: GoOption
     if (!panel.open) return entries.replaceChildren();
     try {
       const rules = settings();
-      const owners = defaultStoneOwners(rules);
-      entries.replaceChildren(...rules.stones.map((stone, index) => renderStone(stone, index, rules, owners[index])));
+      const scoring = defaultScoring(rules);
+      entries.replaceChildren(...rules.stones.map((stone, index) => renderStone(stone, index, rules, scoring[index])));
       error.textContent = "";
     } catch (failure) {
       entries.replaceChildren();
@@ -65,7 +66,13 @@ export function installGoStones(read: () => GoOptions, write: (options: GoOption
     return field(caption, input);
   }
 
-  function renderStone(stone: string, color: number, rules: GoOptions, owners: readonly number[]) {
+  function renderStone(stone: string, color: number, rules: GoOptions, weights: ColorScoring) {
+    // Advanced JSON can be incomplete when a user opens the color editor.
+    if (!Array.isArray(weights?.captures) || weights.captures.length !== rules.seatCount
+        || ![weights.stones, weights.territory, ...weights.captures].every(row =>
+          Array.isArray(row) && row.length === rules.seatCount)) {
+      throw new Error(`Check the scoring table for color ${color + 1} in Advanced rules JSON.`);
+    }
     const item = document.createElement("fieldset");
     const heading = label("legend", String(color + 1));
     const row = label("div", "", "inline-actions");
@@ -81,24 +88,6 @@ export function installGoStones(read: () => GoOptions, write: (options: GoOption
     remove.disabled = rules.stones.length <= 1;
     row.append(picker, remove);
 
-    const assignments = document.createElement("fieldset");
-    assignments.append(label("legend", "Counts toward score"));
-    for (let index = 0; index < rules.seatCount; index++) {
-      const check = document.createElement("input");
-      check.type = "checkbox";
-      check.checked = owners.includes(index);
-      check.addEventListener("change", () => edit(options => {
-        const all = defaultStoneOwners(options);
-        const selected = new Set(all[color]);
-        if (check.checked) selected.add(index);
-        else selected.delete(index);
-        return { ...options, stoneOwners: replace(all, color, [...selected]) };
-      }));
-      const option = label("label", "", "choice");
-      option.append(check, document.createTextNode(`Seat ${index + 1}`));
-      assignments.append(option);
-    }
-
     const limits = document.createElement("fieldset");
     limits.append(label("legend", "Placement limits"), limitInput("Across all seats", rules.globalLimits?.[color], limit => edit(options => ({
       ...options, globalLimits: replace(options.globalLimits ?? options.stones.map(() => null), color, limit),
@@ -109,10 +98,17 @@ export function installGoStones(read: () => GoOptions, write: (options: GoOption
         return { ...options, playerLimits: replace(all, color, replace(all[color], seat, limit)) };
       })));
     }
-    const details = document.createElement("details");
-    const fields = label("div", "", "rule-fields");
-    fields.append(assignments, limits);
-    details.append(label("summary", "Owners and limits"), fields);
+    const details = scoringSection(color, weights, {
+      limits,
+      change: (key, seat, points) => edit(options => {
+        const all = defaultScoring(options);
+        const current = all[color];
+        const updated = typeof key === "number"
+          ? { ...current, captures: replace(current.captures, key, replace(current.captures[key], seat, points)) }
+          : { ...current, [key]: replace(current[key], seat, points) };
+        return { ...options, scoring: replace(all, color, updated) };
+      }),
+    });
     item.append(heading, row, details);
     return item;
   }

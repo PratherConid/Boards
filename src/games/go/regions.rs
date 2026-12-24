@@ -1,4 +1,4 @@
-use super::{config::Scoring, Go, World};
+use super::{Go, World};
 use crate::Id;
 use std::collections::BTreeSet;
 
@@ -84,8 +84,7 @@ impl Go {
         self.territory_map(cells, |_, _| {})
     }
 
-    /// Measure both quantities regardless of the scoring rule. In particular,
-    /// changing which seats score for a color does not change its territory.
+    /// A region's owner depends only on its border, independently of weights.
     pub(crate) fn score(&self, world: &World) -> Score {
         let mut counts = vec![ColorCount::default(); self.rules().stones.len()];
         for group in world.board.groups() {
@@ -94,39 +93,11 @@ impl Go {
         let territory = self.territory_map(world.cells(), |color, size| {
             counts[color].territory += size;
         });
-        let points = counts.iter().map(|count| {
-            let points = match self.rules().score_rule {
-                Scoring::Stone => count.stones,
-                Scoring::Territoryonly | Scoring::Territory => count.territory,
-                Scoring::Area => count.stones + count.territory,
-            };
-            points as f64
-        });
+        let points = counts.iter().map(|c| (c.stones as f64, c.territory as f64));
         Score {
             seats: self.seat_scores(world, points),
             territory,
             counts,
         }
-    }
-
-    /// Apply the same ownership, komi and prisoner rules to exact or estimated
-    /// points per stone color. A color can score for several seats or none.
-    pub(super) fn seat_scores(
-        &self,
-        world: &World,
-        points: impl IntoIterator<Item = f64>,
-    ) -> Vec<f64> {
-        let mut scores = self.rules().komi.clone();
-        if self.rules().score_rule == Scoring::Territory {
-            for (v, &captures) in scores.iter_mut().zip(&world.captures) {
-                *v += captures as f64
-            }
-        }
-        for (owners, pts) in self.rules().stone_owners.iter().zip(points) {
-            for &owner in owners {
-                scores[Id::new(owner).index()] += pts
-            }
-        }
-        scores
     }
 }

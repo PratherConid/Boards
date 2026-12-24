@@ -3,7 +3,8 @@
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 mod coverage;
 
-use super::config::{Config, Ko, Scoring, Turn, MAX_LIMIT};
+use super::config::{Config, Ko, Turn, MAX_LIMIT};
+use super::scoring::Scoring;
 use crate::{
     ai::matching::{Choice, Number},
     cleg::program_identity,
@@ -23,12 +24,11 @@ pub struct ModelMatcher {
     graphs: Vec<Adjacency>,
     stones: Choice<Vec<String>>,
     turns: Vec<Choice<Turn>>,
-    stone_owners: Vec<Choice<Vec<u64>>>,
+    scoring: Vec<Choice<Scoring>>,
     komi: Vec<Number<f64>>,
     player_limits: Vec<Vec<Limit>>,
     global_limits: Vec<Limit>,
     ko_rule: Choice<Ko>,
-    score_rule: Choice<Scoring>,
     forced_pass_only: Choice<bool>,
     allow_suicide: Choice<bool>,
     max_plies: Limit,
@@ -74,7 +74,7 @@ impl ModelMatcher {
         if seats == 0
             || colors == 0
             || m.turns.is_empty()
-            || m.stone_owners.len() != colors
+            || m.scoring.len() != colors
             || m.player_limits.len() != colors
             || m.player_limits.iter().any(|row| row.len() != seats)
         {
@@ -87,12 +87,8 @@ impl ModelMatcher {
                 Ok(())
             })?;
         }
-        for owners in &mut m.stone_owners {
-            owners.validate("stone owners", |ids| {
-                super::config::check_ids(ids, 0, seats as u64, "stone owner")?;
-                ids.sort_unstable();
-                Ok(())
-            })?;
+        for color in &mut m.scoring {
+            color.validate("scoring", |weights| weights.validate(seats))?;
         }
         for k in &m.komi {
             k.validate("komi", super::config::valid_komi)?;
@@ -122,7 +118,6 @@ impl ModelMatcher {
             Ok(())
         })?;
         m.ko_rule.validate("koRule", |_| Ok(()))?;
-        m.score_rule.validate("scoreRule", |_| Ok(()))?;
         m.forced_pass_only.validate("forcedPassOnly", |_| Ok(()))?;
         m.allow_suicide.validate("allowSuicide", |_| Ok(()))?;
         Ok(m)
@@ -151,7 +146,7 @@ impl ModelMatcher {
             && self.ko_rule.matches(&c.ko_rule)
             && indexed(&self.komi, &c.komi, |m, &k| m.matches(k))
             && self.stones.matches(&c.stones)
-            && self.score_rule.matches(&c.score_rule)
+            && indexed(&self.scoring, &c.scoring, Choice::matches)
             && self.forced_pass_only.matches(&c.forced_pass_only)
             && self.allow_suicide.matches(&c.allow_suicide)
             && self.max_plies.matches(c.max_plies)
@@ -163,11 +158,6 @@ impl ModelMatcher {
                 let mut t = t.clone();
                 t.sort_sets();
                 m.matches(&t)
-            })
-            && indexed(&self.stone_owners, &c.stone_owners, |m, owners| {
-                let mut owners = owners.clone();
-                owners.sort_unstable();
-                m.matches(&owners)
             })
             && match &self.setup {
                 Choice::Any {} => true,

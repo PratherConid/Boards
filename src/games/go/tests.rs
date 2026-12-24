@@ -164,18 +164,50 @@ fn passing_advances_simple_ko_but_preserves_superko_history() {
 }
 
 #[test]
+fn scoring_combines_color_counts_with_the_capturing_seats_row() {
+    let mut config = rules(board(3, &[[0, 1], [1, 2]]));
+    config["setup"] = json!([2, 0, 0]);
+    config["komi"] = json!([1, 2]);
+    config["maxPlies"] = json!(1);
+    config["scoring"] = json!([
+        {"territory":[2.5,-0.5], "stones":[-1,2], "captures":[[4,0],[0,4]]},
+        {"territory":[0,0], "stones":[0,1], "captures":[[0.25,3],[-2,0]]}
+    ]);
+    let go = Go::new(config.clone()).unwrap();
+    let end = play(&go, &go.initial().unwrap(), &[1]);
+    // One black stone, two points of black territory, one white stone taken by seat 0.
+    assert_eq!(end.state.world.captures, [[0, 0], [1, 0]]);
+    assert_eq!(go.score(&end.state.world).seats, [5.25, 6.]);
+    assert_eq!(end.result.unwrap().winners, [Id::from(1usize)]);
+
+    config["scoring"][1]["captures"][0] = json!([1]);
+    assert!(Go::new(config).is_err());
+    let mut invalid = rules(board(1, &[]));
+    invalid["scoreRule"] = json!("stone");
+    assert!(Go::new(invalid).is_err());
+}
+
+#[test]
 fn ko_allows_self_capture_when_cleanup_changes_the_position() {
     let mut config = rules(board(3, &[]));
     config["setup"] = json!([2, 0, 1]);
     config["allowSuicide"] = json!(true);
+    // Give the opponent credit when seat 0 removes one of its own stones.
+    let mut scoring = scoring::Scoring::area(2, 2);
+    scoring[0].captures[0][1] = 1.;
+    config["scoring"] = json!(scoring);
     let go = Go::new(config).unwrap();
     let root = go.initial().unwrap();
     // Self-capture alone would repeat the root. Both isolated groups also disappear.
     let placed = play(&go, &root, &[1]);
     assert_eq!(placed.state.world.cells(), [0, 0, 0]);
-    assert_eq!(placed.state.world.captures, [3, 0]);
+    assert_eq!(placed.state.world.captures, [[2, 0], [1, 0]]);
+    assert_eq!(go.score(&placed.state.world).seats, [0., 2.]);
     let passed = play(&go, &root, &[]);
     assert_eq!(passed.state.world.cells(), placed.state.world.cells());
+    assert_eq!(passed.state.world.captures, [[1, 0], [1, 0]]);
+    assert_eq!(go.score(&passed.state.world).seats, [0., 1.]);
+    assert_eq!(root.state.world.captures, [[0; 2]; 2]);
     assert_eq!(go.history.len(), 2);
     let end = play(&go, &passed, &[]);
     assert!(end.result.is_some() && !end.state.legal.pass_allowed);
@@ -227,7 +259,7 @@ fn joining_a_group_does_not_grant_a_friendly_liberty_from_the_new_stone() {
     let go = Go::new(config).unwrap();
     let child = play(&go, &go.initial().unwrap(), &[1]);
     assert_eq!(child.state.world.cells(), [0, 0, 2]);
-    assert_eq!(child.state.world.captures, [2, 0]);
+    assert_eq!(child.state.world.captures, [[2, 0], [0, 0]]);
 }
 
 #[test]

@@ -1,5 +1,6 @@
 import { manifestFields } from "../../../ai/manifest.js";
-import type { KoRule, ScoreRule } from "../config.js";
+import type { KoRule } from "../config.js";
+import { isExternalScoring, type ExternalScoring } from "../external-scoring.js";
 
 interface Range {
   readonly min: number;
@@ -11,7 +12,7 @@ interface Range {
 export interface GtpLimits {
   readonly rules: {
     readonly ko: readonly KoRule[];
-    readonly scoring: ScoreRule;
+    readonly scoring: ExternalScoring;
     readonly suicide: boolean;
   };
   readonly boardSizes?: Range | readonly number[];
@@ -21,7 +22,7 @@ export interface GtpLimits {
 function readRules(value: unknown, setRules: boolean): GtpLimits["rules"] {
   const { ko, scoring, suicide } = manifestFields(value, ["ko", "scoring", "suicide"], "GTP rules");
   if (!Array.isArray(ko) || !ko.length || ko.some(rule => !["simple", "positional", "situational"].includes(rule))
-    || (scoring !== "area" && scoring !== "stone" && scoring !== "territory" && scoring !== "territoryonly")
+    || !isExternalScoring(scoring)
     || typeof suicide !== "boolean") throw new Error("Declare the engine's ko, scoring and suicide rules.");
   if (!setRules && ko.length !== 1) throw new Error("Multiple ko rules require kata-set-rules.");
   // The supported kata-set-rules translation has no territory encore or

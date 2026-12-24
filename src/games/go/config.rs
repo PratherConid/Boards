@@ -1,3 +1,4 @@
+use super::scoring::Scoring;
 use crate::{
     game::{GameId, Info, Setting},
     graph::Graph,
@@ -26,17 +27,8 @@ pub enum Ko {
     #[default]
     Situational,
 }
-#[derive(Serialize, Deserialize, PartialEq, Default, Clone, Copy)]
-#[serde(rename_all = "lowercase")]
-pub enum Scoring {
-    Stone,
-    Territoryonly,
-    #[default]
-    Area,
-    Territory,
-}
 
-#[derive(Clone, Serialize, Deserialize)]
+#[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Config {
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -49,7 +41,7 @@ pub struct Config {
 
 /// Concrete rules after resolving any self-play choices.
 #[derive(Clone, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Rules {
     pub seat_count: usize,
     pub stones: Vec<String>,
@@ -57,13 +49,11 @@ pub struct Rules {
     pub komi: Vec<f64>,
     #[serde(default)]
     pub ko_rule: Ko,
-    pub stone_owners: Vec<Vec<u64>>,
+    pub scoring: Vec<Scoring>,
     pub player_limits: Vec<Vec<Option<u64>>>,
     pub global_limits: Vec<Option<u64>>,
     #[serde(skip_serializing_if = "Vec::is_empty")]
     pub setup: Vec<u64>,
-    #[serde(default)]
-    pub score_rule: Scoring,
     #[serde(default)]
     pub forced_pass_only: bool,
     #[serde(default)]
@@ -108,7 +98,7 @@ pub(super) fn check_ids(ids: &mut Vec<u64>, low: u64, high: u64, label: &str) ->
     ids.retain(|id| seen.insert(*id));
     Ok(())
 }
-pub(super) const REVISION: usize = 3;
+pub(super) const REVISION: usize = 4;
 pub(super) const MAX_LIMIT: u64 = (1 << 53) - 1;
 
 pub(super) fn valid_komi(n: f64) -> bool {
@@ -122,14 +112,20 @@ impl Config {
         if raw["komi"].is_null() {
             raw["komi"] = json!(vec![0; n]);
         }
-        let mut c: Self =
-            serde_json::from_value(raw).map_err(|e| format!("Invalid Go settings. {e}"))?;
-        c.program = c
-            .cleg
+        let origin = raw.as_object_mut().and_then(|r| r.remove("cleg"));
+        let cleg: Option<crate::cleg::Origin> =
+            serde_json::from_value(origin.unwrap_or(Value::Null))
+                .map_err(|e| format!("Invalid Go board program. {e}"))?;
+        let program = cleg
             .as_ref()
             .map(|origin| crate::cleg::program_identity(&origin.source))
             .transpose()?;
-        Ok(c)
+        let rules = serde_json::from_value(raw).map_err(|e| format!("Invalid Go settings. {e}"))?;
+        Ok(Self {
+            cleg,
+            program,
+            rules,
+        })
     }
 
     pub(super) fn validate(&mut self, vertices: usize) -> Result<()> {
@@ -167,8 +163,8 @@ impl Rules {
             .filter(|&count| count > 0)
             .ok_or("Go seat count must be a positive integer.")?;
         Self::check_counts(n, m)?;
-        if raw["stoneOwners"].is_null() {
-            raw["stoneOwners"] = json!(Self::owners(n, m));
+        if raw.get("scoring").is_none() {
+            raw["scoring"] = json!(Scoring::area(n, m));
         }
         if raw["playerLimits"].is_null() {
             raw["playerLimits"] = json!(vec![vec![Value::Null; n]; m])
@@ -182,10 +178,6 @@ impl Rules {
         Ok(n)
     }
 
-    fn owners(n: usize, colors: usize) -> Vec<Vec<u64>> {
-        (0..colors).map(|i| vec![(i % n) as u64]).collect()
-    }
-
     fn check_counts(n: usize, m: usize) -> Result<()> {
         if n == 0 {
             return Err("Go seat count must be a positive integer.".into());
@@ -193,7 +185,8 @@ impl Rules {
         if m == 0 {
             return Err("Go needs at least one stone color.".into());
         }
-        if n.saturating_mul(m) > 1_000_000 {
+        // The largest default allocation is one seat-by-seat matrix per color.
+        if n > 1_000_000 / n / m {
             return Err("Too many seat and stone combinations.".into());
         }
         Ok(())
@@ -215,12 +208,11 @@ impl Rules {
                     friendly: vec![],
                 })
                 .collect(),
-            stone_owners: Self::owners(n, n),
+            scoring: Scoring::area(n, n),
             player_limits: vec![vec![None; n]; n],
             global_limits: vec![None; n],
             setup: vec![0; vertices],
             ko_rule: Ko::default(),
-            score_rule: Scoring::default(),
             forced_pass_only: false,
             allow_suicide: false,
             max_plies: None,
@@ -238,17 +230,15 @@ impl Rules {
         for t in &mut self.turns {
             t.validate(n, m)?;
         }
-        for row in &mut self.stone_owners {
-            check_ids(row, 0, n as u64, "stone owner")?
-        }
-        if self.stone_owners.len() != m
+        if self.scoring.len() != m
             || self.global_limits.len() != m
             || self.player_limits.len() != m
             || self.player_limits.iter().any(|r| r.len() != n)
         {
-            return Err(
-                "Stone owners and placement limits must match the colors and seats.".into(),
-            );
+            return Err("Scoring and placement limits must match the colors and seats.".into());
+        }
+        for scoring in &self.scoring {
+            scoring.validate(n)?;
         }
         if self
             .player_limits
@@ -272,16 +262,6 @@ impl Config {
     fn settings(&self, seats: &[String]) -> Vec<Setting> {
         let mut settings = vec![];
         let mut add = |label, value: String| settings.push(Setting::new(label, value));
-        add(
-            "Scoring",
-            match self.rules.score_rule {
-                Scoring::Stone => "Stones only",
-                Scoring::Territoryonly => "Territory only",
-                Scoring::Area => "Area",
-                Scoring::Territory => "Territory and captures",
-            }
-            .into(),
-        );
         add(
             "Ko",
             match self.rules.ko_rule {

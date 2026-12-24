@@ -3,7 +3,7 @@ use super::{
     bits, clamp_scale, reserve_history, Encoding, GameConfigMatcher, InputLayout, Result, Shape,
 };
 use crate::go::{
-    config::{Ko, Rules, Scoring, MAX_LIMIT},
+    config::{Ko, Rules, MAX_LIMIT},
     World,
 };
 use serde::Deserialize;
@@ -83,12 +83,6 @@ const KO_CHANNELS: [(Ko, &str); 3] = [
     (Ko::Positional, "positional"),
     (Ko::Situational, "situational"),
 ];
-const SCORE_CHANNELS: [(Scoring, &str); 4] = [
-    (Scoring::Stone, "stone"),
-    (Scoring::Territoryonly, "territoryonly"),
-    (Scoring::Area, "area"),
-    (Scoring::Territory, "territory"),
-];
 
 impl Context {
     /// Append the game constants in the same order as the channel names.
@@ -107,9 +101,6 @@ impl Context {
         for (rule, _) in KO_CHANNELS {
             self.base.push(f32::from(config.ko_rule == rule));
         }
-        for (rule, _) in SCORE_CHANNELS {
-            self.base.push(f32::from(config.score_rule == rule));
-        }
         self.base.push(f32::from(config.allow_suicide));
         Ok(())
     }
@@ -127,11 +118,6 @@ impl Context {
         let dynamic = names.len();
         names.extend((0..c.seats).map(|seat| format!("komi.{seat}")));
         names.extend(KO_CHANNELS.iter().map(|(_, name)| format!("koRule.{name}")));
-        names.extend(
-            SCORE_CHANNELS
-                .iter()
-                .map(|(_, name)| format!("scoreRule.{name}")),
-        );
         names.push("allowSuicide".into());
         let mut base = Vec::with_capacity(names.len());
         base.resize(dynamic, 0.);

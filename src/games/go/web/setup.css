@@ -5,3 +5,4 @@
 #go-stones input[type="color"] { flex: 1; min-width: 52px; padding: 3px; }
 #go-turns .stone-swatch { width: 1em; height: 1em; border: 1px solid var(--divider); border-radius: 50%; }
 #go-stones .rule-fields { grid-template-columns: minmax(0, 1fr); margin: 5px 0; }
+#go-stones .go-scoring input { min-width: 3.75rem; width: 100%; padding-inline: .25rem; text-align: center; }

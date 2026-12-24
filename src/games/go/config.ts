@@ -1,7 +1,6 @@
 import type { EmbeddedGraph, GraphDefinition } from "../../core/board.js";
 import { compileClegBoard } from "../../core/cleg/index.js";
 
-export type ScoreRule = "stone" | "territoryonly" | "area" | "territory";
 export type KoRule = "simple" | "positional" | "situational";
 
 export const goBoardDefaults = { preset: "rect_9_9", source: "rectB(9, 9);" } as const;
@@ -17,6 +16,13 @@ export interface GoTurn {
   readonly friendly?: readonly number[];
 }
 
+export interface ColorScoring {
+  readonly territory: readonly number[];
+  readonly stones: readonly number[];
+  /** Rows select the capturing seat. Columns select the seat receiving points. */
+  readonly captures: readonly (readonly number[])[];
+}
+
 export interface GoConfig {
   readonly board: GraphDefinition;
   readonly cleg?: { readonly source: string; readonly seed: number | null };
@@ -24,11 +30,10 @@ export interface GoConfig {
   /** Hex colors in stone number order. Stone 1 uses the first entry. */
   readonly stones: readonly string[];
   readonly turns: readonly GoTurn[];
-  readonly stoneOwners?: readonly (readonly number[])[];
+  readonly scoring?: readonly ColorScoring[];
   readonly playerLimits?: readonly (readonly (number | null)[])[];
   readonly globalLimits?: readonly (number | null)[];
   readonly forcedPassOnly?: boolean;
-  readonly scoreRule?: ScoreRule;
   readonly komi?: readonly number[];
   readonly koRule?: KoRule;
   readonly allowSuicide?: boolean;
@@ -51,8 +56,21 @@ export interface GoDefinition {
   };
 }
 
-export function defaultStoneOwners(options: GoOptions): readonly (readonly number[])[] {
-  return options.stoneOwners ?? options.stones.map((_, color) => [color % options.seatCount]);
+export function areaScoring(seats: number, beneficiaries: readonly number[]): ColorScoring {
+  const weights = Array.from({ length: seats }, (_, seat) => Number(beneficiaries.includes(seat)));
+  return { territory: weights, stones: weights, captures: weights.map(() => Array<number>(seats).fill(0)) };
+}
+
+/** In two-seat territory scoring a removed stone is a prisoner of the other
+ * color. Both rows agree even if the user enables self-capture. */
+export const territoryScoring: readonly ColorScoring[] = [
+  { territory: [1, 0], stones: [0, 0], captures: [[0, 1], [0, 1]] },
+  { territory: [0, 1], stones: [0, 0], captures: [[1, 0], [1, 0]] },
+];
+
+export function defaultScoring(options: GoOptions): readonly ColorScoring[] {
+  const n = options.seatCount;
+  return options.scoring ?? options.stones.map((_, color) => areaScoring(n, [color % n]));
 }
 
 export function standardGoOptions(): GoOptions {

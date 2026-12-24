@@ -96,7 +96,11 @@ fn conditional_actions_use_the_same_best_weight() {
         2,
         json!({
             "stones":["#000000","#ffffff","#101010"],
-            "stoneOwners":[[0],[1],[]],
+            "scoring":[
+                {"stones":[1,0],"territory":[1,0],"captures":[[0,0],[0,0]]},
+                {"stones":[0,1],"territory":[0,1],"captures":[[0,0],[0,0]]},
+                {"stones":[0,0],"territory":[0,0],"captures":[[0,0],[0,0]]}
+            ],
             "turns":[{"player":0,"stones":[1,2,3],"protected":[3],"friendly":[3]},{"player":1,"stones":[2]}]
         }),
     );
