@@ -302,6 +302,8 @@ pub struct Prediction {
     pub pairwise_ahead: Vec<f32>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub utilities: Vec<f32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub scores: Vec<f32>,
 }
 
 impl Prediction {
@@ -309,9 +311,11 @@ impl Prediction {
         if self.sites.len() != vertices
             || self.extras.len() != outputs.extras.len()
             || self.utilities.len() != outputs.utilities.len()
+            || self.scores.len() != outputs.scores.len()
+            || !self.scores.iter().all(|x| x.is_finite())
             || !self.sites.iter().chain(&self.extras).all(|x| x.is_finite())
         {
-            return Err("Invalid neural policy or output shape.".into());
+            return Err("Invalid neural policy, scores or output shape.".into());
         }
         super::pairwise::validate(&self.pairwise_ahead, outputs.pairwise_ahead.len())?;
         // ONNX Runtime's float32 tanh can overshoot ±1 by two ULPs.

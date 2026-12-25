@@ -37,7 +37,7 @@ impl Log {
     pub fn validation(self, report: &Value, ownership: bool) {
         if let Some(held) = report.get("overall") {
             let mut extra = String::new();
-            for key in ["pairwiseAhead", "utility"] {
+            for key in ["pairwiseAhead", "utility", "score"] {
                 if let Some(value) = held.get(key) {
                     let _ = write!(extra, "   {key}={}", number(value, 5));
                 }
@@ -83,7 +83,13 @@ impl FitLog<'_> {
             ("progress", eta(seconds, fraction))
         };
         let mut heads = String::new();
-        for name in ["policy", "pairwiseAheadLoss", "utility", "ownership"] {
+        for name in [
+            "policy",
+            "pairwiseAheadLoss",
+            "utility",
+            "score",
+            "ownership",
+        ] {
             if name == "ownership" && self.cfg.ownership == 0. {
                 continue;
             }

@@ -85,10 +85,22 @@ export function showAnalysis(game: OpenGame, node: number, draft: readonly numbe
   if (report.recovery) {
     result.append(label("p", "After repeated retries the AI will play " + report.recovery.label + ".", "panel-note"));
   }
-  result.append(label("p", values.join(" · "), "ai-values"),
-    label("p", "Values range from −1 to +1. Higher is better for that seat. Moves show the acting player's estimate.", "panel-note"),
-    table(["Move", "Visits", "Value"], report.candidates.slice(0, 10)
-      .map(c => [c.label, String(c.visits), c.winsNow ? "Win" : score(c.values[actor])])));
+  result.append(label("p", values.join(" · "), "ai-values"));
+  if (report.scores) {
+    const points = report.scores.map((v, seat) => info.seats[seat] + " " + v.toFixed(2));
+    result.append(label("p", "Estimated scores · " + points.join(" · "), "ai-values"));
+  }
+  const moves = report.candidates.slice(0, 10);
+  const showScores = moves.some(c => c.scores);
+  const columns = ["Move", "Visits", "Value"];
+  if (showScores) columns.push("Score");
+  result.append(
+    label("p", "Values range from −1 to +1. Higher is better for that seat. Moves show the acting player's estimates.", "panel-note"),
+    table(columns, moves.map(c => {
+      const row = [c.label, String(c.visits), c.winsNow ? "Win" : score(c.values[actor])];
+      if (showScores) row.push(c.scores?.[actor].toFixed(2) ?? "—");
+      return row;
+    })));
   const actions = game.actions(node, draft);
   const names = new Map(actions.options.map(option => [option.action, option.label]));
   const finish = finishLabel(actions);

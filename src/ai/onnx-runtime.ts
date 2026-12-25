@@ -69,15 +69,16 @@ export class Network implements Predictor {
       this.backend = await create(this.model, false);
       result = await run();
     }
-    const scores = (name: string) => {
+    const read = (name: string) => {
       const tensor = result[name];
       if (tensor?.type !== "float32") throw new Error(`Invalid neural output '${name}'.`);
       return Array.from(tensor.data as Float32Array);
     };
     return {
-      sites: scores("sites"), extras: scores("extras"),
-      ...(result.pairwiseAhead && { pairwiseAhead: scores("pairwiseAhead") }),
-      ...(result.utilities && { utilities: scores("utilities") }),
+      sites: read("sites"), extras: read("extras"),
+      ...(result.pairwiseAhead && { pairwiseAhead: read("pairwiseAhead") }),
+      ...(result.utilities && { utilities: read("utilities") }),
+      ...(result.scores && { scores: read("scores") }),
     };
   }
 }

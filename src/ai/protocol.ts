@@ -59,10 +59,15 @@ export interface Evaluation extends Estimates {
 
 export type ReportProgress = (update: Evaluation) => void;
 
-export interface Candidate extends EvaluatedMove {
+/** Native estimates use fixed seat order. Scores are final points in game units. */
+interface SeatEstimates {
+  readonly values: readonly number[];
+  readonly scores?: readonly number[];
+}
+
+export interface Candidate extends EvaluatedMove, SeatEstimates {
   readonly winsNow: boolean;
   readonly visits: number;
-  readonly values: readonly number[];
 }
 
 export interface Ownership {
@@ -71,12 +76,11 @@ export interface Ownership {
 }
 
 /** Native MCTS also supplies a complete policy from which Boards can sample. */
-export interface Analysis extends Evaluation {
+export interface Analysis extends Evaluation, SeatEstimates {
   readonly recovery?: MoveChoice;
   readonly visits: number;
   readonly reusedVisits: number;
   readonly nodes: number;
-  readonly values: readonly number[];
   readonly candidates: readonly Candidate[];
   readonly line: readonly (MoveChoice & { readonly actor: number; readonly visits: number })[];
   readonly policy: readonly { readonly action: number; readonly visits: number; readonly prior: number }[];

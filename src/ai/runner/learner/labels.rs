@@ -43,6 +43,17 @@ pub(super) fn append(
                 "weight" => buffer.extend(decision.weight().to_le_bytes()),
                 "pairwiseAhead" => floats(buffer, &pick.game.terminal.pairwise_ahead),
                 "utilities" => floats(buffer, &pick.game.terminal.utilities),
+                "scoreScale" => buffer.extend(pick.game.score_scale.to_le_bytes()),
+                "scores" if pick.game.score_scale == 0. => {
+                    buffer.resize(buffer.len() + 4 * port.dims[0], 0)
+                }
+                "scores" => buffer.extend(
+                    pick.game
+                        .terminal
+                        .scores
+                        .iter()
+                        .flat_map(|&x| (x as f32).to_le_bytes()),
+                ),
                 "temporal" => floats(buffer, &decision.temporal),
                 "owner" => indices(buffer, &pick.game.owner),
                 "graph" => {

@@ -29,7 +29,7 @@ class Pointwise(nn.Module):
     def forward(self, nodes, context, sources, targets, degree, graph, sizes, *, ownership=True, temporal=True):
         h = self.hidden(vertex_inputs(nodes, context, graph)).relu()
         board = sum_rows(h, graph, sizes) / sizes.sqrt()
-        return self.heads(board, self.policy(h).flatten(), sizes * 0, temporal=temporal)
+        return self.heads(board, self.policy(h).flatten(), sizes * 0, sizes, temporal=temporal)
 
 
 def pool(rows, graph, sizes):
@@ -73,7 +73,7 @@ class GraphNetwork(nn.Module):
             h = block(h, sources, targets, degree, graph, sizes)
         board = pool(h, graph, sizes)
         labels = self.ownership(h) if ownership and self.ownership is not None else None
-        return self.heads(board, self.policy(h).flatten(), self.extras(board), temporal=temporal, ownership=labels)
+        return self.heads(board, self.policy(h).flatten(), self.extras(board), sizes, temporal=temporal, ownership=labels)
 
 
 class Inference(nn.Module):

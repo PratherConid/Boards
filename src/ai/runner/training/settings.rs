@@ -77,6 +77,7 @@ pub struct Training {
     pub learning_rate: f64,
     pub decay: f64,
     pub average_decay: f64,
+    pub policy_log_factor: f64,
     pub ownership: f64,
     pub surprise: bool,
     pub validation: f64,
@@ -122,7 +123,8 @@ impl Settings {
                 "savesEvery":8,
                 "minRows":2048, "taperWindowScale":50000., "taperWindowExponent":0.65,
                 "expandWindowPerRow":0.4,
-                "learningRate":0.001, "decay":0.998, "averageDecay":0.98, "ownership":1., "surprise":false,
+                "learningRate":0.001, "decay":0.998, "averageDecay":0.98,
+                "policyLogFactor":8., "ownership":1., "surprise":false,
                 "validation":0.15, "sampleBy":"decision",
                 "valueTargets":"blend", "augmentGrid":false
             }),
@@ -170,6 +172,9 @@ impl Settings {
             || t.expand_window_per_row < 0.
         {
             return Err("minRows, taperWindowScale and taperWindowExponent must be positive. expandWindowPerRow must be nonnegative.".into());
+        }
+        if !t.policy_log_factor.is_finite() || t.policy_log_factor <= 1. {
+            return Err("training.policyLogFactor must be finite and greater than 1.".into());
         }
         if !(0.0..1.).contains(&t.validation)
             || !(0.0..1.).contains(&t.average_decay)
@@ -229,6 +234,7 @@ fn training_defaults_do_not_depend_on_iteration_size() {
         ),
         (50000., 0.65, 0.4)
     );
+    assert_eq!(t.policy_log_factor, 8.);
     assert_eq!((t.learning_rate, t.decay, t.ownership), (0.001, 0.998, 1.));
     assert!(t.sample_by == SampleBy::Decision && t.value_targets == ValueTargets::Blend);
 }

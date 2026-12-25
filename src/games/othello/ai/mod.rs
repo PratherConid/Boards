@@ -81,8 +81,8 @@ impl Evaluate for Othello {
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     fn terminal_data(&self, p: &Position<Discs>) -> crate::ai::TerminalData {
         crate::ai::TerminalData {
-            ownership: None,
             counts: vec![("counts", p.state.scores.to_vec())],
+            ..Default::default()
         }
     }
 

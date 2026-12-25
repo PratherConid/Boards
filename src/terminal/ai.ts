@@ -117,10 +117,15 @@ export class TerminalAI {
     const actor = game.actor(node)!;
     console.log(`${report.visits} visits · ${report.reusedVisits} reused` + (cached ? " · cached" : ""));
     console.log(report.values.map((value, seat) => game.info.seats[seat] + " " + value.toFixed(3)).join(" · "));
+    if (report.scores) {
+      const points = report.scores.map((value, seat) => game.info.seats[seat] + " " + value.toFixed(2));
+      console.log("Estimated scores · " + points.join(" · "));
+    }
     if (report.recovery) console.log("After repeated retries the AI will play " + report.recovery.label);
     if (report.line.length > 1) console.log("Suggested line   " + report.line.map(step => step.label).join(" → "));
     for (const c of report.candidates.slice(0, 10)) {
-      console.log(`${c.label} · ${c.visits} visits · ${c.values[actor].toFixed(3)}`);
+      const points = c.scores ? " · " + c.scores[actor].toFixed(2) + " points" : "";
+      console.log(`${c.label} · ${c.visits} visits · ${c.values[actor].toFixed(3)}${points}`);
     }
   }
 }

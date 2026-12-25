@@ -4,7 +4,7 @@ use super::{Go, State};
 use crate::{
     ai::{
         pairwise::{self, exact, pairs},
-        Estimate, Forecast, Payoff, Utility, WinLoss,
+        Estimate, Forecast, Utility, WinLoss,
     },
     game::{Game, Outcome, Position, Termination},
     Id, Result,
@@ -38,6 +38,10 @@ fn multiplier<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<f64
     Ok(value)
 }
 
+pub(super) fn scored(result: &Outcome) -> bool {
+    matches!(result.kind, Termination::Passes | Termination::MoveLimit)
+}
+
 pub trait GoScores: Game {
     fn final_scores(&self, p: &Position<Self::State>) -> Vec<f64>;
 }
@@ -55,7 +59,8 @@ pub(super) fn forecast(scores: Vec<f64>, lead: impl Fn(f64) -> f32) -> Forecast 
         .collect();
     Forecast {
         pairwise_ahead,
-        payoff: Payoff::Scores(scores),
+        scores,
+        ..Forecast::default()
     }
 }
 
@@ -71,12 +76,11 @@ impl GoUtility {
     ) -> Estimate {
         let Forecast {
             pairwise_ahead: mut ranks,
-            payoff,
+            utilities: mut predicted,
+            scores,
         } = forecast;
-        if resigned.is_empty() {
-            if let Payoff::Utilities(values) = payoff {
-                return Estimate::projected(values, ranks);
-            }
+        if resigned.is_empty() && !predicted.is_empty() {
+            return Estimate::projected(predicted, ranks).with_scores(scores);
         }
         let k = (seats - 1) as f64;
         let weight = self.static_utility_multiplier;
@@ -90,21 +94,16 @@ impl GoUtility {
             if !order.is_empty() && (order[a] < seats || order[b] < seats) {
                 // A resignation fixes the result but has no point margin.
                 *rank = exact(order[a].cmp(&order[b]));
-            } else {
-                match &payoff {
-                    Payoff::Utilities(_) => continue, // Already included in the prediction.
-                    Payoff::Scores(scores) if weight > 0. => {
-                        margin = std::f64::consts::FRAC_2_PI
-                            * libm::atan((scores[a] - scores[b]) / scale);
-                    }
-                    _ => {}
-                }
+            } else if !predicted.is_empty() {
+                continue; // Direct utility already includes every unresolved comparison.
+            } else if !scores.is_empty() && weight > 0. {
+                margin = std::f64::consts::FRAC_2_PI * libm::atan((scores[a] - scores[b]) / scale);
             }
             let advantage = rank_weight * f64::from(rank[0] - rank[2]) + static_weight * margin;
             sums[a] += advantage;
             sums[b] -= advantage;
         }
-        let utilities = if let Payoff::Utilities(mut predicted) = payoff {
+        let utilities = if !predicted.is_empty() {
             // Each unresolved opponent can change the fixed contribution by
             // at most 1/k. A resigned seat has no unresolved comparisons.
             let remaining = (k - resigned.len() as f64) / k;
@@ -116,7 +115,7 @@ impl GoUtility {
         } else {
             sums.into_iter().map(|sum| sum as f32).collect()
         };
-        Estimate::projected(utilities, ranks)
+        Estimate::projected(utilities, ranks).with_scores(scores)
     }
 
     fn resignation_order(&self, seats: usize, resigned: &[Id]) -> Vec<usize> {
@@ -137,39 +136,41 @@ impl<G: GoScores> Utility<G> for GoUtility {
     fn project(&self, game: &G, p: &Position<G::State>, forecast: Forecast) -> Result<Estimate> {
         let seats = game.info().seats.len();
         pairwise::validate(&forecast.pairwise_ahead, pairwise::count(seats))?;
-        if seats == 1 {
-            // No comparison can predict a lead. Exact terminal results still come from the rules.
-            return Ok(Estimate::projected(vec![0.], vec![]));
+        let scores = &forecast.scores;
+        if !scores.is_empty() && (scores.len() != seats || !scores.iter().all(|x| x.is_finite())) {
+            return Err("Invalid Go score estimates.".into());
         }
-        match &forecast.payoff {
-            Payoff::Scores(points)
-                if points.len() != seats || !points.iter().all(|x| x.is_finite()) =>
-            {
-                return Err("Invalid Go score estimates.".into())
-            }
-            Payoff::Utilities(u)
-                if u.len() != seats || !u.iter().all(|x| (-1.0..=1.0).contains(x)) =>
-            {
-                return Err("Invalid Go utility predictions.".into())
-            }
-            _ => {}
+        let u = &forecast.utilities;
+        if !u.is_empty() && (u.len() != seats || !u.iter().all(|x| (-1.0..=1.0).contains(x))) {
+            return Err("Invalid Go utility predictions.".into());
+        }
+        if seats == 1 {
+            // A solo board still has points, even though there is no pair to compare.
+            return Ok(Estimate::projected(vec![0.], vec![]).with_scores(forecast.scores));
         }
         Ok(self.combine(seats, game.info().board.len(), game.resigned(p), forecast))
     }
 
     fn terminal(&self, game: &G, p: &Position<G::State>, result: &Outcome) -> Estimate {
         let seats = game.info().seats.len();
-        if seats == 1 {
-            return WinLoss {}.terminal(game, p, result);
-        }
-        let scores = match result.kind {
-            Termination::Passes | Termination::MoveLimit => game.final_scores(p),
-            // A draw ties the remaining seats. Resignations and timeouts have
-            // at most one remaining seat and need no board score.
-            _ => vec![0.; seats],
+        let scores = if scored(result) {
+            game.final_scores(p)
+        } else {
+            vec![]
         };
+        if seats == 1 {
+            return WinLoss {}.terminal(game, p, result).with_scores(scores);
+        }
+        // Without a board score the active seats tie and resignation order
+        // determines the remaining comparisons.
         let ranks = pairs(seats)
-            .flat_map(|(a, b)| exact(scores[a].partial_cmp(&scores[b]).expect("finite Go scores")))
+            .flat_map(|(a, b)| {
+                exact(if scores.is_empty() {
+                    std::cmp::Ordering::Equal
+                } else {
+                    scores[a].partial_cmp(&scores[b]).expect("finite Go scores")
+                })
+            })
             .collect();
         self.combine(
             seats,
@@ -177,7 +178,8 @@ impl<G: GoScores> Utility<G> for GoUtility {
             game.resigned(p),
             Forecast {
                 pairwise_ahead: ranks,
-                payoff: Payoff::Scores(scores),
+                scores,
+                ..Forecast::default()
             },
         )
     }

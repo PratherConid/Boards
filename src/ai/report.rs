@@ -1,4 +1,4 @@
-use super::{tree::Branch, Evaluate, Search};
+use super::{tree::Branch, utility::merge_scores, Evaluate, Search};
 use crate::{game::Position, moves::Choice, Id, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -61,6 +61,8 @@ pub struct Candidate {
     pub wins_now: bool,
     pub visits: u32,
     pub values: Vec<f32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scores: Vec<f64>,
 }
 
 #[derive(Serialize)]
@@ -89,6 +91,8 @@ pub struct Analysis {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery: Option<Choice>,
     pub values: Vec<f32>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub scores: Vec<f64>,
     pub candidates: Vec<Candidate>,
     pub policy: Vec<ActionStat>,
     pub line: Vec<Step>,
@@ -148,12 +152,19 @@ impl Search {
                     wins_now: matches!(next.branch, Branch::Terminal { winner: Some(seat) } if seat == actor),
                     visits: 0,
                     values: vec![0.; next.estimate.utilities.len()],
+                    scores: vec![],
                 });
             if candidate.visits == 0 || next.visits > self.nodes[candidate.path].visits {
                 candidate.path = child;
                 candidate.choice.selections = path.iter().copied().map(Id::from).collect();
             }
             candidate.visits += next.visits;
+            merge_scores(
+                &mut candidate.scores,
+                &next.estimate.scores,
+                next.visits,
+                candidate.visits,
+            );
             for (mean, &value) in candidate.values.iter_mut().zip(&next.estimate.utilities) {
                 *mean += (value - *mean) * next.visits as f32 / candidate.visits as f32;
             }
@@ -246,6 +257,7 @@ impl Search {
                 None
             },
             values: root.estimate.utilities.clone(),
+            scores: root.estimate.scores.clone(),
             line: self.principal_line(finish, &candidates[0]),
             candidates,
             policy,

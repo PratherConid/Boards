@@ -60,6 +60,7 @@ fn independent_workers_can_reply_out_of_order_to_the_same_search_thread() {
                 extras: vec![],
                 pairwise_ahead: vec![],
                 utilities: vec![],
+                scores: vec![],
             })])
         })
     });

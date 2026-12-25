@@ -13,7 +13,7 @@ use serde_json::json;
 
 #[test]
 fn go_compares_every_pair_and_preserves_known_resignations() {
-    use super::{Forecast, Payoff, Utility};
+    use super::{Forecast, Utility};
     use crate::{
         go::{Go, GoUtility},
         quantum::Quantum,
@@ -34,6 +34,7 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
     let margin = |gap: f64| std::f64::consts::FRAC_2_PI * (gap / 6.).atan();
     let expected = ((2. + (margin(1.) + margin(2.)) / 2.) / 3.) as f32;
     assert_eq!(result.utilities, [0., -expected, expected]);
+    assert_eq!(result.scores, [1., 0., 2.]);
     let doubled = GoUtility {
         static_utility_multiplier: 2.,
         ..Default::default()
@@ -64,17 +65,18 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
             &p,
             Forecast {
                 pairwise_ahead: values,
-                payoff: Payoff::Utilities(vec![0.6, 0.2, 1.]),
+                utilities: vec![0.6, 0.2, 1.],
+                scores: vec![1., 99., 50.],
             },
         )
         .unwrap();
     assert_eq!(estimate.utilities, [0.6, 0.2, -2. / 3.]);
+    assert_eq!(estimate.scores, [1., 99., 50.]);
     let p = q.timeout(&p, 0).unwrap();
     let end = p.result.as_ref().unwrap();
-    assert_eq!(
-        objective.terminal(&q, &p, end).utilities,
-        [-1. / 3., 2. / 3., -1. / 3.]
-    );
+    let result = objective.terminal(&q, &p, end);
+    assert!(result.scores.is_empty());
+    assert_eq!(result.utilities, [-1. / 3., 2. / 3., -1. / 3.]);
     let ordered = GoUtility {
         punish_early_resign: true,
         ..rank_only
@@ -263,6 +265,7 @@ fn saturated_onnx_utilities_allow_only_roundoff() {
         extras: vec![],
         pairwise_ahead: super::pairwise::channels(2),
         utilities: vec!["seat.0".into(), "seat.1".into()],
+        scores: vec!["seat.0".into(), "seat.1".into()],
         ownership: vec![],
     };
     let check = |pairwise_ahead, utilities| {
@@ -271,12 +274,21 @@ fn saturated_onnx_utilities_allow_only_roundoff() {
             extras: vec![],
             pairwise_ahead,
             utilities,
+            scores: vec![5.5, -2.],
         }
         .checked(&outputs, 1)
     };
     let x = 1. + 2. * f32::EPSILON;
     let prediction = check(vec![0., 1., 0.], vec![x, -x]).unwrap();
     assert_eq!(prediction.utilities, [1., -1.]);
+    assert_eq!(prediction.scores, [5.5, -2.]);
+    for scores in [vec![], vec![0.], vec![f32::INFINITY, 1.]] {
+        let bad = super::Prediction {
+            scores,
+            ..check(vec![0., 1., 0.], vec![0., 0.]).unwrap()
+        };
+        assert!(bad.checked(&outputs, 1).is_err());
+    }
     assert!(check(vec![0., 1., 0.], vec![]).is_err());
     for invalid in [vec![], vec![0.5], vec![0.5, 0.5, 0.5]] {
         assert!(check(invalid, vec![0., 0.]).is_err());

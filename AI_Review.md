@@ -71,7 +71,7 @@ Testing that admission rule requires the search-time prior or the measured surpr
 
 ### Whose result and which objective?
 
-[Boards’ Go utility](src/games/go/utility.rs) combines the rank and static components of [Goes’ pairwise utility](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/mcts/utility.cpp#L19-L61). The network predicts both pairwise ranks and each seat’s combined utility. An open question is whether predicting score margins as an auxiliary task improves the rank distributions. Hold search utility fixed to isolate that effect.
+[Boards’ Go utility](src/games/go/utility.rs) combines the rank and static components of [Goes’ pairwise utility](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/mcts/utility.cpp#L19-L61). The network predicts pairwise ranks, each seat’s utility and [each seat’s final points](training/Readme.md#how-training-examples-are-formed). Subtracting two point predictions gives an estimated margin. A separate loss on margins would ignore errors common to all seats. Test whether that objective improves rank predictions while keeping search utility fixed.
 
 ### Six policy predictions from two stored targets
 

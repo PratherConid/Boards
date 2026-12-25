@@ -51,7 +51,7 @@ fn clamp_scale(value: u64, width: usize) -> impl Iterator<Item = f32> {
     })
 }
 
-const ENCODER: &str = "go-graph-v11";
+const ENCODER: &str = "go-graph-v12";
 
 impl Go {
     pub(super) fn encoder(&self) -> Encoder<Self> {
@@ -99,15 +99,13 @@ fn layout(
     let mut ownership = vec!["neutral".into()];
     color_fields(&mut ownership, "stone", c.colors);
     color_fields(&mut ownership, "territory", c.colors);
+    let seats: Vec<_> = (0..c.seats).map(|i| format!("seat.{i}")).collect();
     let outputs = OutputLayout {
         extras,
         ownership,
         pairwise_ahead: crate::ai::pairwise::channels(c.seats),
-        utilities: if c.seats == 1 {
-            vec![]
-        } else {
-            (0..c.seats).map(|i| format!("seat.{i}")).collect()
-        },
+        utilities: if c.seats == 1 { vec![] } else { seats.clone() },
+        scores: seats,
     };
     Ok((encoding.contract(inputs, outputs), sites, context))
 }

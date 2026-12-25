@@ -154,9 +154,11 @@ impl Predictor {
         let extras = outputs.extras.len();
         let ranks = 3 * outputs.pairwise_ahead.len();
         let utilities = outputs.utilities.len();
+        let scores = outputs.scores.len();
         let rank_start = n + b * extras;
         let utility_start = rank_start + b * ranks;
-        let expected = (utility_start + b * utilities) * 4;
+        let score_start = utility_start + b * utilities;
+        let expected = (score_start + b * scores) * 4;
         let payload = self.0.exchange(expected)?;
         if payload.len() != expected {
             return Err("Prediction size does not match the batch.".into());
@@ -178,6 +180,7 @@ impl Predictor {
                     extras: slice(n + i * extras, extras),
                     pairwise_ahead: slice(rank_start + i * ranks, ranks),
                     utilities: slice(utility_start + i * utilities, utilities),
+                    scores: slice(score_start + i * scores, scores),
                 };
                 offset += vertices;
                 prediction.checked(outputs, vertices).map(T::from)

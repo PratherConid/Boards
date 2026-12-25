@@ -41,8 +41,6 @@ pub fn validation(learner: &mut Learner, window: &Window, batch_size: usize) -> 
                 for (key, values) in &losses {
                     *total.sums.entry(key.clone()).or_default() += values[i] * weight;
                 }
-                *total.sums.entry("uniformPolicy".into()).or_default() +=
-                    (row.policy.len() as f64).ln() * weight;
             }
         }
         Ok(())

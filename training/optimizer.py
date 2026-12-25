@@ -1,6 +1,7 @@
 """Stateful PyTorch operations. The caller supplies one batch and one update at a time."""
 
 from copy import deepcopy
+from math import log
 from pathlib import Path
 
 import torch
@@ -27,9 +28,10 @@ def save(path, state):
 
 
 class Learner:
-    def __init__(self, spec, device, seed, learning_rate, average_decay):
+    def __init__(self, spec, device, seed, learning_rate, average_decay, policy_log_factor):
         self.spec = spec
         self.device = device
+        self.policy_divisor = log(policy_log_factor)
         torch.manual_seed(seed)
         self.model = create_model(spec).to(device)
         self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=learning_rate, **ADAMW)
@@ -83,7 +85,7 @@ class Learner:
         self.optimizer.zero_grad(set_to_none=True)
         # An inactive ownership head must receive neither gradients nor AdamW decay.
         output = self.model(*batch.inputs, ownership=ownership > 0)
-        objective = batch.objective(output, value_targets, ownership, self.reference)
+        objective = batch.objective(output, value_targets, ownership, self.policy_divisor, self.reference)
         objective.loss.backward()
         norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), CLIP_NORM, error_if_nonfinite=True)
         self.optimizer.step()
@@ -101,7 +103,7 @@ class Learner:
     @torch.inference_mode()
     def evaluate(self, batch):
         output = self.inference_model.eval()(*batch.inputs)
-        losses = batch.losses(output, compare_final=True)
+        losses = batch.losses(output, self.policy_divisor, validation=True)
         # Transfer all per-row validation losses together.
         rows = torch.stack(tuple(losses.values())).cpu().tolist()
         return dict(zip(losses, rows, strict=True))

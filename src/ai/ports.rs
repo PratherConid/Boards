@@ -77,6 +77,7 @@ impl Ports {
                         "outputs.extras" => layout.outputs.extras.len(),
                         "outputs.pairwiseAhead" => layout.outputs.pairwise_ahead.len(),
                         "outputs.utilities" => layout.outputs.utilities.len(),
+                        "outputs.scores" => layout.outputs.scores.len(),
                         "horizons" => schema.horizons.len(),
                         "cells" => grid.as_ref().ok_or("Missing grid")?.cells,
                         "channels" => grid.as_ref().ok_or("Missing grid")?.channels,

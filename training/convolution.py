@@ -113,4 +113,4 @@ class GridNetwork(nn.Module):
         if self.board_features is not None:
             board = self.board_features(torch.cat(mask.mean_max(h), dim=1))
         labels = self.ownership(vertices) if ownership and self.ownership is not None else None
-        return self.heads(board, self.policy(vertices).flatten(), extras, temporal=temporal, ownership=labels)
+        return self.heads(board, self.policy(vertices).flatten(), extras, mask.count, temporal=temporal, ownership=labels)

@@ -156,6 +156,8 @@ export async function ai(page) {
   await click("#ai-analyze");
   await waitFor(`${status}.includes("8 visits")`);
   assert.equal(await evaluate(viewedNode), "0");
+  assert.match(await evaluate('document.querySelector("#ai-result").textContent'), /Estimated scores/);
+  assert.equal(await evaluate('document.querySelector("#ai-result th:last-child").textContent'), "Score");
   // Import an Othello network while playing Go, alongside an invalid file.
   await setupFields({ "ai-evaluator": "neural" });
   await importModels([{ name: "invalid", bytes: [0] }, modelA]);

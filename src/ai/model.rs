@@ -5,7 +5,7 @@ use crate::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub(super) const FORMAT: &str = "boards-model-v5";
+pub(super) const FORMAT: &str = "boards-model-v6";
 
 pub type EncoderOptions = serde_json::Map<String, Value>;
 
@@ -34,6 +34,8 @@ pub struct OutputLayout {
     /// A separate scalar per seat when outcome probabilities alone do not
     /// determine the utility. The model fixes the objective for these values.
     pub utilities: Vec<String>,
+    /// Final point totals in seat order. Independent of the search objective.
+    pub scores: Vec<String>,
     pub ownership: Vec<String>,
 }
 

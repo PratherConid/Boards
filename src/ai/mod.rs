@@ -46,4 +46,4 @@ pub(crate) use model::{Contract, InputLayout, ModelSpec, ModelTarget, OutputLayo
 pub(crate) use registry::{Descriptor, Registration, Registry};
 pub(crate) use search::Search;
 pub(crate) use tensors::{Features, Prediction};
-pub(crate) use utility::{Estimate, Forecast, Payoff, Utility, WinLoss};
+pub(crate) use utility::{Estimate, Forecast, Utility, WinLoss};

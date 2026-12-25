@@ -141,21 +141,29 @@ impl GameOperation for Replay<'_> {
         audit.finish()?;
         let result = p.result.as_ref().ok_or("Unfinished record.")?;
         let terminal = utility.terminal(&game, &p, result);
+        let labels = game.terminal_data(&p);
         if r.plies != p.ply
             || r.result.as_ref() != Some(result)
             || r.utilities != terminal.utilities
-            || r.ownership != game.terminal_data(&p).ownership
+            || r.ownership != labels.ownership
         {
             return Err("Terminal result, utility or labels do not match the replay.".into());
         }
         let Some(bound) = encoding else {
             return Ok(None);
         };
+        if labels.score_scale > 0.
+            && (terminal.scores.len() != bound.contract.layout.outputs.scores.len()
+                || terminal.scores.iter().any(|&x| !(x as f32).is_finite()))
+        {
+            return Err("Invalid terminal scores for the learner.".into());
+        }
         let board = &game.info().board;
         Ok(Some(Decoded {
             game: GameRecord::finish(
                 r,
                 terminal,
+                labels.score_scale,
                 StaticInputs::new(board, bound.contract.grid.as_ref())?,
                 groups,
             ),

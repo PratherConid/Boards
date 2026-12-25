@@ -52,7 +52,8 @@ export class AnalysisCache {
     const name = keyOf(key, hasPolicy(report) ? report : undefined);
     if (!name) return;
     const size = (report.ownership?.points.length ?? 0) + (hasPolicy(report)
-      ? report.policy.length + report.candidates.reduce((n, c) => n + c.selections.length + c.values.length + 1, 0)
+      ? report.policy.length + report.values.length + (report.scores?.length ?? 0)
+        + report.candidates.reduce((n, c) => n + c.selections.length + c.values.length + (c.scores?.length ?? 0) + 1, 0)
       : report.candidates.reduce((n, c) => n + c.selections.length + (c.pv?.length ?? 0) + 1, 0));
     const cache = this.games.get(key.game) ?? { size: 0, entries: new Map<string, Entry>() };
     const { entries } = cache;

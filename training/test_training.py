@@ -2,6 +2,7 @@
 
 import copy
 import json
+from math import log
 
 from runtime import ROOT, bootstrap, inside
 from test_support import RunnerCase, lines, load, metrics, save, small_go, trajectory
@@ -23,7 +24,7 @@ from ports import input_names
 class Training(RunnerCase):
     def test_mixed_graphs_are_independent_and_equivariant(self):
         layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
-                  "outputs": {"extras": ["finish"], "pairwiseAhead": ["pair.0.1"], "utilities": [], "ownership": []}}
+                  "outputs": {"extras": ["finish"], "pairwiseAhead": ["pair.0.1"], "utilities": [], "scores": [], "ownership": []}}
         torch.manual_seed(27)
         network = GraphNetwork(layout, 16, 2, False).eval()
         inputs = sample(layout["inputs"], (1, 4, 2))
@@ -50,7 +51,7 @@ class Training(RunnerCase):
         cfg["network"] = resolve(dict(cfg["network"], width=1, kernelSize=5), cfg["grid"],
                                  ownership=False, temporal=False)
         cfg["layout"] = {"inputs": {"vertex": ["x"], "global": ["turn"]},
-                         "outputs": {"extras": ["finish"], "pairwiseAhead": ["pair.0.1"], "utilities": [], "ownership": []}}
+                         "outputs": {"extras": ["finish"], "pairwiseAhead": ["pair.0.1"], "utilities": [], "scores": [], "ownership": []}}
         model = create_model(cfg)
         with torch.no_grad():
             model.conv_spatial.weight.zero_()
@@ -107,7 +108,7 @@ class Training(RunnerCase):
     def test_grid_slots_preserve_vertices_and_isolate_boards(self):
         layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
                   "outputs": {"extras": ["stone", "finish"], "pairwiseAhead": ["pair.0.1"],
-                              "utilities": [], "ownership": ["empty", "a", "b"]}}
+                              "utilities": [], "scores": [], "ownership": ["empty", "a", "b"]}}
         for sides in ([5, 3], [2, 3, 6]):
             with self.subTest(sides=sides):
                 grid = dict(sideLens=sides, embedScale=1, connPx=2)
@@ -208,28 +209,53 @@ class Training(RunnerCase):
         cfg = small_go()
         layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
                   "outputs": {"extras": ["finish"], "pairwiseAhead": ["ab", "ac", "bc"],
-                              "utilities": ["a", "b", "c"],
-                              "ownership": ["empty", "a", "b"]}}
+                              "utilities": ["a", "b", "c"], "scores": ["a", "b", "c"],
+                              "ownership": ["empty", "stone.a", "stone.b", "territory.a", "territory.b"]}}
         spec = dict(layout=layout, network=dict(cfg["network"], auxiliary=True, temporal=True))
         model = create_model(spec)
         inputs = dict(zip(input_names(spec), probe(spec, (3, 4)), strict=True))
-        batch = Batch(inputs, dict(legal=torch.tensor([0, 7, 4, 6]), sample=torch.tensor([0, 0, 1, 1]),
-                                   target=torch.full((4,), 0.5), weight=torch.ones(2),
+        batch = Batch(inputs, dict(legal=torch.tensor([0, 7, 4, 5, 6]), sample=torch.tensor([0, 0, 1, 1, 1]),
+                                   target=torch.tensor([0.5, 0.5, 0.5, 0., 0.5]), weight=torch.ones(2),
                                    pairwiseAhead=torch.eye(3).repeat(2, 1, 1), temporal=torch.full((2, 3, 3, 3), 1/3),
                                    utilities=torch.tensor([[0.9, -0.2, -0.7], [-0.3, 0.7, -0.4]]),
+                                   scores=torch.tensor([[3.5, -1., 0.], [0., 0., 0.]]),
+                                   scoreScale=torch.tensor([2/3, 0.]),
                                    owner=torch.zeros(7, dtype=torch.long)))
         output = model(*batch.inputs)
+        divisor = log(8)
+        # Count every legal action, including the zero-target site and the extra action.
+        uniform = output._replace(sites=torch.zeros_like(output.sites), extras=torch.zeros_like(output.extras))
+        validation = batch.losses(uniform, divisor, validation=True)
+        expected = torch.tensor([log(2) / divisor, log(3) / divisor])
+        torch.testing.assert_close(validation["policy"], expected)
+        torch.testing.assert_close(validation["uniformPolicy"], expected)
+        losses = batch.losses(output, divisor)
         probabilities = output.inference()[2]
         torch.testing.assert_close(probabilities.sum(-1), torch.ones(2, 3))
         expected = -probabilities.diagonal(dim1=1, dim2=2).log().mean(1)
-        torch.testing.assert_close(batch.losses(output)["pairwiseAhead"], expected)
+        torch.testing.assert_close(losses["pairwiseAhead"], expected)
         self.assertEqual(output.utilities.shape, (2, 3))
         self.assertTrue((output.utilities.abs() <= 1).all())
         expected = (output.utilities - batch.utilities).square().mean(1)
-        torch.testing.assert_close(batch.losses(output)["utility"], expected)
+        torch.testing.assert_close(losses["utility"], expected)
+        # Two colors, three seats, three sites. The second row has no scored result.
+        error = (output.scores[0] - batch.scores[0]) * (2 / 3)
+        torch.testing.assert_close(losses["score"][0], error.square().sum())
+        self.assertEqual(losses["score"][1].item(), 0)
+        for classes in (3, 5):
+            uniform = output._replace(ownership=torch.zeros(batch.owner.numel(), classes))
+            torch.testing.assert_close(batch.losses(uniform, divisor)["ownership"], torch.ones(2))
+        output.scores.retain_grad()
+        output.sites.retain_grad()
+        output.extras.retain_grad()
         output.utilities.retain_grad()
         output.temporal.retain_grad()
-        batch.objective(output, "separate", 0.2).loss.backward()
+        batch.objective(output, "separate", 0.2, divisor).loss.backward()
+        expected = (batch.log_probs(output).exp() - batch.target) / (batch.count * divisor)
+        gradient = torch.cat((output.sites.grad, output.extras.grad.flatten()))
+        torch.testing.assert_close(gradient[batch.legal], expected)
+        torch.testing.assert_close(output.scores.grad[0], error * (2 / 3))
+        torch.testing.assert_close(output.scores.grad[1], torch.zeros(3))
         torch.testing.assert_close(output.utilities.grad, (output.utilities - batch.utilities) / 3)
         self.assertTrue((output.temporal.grad.abs().sum(dim=(0, 2, 3)) > 0).all())
         serving = model(*batch.inputs, ownership=False, temporal=False)
@@ -237,8 +263,9 @@ class Training(RunnerCase):
         self.assertIsNone(serving.temporal)
         torch.testing.assert_close(serving.pairwise_ahead, output.pairwise_ahead)
         torch.testing.assert_close(serving.utilities, output.utilities)
+        torch.testing.assert_close(serving.scores, output.scores)
         with self.assertRaisesRegex(ValueError, "pairwiseAhead"):
-            batch.losses(output._replace(pairwise_ahead=output.pairwise_ahead[:, :1]))
+            batch.losses(output._replace(pairwise_ahead=output.pairwise_ahead[:, :1]), divisor)
         mask = torch.ones(output[0].numel() + output[1].numel(), dtype=torch.bool)
         mask[batch.legal] = False
         self.assertTrue(mask.any())
@@ -330,12 +357,14 @@ class Training(RunnerCase):
         cfg["search"].update(games=2, visits=2)
         run = self.train("solo", cfg, "--iterations", 2)
         self.assertFalse(load(run / "run.json")["spec"]["network"]["temporal"])
-        self.assertEqual(set(metrics(run, 2)["training"]["headSums"]), {"policy", "ownership"})
+        self.assertEqual(set(metrics(run, 2)["training"]["headSums"]), {"policy", "score", "ownership"})
         summary = self.invoke("replay", "--input", trajectory(run, 2), "--features", "--learner", run / "run.json")
         replay = json.loads(summary.splitlines()[0])
         heads = replay["contract"]["layout"]["outputs"]
         self.assertEqual(heads["pairwiseAhead"], [])
         self.assertEqual(heads["utilities"], [])
+        self.assertEqual(heads["scores"], ["seat.0"])
+        self.assertEqual(len(replay["scores"]), 1)
         self.assertEqual(replay["pairwiseAhead"], [])
         self.assertEqual(len(replay["utilities"]), 1)  # The rules still score the game.
         check_transport(self, run / "models/000002", [replay_inputs(replay)])
@@ -367,7 +396,7 @@ class Training(RunnerCase):
         spec = load(run / "run.json")["spec"]
         self.assertEqual(spec["layout"]["inputs"]["global"], ["actor"])
         self.assertEqual(spec["layout"]["outputs"], dict(extras=["finish"], pairwiseAhead=["pair.0.1"],
-                                                        utilities=[], ownership=[]))
+                                                        utilities=[], scores=[], ownership=[]))
         replay = json.loads(self.invoke("replay", "--input", trajectory(run, 2), "--features"))
         self.assertEqual({f["context"][0] for f in replay["features"]}, {0, 1})
         check_transport(self, run / "models/000002", [replay_inputs(replay)])

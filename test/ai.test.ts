@@ -74,6 +74,13 @@ test("search stays outside the recorded tree and returns complete legal moves in
       assert.equal(report.ownership?.samples, 12);
       assert.equal(report.ownership.points.length, game.info.board.vertices.length);
     } else if (config.game !== "quantum-go") assert.equal(report.ownership, undefined);
+    if (config.game === "go" || config.game === "quantum-go") {
+      assert.equal(report.scores?.length, game.info.seats.length);
+      for (const [seat, points] of report.scores.entries()) {
+        const sum = report.candidates.reduce((total, c) => total + c.visits * c.scores![seat], 0);
+        assert.ok(Math.abs(points - sum / report.visits) < 1e-6);
+      }
+    } else assert.equal(report.scores, undefined);
     assert.equal(game.size, 1, config.game);
     assert.deepEqual(game.info.samplers, config.game === "go" ? ["random", "random-no-eye-fill"] : ["random"]);
     assert.ok(game.info.evaluators.every(e => !game.info.samplers.includes(e.id)));

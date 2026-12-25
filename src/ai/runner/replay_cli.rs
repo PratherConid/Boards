@@ -135,6 +135,10 @@ fn write_summary(
         summary.serialize_entry("contract", &decoded.contract)?;
         let pairs = &decoded.game.terminal.pairwise_ahead;
         summary.serialize_entry("pairwiseAhead", pairs)?;
+        if !decoded.game.terminal.scores.is_empty() {
+            summary.serialize_entry("scores", &decoded.game.terminal.scores)?;
+            summary.serialize_entry("scoreScale", &decoded.game.score_scale)?;
+        }
         let mut features = vec![];
         let mut temporal = vec![vec![]; horizons().len()];
         for decision in &decoded.game.decisions {

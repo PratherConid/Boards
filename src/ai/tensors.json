@@ -21,13 +21,15 @@
     {"name":"sample", "dtype":"int64", "axis":"actions", "dims":[]},
     {"name":"target", "dtype":"float32", "axis":"actions", "dims":[]},
     {"name":"weight", "dtype":"float32", "axis":"boards", "dims":[]},
+    {"name":"scoreScale", "dtype":"float32", "axis":"boards", "dims":[]},
     {"name":"owner", "dtype":"int64", "axis":"vertices", "dims":[]},
     {"name":"temporal", "dtype":"float32", "axis":"boards", "dims":["horizons","outputs.pairwiseAhead",3]}
   ],
   "horizons": [["valueLong", 0.176], ["valueMedium", 0.056], ["valueShort", 0.016]],
   "boardHeads": [
     {"name":"pairwiseAhead", "dtype":"float32", "axis":"boards", "dims":["outputs.pairwiseAhead",3]},
-    {"name":"utilities", "dtype":"float32", "axis":"boards", "dims":["outputs.utilities"]}
+    {"name":"utilities", "dtype":"float32", "axis":"boards", "dims":["outputs.utilities"]},
+    {"name":"scores", "dtype":"float32", "axis":"boards", "dims":["outputs.scores"]}
   ],
   "policy": [
     {"name":"sites", "dtype":"float32", "axis":"vertices", "dims":[]},

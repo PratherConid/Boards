@@ -101,6 +101,10 @@ struct TrainingArgs {
     #[arg(long = "training-batch", value_name = "N")]
     #[serde(skip_serializing_if = "Option::is_none")]
     batch: Option<std::num::NonZeroUsize>,
+    /// Divide policy cross-entropy by ln(T). T is the typical choice count (default 8, must exceed 1).
+    #[arg(long, value_name = "T")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    policy_log_factor: Option<f64>,
 }
 
 #[derive(clap::Args, serde::Serialize)]

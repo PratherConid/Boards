@@ -1,6 +1,7 @@
 """Mixed-size training batches, with sparse legal actions and per-decision loss."""
 
 from dataclasses import dataclass
+from math import log
 
 import torch
 import torch.nn.functional as F
@@ -36,6 +37,8 @@ class Batch:
         self.weight = labels["weight"]
         self.pairwise_ahead = labels.get("pairwiseAhead")
         self.utilities = labels.get("utilities")
+        self.scores = labels.get("scores")
+        self.score_scale = labels.get("scoreScale")
         self.temporal = labels.get("temporal")
         self.owner = labels["owner"]
 
@@ -51,19 +54,31 @@ class Batch:
         normalizer = self.reduce(centered.exp(), self.sample).log()
         return centered - normalizer[self.sample]
 
-    def losses(self, output: Predictions, *, compare_final=False):
-        policy = self.reduce(-self.target * self.log_probs(output), self.sample)
+    def losses(self, output: Predictions, policy_divisor, *, validation=False):
+        policy = self.reduce(-self.target * self.log_probs(output), self.sample) / policy_divisor
         ownership = torch.zeros_like(policy)
         if output.ownership is not None:
             loss = F.cross_entropy(output.ownership, self.owner, reduction="none", ignore_index=-1)
-            ownership = self.reduce(loss, self.graph) / self.sizes
+            # Normalize by the cross-entropy of a uniform ownership prediction.
+            ownership = self.reduce(loss, self.graph) / (self.sizes * log(output.ownership.shape[-1]))
         losses = dict(policy=policy, ownership=ownership)
+        if validation:
+            legal_count = self.reduce(torch.ones_like(self.target), self.sample)
+            losses["uniformPolicy"] = legal_count.log() / policy_divisor
         if (output.utilities is None) != (self.utilities is None):
             raise ValueError("Utility head and targets disagree")
         if output.utilities is not None:
             if output.utilities.shape != self.utilities.shape:
                 raise ValueError("Utility head and targets have different shapes")
             losses["utility"] = (output.utilities - self.utilities).square().mean(dim=-1)
+        if (output.scores is None) != (self.scores is None):
+            raise ValueError("Score head and targets disagree")
+        if output.scores is not None:
+            if (output.scores.shape != self.scores.shape or self.score_scale is None
+                    or self.score_scale.shape != self.sizes.shape):
+                raise ValueError("Score head, targets and scales have incompatible shapes")
+            errors = (output.scores - self.scores) * self.score_scale[:, None]
+            losses["score"] = errors.square().sum(dim=-1)
         if (output.pairwise_ahead is None) != (self.pairwise_ahead is None):
             raise ValueError("pairwiseAhead head and targets disagree")
         if output.pairwise_ahead is not None:
@@ -71,7 +86,7 @@ class Batch:
         if output.temporal is not None:
             errors = pairwise_loss(output.temporal, self.temporal)
             losses.update(zip(HORIZONS, errors.unbind(1), strict=True))
-            if compare_final:
+            if validation:
                 targets = self.pairwise_ahead.unsqueeze(1).expand_as(output.temporal)
                 final = pairwise_loss(output.temporal, targets)
                 losses.update((name + "Final", err) for name, err in zip(HORIZONS, final.unbind(1), strict=True))
@@ -87,14 +102,15 @@ class Batch:
             return pairwise_loss(output.pairwise_ahead, target)
         return losses["pairwiseAhead"]
 
-    def objective(self, output: Predictions, value_targets, ownership, reference=None):
-        losses = self.losses(output)
+    def objective(self, output: Predictions, value_targets, ownership, policy_divisor, reference=None):
+        losses = self.losses(output, policy_divisor)
         combined = losses["policy"] + ownership * losses["ownership"]
         if output.pairwise_ahead is not None:
             losses["pairwiseAheadLoss"] = self.pairwise_objective(output, losses, value_targets)
             combined = combined + losses["pairwiseAheadLoss"]
-        if "utility" in losses:
-            combined = combined + losses["utility"]
+        for head in ("utility", "score"):
+            if head in losses:
+                combined = combined + losses[head]
         weights = self.weight
         if reference is not None:
             with torch.no_grad():

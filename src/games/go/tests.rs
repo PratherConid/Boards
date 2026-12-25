@@ -1,5 +1,5 @@
 use super::{algo::Captured, id_set::IdSet, *};
-use crate::{graph::Graph, Id};
+use crate::{ai::Utility, graph::Graph, Id};
 use std::collections::BTreeSet;
 
 pub(super) fn board(size: usize, edges: &[[usize; 2]]) -> Value {
@@ -208,8 +208,10 @@ fn scoring_combines_color_counts_with_the_capturing_seats_row() {
     let end = play(&go, &go.initial().unwrap(), &[1]);
     // One black stone, two points of black territory, one white stone taken by seat 0.
     assert_eq!(end.state.world.captures, [[0, 0], [1, 0]]);
-    assert_eq!(go.core.score(&end.state.world).seats, [5.25, 6.]);
-    assert_eq!(end.result.unwrap().winners, [Id::from(1usize)]);
+    let result = end.result.as_ref().unwrap();
+    assert_eq!(result.winners, [Id::from(1usize)]);
+    let target = GoUtility::default().terminal(&go, &end, result);
+    assert_eq!(target.scores, [5.25, 6.]);
 
     config["scoring"][1]["captures"][0] = json!([1]);
     assert!(Go::new(config).is_err());

@@ -98,6 +98,7 @@ fn create(session: Session, spec: &Value, contract: &Contract, cfg: &Settings) -
         cfg.model_seed,
         cfg.training.learning_rate,
         cfg.training.average_decay,
+        cfg.training.policy_log_factor,
     )?)
 }
 

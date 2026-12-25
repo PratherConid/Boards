@@ -66,11 +66,13 @@ impl<G: Game> MoveSampler<G> {
 }
 
 /// A game can derive supervision and final counts in the same scoring pass.
-/// Only ownership is a training target. Counts are for live diagnostics.
+/// The game owns the scale of point errors. Counts are for live diagnostics.
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 #[derive(Default)]
 pub struct TerminalData {
     pub ownership: Option<Vec<usize>>,
+    /// Multiplier applied to each point error before squaring. Zero omits the target.
+    pub score_scale: f32,
     pub counts: Vec<(&'static str, Vec<usize>)>,
 }
 

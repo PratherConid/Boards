@@ -7,7 +7,8 @@ use crate::ai::{tensors::StaticInputs, Estimate, Features};
 pub struct GameRecord {
     pub topology: StaticInputs,
     pub owner: Vec<i64>,
-    /// Final comparisons and utilities are always in fixed seat order.
+    pub score_scale: f32,
+    /// Final comparisons, utilities and scores are always in fixed seat order.
     pub terminal: Estimate,
     pub decisions: Vec<Decision>,
 }
@@ -49,6 +50,7 @@ impl GameRecord {
     pub fn finish(
         record: &Record,
         terminal: Estimate,
+        score_scale: f32,
         topology: StaticInputs,
         groups: Vec<(usize, Vec<Row>)>,
     ) -> Self {
@@ -103,6 +105,7 @@ impl GameRecord {
         Self {
             topology,
             owner,
+            score_scale,
             terminal,
             decisions,
         }

@@ -130,10 +130,12 @@ impl Session {
         seed: u64,
         learning_rate: f64,
         average_decay: f64,
+        policy_log_factor: f64,
     ) -> Result<Learner> {
         let ports = Ports::learner(contract)?;
         let reply: Value = self.call(json!({"op":"create","spec":spec,"seed":seed,
-            "learning_rate":learning_rate,"average_decay":average_decay}))?;
+            "learning_rate":learning_rate,"average_decay":average_decay,
+            "policy_log_factor":policy_log_factor}))?;
         if reply != json!(ports) {
             return Err("Learner and runner disagree on tensor layout.".into());
         }

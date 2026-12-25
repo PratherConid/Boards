@@ -4,7 +4,7 @@ use super::{
     policy::Policy,
     task::Port,
     tensors::{Input, Prediction, Topology},
-    Evaluate, Evaluation, Evaluator, Forecast, Payoff,
+    Evaluate, Evaluation, Evaluator, Forecast,
 };
 use crate::{
     game::{Game, Position},
@@ -14,15 +14,11 @@ use std::{rc::Rc, sync::Arc};
 
 impl Prediction {
     fn decode(&self, actions: &[usize]) -> Result<Evaluation> {
-        let payoff = if self.utilities.is_empty() {
-            Payoff::FromPairs
-        } else {
-            Payoff::Utilities(self.utilities.clone())
-        };
         Ok(Evaluation {
             forecast: Forecast {
                 pairwise_ahead: self.pairwise_ahead.clone(),
-                payoff,
+                utilities: self.utilities.clone(),
+                scores: self.scores.iter().copied().map(f64::from).collect(),
             },
             logits: self.masked(actions)?,
         })

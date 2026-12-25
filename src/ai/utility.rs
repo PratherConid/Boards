@@ -10,25 +10,20 @@ use serde_json::{Map, Value};
 
 pub type Options = Map<String, Value>;
 
-/// The outcome head and the search objective need not have the same shape.
-/// A heuristic may already have point totals. A model trained on the objective
-/// supplies the finished projection directly, without estimating points.
+/// Heads are independent. A direct utility already includes the game's
+/// objective, even when the evaluator also predicts scores for analysis.
+#[derive(Default)]
 pub struct Forecast {
     pub pairwise_ahead: Vec<f32>,
-    pub payoff: Payoff,
-}
-
-pub enum Payoff {
-    FromPairs,
-    Scores(Vec<f64>),
-    Utilities(Vec<f32>),
+    pub utilities: Vec<f32>,
+    pub scores: Vec<f64>,
 }
 
 impl Forecast {
     pub fn pairs(pairwise_ahead: Vec<f32>) -> Self {
         Self {
             pairwise_ahead,
-            payoff: Payoff::FromPairs,
+            ..Self::default()
         }
     }
 
@@ -70,6 +65,8 @@ pub fn resolve(game: &str, options: &Options) -> Result<Options> {
 #[derive(Default)]
 pub struct Estimate {
     pub utilities: Vec<f32>,
+    /// Final points in seat order, empty when this outcome has no score.
+    pub scores: Vec<f64>,
     // Only the trainer needs the search mean for each pair.
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     pub pairwise_ahead: Vec<f32>,
@@ -81,9 +78,15 @@ impl Estimate {
         drop(pairwise_ahead);
         Self {
             utilities,
+            scores: vec![],
             #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
             pairwise_ahead,
         }
+    }
+
+    pub fn with_scores(mut self, scores: Vec<f64>) -> Self {
+        self.scores = scores;
+        self
     }
 
     pub(super) fn update(&mut self, sample: &Self, visits: u32) {
@@ -94,8 +97,24 @@ impl Estimate {
             }
         };
         update(&mut self.utilities, &sample.utilities);
+        merge_scores(&mut self.scores, &sample.scores, 1, visits);
         #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
         update(&mut self.pairwise_ahead, &sample.pairwise_ahead);
+    }
+}
+
+/// Use the same visits as the reported utility. A forced node has no initial
+/// prediction. An unscored outcome leaves the aggregate unavailable.
+pub(super) fn merge_scores(mean: &mut Vec<f64>, points: &[f64], weight: u32, total: u32) {
+    if total == weight {
+        mean.clear();
+        mean.extend_from_slice(points);
+    } else if points.is_empty() {
+        mean.clear();
+    } else {
+        for (m, x) in mean.iter_mut().zip(points) {
+            *m += (x - *m) * f64::from(weight) / f64::from(total);
+        }
     }
 }
 
@@ -106,7 +125,7 @@ pub struct WinLoss {}
 
 impl<G: Game> Utility<G> for WinLoss {
     fn project(&self, game: &G, _: &Position<G::State>, forecast: Forecast) -> Result<Estimate> {
-        if !matches!(forecast.payoff, Payoff::FromPairs) {
+        if !forecast.utilities.is_empty() || !forecast.scores.is_empty() {
             return Err("Win/loss evaluation requires only pairwise predictions.".into());
         }
         let seats = game.info().seats.len();

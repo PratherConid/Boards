@@ -8,13 +8,14 @@ from test_support import RunnerCase, lines, load, save, small_go, trajectory
 class Targets(RunnerCase):
     def test_search_settings_are_saved_and_checked(self):
         run = self.train("settings", small_go(), "--root-noise-weight", 0, "--full-visits", 21,
-                         "--forced-playouts", 1.5, "--value-targets", "blend",
+                         "--forced-playouts", 1.5, "--value-targets", "blend", "--policy-log-factor", 4.5,
                          "--punish-early-resign", "--static-utility-multiplier", 0.25)
         cfg = load(run / "run.json")["settings"]
         search = cfg["search"]
         self.assertEqual(search["visits"], 21)
         self.assertEqual(search["exploration"]["rootNoiseWeight"], 0)
         self.assertEqual(search["exploration"]["forcedPlayouts"], 1.5)
+        self.assertEqual(cfg["training"]["policyLogFactor"], 4.5)
         self.assertFalse(cfg["network"]["temporal"])
         record = lines(trajectory(run, 1))[0]
         self.assertEqual(record["utility"], {"punishEarlyResign": True, "staticUtilityMultiplier": 0.25})
@@ -34,6 +35,7 @@ class Targets(RunnerCase):
         self.assertEqual(plan["exploration"], search["exploration"])
         self.train("settings", None, "--min-rows", 0, error="--min-rows")
         self.train("invalid", small_go(), "--root-noise-concentration", 0, error="concentration")
+        self.train("invalid", small_go(), "--policy-log-factor", 1, error="policyLogFactor")
 
     def test_go_pair_order_and_resignation_history(self):
         # No stone scores, so even random play must leave the active seats tied.
@@ -57,6 +59,10 @@ class Targets(RunnerCase):
             decoded = json.loads(self.invoke("replay", "--input", path, "--features"))
             self.assertEqual(decoded["contract"]["layout"]["outputs"]["utilities"],
                              ["seat.0", "seat.1", "seat.2", "seat.3"])
+            # The board was scored after two resignations. Points include komi
+            # for all four seats. Normalization uses the two stone colors.
+            self.assertEqual(decoded["scores"], [0, 0, 2, 1])
+            self.assertEqual(decoded["scoreScale"], 2 / 16)
             # A resigned seat has zero static payoff, regardless of its komi.
             self.assertEqual(decoded["utilities"], [0.5, 0.5, -0.75, -0.25] if ordered else [0.5, 0.5, -0.5, -0.5])
             ahead, tied, behind = [1, 0, 0], [0, 1, 0], [0, 0, 1]

@@ -34,7 +34,7 @@ See the [AI implementation review](#ai-implementation-review) for code structure
 
 - [ ] **09 · Compare time allocation strategies for live play.** Compare alternatives with the current share of remaining time and increment. Track playing strength and losses on time. [Live move budget](src/match/engine.ts)
 
-- [ ] **10 · Compare value targets and search corrections.** Test whether predicting score margins helps alongside [Go’s pairwise ranks and per-seat utilities](training/Readme.md#how-training-examples-are-formed). Test additional auxiliary heads, uncertainty weighting and correction of systematic errors in subtree values separately. [Existing losses](training/batches.py)
+- [ ] **10 · Compare value targets and search corrections.** Test whether an explicit score margin loss adds anything to [Go’s pairwise ranks, per-seat utilities and final point predictions](training/Readme.md#how-training-examples-are-formed). Test additional auxiliary heads, uncertainty weighting and correction of systematic errors in subtree values separately. [Existing losses](training/batches.py)
 
 - [ ] **11 · Extend neural training beyond Go and Othello.** Reuse the [training loop](training/Readme.md) and [neural interface](Architecture.md#neural-evaluation). Give each game its own observation, action mapping, utility decoding and configuration match. Verify a replay, batched evaluation and exported model on the cases below.
 
@@ -99,7 +99,7 @@ These Go experiments expand the work on [self-play strategies](#training-experim
 
 - [ ] **26 · Diversify self-play openings.** Compare uniformly random placements with openings sampled from the network policy. Separately test playing alternative branches to completion, using each branch’s own result and ownership labels. Keep related branches together when splitting training and validation data. [Openings](AI_Review.md#starting-partway-through-play) · [Forks](AI_Review.md#forks-side-searches-and-reanalysis)
 
-- [ ] **27 · Test additional auxiliary predictions.** Alongside the existing utility, ownership and temporal predictions, test score margin and the opponent’s next move distribution one at a time. Keep the search objective fixed so the comparison measures how these extra training signals affect play. [Prediction targets](AI_Review.md#whose-result-and-which-objective) · [Policy targets](AI_Review.md#six-policy-predictions-from-two-stored-targets)
+- [ ] **27 · Test additional auxiliary predictions.** Alongside the existing utility, final score, ownership and temporal predictions, test score margin and the opponent’s next move distribution one at a time. Keep the search objective fixed so the comparison measures how these extra training signals affect play. [Prediction targets](AI_Review.md#whose-result-and-which-objective) · [Policy targets](AI_Review.md#six-policy-predictions-from-two-stored-targets)
 
 ## AI implementation review
 

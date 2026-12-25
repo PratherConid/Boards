@@ -56,9 +56,18 @@ impl Evaluate for Go {
         let world = &p.state.world;
         let score = self.core.score(world);
         let counts = &score.counts;
-        // A resignation has observable counts but no ownership target.
-        let ownership = match p.result.as_ref().map(|r| r.kind) {
-            Some(Termination::Passes | Termination::MoveLimit) => Some(
+        let mut data = crate::ai::TerminalData {
+            counts: vec![
+                ("stones", counts.iter().map(|c| c.stones).collect()),
+                ("territories", counts.iter().map(|c| c.territory).collect()),
+            ],
+            ..Default::default()
+        };
+        // A resignation has observable counts but no final points or ownership labels.
+        if p.result.as_ref().is_some_and(utility::scored) {
+            // Goes scales each point error by color count / actual vertex count.
+            data.score_scale = counts.len() as f32 / world.cells().len() as f32;
+            data.ownership = Some(
                 world
                     .cells()
                     .iter()
@@ -71,16 +80,9 @@ impl Evaluate for Go {
                         }
                     })
                     .collect(),
-            ),
-            _ => None,
-        };
-        crate::ai::TerminalData {
-            ownership,
-            counts: vec![
-                ("stones", counts.iter().map(|c| c.stones).collect()),
-                ("territories", counts.iter().map(|c| c.territory).collect()),
-            ],
+            );
         }
+        data
     }
 
     fn ownership(&self, p: &Position<State>) -> Option<Vec<u64>> {

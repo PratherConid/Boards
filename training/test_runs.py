@@ -47,7 +47,7 @@ class Runs(RunnerCase):
         # A progress read after step one must leave the complete fit intact.
         self.assertIn("Training progress", self.training_output)
         self.assertEqual(metrics["steps"], 2)
-        for key in ("policy", "pairwiseAheadLoss", "utility", "ownership"):
+        for key in ("policy", "pairwiseAheadLoss", "utility", "score", "ownership"):
             mean = metrics["headSums"][key] / metrics["effectiveWeight"]
             self.assertIn(f"{key}={mean:.5f}", self.training_output)
         self.assertEqual(second["collection"]["schedule"]["teacher"]["id"], "uniform")
@@ -233,7 +233,8 @@ class Runs(RunnerCase):
         heads = metrics["headSums"]
         value = sum(heads[h] for h in ("pairwiseAhead", "valueLong", "valueMedium", "valueShort")) / 4
         self.assertAlmostEqual(heads["pairwiseAheadLoss"], value, places=5)
-        weighted = heads["policy"] + value + heads["utility"] + cfg["training"]["ownership"] * heads["ownership"]
+        weighted = (heads["policy"] + value + heads["utility"] + heads["score"]
+                    + cfg["training"]["ownership"] * heads["ownership"])
         self.assertAlmostEqual(weighted / metrics["effectiveWeight"], metrics["loss"], places=5)
         self.assertEqual(metrics["batches"], [dict(decisions=2, rows=3, count=1)])
         self.assertEqual(metrics["uniqueDecisions"], 2)
@@ -269,6 +270,7 @@ class Runs(RunnerCase):
         valid = report["validation"]
         self.assertEqual(valid["overall"]["rows"], 1)
         self.assertGreater(valid["overall"]["uniformPolicy"], 0)
+        self.assertGreaterEqual(valid["overall"]["score"], 0)
         phases = [v for k, v in valid.items() if k.startswith("phase.")]
         self.assertEqual(sum(s["rows"] for s in phases), valid["overall"]["rows"])
         self.assertTrue(all("valueShort" in s and "valueShortFinal" in s for s in phases))

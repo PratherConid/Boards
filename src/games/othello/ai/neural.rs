@@ -65,6 +65,7 @@ impl Othello {
             extras: vec!["finish".into()],
             pairwise_ahead: crate::ai::pairwise::channels(2),
             utilities: vec![],
+            scores: vec![],
             ownership: vec![],
         };
         Ok(BoundEncoder::new(

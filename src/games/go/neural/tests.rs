@@ -237,6 +237,9 @@ fn neural_search_uses_the_utility_head_and_the_models_terminal_objective() {
             .remove("staticUtilityMultiplier");
         assert!(ModelSpec::read(model.clone()).is_err());
         model["utility"]["staticUtilityMultiplier"] = json!(0.25);
+        let mut no_scores = model.clone();
+        no_scores["layout"]["outputs"]["scores"] = json!([]);
+        assert!(search.select(&game, "neural", Some(no_scores)).is_err());
         search.select(&game, "neural", Some(model)).unwrap();
         let start = |search: &mut Analysis<Go>, utility| {
             let settings =
@@ -257,6 +260,7 @@ fn neural_search_uses_the_utility_head_and_the_models_terminal_objective() {
             // The rank head disagrees with the directly predicted utility.
             pairwise_ahead: vec![0., 0., 1.],
             utilities: vec![0.25, -0.25],
+            scores: vec![-2.5, 14.],
         };
         let mut reply = search
             .resume(1usize.into(), prediction(), 2usize.into())
@@ -266,12 +270,15 @@ fn neural_search_uses_the_utility_head_and_the_models_terminal_objective() {
             let margin = std::f64::consts::FRAC_2_PI * 1.5f64.atan();
             let win = ((1. + 0.25 * margin) / 1.25) as f32;
             assert_eq!(reply["values"], json!([win, -win]));
+            assert_eq!(reply["scores"], json!([9., 0.]));
         } else {
             reply = search
                 .resume(2usize.into(), prediction(), 3usize.into())
                 .unwrap();
             assert_eq!(reply["values"], json!([0.25, -0.25]));
+            assert_eq!(reply["scores"], json!([-2.5, 14.]));
         }
+        assert_eq!(reply["candidates"][0]["scores"], reply["scores"]);
     }
 }
 
@@ -325,6 +332,7 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
             extras: vec![0.; 3],
             pairwise_ahead: vec![0., 1., 0.],
             utilities: vec![0.25, -0.25],
+            scores: vec![-2.5, 14.],
         };
         let leaf = analysis
             .resume(2usize.into(), prediction, 3usize.into())
