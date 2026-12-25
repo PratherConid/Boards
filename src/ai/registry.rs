@@ -2,7 +2,6 @@
 use super::{
     encoder::Encoder,
     model::ModelSpec,
-    policy::Policy,
     scorer::{Binding, Build},
     Evaluate, Evaluation, Evaluator, Utility,
 };
@@ -32,7 +31,6 @@ pub struct Descriptor {
 
 pub struct Registration<G: Game> {
     pub info: Descriptor,
-    pub policy: Policy,
     factory: Factory<G>,
 }
 
@@ -70,7 +68,6 @@ impl<G: Evaluate> Registration<G> {
                 label,
                 encoder: None,
             },
-            policy: Policy::default(),
             factory: Factory::Builtin(Rc::new(build)),
         }
     }
@@ -97,7 +94,6 @@ impl<G: Evaluate> Registration<G> {
                 label,
                 encoder: Some(encoder.id.into()),
             },
-            policy: Policy::adaptive(),
             factory: Factory::Network(encoder),
         }
     }
@@ -110,13 +106,11 @@ impl<G: Evaluate> Registration<G> {
     }
 
     pub(super) fn prepare(&self, game: &G, model: Option<&ModelSpec>) -> Result<Binding<G>> {
-        let policy = self.policy;
         match (&self.factory, model) {
             (Factory::Network(encoder), Some(model)) => {
                 let encoder = Rc::new(encoder.bind(game, model)?);
                 let topology = encoder.topology(game)?;
                 Ok(Binding::Neural {
-                    policy,
                     encoder,
                     topology,
                     utility: G::Utility::read(&model.utility)?,
@@ -125,7 +119,6 @@ impl<G: Evaluate> Registration<G> {
             (Factory::Network(_), None) => Err("Load a neural model before searching.".into()),
             (_, Some(_)) => Err("This evaluator does not accept a checkpoint.".into()),
             (Factory::Builtin(build), None) => Ok(Binding::Builtin {
-                policy,
                 build: Rc::clone(build),
             }),
         }

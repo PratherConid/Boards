@@ -1,6 +1,7 @@
 //! The evaluation schedule is independent of the source mix used for learning.
 use super::Result;
 use crate::ai::runner::plan::{Limit, SearchPlan};
+use crate::ai::Puct;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
 
@@ -11,6 +12,7 @@ pub struct Evaluation {
     pub pairs_by_source: Vec<usize>,
     pub reuse_openings: bool,
     pub visits: u32,
+    pub puct: Puct,
     pub ms: Option<u64>,
     pub opponents: BTreeMap<String, f64>,
     pub incumbent: f64,
@@ -25,6 +27,7 @@ impl Evaluation {
             .map(|budget| SearchPlan::PairedMatch {
                 opening: self.opening,
                 budget,
+                puct: self.puct,
             })
     }
 

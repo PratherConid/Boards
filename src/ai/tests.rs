@@ -205,7 +205,7 @@ fn chance_follows_rule_weights_even_when_values_favor_the_rare_event() {
     });
     let mut rng = Sampler(11);
     let rare = (0..10_000)
-        .filter(|_| chance.select(&children, &mut rng, &Default::default()) == 0)
+        .filter(|_| chance.select(&children, &mut rng, &super::Puct::PLAY, false) == 0)
         .count();
     assert!((2300..2700).contains(&rare));
 }
@@ -227,8 +227,15 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
                 .prepare(&game, None)?
                 .scorer(&game, port, 0, Default::default());
             let mut rng = Sampler(1350);
-            tree.start(&game, 0usize.into(), &position, &[], &mut evaluator)
-                .await?;
+            tree.start(
+                &game,
+                0usize.into(),
+                &position,
+                &[],
+                super::Puct::PLAY,
+                &mut evaluator,
+            )
+            .await?;
             if compact {
                 tree.run(
                     &game,
@@ -241,8 +248,15 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
                     node.compact();
                 }
                 assert!(tree.nodes[0].edges.len() < 121);
-                tree.start(&game, 0usize.into(), &position, &[], &mut evaluator)
-                    .await?;
+                tree.start(
+                    &game,
+                    0usize.into(),
+                    &position,
+                    &[],
+                    super::Puct::PLAY,
+                    &mut evaluator,
+                )
+                .await?;
             }
             tree.run(
                 &game,

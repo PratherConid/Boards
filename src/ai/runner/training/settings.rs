@@ -14,7 +14,7 @@ use super::{
     },
     Result,
 };
-use crate::ai::{grid::GridSpec, model::EncoderOptions, selfplay::Exploration};
+use crate::ai::{grid::GridSpec, model::EncoderOptions, selfplay::Exploration, Puct};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -111,12 +111,13 @@ impl Settings {
             search,
             json!({
                 "maxEvents":10000, "teacherPolicy":"latest",
-                "opening":0, "exploration":{},
+                "opening":0, "exploration":{}, "puct":{},
                 "cheapProbability":SelfPlay::DEFAULT_CHEAP_PROBABILITY,
                 "cheapVisits":SelfPlay::default_cheap_visits(visits)
             }),
         )?;
         defaults(&mut search["exploration"], json!(Exploration::default()))?;
+        defaults(&mut search["puct"], json!(Puct::SELF_PLAY))?;
         defaults(
             &mut data["training"],
             json!({
@@ -136,8 +137,9 @@ impl Settings {
             let gate = &mut data["evaluation"];
             defaults(
                 gate,
-                json!({"opening":4, "confidencePenalty":0., "reuseOpenings":true}),
+                json!({"opening":4, "confidencePenalty":0., "reuseOpenings":true, "puct":{}}),
             )?;
+            defaults(&mut gate["puct"], json!(Puct::PLAY))?;
             if gate["pairsBySource"].is_null() {
                 gate["pairsBySource"] = json!([]);
             } else if gate["pairsBySource"].as_array().is_some_and(Vec::is_empty) {
@@ -221,6 +223,7 @@ fn training_defaults_do_not_depend_on_iteration_size() {
     data["search"] = json!({"games":3, "visits":600});
     data["training"] = json!({"steps":1, "batch":2, "samplesPerFresh":1});
     let cfg = Settings::from_config(data).unwrap();
+    assert_eq!(cfg.search.plan.puct, Puct::SELF_PLAY);
     assert_eq!(cfg.search.plan.cheap_visits, 100);
     assert_eq!(cfg.search.plan.cheap_probability, 0.75);
     let t = cfg.training;

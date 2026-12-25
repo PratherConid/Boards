@@ -9,7 +9,7 @@ import type { GridDimensions } from "../core/grid.js";
 import type { Id64 } from "../core/id.js";
 import type { ActionId, ActionView, Move, MoveChoice, MoveInput } from "../core/move.js";
 import type { BoardView, RuleEvent, Transition } from "../core/rules.js";
-import type { Initialization, ModelTarget, StoredPosition } from "../core/views.generated.js";
+import type { Initialization, ModelTarget, Puct, StoredPosition } from "../core/views.generated.js";
 import type { GameDetails, GameId, GameRequest } from "../games/definition.js";
 
 export interface Binding {
@@ -37,7 +37,7 @@ interface Queries {
   evaluator: [{ id: string; checkpoint?: object }, null];
   matchModels: [{ id: string; targets: readonly ModelTarget[] }, readonly boolean[]];
   analyze: [Draft & {
-    seed: number; visits: number; timeMs?: number; ownership?: boolean;
+    seed: number; visits: number; timeMs?: number; ownership?: boolean; puct?: Puct;
     /** Built-in evaluators accept game-specific settings. Neural models supply their own. */
     utility?: Readonly<Record<string, unknown>>;
   }, SearchReply];

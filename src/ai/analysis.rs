@@ -6,7 +6,7 @@ use super::{
     search::Rollouts,
     task::{Request, Step, Task},
     tensors::Batch,
-    Budget, Evaluate, ModelSpec, Prediction, Registry, Search, Utility,
+    Budget, Evaluate, ModelSpec, Prediction, Puct, Registry, Search, Utility,
 };
 use crate::{
     game::{Position, Sampler},
@@ -22,6 +22,8 @@ pub struct Settings {
     visits: u32,
     time_ms: Option<u64>,
     seed: u32,
+    #[serde(default)]
+    puct: Puct,
     #[serde(default)]
     actions: Vec<Id>,
     #[serde(default)]
@@ -89,6 +91,7 @@ impl<G: Evaluate> Analysis<G> {
     ) -> Result<Value> {
         let prefix = Id::checked_offsets(&settings.actions, game.info().finish() + 1)
             .ok_or("Invalid action ID.")?;
+        settings.puct.validate()?;
         let mut reset = settings.reset;
         match &self.binding {
             Binding::Builtin { .. } => {
@@ -115,7 +118,8 @@ impl<G: Evaluate> Analysis<G> {
                 let p = &position;
                 let mut rng = Sampler(settings.seed.into());
                 let budget = Budget::new(settings.visits, settings.time_ms);
-                tree.start(&*game, id, p, &prefix, &mut evaluator).await?;
+                tree.start(&*game, id, p, &prefix, settings.puct, &mut evaluator)
+                    .await?;
                 tree.observe_ownership(settings.ownership);
                 let reused = tree.visits();
                 tree.run(

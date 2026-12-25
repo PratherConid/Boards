@@ -30,6 +30,35 @@ fn run_builtin(round: &driver::Round) -> record::Record {
 }
 
 #[test]
+fn puct_defaults_follow_the_kind_of_search_and_overrides_travel_with_the_plan() {
+    use crate::ai::Puct;
+    let play = "match --against random";
+    let train = "selfplay --output unused";
+    assert_eq!(game_options(play).plan.puct(), Puct::PLAY);
+    let puct = game_options(train).plan.puct();
+    assert_eq!(puct.scale(500), 1.1 * 500.01_f64.sqrt());
+    assert!((puct.first_play(0.2, 0.6, 0.25, true) - 0.225).abs() < 1e-12);
+    for cmd in [play, train] {
+        let flags = "--c-puct 1.2 --puct-log-growth-coeff 0.3 --puct-log-growth-base 32 --fpu-parent-weight-pow 1";
+        let plan = game_options(&format!("{cmd} {flags}")).plan;
+        let saved: plan::SearchPlan = serde_json::from_value(json!(plan)).unwrap();
+        assert_eq!(
+            saved.puct(),
+            Puct {
+                coefficient: 1.2,
+                log_growth_coeff: 0.3,
+                log_growth_base: 32.,
+                fpu_parent_weight_pow: 1.,
+                ..game_options(cmd).plan.puct()
+            }
+        );
+        for invalid in ["--puct-log-growth-base 0", "--fpu-reduction=-0.1"] {
+            assert!(game_options(&format!("{cmd} {invalid}")).prepare().is_err());
+        }
+    }
+}
+
+#[test]
 fn training_uses_one_game_per_worker_unless_overridden() {
     for (flags, expected) in [
         ("--config run.json", 1),
@@ -93,14 +122,14 @@ fn resume_only_accepts_training_and_search_controls() {
             "{option}"
         );
     }
-    let args = "train --run saved --resume --training-batch 8 --saves-every 3 --lr 0.01 --root-noise-weight 0 \
+    let args = "train --run saved --resume --training-batch 8 --saves-every 3 --lr 0.01 --root-noise-weight 0 --puct-log-growth-base 120 \
                 --min-rows 50 --taper-window-scale 300 --taper-window-exponent 0.5 --expand-window-per-row 0";
     let Command::Train(train) = Command::try_parse_from(args.split_whitespace()).unwrap() else {
         unreachable!()
     };
     let mut settings = json!({
         "encoderOptions":{"pastOccu":4,"nBound":81},
-        "search":{"visits":32,"exploration":{"rootNoiseWeight":0.25,"forcedPlayouts":2}},
+        "search":{"visits":32,"puct":{"logGrowthCoeff":0.4},"exploration":{"rootNoiseWeight":0.25,"forcedPlayouts":2}},
         "training":{"valueTargets":"terminal"}
     });
     let mut expected = settings.clone();
@@ -112,6 +141,7 @@ fn resume_only_accepts_training_and_search_controls() {
     expected["training"]["taperWindowExponent"] = json!(0.5);
     expected["training"]["expandWindowPerRow"] = json!(0.);
     expected["search"]["exploration"]["rootNoiseWeight"] = json!(0.);
+    expected["search"]["puct"]["logGrowthBase"] = json!(120.);
     train.apply(&mut settings).unwrap();
     assert_eq!(settings, expected);
 }
@@ -134,7 +164,6 @@ fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
     assert!(Registry::new(&game).unwrap().get("uniform").is_err());
     let registry = lineup::registry(&game).unwrap();
     let teacher = registry.get("uniform").unwrap();
-    assert_eq!(teacher.policy, registry.get("neural").unwrap().policy);
     let binding = teacher.prepare(&game, None).unwrap();
     Task::new(|port| async move {
         let mut scorer = binding.scorer(&game, port, 0, Default::default());

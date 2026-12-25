@@ -32,7 +32,7 @@ pub(super) async fn search<G: Evaluate>(
     let mut rng = streams.game("search", node);
     let finish = game.info().finish();
 
-    tree.start(game, id, p, &[], evaluator).await?;
+    tree.start(game, id, p, &[], plan.puct(), evaluator).await?;
     let inherited = tree.visits();
     let (choice, policies) = if let SearchPlan::SelfPlay(s) = plan {
         let root = TrainingRoot::start(
@@ -49,13 +49,9 @@ pub(super) async fn search<G: Evaluate>(
             root,
         };
         tree.run(game, p, &mut rollouts, evaluator).await?;
-        let play = rollouts.root.finish(
-            tree,
-            &evaluator.policy,
-            game,
-            p,
-            &mut streams.game("sampling", node),
-        )?;
+        let play = rollouts
+            .root
+            .finish(tree, game, p, &mut streams.game("sampling", node))?;
         (play.choice, play.policies)
     } else {
         tree.run(game, p, &mut Rollouts::new(budget, &mut rng), evaluator)

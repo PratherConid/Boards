@@ -2,7 +2,7 @@ mod root;
 use super::{
     scorer::Scorer,
     tree::{Branch, Node},
-    Evaluate,
+    Evaluate, Puct,
 };
 use crate::{
     game::{Position, Status},
@@ -17,6 +17,7 @@ use std::rc::Rc;
 /// game attaches to them. Only search statistics survive across batches.
 #[derive(Default)]
 pub struct Search {
+    pub(super) puct: Puct,
     pub(super) nodes: Vec<Node>,
     pub(super) ownership: Option<super::report::Ownership>,
     pub(super) prefix: Vec<usize>,
@@ -44,9 +45,10 @@ impl Search {
         id: Id,
         root: &Position<G::State>,
         prefix: &[usize],
+        puct: Puct,
         evaluator: &mut Scorer<G>,
     ) -> Result<()> {
-        if self.position != id || self.prefix != prefix {
+        if self.position != id || self.prefix != prefix || self.puct != puct {
             self.clear();
         }
         if self.nodes.is_empty() {
@@ -54,6 +56,7 @@ impl Search {
                 return Err("Select a playable position for analysis.".into());
             }
             self.position = id;
+            self.puct = puct;
             self.prefix = prefix.to_vec();
             self.nodes
                 .push(Node::expand(game, root, prefix, evaluator).await?);
@@ -112,9 +115,7 @@ impl Search {
             path.clear();
             prefix.clone_from(&self.prefix);
             let mut i = 0;
-            let first = rollouts
-                .root
-                .select(&self.nodes, rollouts.rng, &evaluator.policy);
+            let first = rollouts.root.select(&self.nodes, rollouts.rng, &self.puct);
             let mut advances = 0;
             loop {
                 path.push(i);
@@ -122,7 +123,7 @@ impl Search {
                 let slot = if i == 0 {
                     first
                 } else {
-                    node.select(&self.nodes, rollouts.rng, &evaluator.policy)
+                    node.select(&self.nodes, rollouts.rng, &self.puct, false)
                 };
                 let edge = &node.edges[slot];
                 let play = match &node.branch {

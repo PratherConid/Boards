@@ -10,6 +10,9 @@
   border-inline-start: 2px solid var(--divider);
 }
 .engine-fields .panel-note { grid-column: 1 / -1; }
+.algorithm-options > details { grid-column: 1 / -1; min-width: 0; font-size: .85rem; }
+.algorithm-options > details > summary { cursor: pointer; }
+.algorithm-options > details > .engine-fields { margin-block-start: 8px; align-items: end; }
 .engine-fields label { display: grid; gap: 4px; min-width: 0; font-size: .85rem; }
 .engine-fields :is(input:not([type="checkbox"]), select) { width: 100%; min-width: 0; }
 /* The panel owns vertical scrolling. A wide results table can scroll

@@ -13,7 +13,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v11";
+pub const FORMAT: &str = "boards-selfplay-v12";
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 #[serde(tag = "mode", rename_all = "camelCase", deny_unknown_fields)]
@@ -79,7 +79,6 @@ impl MoveTrace {
 pub enum Teacher {
     Mcts {
         evaluator: String,
-        policy: crate::ai::policy::Policy,
         encoder: Option<String>,
         model: Option<String>,
         /// A match opponent can optimize a different objective than the

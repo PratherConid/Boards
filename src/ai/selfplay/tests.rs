@@ -26,7 +26,7 @@ fn root_temperatures_halve_the_gap_after_sqrt_area_and_cheap_roots_stay_clean() 
         branch: Branch::Decision {
             actor: 0,
             sparse: false,
-            deviations: None,
+            own_utility: 0.,
             complete: None,
         },
         edges: vec![edge(0, 0.1, None), edge(1, 0.8, None), edge(2, 0.1, None)],
@@ -56,7 +56,7 @@ fn root_temperatures_halve_the_gap_after_sqrt_area_and_cheap_roots_stay_clean() 
         visits: 10,
         estimate: crate::ai::Estimate::projected(vec![1.], vec![]),
     });
-    let policy = Policy::default();
+    let policy = Puct::SELF_PLAY;
     assert_eq!(full.select(&tree.nodes, &mut rng, &policy), 1);
     tree.nodes[0].visits += 1;
     tree.nodes[0].edges[2].child = Some(2);

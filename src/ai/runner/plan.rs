@@ -1,7 +1,7 @@
 //! A draw, its record and the replay audit all use the same search plan.
 //! Scheduling (how many games and which sources) is independent of search.
 use crate::{
-    ai::{selfplay::Exploration, Budget},
+    ai::{selfplay::Exploration, Budget, Puct},
     Result,
 };
 use serde::{Deserialize, Serialize};
@@ -10,7 +10,11 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum SearchPlan {
     SelfPlay(SelfPlay),
-    PairedMatch { opening: usize, budget: Limit },
+    PairedMatch {
+        opening: usize,
+        budget: Limit,
+        puct: Puct,
+    },
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
@@ -20,6 +24,7 @@ pub struct SelfPlay {
     pub cheap_visits: u32,
     pub cheap_probability: f64,
     pub opening: usize,
+    pub puct: Puct,
     pub exploration: Exploration,
 }
 
@@ -48,6 +53,13 @@ impl Limit {
 }
 
 impl SearchPlan {
+    pub fn puct(self) -> Puct {
+        match self {
+            Self::SelfPlay(s) => s.puct,
+            Self::PairedMatch { puct, .. } => puct,
+        }
+    }
+
     pub fn paired(self) -> bool {
         matches!(self, Self::PairedMatch { .. })
     }
@@ -60,6 +72,7 @@ impl SearchPlan {
     }
 
     pub fn validate(self) -> Result<()> {
+        self.puct().validate()?;
         match self {
             Self::SelfPlay(s) => {
                 if s.cheap_visits == 0

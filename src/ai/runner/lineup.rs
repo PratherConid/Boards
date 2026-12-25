@@ -2,7 +2,7 @@
 //! turn it into a concrete player identity.
 use super::record::Teacher;
 use crate::{
-    ai::{policy::Policy, Evaluate, Evaluation, MoveSampler, Registration, Registry},
+    ai::{Evaluate, Evaluation, MoveSampler, Registration, Registry},
     game::Position,
     Result,
 };
@@ -20,10 +20,9 @@ fn uniform<G: Evaluate>(
 }
 
 /// The runner adds one training baseline without changing the game's interactive
-/// evaluators. Keep the same search policy when a network takes over.
+/// evaluators.
 pub(super) fn registry<G: Evaluate>(game: &G) -> Result<Registry<G>> {
-    let mut baseline = Registration::builtin(UNIFORM, "Uniform", |_| Box::new(uniform::<G>));
-    baseline.policy = Policy::adaptive();
+    let baseline = Registration::builtin(UNIFORM, "Uniform", |_| Box::new(uniform::<G>));
     Registry::with_extra(game, Some(baseline))
 }
 
@@ -74,7 +73,6 @@ impl Selection {
         let entry = registry.resolve(self.id.as_deref(), self.encoder.as_deref())?;
         let teacher = Teacher::Mcts {
             evaluator: entry.info.id.into(),
-            policy: entry.policy,
             encoder: entry.info.encoder.clone(),
             model: self.model.clone(),
             model_utility: None,

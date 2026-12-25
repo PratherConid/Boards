@@ -3,14 +3,17 @@ import { requireSetting, type AlgorithmSetting, type CommandSetting } from "../a
 import { engineOptions } from "../ai/options.js";
 import type { OpenGame } from "../games/catalog.js";
 import type { AlgorithmId, EngineChoice, EngineOptions, EngineSettings, ExternalEngines } from "../ai/types.js";
-import { label } from "./dom.js";
+import { disclosure, label } from "./dom.js";
 import { browserModels } from "./browser-models.js";
 import { discoverServer, serverInfo } from "./inference.js";
 import { mctsFields } from "./mcts-fields.js";
 import { gtpFields } from "../games/go/web/gtp-fields.js";
 import { uciFields } from "../games/chess/web/uci-fields.js";
 
-export type Field = <T extends HTMLInputElement | HTMLSelectElement>(title: string, name: string, control: T) => T;
+export interface Field {
+  <T extends HTMLInputElement | HTMLSelectElement>(title: string, name: string, control: T): T;
+  section(title: string): Field;
+}
 
 export interface AlgorithmEditor<Id extends AlgorithmId = AlgorithmId> {
   readonly note?: HTMLElement;
@@ -36,13 +39,19 @@ const editors: Record<AlgorithmId, ((field: Field, initial?: EngineChoice) => Al
 export function engineFields(prefix: string, game: OpenGame, serverOnly = false, initial?: EngineChoice) {
   const fields = label("div", "", "engine-fields");
   function fieldsIn(parent: HTMLElement): Field {
-    return (title, name, control) => {
+    function add<T extends HTMLInputElement | HTMLSelectElement>(title: string, name: string, control: T) {
       const row = label("label", title);
       control.id = prefix + "-" + name;
       row.append(control);
       parent.append(row);
       return control;
+    }
+    add.section = (title: string) => {
+      const body = label("div", "", "engine-fields");
+      parent.append(disclosure(title, body));
+      return fieldsIn(body);
     };
+    return add;
   }
   const field = fieldsIn(fields);
   const host = field("Run AI on", "host", document.createElement("select"));

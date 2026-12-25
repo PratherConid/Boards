@@ -74,6 +74,12 @@ export async function ai(page) {
   assert.ok(await evaluate(`${status}.includes("cached")`));
   await setupFields({ "ai-temperature": 0 });
   await waitFor(`${status}.includes("cached")`);
+  // Changing PUCT affects search. Clearing the override restores the cached defaults.
+  await page.activate("#ai-algorithm-options details > summary");
+  await setupFields({ "ai-puct-logGrowthCoeff": 0 });
+  await waitFor('document.querySelector("#ai-result").childElementCount === 0');
+  await setupFields({ "ai-puct-logGrowthCoeff": "" });
+  await waitFor(`${status}.includes("cached")`);
   await setupFields({ "ai-algorithm": "random" });
   assert.deepEqual(await algorithm("ai"), { ...mcts, selected: "random", evaluator: false });
   assert.equal(await evaluate('document.querySelector("#ai-visits, #ai-temperature, #ai-checkpoint")'), null);

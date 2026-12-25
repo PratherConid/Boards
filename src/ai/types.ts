@@ -1,4 +1,5 @@
 import type { EvaluatorInfo, ModelTarget } from "../core/rules.js";
+import type { Puct } from "../core/views.generated.js";
 import type { ExternalOptions, ExternalSettings } from "./external.js";
 export type { ExternalEngines } from "./external.js";
 
@@ -41,6 +42,7 @@ export interface AlgorithmOptions extends ExternalSettings {
   mcts: Selection & {
     readonly visits: number;
     readonly temperature: number;
+    readonly puct?: Puct;
   };
 }
 

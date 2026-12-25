@@ -1,11 +1,11 @@
 //! A search can specialize the root and observe each backed-up result.
 //! Both hooks live for one visit budget. Promoting a subtree retains neither.
-use crate::ai::{policy::Policy, tree::Node, Budget};
+use crate::ai::{tree::Node, Budget, Puct};
 use crate::game::Sampler;
 
 pub trait RootPolicy {
-    fn select(&self, nodes: &[Node], rng: &mut Sampler, policy: &Policy) -> usize {
-        nodes[0].select(nodes, rng, policy)
+    fn select(&self, nodes: &[Node], rng: &mut Sampler, puct: &Puct) -> usize {
+        nodes[0].select(nodes, rng, puct, true)
     }
 
     fn observe(&mut self, _slot: usize, _values: &[f32]) {}

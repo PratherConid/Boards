@@ -9,6 +9,7 @@ import { AgentClient } from "../src/ai/client.js";
 import { currentRoot, requestSearch } from "../src/match/engine.js";
 import type { Response } from "../src/ai/protocol.js";
 import { parseCommand } from "../src/core/commands.js";
+import { playPuct } from "../src/core/views.generated.js";
 import { compileClegBoard } from "../src/core/cleg/index.js";
 import { goBoard, standardGo, standardGoOptions } from "../src/games/go/config.js";
 import { MatchSession } from "../src/match/session.js";
@@ -143,6 +144,10 @@ test("neural evaluation is repeatable, reuses the played subtree, and rebuilds a
   assert.equal(corners.reusedVisits, 0);
   assert.notDeepEqual(corners.values, mobility.values);
   assert.equal((await search("corners")).reusedVisits, corners.visits);
+  const tuned = { ...task, settings: { ...task.settings, evaluator: "corners", puct: { ...playPuct, logGrowthBase: 2 } } };
+  assert.equal((await agent.search(tuned)).reusedVisits, 0);
+  assert.equal((await agent.search(tuned)).reusedVisits, task.settings.visits);
+  assert.equal((await search("corners")).reusedVisits, 0);
   const checkpoint = testCheckpoint();
   assert.throws(() => testCheckpoint(0.3, "bad-shape", 17), /ONNX shape/);
   const neural = (visits: number) => ({
@@ -184,8 +189,9 @@ test("move temperature samples by visits and leaves the analysis intact", async 
 
 test("a verified back-rank mate ranks ahead of popular nonwinning moves", async () => {
   const session = new MatchSession({ game: "chess", fen: "6k1/5ppp/8/8/8/3Q4/6PP/6K1 w - - 0 1" }, "Mate");
-  // Use uniform priors so tuning Positional doesn't change which moves the test explores.
-  const task = request(session, 96);
+  // With uniform priors the queen's destinations share one source branch.
+  // Give search enough visits to reach Qd8 before checking its rank.
+  const task = request(session, 256);
   const [best, ...others] = (await mcts().search({
     ...task, settings: { ...task.settings, evaluator: "material" },
   })).candidates;

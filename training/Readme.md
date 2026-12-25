@@ -53,6 +53,7 @@ If you use [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453f
 | Go ply limit by board size | `--linear-move-bound MIN MAX` | [`--ply-bound-by-num-node MIN MAX`](#go-move-bounds) or `rules.moveBounds.plyBoundByNumNode` in the generator |
 | Go vertex bound | `--n-bound N` | [`--n-bound N`](#go-vertex-bound) or `encoderOptions.nBound` |
 | Full search budget | `--full-visits` | `--full-visits` or `search.visits` |
+| PUCT exploration coefficient | `--c-puct` | [`--c-puct`](#puct-settings) or `search.puct.coefficient` |
 | Concurrent games | `--gamegen-batch-size` | Up to `--workers` × `--games-per-worker` (default 1 game per worker) |
 | Maximum inference batch | `--nn-max-batch` | `--batch-size` |
 | Inference workers per network | `--nn-server-threads` | `--nn-server-threads` (default 1) |
@@ -216,7 +217,7 @@ To reuse a historical replay window with another architecture, use `--retrain-wi
 
 ## Run files and recovery
 
-Each training run lives in its own directory under the repository root. The examples use `$run = ".\checkpoints\go\trial"`. As in [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L902-L923), each iteration produces **one trajectory file**. In Boards each line is a complete `boards-selfplay-v11` game, so the native replay command can read a whole iteration directly.
+Each training run lives in its own directory under the repository root. The examples use `$run = ".\checkpoints\go\trial"`. As in [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L902-L923), each iteration produces **one trajectory file**. In Boards each line is a complete `boards-selfplay-v12` game, so the native replay command can read a whole iteration directly.
 
 ```text
 run.json
@@ -305,7 +306,7 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 | `network` | All architectures default to `width` 128. `residual-graph-v1` requires `layers`. `residual-cnn-v2` defaults to as many layers as the longest grid side. Its `kernelSize` applies only to residual blocks and defaults to 3 (odd and at least 3). See [global pooling blocks](#global-pooling-blocks) for the CNN's pooling settings. `pointwise-v1` requires Finish as its only extra action. Othello supplies 16 actor-relative vertex features and the actor’s seat index as global context. Graph and CNN models can keep `auxiliary: true` when `training.ownership` is zero. This preserves the ownership head for transfer and leaves its weights unchanged during fitting. By default the head exists only for positive ownership loss. |
 | `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
 | `utility` | Optional [game-specific settings](#game-utility) for evaluating outcomes. Go and Quantum Go accept `punishEarlyResign` and `staticUtilityMultiplier`. Other games accept an empty object. |
-| `search` | Set the completion target `games`, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. Choose [`teacherPolicy`](#choose-the-self-play-teacher) for self-play. See [exploration settings](#self-play-exploration). |
+| `search` | Set the completion target `games`, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. Choose [`teacherPolicy`](#choose-the-self-play-teacher) for self-play. See [PUCT settings](#puct-settings) and [self-play exploration](#self-play-exploration). |
 | `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. Set `savesEvery` for [model retention](#saving-models). Set the [replay window](#sampling-and-validation) with `minRows`, `expandWindowPerRow`, `taperWindowScale` and `taperWindowExponent`. `samplesPerFresh` controls the allowance after the first self-play fit. Set [policy scaling and value targets](#how-training-examples-are-formed) with `policyLogFactor` and `valueTargets`. |
 | `evaluation` | Set `pairs`, `visits`, optional `ms` for a second comparison, `opening`, a map of `opponents` to thresholds and the `incumbent` threshold. Set the entire section to `null` for training without automatic promotion, including multiplayer Go. |
 
@@ -637,9 +638,26 @@ This command requests two collections of at least 32 games. If they produce 1,20
 
 The optimizer always resumes from the most recently committed training state. Changing the teacher policy requires a new run. A reference opponent is loaded from its configured path. Use a separate filename for each opponent you want to keep fixed. Each game records the resolved player, seat map and search parameters. Built-in heuristics can be evaluation opponents. The trainer rejects `search.teacher`.
 
+### PUCT settings
+
+Boards follows [Goes’ play and self-play defaults](https://github.com/PratherConid/Goes/blob/bb70368fe6423b73fb8395bb3a0f08aed4fd2152/ai/src/mcts/mcts.cpp#L9-L29). Use `search.puct` for training and `evaluation.puct` for optional promotion matches. Each object may specify just the fields you want to change. The flags below apply to `train` (self-play only), `selfplay` and `match`. A match uses the same settings for both players. The browser exposes the play settings under **MCTS → PUCT settings**.
+
+| Flag | Field inside `puct` | Play and matches | Self-play |
+|---|---|---:|---:|
+| `--c-puct` | `coefficient` | 1 | 1.1 |
+| `--puct-log-growth-coeff` | `logGrowthCoeff` | 0.45 | 0 |
+| `--puct-log-growth-base` | `logGrowthBase` | 500 | 500 |
+| `--root-fpu-reduction` | `rootFpuReduction` | 0.1 | 0 for full searches |
+| `--fpu-reduction` | `fpuReduction` | 0.2 | 0.2 |
+| `--fpu-parent-weight-pow` | `fpuParentWeightPow` | 2 | 2 |
+
+At N child visits the exploration coefficient is `coefficient + logGrowthCoeff × ln(1 + N/logGrowthBase)`. The base must be positive. A zero growth coefficient keeps exploration constant. First-play urgency (FPU) estimates the value of an unvisited action. Cheap searches use `fpuReduction` at the root as well as below it. The exponent controls how quickly the search mean replaces the original evaluation as more prior mass is explored. All parameters must be finite and nonnegative.
+
+For example, add `"puct": { "logGrowthCoeff": 0.2, "logGrowthBase": 250 }` inside `search` to enable logarithmic growth in self-play while keeping the initial coefficient at 1.1. The equivalent flags are `--puct-log-growth-coeff 0.2 --puct-log-growth-base 250`. Each trajectory records the resolved settings in `plan.puct`.
+
 ### Self-play exploration
 
-The [runner](../src/ai/runner/decision.rs) starts every self-play search with zero visits. It evaluates every neural request, including repeated observations. A cheap search uses the original priors and ordinary first-play urgency. A full search sets the root urgency reduction to zero, applies the early-to-late policy temperature, mixes in one [Dirichlet draw](../src/ai/selfplay/noise.rs) over legal actions and can force additional visits. Other nodes use the evaluator’s normal policy. Interactive play and paired matches keep their own move selection and subtree reuse.
+The [runner](../src/ai/runner/decision.rs) starts every self-play search with zero visits. It evaluates every neural request, including repeated observations. A cheap search uses the original priors and ordinary first-play urgency. A full search uses the configured root FPU reduction, applies the early-to-late policy temperature, mixes in one [Dirichlet draw](../src/ai/selfplay/noise.rs) over legal actions and can force additional visits. Interactive play and paired matches keep their own move selection and subtree reuse.
 
 The trainer and native `selfplay` accept the same flags below. The last column gives [shared defaults](../src/ai/selfplay/defaults.json). An omitted field in `search.exploration` takes its default.
 

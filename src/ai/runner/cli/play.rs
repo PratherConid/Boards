@@ -1,5 +1,5 @@
 //! Standalone play and match commands share the scheduler and execution
-//! settings. Only self-play accepts learner inputs and exploration flags.
+//! settings. Only self-play accepts learner inputs and root noise settings.
 use super::super::{
     encoding::EncoderArgs,
     lineup::UNIFORM,
@@ -12,7 +12,7 @@ use super::super::{
     Options,
 };
 use crate::{
-    ai::{grid::GridSpec, selfplay::Exploration},
+    ai::{grid::GridSpec, selfplay::Exploration, Puct},
     Result,
 };
 use clap::Args;
@@ -53,6 +53,48 @@ pub struct Inputs {
     /// CNN grid specification.
     #[arg(long, value_name = "JSON", value_parser = super::parse_json::<GridSpec>)]
     pub grid: Option<GridSpec>,
+}
+
+#[derive(Args, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[command(next_help_heading = "PUCT search")]
+pub struct PuctArgs {
+    /// Initial exploration coefficient (1 for play, 1.1 for self-play).
+    #[arg(long = "c-puct", value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    coefficient: Option<f64>,
+    /// Coefficient of ln(1 + child visits / base). Zero disables growth.
+    #[arg(long = "puct-log-growth-coeff", value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log_growth_coeff: Option<f64>,
+    /// Positive visit scale for logarithmic exploration growth (500).
+    #[arg(long = "puct-log-growth-base", value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    log_growth_base: Option<f64>,
+    /// First-play urgency reduction below the root and at cheap roots (0.2).
+    #[arg(long, value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fpu_reduction: Option<f64>,
+    /// Root reduction for play (0.1) or full self-play searches (0).
+    #[arg(long, value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    root_fpu_reduction: Option<f64>,
+    /// Exponent on visited prior mass when blending the parent search mean (2).
+    #[arg(long, value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fpu_parent_weight_pow: Option<f64>,
+}
+
+fn with_overrides<T: serde::Serialize + serde::de::DeserializeOwned>(
+    defaults: T,
+    flags: &Option<impl serde::Serialize>,
+) -> Result<T> {
+    let Some(flags) = flags else {
+        return Ok(defaults);
+    };
+    let mut settings = super::fields(&defaults);
+    settings.extend(super::fields(flags));
+    serde_json::from_value(settings.into()).map_err(|e| e.to_string())
 }
 
 #[derive(Args, serde::Serialize)]
@@ -137,6 +179,8 @@ struct Games {
     #[command(flatten)]
     runtime: Runtime,
     #[command(flatten)]
+    puct: Option<PuctArgs>,
+    #[command(flatten)]
     utility: UtilityArgs,
 }
 
@@ -207,13 +251,6 @@ pub struct Selfplay {
 impl Selfplay {
     pub fn options(self) -> Result<Options> {
         let visits = self.common.visits;
-        let exploration = if let Some(flags) = self.exploration {
-            let mut settings = super::fields(&Exploration::default());
-            settings.extend(super::fields(&flags));
-            serde_json::from_value(settings.into()).map_err(|e| e.to_string())?
-        } else {
-            Exploration::default()
-        };
         let plan = SearchPlan::SelfPlay(SelfPlay {
             visits,
             cheap_visits: self
@@ -221,7 +258,8 @@ impl Selfplay {
                 .unwrap_or_else(|| SelfPlay::default_cheap_visits(visits)),
             cheap_probability: self.cheap_probability,
             opening: self.opening,
-            exploration,
+            puct: with_overrides(Puct::SELF_PLAY, &self.common.puct)?,
+            exploration: with_overrides(Exploration::default(), &self.exploration)?,
         });
         self.common
             .options(plan, Some(self.output), None, self.inputs, self.indices)
@@ -254,6 +292,7 @@ impl Match {
     pub fn options(self) -> Result<Options> {
         let plan = SearchPlan::PairedMatch {
             opening: self.opening,
+            puct: with_overrides(Puct::PLAY, &self.common.puct)?,
             budget: self
                 .ms
                 .map(Limit::TimeMs)

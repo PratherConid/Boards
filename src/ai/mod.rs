@@ -13,9 +13,9 @@ pub(crate) mod matching;
 mod model;
 pub(crate) mod onnx;
 pub(crate) mod pairwise;
-mod policy;
 mod ports;
 mod predictions;
+mod puct;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod python;
 mod registry;
@@ -43,6 +43,7 @@ pub(crate) use encoder::{BoundEncoder, Encoder, Encoding};
 pub(crate) use evaluation::TerminalData;
 pub(crate) use evaluation::{Evaluate, Evaluation, Evaluator, MoveSampler};
 pub(crate) use model::{Contract, InputLayout, ModelSpec, ModelTarget, OutputLayout};
+pub(crate) use puct::Puct;
 pub(crate) use registry::{Descriptor, Registration, Registry};
 pub(crate) use search::Search;
 pub(crate) use tensors::{Features, Prediction};

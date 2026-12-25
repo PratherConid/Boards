@@ -12,10 +12,9 @@ pub use settings::Exploration;
 pub use targets::PolicyTargets;
 
 use super::{
-    policy::Policy,
     search::RootPolicy,
     tree::{Branch, Node},
-    Search,
+    Puct, Search,
 };
 use crate::{
     game::{Game, Position, Sampler},
@@ -84,12 +83,11 @@ impl TrainingRoot {
     pub fn finish<G: Game>(
         self,
         tree: &Search,
-        policy: &Policy,
         game: &G,
         position: &Position<G::State>,
         rng: &mut Sampler,
     ) -> Result<Play> {
-        let weights = self.weights(tree, policy)?;
+        let weights = self.weights(tree)?;
         let choice = sampling::choose(tree, game.info().finish(), &weights, self.temperature, rng)?;
         let policies = if self.full {
             targets::finalize(tree, &weights, &choice, game, position)?
@@ -101,7 +99,7 @@ impl TrainingRoot {
 }
 
 impl RootPolicy for TrainingRoot {
-    fn select(&self, nodes: &[Node], rng: &mut Sampler, policy: &Policy) -> usize {
+    fn select(&self, nodes: &[Node], rng: &mut Sampler, puct: &Puct) -> usize {
         let root = &nodes[0];
         if self.forced > 0. {
             // Like KataGo, use PUCT for the first visit. Forcing *all*
@@ -123,11 +121,8 @@ impl RootPolicy for TrainingRoot {
                 return slot;
             }
         }
-        let mut root_policy = *policy;
-        if self.full {
-            root_policy.urgency = 0.;
-        }
-        root.select(nodes, rng, &root_policy)
+        // Cheap searches use the same FPU reduction as interior nodes.
+        root.select(nodes, rng, puct, self.full)
     }
 
     fn observe(&mut self, slot: usize, values: &[f32]) {

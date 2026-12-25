@@ -1,7 +1,34 @@
 import { defaultEvaluator, mctsVisitLimit } from "../ai/settings.js";
+import { puctKeys, puctLabels } from "../ai/puct.js";
 import type { AvailableEvaluator, EngineChoice, Selection } from "../ai/types.js";
+import { playPuct, type Puct } from "../core/views.generated.js";
 import type { AlgorithmEditor, Field } from "./engine-fields.js";
 import { modelChoices, visitsField } from "./engine-inputs.js";
+
+function puctFields(field: Field, saved?: Puct) {
+  const controls = puctKeys.map(key => {
+    const input = field(puctLabels[key], "puct-" + key, document.createElement("input"));
+    input.type = "number";
+    input.min = "0";
+    input.step = "any";
+    input.placeholder = String(playPuct[key]);
+    input.title = "Clear to use the default (" + input.placeholder + ").";
+    if (saved && saved[key] !== playPuct[key]) input.value = String(saved[key]);
+    return { key, input };
+  });
+  return {
+    enable(enabled: boolean) {
+      for (const { input } of controls) input.disabled = !enabled;
+    },
+    selection(): Puct {
+      const values = { ...playPuct };
+      for (const { key, input } of controls) {
+        if (input.value || input.validity.badInput) values[key] = input.valueAsNumber;
+      }
+      return values;
+    },
+  };
+}
 
 export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEditor<"mcts"> {
   const mcts = initial?.algorithm === "mcts" ? initial : undefined;
@@ -15,6 +42,7 @@ export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEdito
   temperature.value = String(mcts?.temperature ?? 0);
   temperature.required = true;
   temperature.title = "0 plays the top move. 1 samples in proportion to visits.";
+  const puct = puctFields(field.section("PUCT settings"), mcts?.puct);
 
   let host: EngineChoice["host"];
   let entries: readonly AvailableEvaluator[] = [];
@@ -26,6 +54,7 @@ export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEdito
   function updateControls() {
     checkpoint.disabled = evaluator.disabled || checkpoint.parentElement!.hidden;
     visits.disabled = temperature.disabled = evaluator.disabled;
+    puct.enable(!evaluator.disabled);
   }
 
   function showModels(id?: string) {
@@ -61,6 +90,7 @@ export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEdito
       return before.evaluator !== evaluator.value || before.checkpointId !== selection().checkpointId
         || Boolean(checkpoint.value && context.serverChanged);
     },
-    selection: () => ({ algorithm: "mcts", ...selection(), visits: visits.valueAsNumber, temperature: temperature.valueAsNumber }),
+    selection: () => ({ algorithm: "mcts", ...selection(), visits: visits.valueAsNumber,
+      temperature: temperature.valueAsNumber, puct: puct.selection() }),
   };
 }

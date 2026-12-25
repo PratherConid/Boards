@@ -2,6 +2,7 @@
 import type { BoardGraph } from "./board.js";
 import type { Id64 } from "./id.js";
 import type { Move } from "./move.js";
+export const playPuct: Puct = { "coefficient": 1, "logGrowthCoeff": 0.45, "logGrowthBase": 500, "fpuReduction": 0.2, "rootFpuReduction": 0.1, "fpuParentWeightPow": 2 };
 export const chessPieceNames = ["pawn", "knight", "bishop", "rook", "queen", "king", "cannon", "elephant", "horse", "general", "advisor", "chariot", "soldier"] as const;
 export const chessProgramNames = ["base_definitions", ...chessPieceNames] as const;
 type ChessPieceName = typeof chessPieceNames[number];
@@ -196,6 +197,14 @@ export type PositionStatus = {
 } | {
     readonly "kind": "terminal";
     readonly result: GameResult;
+};
+export type Puct = {
+    readonly coefficient: number;
+    readonly logGrowthCoeff: number;
+    readonly logGrowthBase: number;
+    readonly fpuReduction: number;
+    readonly rootFpuReduction: number;
+    readonly fpuParentWeightPow: number;
 };
 export type Setting = {
     readonly label: string;

@@ -3,6 +3,7 @@ import type { EvaluatorInfo } from "../core/rules.js";
 import type { AlgorithmCapabilities } from "./capabilities.js";
 import type { ExternalId } from "./external.js";
 import { describeExternal, externalAlgorithm, externalIssue, isExternalEngine } from "./external-settings.js";
+import { readPuct } from "./puct.js";
 import type {
   AlgorithmId, AvailableEvaluator, EngineHost, EngineOptions, EngineSettings, EngineStatus, ExternalEngines, SamplingId, Selection,
 } from "./types.js";
@@ -36,7 +37,7 @@ type Algorithms = {
 export const algorithms: Algorithms = {
   mcts: {
     label: "MCTS", available: () => true, read: readMcts,
-    capabilities: () => ({ preview: "analysis", continuous: false, settings: { visits: true, temperature: true } }),
+    capabilities: () => ({ preview: "analysis", continuous: false, settings: { visits: true, temperature: true, puct: true } }),
   },
   random: sampler("random", "Random"),
   "random-no-eye-fill": sampler("random-no-eye-fill", "Random no-eye-fill"),
@@ -82,7 +83,8 @@ function readMcts(settings: Input, host: EngineHost, available?: EngineOptions):
   if (typeof temperature !== "number" || !Number.isFinite(temperature) || temperature < 0) {
     throw new Error("Temperature must be a finite nonnegative number.");
   }
-  return { algorithm: "mcts", visits, evaluator, ...(checkpointId && { checkpointId }), temperature };
+  const puct = readPuct(settings.puct);
+  return { algorithm: "mcts", visits, evaluator, ...(checkpointId && { checkpointId }), temperature, ...(puct && { puct }) };
 }
 
 /** Only algorithms that use Boards models participate in checkpoint transfer. */
@@ -115,7 +117,7 @@ export function externalFallback(evaluators: readonly EvaluatorInfo[], engine: E
 export function effectiveEngine(engine: EngineSettings, available: EngineOptions): EngineSettings {
   if (isExternalEngine(engine) && externalIssue(engine, available)) return externalFallback(available.evaluators, engine);
   if (engine.algorithm === "mcts" && !supports(available.evaluators, engine)) {
-    return builtInSearch(available.evaluators, engine.visits, engine.temperature);
+    return { ...builtInSearch(available.evaluators, engine.visits, engine.temperature), ...(engine.puct && { puct: engine.puct }) };
   }
   return engine;
 }

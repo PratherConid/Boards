@@ -1,7 +1,6 @@
 use super::{
     encoder::BoundEncoder,
     model::OutputLayout,
-    policy::Policy,
     task::Port,
     tensors::{Input, Prediction, Topology},
     Evaluate, Evaluation, Evaluator, Forecast,
@@ -31,11 +30,9 @@ pub(super) type Build<G> = dyn Fn(&G) -> Box<dyn Evaluator<G>>;
 /// only its prediction port and player index, or a fresh built-in evaluator.
 pub(super) enum Binding<G: Evaluate> {
     Builtin {
-        policy: Policy,
         build: Rc<Build<G>>,
     },
     Neural {
-        policy: Policy,
         encoder: Rc<BoundEncoder<G>>,
         topology: Arc<Topology>,
         utility: G::Utility,
@@ -60,19 +57,16 @@ impl<G: Evaluate> Binding<G> {
         builtin_utility: G::Utility,
     ) -> Scorer<G> {
         match self {
-            Self::Builtin { policy, build } => Scorer {
+            Self::Builtin { build } => Scorer {
                 utility: builtin_utility,
-                policy: *policy,
                 backend: Backend::Builtin(build(game)),
             },
             Self::Neural {
-                policy,
                 encoder,
                 topology,
                 utility,
             } => Scorer {
                 utility: utility.clone(),
-                policy: *policy,
                 backend: Backend::Neural {
                     encoder: Rc::clone(encoder),
                     topology: Arc::clone(topology),
@@ -86,7 +80,6 @@ impl<G: Evaluate> Binding<G> {
 
 pub struct Scorer<G: Evaluate> {
     pub utility: G::Utility,
-    pub policy: Policy,
     backend: Backend<G>,
 }
 

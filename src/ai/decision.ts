@@ -11,7 +11,7 @@ export function analysisIdentity(settings: EngineSettings, report?: Analysis) {
   if (settings.algorithm !== "mcts") return;
   // A time-limited result may fall short of the requested budget.
   if (report && report.visits - report.reusedVisits < settings.visits) return;
-  return [settings.algorithm, settings.evaluator, settings.checkpointId, settings.visits];
+  return [settings.algorithm, settings.evaluator, settings.checkpointId, settings.visits, settings.puct && recordKey(settings.puct)];
 }
 
 /** Automated moves can have an explicit fallback after repeated retries.

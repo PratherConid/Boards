@@ -2,7 +2,7 @@
 //! the run's settings, including during a resume without the original config.
 use super::{
     runner::{
-        cli::{fields, ExplorationArgs, GeneratorArgs, UtilityArgs},
+        cli::{fields, ExplorationArgs, GeneratorArgs, PuctArgs, UtilityArgs},
         encoding::GoInputs,
         learner::ValueTargets,
         runtime::Runtime,
@@ -55,6 +55,8 @@ pub struct Args {
     inputs: Option<GoInputs>,
     #[command(flatten)]
     search: Option<SearchArgs>,
+    #[command(flatten)]
+    puct: Option<PuctArgs>,
     #[command(flatten)]
     exploration: Option<ExplorationArgs>,
     #[command(flatten)]
@@ -152,6 +154,7 @@ impl Args {
         if offline
             && (self.iterations.get() != 1
                 || self.search.is_some()
+                || self.puct.is_some()
                 || self.exploration.is_some()
                 || self.replay.is_some())
         {
@@ -186,6 +189,7 @@ impl Args {
         apply_group(settings, "encoderOptions", &self.inputs)?;
         apply_group(settings, "utility", &self.utility)?;
         apply_group(settings, "search", &self.search)?;
+        apply_group(&mut settings["search"], "puct", &self.puct)?;
         apply_group(&mut settings["search"], "exploration", &self.exploration)?;
         apply_group(settings, "training", &self.targets)?;
         apply_group(settings, "training", &self.replay)?;

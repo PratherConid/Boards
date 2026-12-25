@@ -1,4 +1,4 @@
-use super::{scorer::Scorer, Estimate, Evaluate, Utility};
+use super::{scorer::Scorer, Estimate, Evaluate, Puct, Utility};
 use crate::{
     game::{Position, Sampler, Status},
     moves::Choice,
@@ -9,9 +9,8 @@ use crate::{
 pub enum Branch {
     Decision {
         sparse: bool,
-        // Sum of squared deviations from the actor's running mean.
-        // Present only when the evaluator opts into adaptive exploration.
-        deviations: Option<f32>,
+        // FPU blends the actor's original evaluation with the search mean.
+        own_utility: f32,
         actor: usize,
         complete: Option<Choice>,
     },
@@ -114,12 +113,6 @@ impl Node {
         if actions.is_empty() {
             return Err("No legal continuation of this draft.".into());
         }
-        node.branch = Branch::Decision {
-            sparse: false,
-            deviations: (actions.len() > 1 && evaluator.policy.adaptive).then_some(0.),
-            actor,
-            complete,
-        };
         if actions.len() == 1 {
             node.estimate = neutral()?;
             node.edges.push(Edge {
@@ -142,6 +135,12 @@ impl Node {
                 })
                 .collect();
         }
+        node.branch = Branch::Decision {
+            sparse: false,
+            own_utility: node.estimate.utilities[actor],
+            actor,
+            complete,
+        };
         Ok(node)
     }
 
@@ -175,7 +174,6 @@ impl Node {
                 |edge, child| edge.child = Some(child),
             )?;
             self.edges = expanded.edges;
-            // Only the legal list was compacted. Keep the running variance.
             *sparse = false;
         }
         Ok(())
@@ -183,58 +181,54 @@ impl Node {
 
     pub fn record(&mut self, sample: &Estimate) {
         self.visits += 1;
-        if let Branch::Decision {
-            actor,
-            deviations: Some(sum),
-            ..
-        } = &mut self.branch
-        {
-            let delta = sample.utilities[*actor] - self.estimate.utilities[*actor];
-            *sum += delta * delta * ((self.visits - 1) as f32 / self.visits as f32);
-        }
         self.estimate.update(sample, self.visits);
-    }
-
-    pub fn exploration_scale(&self, policy: &super::policy::Policy) -> f32 {
-        let Branch::Decision { deviations, .. } = self.branch else {
-            unreachable!()
-        };
-        policy.scale(self.visits, deviations)
     }
 
     pub fn select(
         &self,
         nodes: &[Self],
         rng: &mut Sampler,
-        policy: &super::policy::Policy,
+        puct: &Puct,
+        use_root_fpu: bool,
     ) -> usize {
         if self.edges.len() == 1 {
             return 0;
         }
-        let actor = match &self.branch {
-            Branch::Decision { actor, .. } => *actor,
+        let (actor, own) = match &self.branch {
+            Branch::Decision {
+                actor, own_utility, ..
+            } => (*actor, f64::from(*own_utility)),
             Branch::Chance(table) => return table.draw(rng),
             Branch::Terminal { .. } | Branch::Automatic(_) => unreachable!(),
         };
-        // First play urgency decreases with the prior mass already explored.
-        // Values are always from the acting seat, even on consecutive turns.
-        let mass: f32 = self
-            .edges
-            .iter()
-            .filter(|e| e.child.is_some())
-            .map(|e| e.prior)
-            .sum();
-        let fpu = self.estimate.utilities[actor] - policy.urgency * mass.sqrt();
-        let scale = self.exploration_scale(policy);
-        let mut best = f32::NEG_INFINITY;
+        let mut visits = 0;
+        let mut mass = 0.;
+        for edge in &self.edges {
+            if let Some(child) = edge.child {
+                visits += nodes[child].visits;
+                mass += f64::from(edge.prior);
+            }
+        }
+        // Like Goes, include the node's own evaluation exactly once in the
+        // FPU mean. A fresh root or draft may never have been a search leaf.
+        let mut mean = f64::from(self.estimate.utilities[actor]);
+        if self.visits == visits {
+            mean += (own - mean) / (f64::from(visits) + 1.);
+        }
+        let fpu = puct.first_play(own, mean, mass, use_root_fpu);
+        let scale = puct.scale(visits);
+        let mut best = f64::NEG_INFINITY;
         let mut chosen = 0;
         let mut ties = 0;
         for (i, edge) in self.edges.iter().enumerate() {
             let (q, n) = match edge.child {
-                Some(child) => (nodes[child].estimate.utilities[actor], nodes[child].visits),
+                Some(child) => (
+                    f64::from(nodes[child].estimate.utilities[actor]),
+                    nodes[child].visits,
+                ),
                 None => (fpu, 0),
             };
-            let score = q + scale * edge.prior / (1. + n as f32);
+            let score = q + scale * f64::from(edge.prior) / (1. + f64::from(n));
             if score > best {
                 best = score;
                 chosen = i;
