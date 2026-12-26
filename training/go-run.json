@@ -90,7 +90,9 @@
     "ownership": 1,
     "valueTargets": "blend",
     "learningRate": 0.001,
-    "decay": 0.998
+    "decay": 0.998,
+    "weightDecay": 0.005,
+    "biasDecay": 0
   },
   "evaluation": null
 }

@@ -6,7 +6,7 @@ use super::{
     identity::compare,
     runner::{
         self,
-        learner::{Learner, Session},
+        learner::{Init, Learner, Session},
         schedule::Pool,
     },
     settings::Settings,
@@ -93,12 +93,16 @@ impl Run {
 
 fn create(session: Session, spec: &Value, contract: &Contract, cfg: &Settings) -> Result<Learner> {
     Ok(session.create(
-        spec,
         contract,
-        cfg.model_seed,
-        cfg.training.learning_rate,
-        cfg.training.average_decay,
-        cfg.training.policy_log_factor,
+        Init {
+            spec,
+            seed: cfg.model_seed,
+            learning_rate: cfg.training.learning_rate,
+            weight_decay: cfg.training.weight_decay,
+            bias_decay: cfg.training.bias_decay,
+            average_decay: cfg.training.average_decay,
+            policy_log_factor: cfg.training.policy_log_factor,
+        },
     )?)
 }
 

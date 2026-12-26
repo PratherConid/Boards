@@ -53,6 +53,17 @@ pub struct Orientation {
 }
 
 #[derive(Serialize)]
+pub struct Init<'a> {
+    pub spec: &'a Value,
+    pub seed: u64,
+    pub learning_rate: f64,
+    pub weight_decay: f64,
+    pub bias_decay: f64,
+    pub average_decay: f64,
+    pub policy_log_factor: f64,
+}
+
+#[derive(Serialize)]
 pub struct Step {
     pub lr: f64,
     pub ownership: f64,
@@ -123,19 +134,11 @@ impl Session {
         self.call(json!({"op":"resolve","network":network,"grid":contract.grid,"ownership":ownership,"temporal":temporal}))
     }
 
-    pub fn create(
-        mut self,
-        spec: &Value,
-        contract: &Contract,
-        seed: u64,
-        learning_rate: f64,
-        average_decay: f64,
-        policy_log_factor: f64,
-    ) -> Result<Learner> {
+    pub fn create(mut self, contract: &Contract, init: Init<'_>) -> Result<Learner> {
         let ports = Ports::learner(contract)?;
-        let reply: Value = self.call(json!({"op":"create","spec":spec,"seed":seed,
-            "learning_rate":learning_rate,"average_decay":average_decay,
-            "policy_log_factor":policy_log_factor}))?;
+        let mut command = json!(init);
+        command["op"] = json!("create");
+        let reply: Value = self.call(command)?;
         if reply != json!(ports) {
             return Err("Learner and runner disagree on tensor layout.".into());
         }

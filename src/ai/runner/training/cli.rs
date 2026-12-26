@@ -99,6 +99,14 @@ struct TrainingArgs {
     #[arg(long = "lr", value_name = "RATE")]
     #[serde(skip_serializing_if = "Option::is_none")]
     learning_rate: Option<f64>,
+    /// AdamW decay for weights, including convolution kernels and normalization scales (default 0.005).
+    #[arg(long, value_name = "RATE")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    weight_decay: Option<f64>,
+    /// AdamW decay for additive biases (default 0).
+    #[arg(long, value_name = "RATE")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    bias_decay: Option<f64>,
     /// Decisions per optimizer batch, independent of inference --batch-size.
     #[arg(long = "training-batch", value_name = "N")]
     #[serde(skip_serializing_if = "Option::is_none")]

@@ -13,8 +13,22 @@ from networks import Inference
 from orientation import reorient
 from runtime import inside
 
-ADAMW = {"betas": [0.9, 0.999], "eps": 1e-8, "weight_decay": 0.01}
 CLIP_NORM = 2.0
+
+
+def adamw(model, learning_rate, weight_decay, bias_decay):
+    # Keep both groups in a stable order even when their rates are equal.
+    params = {"weight": [], "bias": []}
+    for name, parameter in model.named_parameters():
+        role = name.rpartition(".")[2]
+        if role not in params:
+            raise ValueError(f"No AdamW decay group for parameter {name}")
+        params[role].append(parameter)
+    groups = [
+        {"params": params["weight"], "weight_decay": weight_decay},
+        {"params": params["bias"], "weight_decay": bias_decay},
+    ]
+    return torch.optim.AdamW(groups, lr=learning_rate, betas=(0.9, 0.999), eps=1e-8)
 
 
 def load(path):
@@ -28,13 +42,14 @@ def save(path, state):
 
 
 class Learner:
-    def __init__(self, spec, device, seed, learning_rate, average_decay, policy_log_factor):
+    def __init__(self, *, spec, device, seed, learning_rate, weight_decay, bias_decay,
+                 average_decay, policy_log_factor):
         self.spec = spec
         self.device = device
         self.policy_divisor = log(policy_log_factor)
         torch.manual_seed(seed)
         self.model = create_model(spec).to(device)
-        self.optimizer = torch.optim.AdamW(self.model.parameters(), lr=learning_rate, **ADAMW)
+        self.optimizer = adamw(self.model, learning_rate, weight_decay, bias_decay)
         self.average = (AveragedModel(self.model, multi_avg_fn=get_ema_multi_avg_fn(average_decay))
                         if average_decay else None)
         self.reference = None
@@ -69,7 +84,11 @@ class Learner:
             self.average.n_averaged.copy_(state["averagedSteps"])
         else:
             self.model.load_state_dict(weights)
-        self.optimizer.load_state_dict(state["optimizer"])
+        # PyTorch restores group settings too. Keep this invocation's decay rates.
+        optimizer = state["optimizer"]
+        for saved, current in zip(optimizer["param_groups"], self.optimizer.param_groups, strict=True):
+            saved["weight_decay"] = current["weight_decay"]
+        self.optimizer.load_state_dict(optimizer)
 
     def freeze(self, enabled):
         self.reference = Inference(deepcopy(self.inference_model)).eval() if enabled else None

@@ -16,12 +16,25 @@ from architectures import create_model, resolve
 from batches import Batch
 from convolution import Residual, VertexMask, pooling_indices
 from networks import GraphNetwork
+from optimizer import adamw
 from orientation import reorient
 from portable import probe, sample
 from ports import input_names
 
 
 class Training(RunnerCase):
+    def test_adamw_separates_weights_and_biases(self):
+        model = torch.nn.Sequential(torch.nn.Conv2d(1, 2, 3), torch.nn.LayerNorm(2), torch.nn.Linear(2, 1))
+        optimizer = adamw(model, learning_rate=0.5, weight_decay=0.25, bias_decay=0.125)
+        # Zero gradients isolate the decoupled decay, including for 1D normalization scales.
+        for param in model.parameters():
+            torch.nn.init.ones_(param)
+            param.grad = torch.zeros_like(param)
+        optimizer.step()
+        for layer in model:
+            torch.testing.assert_close(layer.weight, torch.full_like(layer.weight, 0.875))
+            torch.testing.assert_close(layer.bias, torch.full_like(layer.bias, 0.9375))
+
     def test_mixed_graphs_are_independent_and_equivariant(self):
         layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
                   "outputs": {"extras": ["finish"], "pairwiseAhead": ["pair.0.1"], "utilities": [], "scores": [], "ownership": []}}
@@ -276,6 +289,7 @@ class Training(RunnerCase):
 
     def test_rust_selfplay_through_resident_pytorch(self):
         cfg = small_go()
+        cfg["training"]["weightDecay"] = 0.003
         second = copy.deepcopy(cfg["sources"][0])
         second["gameConfigGenerator"]["board"]["source"] = "rectB(4, 5);"
         second["gameConfigGenerator"]["rules"]["turns"][0]["stones"] = [1, 2]
@@ -286,7 +300,7 @@ class Training(RunnerCase):
         cfg["encoderOptions"]["globalStoneBudget"] = [2, None]
         cfg["encoderOptions"]["pastAction"] = 5
         cfg["sources"].append(second)
-        run = self.train("resident", cfg, "--past-occu", 3, "--games-per-iteration", 6)
+        run = self.train("resident", cfg, "--past-occu", 3, "--games-per-iteration", 6, "--bias-decay", 0.003)
         self.train("resident", None, "--past-occu", 2, error="--past-occu")
         first = metrics(run, 1)
         self.assertEqual(len(first["dataset"]["rows"]), 6)
@@ -296,7 +310,10 @@ class Training(RunnerCase):
 
         self.train("resident", None, "--iterations", 2, "--games-per-iteration", 4, "--batch-size", 3,
                    "--nn-server-threads", 2, "--games-per-worker", 2, "--batch-mib", 1,
-                   "--inference-timeout-ms", 60000)
+                   "--inference-timeout-ms", 60000, "--weight-decay", 0)
+        optimizer = torch.load(run / "trainer/optimizer.pt", weights_only=True)["optimizer"]
+        self.assertEqual([g["weight_decay"] for g in optimizer["param_groups"]], [0, 0.003])
+        self.assertEqual(load(run / "run.json")["settings"]["training"]["weightDecay"], 0.003)
         report = metrics(run, 2)["collection"]
         attempt, = report["attempts"]
         # Two slots can finish on the last ply or leave one more game live.
@@ -323,7 +340,7 @@ class Training(RunnerCase):
             self.assertEqual(record["encoderOptions"], {**cfg["encoderOptions"], "pastOccu": 3,
                                                         "includeSelection": True})
             teacher, = record["teachers"]
-            self.assertTrue(teacher["policy"]["adaptive"])
+            self.assertEqual((teacher["kind"], teacher["evaluator"]), ("mcts", "neural"))
             self.assertEqual(teacher["model"], service["model"])
             obs = replay_inputs(json.loads(replay))
             positions[len(obs[0])] = obs
