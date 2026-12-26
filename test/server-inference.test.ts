@@ -16,22 +16,30 @@ test("server play and review share a loading predictor across search cancellatio
   let started!: () => void, finish!: () => void;
   const loading = new Promise<void>(resolve => { started = resolve; });
   const ready = new Promise<void>(resolve => { finish = resolve; });
-  let loads = 0, closes = 0;
-  const inference = new ServerInference({ device: "cuda:1" }, async (_, device, bytes) => {
-    loads++;
-    started();
-    await ready;
+  let starts = 0, loads = 0, closes = 0;
+  const inference = new ServerInference({ device: "cuda:1" }, async (_, device, lanes) => {
+    starts++;
     assert.equal(device, "cuda:1");
-    assert.equal(bytes, file.bytes);
+    assert.equal(lanes, 2);
     return {
-      async predict(input) {
-        return JSON.stringify({ sites: JSON.parse(input).degree, extras: [0], pairwiseAhead: [0.65, 0, 0.35] });
+      running: true,
+      async load(_, bytes) {
+        loads++;
+        started();
+        await ready;
+        assert.equal(bytes, file.bytes);
+        return {
+          async predict(input) {
+            return JSON.stringify({ sites: JSON.parse(input).degree, extras: [0], pairwiseAhead: [0.65, 0, 0.35] });
+          },
+        };
       },
       async close() { closes++; },
     };
   });
   const review = spawnAgent(engines, inference), play = spawnAgent(engines, inference);
   try {
+    inference.warmup();
     const cancelled = review.search(task);
     await Promise.race([loading, cancelled]);
     review.stop();
@@ -50,20 +58,25 @@ test("server play and review share a loading predictor across search cancellatio
     await inference.close();
     await engines.close();
   }
+  assert.equal(starts, 1);
   assert.equal(closes, 1);
 });
 
-test("server releases idle weights before loading a replacement and never evicts an active model", async () => {
+test("one worker replaces idle weights and leaves the other lane's model pinned", async () => {
   const [a, b, c] = [0.1, 0.2, 0.3].map(bias => testCheckpoint(bias));
-  const resident = new Set<Uint8Array>();
+  const resident = new Map<number, Uint8Array>();
   let release!: () => void;
   const held = new Promise<void>(resolve => { release = resolve; });
-  const inference = new ServerInference({ device: "cpu" }, async (_, _device, bytes) => {
-    assert.ok(resident.size < 2);
-    resident.add(bytes);
+  let starts = 0;
+  const inference = new ServerInference({ device: "cpu" }, async () => {
+    starts++;
     return {
-      async predict(input) { if (bytes === a.bytes) await held; return input; },
-      async close() { resident.delete(bytes); },
+      running: true,
+      async load(slot, bytes) {
+        resident.set(slot, bytes);
+        return { async predict(input) { if (bytes === a.bytes) await held; return input; } };
+      },
+      async close() { resident.clear(); },
     };
   });
   const signal = new AbortController().signal;
@@ -71,7 +84,8 @@ test("server releases idle weights before loading a replacement and never evicts
     const first = inference.predict(a, "first", signal);
     await inference.predict(b, "second", signal);
     await inference.predict(c, "third", signal);
-    assert.deepEqual([...resident], [a.bytes, c.bytes]);
+    assert.deepEqual([...resident.values()], [a.bytes, c.bytes]);
+    assert.equal(starts, 1);
     release();
     assert.equal(await first, "first");
   } finally {
@@ -79,4 +93,43 @@ test("server releases idle weights before loading a replacement and never evicts
     await inference.close();
   }
   assert.equal(resident.size, 0);
+});
+
+test("same-model calls overlap and a lost worker invalidates all its slots", { timeout: 5_000 }, async () => {
+  const a = testCheckpoint(0.1), b = testCheckpoint(0.2);
+  const signal = new AbortController().signal;
+  let starts = 0, loads = 0, release!: () => void, crash!: () => void;
+  const held = new Promise<void>(resolve => { release = resolve; });
+  const inference = new ServerInference({ device: "cpu" }, async () => {
+    starts++;
+    let running = true;
+    crash = () => { running = false; };
+    return {
+      get running() { return running; },
+      async load() {
+        loads++;
+        return {
+          async predict(input) {
+            if (input === "slow") await held;
+            if (input === "fast") release();
+            return input;
+          },
+        };
+      },
+      async close() {},
+    };
+  });
+  try {
+    const pair = ["slow", "fast"].map(input => inference.predict(a, input, signal));
+    assert.deepEqual(await Promise.all(pair), ["slow", "fast"]);
+    assert.equal(loads, 1);
+    await inference.predict(b, "other", signal);
+    crash();
+    await Promise.all([inference.predict(a, "a", signal), inference.predict(b, "b", signal)]);
+    assert.equal(starts, 2);
+    assert.equal(loads, 4);
+  } finally {
+    release();
+    await inference.close();
+  }
 });

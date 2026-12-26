@@ -1,23 +1,27 @@
 //! Native inference for the server and the offline runner. Only the runner
 //! owns learning, supervised labels and experiment configuration.
+mod connection;
 pub(super) mod pack;
+#[cfg(feature = "training")]
 mod pipe;
 mod process;
+mod server;
 
 use crate::{
-    ai::{
-        tensors::{Batch, Prediction},
-        ModelSpec,
-    },
+    ai::{tensors::Prediction, ModelSpec, OutputLayout},
     Result,
 };
 use pack::Packed;
+#[cfg(feature = "training")]
 pub(super) use pipe::Pipe;
 use serde::Deserialize;
 use serde_json::Value;
-use std::{num::NonZeroU64, path::Path};
+pub(crate) use server::{Resident, Server};
 #[cfg(feature = "training")]
-use {crate::ai::tensors::Input, std::sync::Arc};
+use {
+    crate::ai::tensors::Input,
+    std::{num::NonZeroU64, path::Path, sync::Arc},
+};
 
 #[derive(Deserialize)]
 struct Hello {
@@ -57,11 +61,8 @@ impl Manifest {
     }
 }
 
-pub struct Predictor(Pipe);
-
-impl Predictor {
-    fn hello(&mut self, device: &str, payload: &[u8]) -> Result<Manifest> {
-        let bytes = self.0.exchange_with(16 << 20, payload)?;
+impl Hello {
+    fn read(bytes: &[u8], device: &str) -> Result<Manifest> {
         let hello: Hello =
             serde_json::from_slice(bytes).map_err(|e| format!("Bad model header: {e}"))?;
         if hello.protocol != "boards-batch-v2" || hello.device != device {
@@ -69,30 +70,15 @@ impl Predictor {
         }
         Ok(hello.model)
     }
+}
 
-    /// The server's catalog is a snapshot. Feed the original self-contained
-    /// ONNX bytes over the private pipe, even if the file has since changed.
-    pub fn from_onnx(
-        python: &str,
-        script: &Path,
-        device: &str,
-        bytes: &[u8],
-        timeout: Option<NonZeroU64>,
-    ) -> Result<(Self, Model)> {
-        let mut worker = Self(Pipe::open(
-            python,
-            script,
-            &["--onnx-stdin", "--device", device, "--disable-tf32"],
-            timeout,
-        )?);
-        worker.0.buffer.extend((bytes.len() as u64).to_le_bytes());
-        let model = worker.hello(device, bytes)?.validate()?;
-        Ok((worker, model))
-    }
+#[cfg(feature = "training")]
+pub struct Predictor(Pipe);
 
+#[cfg(feature = "training")]
+impl Predictor {
     /// Start the processes together so model loading overlaps. Check every
     /// greeting before publishing a shared queue or starting any games.
-    #[cfg(feature = "training")]
     pub fn start(
         python: &str,
         script: &Path,
@@ -108,7 +94,9 @@ impl Predictor {
         let mut manifest = None;
         for (device, worker) in &mut workers {
             let model = worker
-                .hello(device, &[])
+                .0
+                .exchange(16 << 20)
+                .and_then(|bytes| Hello::read(bytes, device))
                 .map_err(|e| format!("Loading {path} on {device} failed. {e}"))?;
             if manifest.as_ref().is_some_and(|m| *m != model) {
                 return Err("Inference workers disagree on the model specification.".into());
@@ -119,71 +107,93 @@ impl Predictor {
         Ok((workers, manifest.validate()?))
     }
 
-    #[cfg(feature = "training")]
     pub fn forward(
         &mut self,
         model: &Model,
         inputs: &[Arc<Input>],
     ) -> Result<Vec<Arc<Prediction>>> {
         let batch = Packed::new(inputs.iter().map(|input| input.parts()))?;
-        self.evaluate(model, batch, inputs.iter().map(|input| input.vertices()))
+        let reply = model.encode(batch, &mut self.0.buffer)?;
+        let data = self.0.exchange(reply.bytes)?;
+        reply.decode(data, inputs.iter().map(|input| input.vertices()))
     }
+}
 
-    pub fn predict(&mut self, model: &Model, input: Batch) -> Result<Prediction> {
-        let batch = Packed::single(input);
-        let vertices = batch.counts.vertices;
-        let mut results = self.evaluate(model, batch, [vertices].into_iter())?;
-        results
-            .pop()
-            .ok_or_else(|| "Missing neural prediction.".into())
+/// The policy has one site per vertex. Each other output occupies one
+/// fixed-width row per board, with all rows of a head stored together.
+#[derive(Clone, Copy)]
+struct Head {
+    offset: usize,
+    width: usize,
+}
+
+struct Reply<'a> {
+    layout: &'a OutputLayout,
+    extras: Head,
+    ranks: Head,
+    utilities: Head,
+    scores: Head,
+    bytes: usize,
+}
+
+impl Model {
+    /// Both transports use the same batch, reply bound and validation.
+    fn encode(&self, batch: Packed, buffer: &mut Vec<u8>) -> Result<Reply<'_>> {
+        let counts = &batch.counts;
+        buffer.clear();
+        for length in [counts.boards, counts.vertices, counts.edges] {
+            buffer.extend((length as u64).to_le_bytes());
+        }
+        batch.inputs(buffer, &self.ports)?;
+        let layout = &self.spec.contract.layout.outputs;
+        let mut offset = counts.vertices;
+        let mut head = |width| {
+            let plane = Head { offset, width };
+            offset += counts.boards * width;
+            plane
+        };
+        Ok(Reply {
+            layout,
+            extras: head(layout.extras.len()),
+            ranks: head(3 * layout.pairwise_ahead.len()),
+            utilities: head(layout.utilities.len()),
+            scores: head(layout.scores.len()),
+            bytes: offset * 4,
+        })
     }
+}
 
-    fn evaluate<T: From<Prediction>>(
-        &mut self,
-        model: &Model,
-        batch: Packed,
+impl Reply<'_> {
+    fn decode<T: From<Prediction>>(
+        self,
+        payload: &[u8],
         sizes: impl Iterator<Item = usize>,
     ) -> Result<Vec<T>> {
-        let (b, n) = (batch.counts.boards, batch.counts.vertices);
-        self.0.buffer.clear();
-        for length in [b, n, batch.counts.edges] {
-            self.0.buffer.extend((length as u64).to_le_bytes());
-        }
-        batch.inputs(&mut self.0.buffer, &model.ports)?;
-        let outputs = &model.spec.contract.layout.outputs;
-        let extras = outputs.extras.len();
-        let ranks = 3 * outputs.pairwise_ahead.len();
-        let utilities = outputs.utilities.len();
-        let scores = outputs.scores.len();
-        let rank_start = n + b * extras;
-        let utility_start = rank_start + b * ranks;
-        let score_start = utility_start + b * utilities;
-        let expected = (score_start + b * scores) * 4;
-        let payload = self.0.exchange(expected)?;
-        if payload.len() != expected {
+        if payload.len() != self.bytes {
             return Err("Prediction size does not match the batch.".into());
         }
+        let (values, _) = payload.as_chunks::<4>();
         let slice = |start: usize, len: usize| {
-            payload[start * 4..(start + len) * 4]
-                .as_chunks::<4>()
-                .0
+            values[start..start + len]
                 .iter()
-                .map(|v| f32::from_le_bytes(*v))
+                .copied()
+                .map(f32::from_le_bytes)
                 .collect()
         };
         let mut offset = 0;
         sizes
             .enumerate()
             .map(|(i, vertices)| {
+                let row = |head: Head| slice(head.offset + i * head.width, head.width);
                 let prediction = Prediction {
                     sites: slice(offset, vertices),
-                    extras: slice(n + i * extras, extras),
-                    pairwise_ahead: slice(rank_start + i * ranks, ranks),
-                    utilities: slice(utility_start + i * utilities, utilities),
-                    scores: slice(score_start + i * scores, scores),
+                    extras: row(self.extras),
+                    pairwise_ahead: row(self.ranks),
+                    utilities: row(self.utilities),
+                    scores: row(self.scores),
                 };
                 offset += vertices;
-                prediction.checked(outputs, vertices).map(T::from)
+                prediction.checked(self.layout, vertices).map(T::from)
             })
             .collect()
     }

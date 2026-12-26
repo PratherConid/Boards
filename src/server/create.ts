@@ -53,6 +53,7 @@ export function createBoardsServer(options: {
       json(response, { error: "The request could not be completed." }, 500);
     }
   });
+  if (inference) server.once("listening", () => inference.warmup());
   let stopping: Promise<void> | undefined;
   return {
     server,

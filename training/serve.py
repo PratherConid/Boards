@@ -1,4 +1,4 @@
-"""Resident inference worker for the server and boards-ai. Stdout is a binary pipe."""
+"""Shared inference adapters and the single-checkpoint boards-ai worker."""
 
 import argparse
 import io
@@ -16,6 +16,8 @@ if __name__ == "__main__":
 
 import numpy as np
 from wire import read_batch, shape, write
+
+BATCH = struct.Struct("<QQQ")
 
 
 def cuda_index(device: str) -> int | None:
@@ -53,14 +55,12 @@ class PyTorch:
             return [y.cpu().numpy() for y in self.network(*tensors)]
 
 
-class Portable:
-    """Run an exported ONNX network without importing the training stack."""
+class OnnxRuntime:
+    """One provider configuration per process, shared by all its sessions."""
 
-    def __init__(self, data: bytes, device: str, *, disable_tf32=False):
+    def __init__(self, device: str, *, disable_tf32=False, concurrent=False):
         import onnxruntime as ort
         ort.disable_telemetry_events()
-        opts = ort.SessionOptions()
-        opts.intra_op_num_threads = opts.inter_op_num_threads = 1
         index = cuda_index(device)
         provider = "CUDAExecutionProvider" if index is not None else "CPUExecutionProvider"
         if provider not in ort.get_available_providers():
@@ -73,15 +73,35 @@ class Portable:
         options = {"device_id": index} if index is not None else {}
         if index is not None and disable_tf32:
             options["use_tf32"] = 0
-        self.session = ort.InferenceSession(data, opts, providers=[(provider, options)])
-        self.session.disable_fallback()
-        if self.session.get_providers()[0] != provider:
-            raise ValueError(f"Failed to activate {provider}")
-        actual = self.session.get_provider_options()[provider]
-        if any(int(actual[key]) != value for key, value in options.items()):
-            raise ValueError(f"Failed to activate {device} with options {options}")
-        self.keys = [i.name for i in self.session.get_inputs()]
-        self.spec = json.loads(self.session.get_modelmeta().custom_metadata_map["boards"])
+        if index is not None and concurrent:
+            # A session shares temporary GPU allocations across callers.
+            # Keep their kernels ordered on one stream per session.
+            options["use_ep_level_unified_stream"] = 1
+        self.ort = ort
+        self.device = device
+        self.provider = provider
+        self.options = options
+
+    def load(self, data: bytes):
+        opts = self.ort.SessionOptions()
+        opts.intra_op_num_threads = opts.inter_op_num_threads = 1
+        session = self.ort.InferenceSession(data, opts, providers=[(self.provider, self.options)])
+        session.disable_fallback()
+        if session.get_providers()[0] != self.provider:
+            raise ValueError(f"Failed to activate {self.provider}")
+        actual = session.get_provider_options()[self.provider]
+        if any(int(actual[key]) != value for key, value in self.options.items()):
+            raise ValueError(f"Failed to activate {self.device} with options {self.options}")
+        return Portable(session)
+
+
+class Portable:
+    """Run an exported ONNX network without importing the training stack."""
+
+    def __init__(self, session):
+        self.session = session
+        self.keys = [i.name for i in session.get_inputs()]
+        self.spec = json.loads(session.get_modelmeta().custom_metadata_map["boards"])
         self.outputs = list(output_names(self.spec))
 
     def forward(self, inputs):
@@ -89,49 +109,50 @@ class Portable:
         return self.session.run(self.outputs, {key: table[key] for key in self.keys})
 
 
-def serve(path: Path | None, device: str, *, disable_tf32=False):
-    source, sink = sys.stdin.buffer, sys.stdout.buffer
-    if path is None:
-        size, = struct.unpack("<Q", source.read(8))
-        data = source.read(size)
-        if len(data) != size:
-            raise EOFError("Incomplete ONNX model")
-    else:
-        data = path.read_bytes()
-    # Provider initializers can print diagnostics. Keep stdout framed even
-    # on a missing CUDA library or a rejected device.
-    with redirect_stdout(sys.stderr):
-        if path is None or path.suffix == ".onnx":
-            runtime = Portable(data, device, disable_tf32=disable_tf32)
-        else:
-            configure_torch()
-            runtime = PyTorch(data, device)
-    ports = resolve(runtime.spec)
-    manifest = {
-        "ports": ports,
-        "protocol": "boards-batch-v2",
-        "spec": runtime.spec,
-        "runtime": type(runtime).__name__,
-        "device": device,
-    }
-    del data
-    write(sink, json.dumps(manifest, allow_nan=False).encode())
-    while header := source.read(24):
-        counts = dict(zip(("boards", "vertices", "edges"), struct.unpack("<QQQ", header)))
-        batch = read_batch(source, ports["inputs"], counts)
-        output = runtime.forward(batch)
-        for array, port in zip(output, ports["outputs"], strict=True):
+class BatchModel:
+    """The runner and server use the same model description and binary tensors."""
+
+    def __init__(self, runtime, device):
+        self.runtime = runtime
+        self.ports = resolve(runtime.spec)
+        self.device = device
+
+    def manifest(self):
+        return json.dumps({
+            "ports": self.ports,
+            "protocol": "boards-batch-v2",
+            "spec": self.runtime.spec,
+            "runtime": type(self.runtime).__name__,
+            "device": self.device,
+        }, allow_nan=False).encode()
+
+    def evaluate(self, source):
+        counts = dict(zip(("boards", "vertices", "edges"), BATCH.unpack(source.read(BATCH.size))))
+        batch = read_batch(source, self.ports["inputs"], counts)
+        output = self.runtime.forward(batch)
+        for array, port in zip(output, self.ports["outputs"], strict=True):
             if array.shape != shape(port, counts) or array.dtype != np.dtype(port["dtype"]):
                 raise ValueError(f"Wrong output tensor {array.shape}, {array.dtype}")
-        write(sink, b"".join(array.astype("<f4", copy=False).tobytes() for array in output))
+        return b"".join(array.astype("<f4", copy=False).tobytes() for array in output)
+
+
+def serve(path: Path, device: str):
+    source, sink = sys.stdin.buffer, sys.stdout.buffer
+    with redirect_stdout(sys.stderr):
+        if path.suffix == ".onnx":
+            runtime = OnnxRuntime(device).load(path.read_bytes())
+        else:
+            configure_torch()
+            runtime = PyTorch(path.read_bytes(), device)
+    model = BatchModel(runtime, device)
+    write(sink, model.manifest())
+    while source.peek(1):
+        write(sink, model.evaluate(source))
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser()
-    model = parser.add_mutually_exclusive_group(required=True)
-    model.add_argument("model", type=Path, nargs="?")
-    model.add_argument("--onnx-stdin", action="store_true")
+    parser.add_argument("model", type=Path)
     parser.add_argument("--device", required=True)
-    parser.add_argument("--disable-tf32", action="store_true")
     args = parser.parse_args()
-    serve(args.model, args.device, disable_tf32=args.disable_tf32)
+    serve(args.model, args.device)

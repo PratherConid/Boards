@@ -128,7 +128,9 @@ $env:BOARDS_AI_PYTHON = (Resolve-Path .\.rust\server-venv\Scripts\python.exe).Pa
 npm.cmd start
 ```
 
-Choose **Server** under **Run AI on** for local seats or analysis. Online AI seats already use the server. The console shows the requested device at startup and confirms each model when it loads. The first search can take several seconds. Before starting a timed game, run a server analysis with the same checkpoint to warm it up.
+Choose **Server** under **Run AI on** for local seats or analysis. Online AI seats already use the server. With native inference enabled, Boards starts one Python process in the background when the HTTP server starts listening. It initializes ONNX Runtime once and loads checkpoints on demand. Play and analysis can run concurrently and share up to two loaded models.
+
+The console reports when the inference process is ready and confirms each model after it loads on the requested device. A search started during initialization waits for it to finish. Before a timed game, run a server analysis with the same checkpoint to warm up that model.
 
 `cuda` selects the first visible GPU. Use `cuda:N` for another device or `cpu` for native CPU inference with Python ONNX Runtime. The interpreter defaults to `python`. An unavailable GPU produces an error on the first neural request. To return to WebAssembly, unset `BOARDS_AI_DEVICE` and restart. Browser and terminal inference are independent of this setting.
 

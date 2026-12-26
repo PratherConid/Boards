@@ -9,6 +9,30 @@ from pathlib import Path
 from runtime import ROOT
 
 
+class ServerTransport(unittest.TestCase):
+    def test_same_model_replies_can_arrive_out_of_order(self):
+        from io import BytesIO
+        from threading import Event
+        from server import REQUEST, REPLY, serve
+
+        replied = Event()
+
+        class Output(BytesIO):
+            def flush(self):
+                super().flush()
+                replied.set()
+
+        def predict(slot, op, data):
+            if data == b"slow" and not replied.wait(3):
+                raise TimeoutError("The second request could not run concurrently")
+            return data
+
+        source = BytesIO(REQUEST.pack(1, 0, b"P", 4) + b"slow" + REQUEST.pack(2, 0, b"P", 4) + b"fast")
+        sink = Output()
+        serve(source, sink, predict, 2)
+        self.assertEqual(sink.getvalue(), REPLY.pack(2, True, 4) + b"fast" + REPLY.pack(1, True, 4) + b"slow")
+
+
 def replay_inputs(replay):
     import torch
     from ports import resolve
@@ -27,11 +51,11 @@ def check_transport(case, model, positions):
     import torch
     from portable import probe
     from ports import input_names, output_names, resolve
-    from serve import Portable, PyTorch
+    from serve import OnnxRuntime, PyTorch
 
     path = model.with_suffix(".onnx")
     train = PyTorch(model.with_suffix(".pt").read_bytes(), "cpu")
-    match = Portable(path.read_bytes(), "cpu")
+    match = OnnxRuntime("cpu").load(path.read_bytes())
     spec = train.spec
     case.assertEqual(match.spec, spec)
 
