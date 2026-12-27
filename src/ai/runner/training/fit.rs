@@ -84,13 +84,13 @@ impl State {
     ) -> Result<Fit> {
         let cfg = &settings.training;
         let start = Instant::now();
-        let mut draws = Draws::new(&mut self.sampler, window, self.steps, cfg)?;
+        let mut draws = Draws::new(&mut self.sampler, window, cfg)?;
         let lr = self.learning_rate;
         let mut display = log.fitting(cfg, lr, self.samples, start);
         let mut steps = 0;
         while steps < cfg.steps {
-            let batch = window.draw(&mut draws, cfg.batch)?;
-            if batch.is_empty() {
+            let batch = window.draw(&mut draws, cfg.batch, settings.augmenter(self.steps)?)?;
+            if batch.rows.is_empty() {
                 break;
             }
             if steps == 0 && cfg.surprise {
@@ -102,7 +102,6 @@ impl State {
                     lr,
                     ownership: cfg.ownership,
                     value_targets: cfg.value_targets,
-                    grid_transform: settings.grid_transform(self.steps, &batch)?,
                 },
             )?;
             steps += 1;

@@ -4,7 +4,7 @@ mod fitting;
 mod selfplay;
 
 use super::{
-    data::window::{training_rows, Mode, Window},
+    data::window::{Mode, Window},
     runner::sources::Input,
     store::{Iteration, Progress, Store},
     Args, Run,
@@ -154,9 +154,9 @@ impl Log {
         }
         self.line(format_args!(
             "Verified games={games}   fresh training rows={}   total={}   in window={}",
-            window.fresh_rows,
-            window.total_rows,
-            training_rows(window.games)
+            window.dataset.fresh_training_rows,
+            window.dataset.index.totals.training,
+            window.dataset.index.retained.training
         ));
         if window.mode == Mode::Collecting {
             self.line(format_args!("Waiting for {min_rows} training rows."));

@@ -29,7 +29,7 @@ The command above targets two completed games in a smoke test on the [graph netw
 
 Both starters train only on [random rectangles](go.json). Width and height are drawn independently from 7 through 13 for each game. Each game draws Black’s and White’s komi independently from a continuous uniform distribution between 0 and 10. The [matchers](#game-configuration-matchers) accept any komi from 0 to 10 inclusive for each seat and also accept fixed 7×7, 9×9 and 13×13 programs.
 
-The optimizer draws batches of 128 decisions from a [growing replay window](#sampling-and-validation). The first fit earns one sample per training row collected so far. Later fits earn four per new training row. Each fit takes at most 3,906 steps and multiplies the learning rate by 0.998.
+The optimizer draws batches of 128 decisions from a [growing replay window](#sampling-and-validation). Each iteration can draw up to four times the smaller of the fresh training row count and the window size. Each fit takes at most 3,906 steps and multiplies the learning rate by 0.998.
 
 An **iteration** collects [completed games](#choose-the-self-play-teacher) and commits the result. An optimizer update produces a new candidate. With evaluation enabled, the iteration’s `matches` array in `metrics.jsonl` records scores alongside the candidate and incumbent. When no whole decision fits the available training allowance, the trainer still commits the collection and sampler state. It skips evaluation and learning rate decay, keeps both model pointers and follows the [model saving schedule](#saving-models) if a trained candidate exists. [Inspect the coverage and limits](#sampling-and-validation) before increasing the iteration count.
 
@@ -207,8 +207,10 @@ The [Go CNN starter](go-cnn-run.json) enables both options inside `training`. Ea
 }
 ```
 
-- `translation` samples an independent placement for each drawn decision. Along each axis the offset is a uniform integer from zero through the grid length minus the board's rounded extent, inclusive. A 9×9 board has 25 placements in a 13×13 grid. A full axis stays fixed. All prefixes of one decision share its placement.
-- `orientation` samples one orientation for the optimizer batch. It can reflect any axis and swap axes of equal **grid** length. A nonsquare 2D grid allows four orientations, a square eight and a cube 48. A reflection acts on the entire padded grid, so even with translation disabled it can move the board to the opposite edge.
+Placement and orientation are sampled independently for each draw, even when the same decision appears twice in a batch. All rows for a single draw share its transform. For example, when a Go move requires selecting an intersection and then a color, both training rows show the same board arrangement.
+
+- `translation` chooses a uniform integer offset along each axis from zero through the grid length minus the board's rounded extent, inclusive. A 9×9 board has 25 placements in a 13×13 grid. A full axis stays fixed.
+- `orientation` can reflect any axis and swap axes of equal **grid** length. A nonsquare 2D grid allows four orientations, a square eight and a cube 48. A reflection acts on the entire padded grid, so even with translation disabled it can move the board to the opposite edge.
 
 [Rust](../src/ai/runner/training/augmentation.rs) samples the two choices using independent streams keyed by the run seed and global optimizer step. [PyTorch](grid_transform.py) translates first, then orients the result. Vertex slots, the validity plane and edge subpixels move together. Vertex IDs and training targets stay in game order. Self-play, validation, export and deployed inference use the original placement and orientation.
 
@@ -323,7 +325,7 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 | `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
 | `utility` | Optional [game-specific settings](#game-utility) for evaluating outcomes. Go and Quantum Go accept `punishEarlyResign` and `staticUtilityMultiplier`. Other games accept an empty object. |
 | `search` | Set the completion target `games`, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. Choose [`teacherPolicy`](#choose-the-self-play-teacher) for self-play. See [PUCT settings](#puct-settings) and [self-play exploration](#self-play-exploration). |
-| `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. Set `savesEvery` for [model retention](#saving-models). Set the [replay window](#sampling-and-validation) with `minRows`, `expandWindowPerRow`, `taperWindowScale` and `taperWindowExponent`. `samplesPerFresh` controls the allowance after the first self-play fit. Set [policy scaling and value targets](#how-training-examples-are-formed) with `policyLogFactor` and `valueTargets`. |
+| `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. Set `savesEvery` for [model retention](#saving-models). Set the [replay window](#sampling-and-validation) with `minRows`, `expandWindowPerRow`, `taperWindowScale` and `taperWindowExponent`. `samplesPerFresh` controls the sample allowance for every iteration. Set [policy scaling and value targets](#how-training-examples-are-formed) with `policyLogFactor` and `valueTargets`. |
 | `evaluation` | Set `pairs`, `visits`, optional `ms` for a second comparison, `opening`, a map of `opponents` to thresholds and the `incumbent` threshold. Set the entire section to `null` for training without automatic promotion, including multiplayer Go. |
 
 ### Game configuration generators
@@ -640,7 +642,7 @@ After splitting off validation games, the trainer checks whether the cumulative 
 & $runner train --python $python --config training/go-run.json --run checkpoints/go/trial32 --min-rows 2048 --games-per-iteration 32 --iterations 2
 ```
 
-This command requests two collections of at least 32 games. If they produce 1,200 and 1,100 training rows respectively, both use uniform MCTS. Training then draws from the newest 2,048 rows with an allowance of 2,300 samples. The default teacher switches to that candidate for the next collection.
+This command requests two collections of at least 32 games. If they produce 1,200 and 1,100 training rows respectively, both use uniform MCTS. The first collection falls below the threshold and earns no samples. The second reaches the threshold, so training draws `4 × 1,100 = 4,400` samples from the newest 2,048 rows. The default teacher switches to that candidate for the next collection.
 
 `collection.schedule` in `metrics.jsonl` records the teacher and its iteration. A working model path can refer to different weights after the next update. Replay uses the recorded game and needs no weights. `teacherIteration` is zero for the initial teacher. `teacherAge` counts completed iterations since the current teacher was produced in this run. Offline fits skip self-play.
 
@@ -746,7 +748,9 @@ In each `metrics.jsonl` entry, `dataset.totals.training` includes the subset `un
 
 The [sampler](../src/ai/runner/training/sampling.rs) draws directly from the retained training split, with replacement. With the default `sampleBy: "decision"`, every retained training decision has the same probability. With `"game"`, each eligible game has the same probability, then each retained decision in that game has the same probability. Generation quotas affect which games enter the window. For example, if two sources contribute 90 and 10 retained training decisions, decision sampling draws from them with probabilities 90% and 10%. Rust uses SplitMix64 for the sampling stream and saves its position at each commit. [Grid augmentation](#grid-augmentation) leaves this stream unchanged. A complete decision contributes all its trained prefixes.
 
-`training.batch` counts decisions. On the first self-play fit, every training row collected so far earns one sample. On later fits, each new training row earns `samplesPerFresh` samples, including rows that immediately fall outside the window. Sampling from the window can repeat a decision. The [Rust training loop](../src/ai/runner/training/fit.rs) stops at `steps` or when the next whole decision would exceed that credit. A partial batch can still produce an update. The [sampler state](../src/ai/runner/training/sampling.rs) preserves the exact deferred decision and blocked credit across resume and window eviction. Reaching the step limit carries only fractional credit.
+Every collection earns `samplesPerFresh × min(freshTrainingRows, windowRows)` samples. Before the training threshold, `windowRows` is zero. The Go starter runs use a multiplier of 4 and one row per decision, so each iteration draws `min(4 × freshTrainingRows, 4 × windowRows, steps × batch)` samples with replacement. A window of 2,048 rows caps the draw count at 8,192 even if the collection produced more than 2,048 training rows.
+
+`training.batch` counts decisions. The [Rust training loop](../src/ai/runner/training/fit.rs) stops at `steps` or when the next whole decision would exceed the row allowance. A partial batch can still produce an update. In `metrics.jsonl`, `training.sampleLimit` records the row allowance before the step cap and `training.samples` counts the rows used. The [sampler state](../src/ai/runner/training/sampling.rs) carries fractional credit and preserves a deferred decision with its unspent credit across resume and window eviction. Reaching the step limit carries only fractional credit.
 
 `surprise` weights rows by one plus the policy KL divergence from the frozen starting candidate. `ownership` sets the ownership loss coefficient. The initial AdamW `learningRate` defaults to 0.001. Each successful fit multiplies it by `decay` (default 0.998). `averageDecay` controls averaging per update.
 

@@ -1,8 +1,9 @@
 //! Batches borrow the frozen window. Optimization takes whole decisions,
 //! while measurement and export may visit a subset of their rows.
 use super::{
+    augmentation::Augmenter,
     data::{window::Window, Partition},
-    runner::game_record::Pick,
+    runner::{game_record::Pick, learner::TrainingBatch},
     sampling::Draws,
     Result,
 };
@@ -14,24 +15,35 @@ pub enum Selection {
 }
 
 impl Window<'_> {
-    pub fn draw(&self, draws: &mut Draws, count: usize) -> Result<Vec<Pick<'_>>> {
-        let mut picks = vec![];
+    pub(super) fn draw(
+        &self,
+        draws: &mut Draws,
+        count: usize,
+        mut augmenter: Option<Augmenter>,
+    ) -> Result<TrainingBatch<'_>> {
+        let mut batch = TrainingBatch::default();
         let mut decisions = 0;
         for _ in 0..count {
             let Some(draw) = draws.next() else {
                 break;
             };
-            let rows = self.record(draw.id)?.picks(draw.index);
+            let game = self.record(draw.id)?;
+            let rows = game.picks(draw.index);
             if !draws.accept(draw, rows.len()) {
                 break;
             }
+            if let Some(augmenter) = &mut augmenter {
+                batch
+                    .grid_transforms
+                    .extend(augmenter.for_decision(&game.topology, rows.len())?);
+            }
             decisions += 1;
-            picks.extend(rows);
+            batch.rows.extend(rows);
         }
-        if !picks.is_empty() {
-            draws.batch(decisions, picks.len());
+        if !batch.rows.is_empty() {
+            draws.batch(decisions, batch.rows.len());
         }
-        Ok(picks)
+        Ok(batch)
     }
 
     pub fn visit(

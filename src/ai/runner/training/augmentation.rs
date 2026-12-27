@@ -1,9 +1,5 @@
-//! Sample a grid transform without consuming the replay sampler's stream.
-use super::{
-    runner::{game_record::Pick, learner::GridTransform},
-    settings::Settings,
-    Result,
-};
+//! Independent random streams for each augmentation, separate from replay sampling.
+use super::{runner::learner::GridTransform, settings::Settings, Result};
 use crate::{ai::tensors::StaticInputs, game::Sampler};
 use sha2::{Digest, Sha256};
 
@@ -16,68 +12,72 @@ fn stream(name: &[u8], seed: u64, step: usize) -> Sampler {
     Sampler(u64::from_le_bytes(digest[..8].try_into().unwrap()))
 }
 
+pub(super) struct Augmenter<'a> {
+    sides: &'a [usize],
+    orientation: Option<Sampler>,
+    translation: Option<Sampler>,
+}
+
 impl Settings {
-    pub(super) fn grid_transform(
-        &self,
-        step: usize,
-        rows: &[Pick],
-    ) -> Result<Option<GridTransform>> {
+    pub(super) fn augmenter(&self, step: usize) -> Result<Option<Augmenter<'_>>> {
         let options = self.training.grid_augmentation;
         if !options.enabled() {
             return Ok(None);
         }
         let grid = self.grid.as_ref().ok_or("Missing training grid.")?;
-        let sides = &grid.side_lens;
-        let mut order = (0..sides.len()).collect::<Vec<_>>();
-        let mut flips = Vec::new();
-        if options.orientation {
-            let mut rng = stream(b"grid-orientation-v1", self.seed, step);
-            // PyTorch addresses spatial axes in reverse embedding order.
-            let shape = sides.iter().rev().collect::<Vec<_>>();
-            for i in 0..shape.len() {
-                let same = (i..shape.len())
-                    .filter(|&j| shape[j] == shape[i])
-                    .collect::<Vec<_>>();
-                order.swap(i, same[rng.index(same.len())]);
-            }
-            flips = (0..shape.len()).filter(|_| rng.index(2) == 1).collect();
-        }
-
-        let mut offsets = Vec::new();
-        if options.translation {
-            let mut rng = stream(b"grid-translation-v1", self.seed, step);
-            offsets.reserve(rows.len());
-            for pick in rows.iter().filter(|p| p.starts_decision()) {
-                let StaticInputs::Grid(input) = &pick.game.topology else {
-                    return Err("Grid augmentation requires grid inputs.".into());
-                };
-                let shift = offset(&mut rng, sides, input.extent);
-                offsets.extend(std::iter::repeat_n(shift, pick.decision().rows.len()));
-            }
-            debug_assert_eq!(offsets.len(), rows.len());
-        }
-        Ok(Some(GridTransform {
-            order,
-            flips,
-            offsets,
+        Ok(Some(Augmenter {
+            sides: &grid.side_lens,
+            orientation: options
+                .orientation
+                .then(|| stream(b"grid-orientation-v1", self.seed, step)),
+            translation: options
+                .translation
+                .then(|| stream(b"grid-translation-v1", self.seed, step)),
         }))
     }
 }
 
-// Place the zero-based box first. Reflections and equal-length axis swaps
-// bijectively map these placements to all placements of the oriented box.
-fn offset(rng: &mut Sampler, sides: &[usize], extent: [usize; 3]) -> usize {
-    let mut shift = 0;
-    for (&side, width) in sides.iter().zip(extent).rev() {
-        shift = shift * side + rng.index(side - width + 1);
+impl Augmenter<'_> {
+    /// All prefix rows of this draw share one transform. Drawing the same
+    /// decision again makes a fresh choice, even within this batch.
+    pub(super) fn for_decision(
+        &mut self,
+        topology: &StaticInputs,
+        rows: usize,
+    ) -> Result<impl Iterator<Item = GridTransform>> {
+        let StaticInputs::Grid(input) = topology else {
+            return Err("Grid augmentation requires grid inputs.".into());
+        };
+        let mut order = (0..self.sides.len()).collect::<Vec<_>>();
+        let mut flips = vec![false; order.len()];
+        if let Some(rng) = &mut self.orientation {
+            // Shuffle within each group of equal-length grid axes.
+            for (i, flip) in flips.iter_mut().enumerate() {
+                let same = (i..order.len()).filter(|&j| self.sides[j] == self.sides[i]);
+                order.swap(i, rng.choose(same)?);
+                *flip = rng.index(2) == 1;
+            }
+        }
+
+        // Place the zero-based box first. Orienting the grid then maps these
+        // placements bijectively to all placements of the oriented box.
+        let mut offset = 0;
+        if let Some(rng) = &mut self.translation {
+            for (&side, width) in self.sides.iter().zip(input.extent).rev() {
+                offset = offset * side + rng.index(side - width + 1);
+            }
+        }
+        let transform = GridTransform {
+            order,
+            flips,
+            offset,
+        };
+        Ok(std::iter::repeat_n(transform, rows))
     }
-    shift
 }
 
-#[cfg(test)]
 #[test]
-fn transforms_follow_decisions_and_fit_the_padded_axes() {
-    use super::runner::game_record::{Decision, GameRecord, Row};
+fn each_draw_gets_independent_orientation_and_placement() {
     use crate::graph::{Graph, Vertex};
     use serde_json::json;
     use std::collections::BTreeSet;
@@ -88,7 +88,7 @@ fn transforms_follow_decisions_and_fit_the_padded_axes() {
     .unwrap();
     data["seed"] = json!(2301);
     data["grid"] = json!({"sideLens":[3, 4, 3]});
-    data["training"]["gridAugmentation"] = json!({"translation":true});
+    data["training"]["gridAugmentation"] = json!({"translation":true, "orientation":true});
     let mut settings = Settings::from_config(data).unwrap();
     let board = Graph::new(
         [[0., 0., 0.], [1., 3., 1.]]
@@ -101,42 +101,36 @@ fn transforms_follow_decisions_and_fit_the_padded_axes() {
         vec![[0, 1]],
     )
     .unwrap();
-    let game = GameRecord {
-        topology: StaticInputs::new(&board, settings.grid.as_ref()).unwrap(),
-        decisions: vec![Decision {
-            rows: (0..2)
-                .map(|prefix| Row {
-                    features: Default::default(),
-                    prefix,
-                    policy: Box::default(),
-                })
-                .collect(),
-            temporal: Box::default(),
-            phase: 0,
-        }],
-        owner: vec![],
-        terminal: Default::default(),
-        score_scale: 1.,
+    let input = StaticInputs::new(&board, settings.grid.as_ref()).unwrap();
+    let sample = |settings: &Settings| {
+        let mut augmenter = settings.augmenter(7).unwrap().unwrap();
+        (0..32)
+            .flat_map(|_| augmenter.for_decision(&input, 2).unwrap())
+            .collect::<Vec<_>>()
     };
-    // Even consecutive draws of the same decision may choose different placements.
-    let batch: Vec<_> = (0..32).flat_map(|_| game.picks(0)).collect();
-    let sample = |settings: &Settings| settings.grid_transform(7, &batch).unwrap().unwrap();
-    let tr = sample(&settings);
-    assert_eq!(tr.order, [0, 1, 2]);
-    assert!(tr.flips.is_empty());
-    assert_eq!(tr.offsets.len(), batch.len());
-    assert!(tr.offsets.as_chunks::<2>().0.iter().all(|[a, b]| a == b));
+    let both = sample(&settings);
+    assert_eq!(sample(&settings), both);
+    assert_eq!(both.len(), 64);
+    assert!(both.as_chunks::<2>().0.iter().all(|[a, b]| a == b));
+    assert!(both.iter().all(|t| t.order[1] == 1));
+    assert!(both.iter().any(|t| t.order != both[0].order));
+    assert!(both.iter().any(|t| t.flips != both[0].flips));
     assert_eq!(
-        tr.offsets.iter().copied().collect::<BTreeSet<_>>(),
+        both.iter().map(|t| t.offset).collect::<BTreeSet<_>>(),
         BTreeSet::from([0, 1, 12, 13])
     );
 
+    settings.training.grid_augmentation.orientation = false;
+    for (t, original) in sample(&settings).iter().zip(&both) {
+        assert_eq!(t.offset, original.offset);
+        assert_eq!(t.order, [0, 1, 2]);
+        assert_eq!(t.flips, [false; 3]);
+    }
     settings.training.grid_augmentation.orientation = true;
-    assert_eq!(sample(&settings).offsets, tr.offsets);
     settings.training.grid_augmentation.translation = false;
-    for step in 0..16 {
-        let tr = settings.grid_transform(step, &batch).unwrap().unwrap();
-        assert!(tr.offsets.is_empty());
-        assert_eq!(tr.order[1], 1);
+    for (t, original) in sample(&settings).iter().zip(&both) {
+        assert_eq!(t.offset, 0);
+        assert_eq!(t.order, original.order);
+        assert_eq!(t.flips, original.flips);
     }
 }

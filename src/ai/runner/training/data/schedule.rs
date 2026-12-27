@@ -28,8 +28,8 @@ impl Totals {
         self.training - before
     }
 
-    /// Goes' desired_window_rows. Excess uniform play earns initial training
-    /// credit, but only network-guided rows can grow the window past minRows.
+    /// Goes' desired_window_rows. Only network-guided rows can grow the
+    /// window past minRows.
     pub fn window_rows(self, cfg: &Training) -> Result<usize> {
         let min = cfg.min_rows;
         let usable = self.training - self.uniform + self.uniform.min(min);

@@ -18,11 +18,11 @@ use std::collections::BTreeMap;
 #[serde(rename_all = "camelCase")]
 pub struct Dataset {
     #[serde(flatten)]
-    index: Index,
+    pub index: Index,
     summary: Value,
     pub coverage: Coverage,
-    fresh_training_rows: usize,
-    window_rows: usize,
+    pub fresh_training_rows: usize,
+    pub window_rows: usize,
 }
 
 /// Retained games and split assignments survive across collections. A fit
@@ -44,8 +44,6 @@ pub enum Mode {
 pub struct Window<'w> {
     records: &'w BTreeMap<usize, GameRecord>,
     pub games: &'w [Game],
-    pub fresh_rows: usize,
-    pub total_rows: usize,
     pub dataset: Dataset,
     pub mode: Mode,
 }
@@ -58,7 +56,7 @@ impl Window<'_> {
     }
 }
 
-pub fn training_rows(games: &[Game]) -> usize {
+fn training_rows(games: &[Game]) -> usize {
     games
         .iter()
         .filter(|g| g.partition == Some(Partition::Train))
@@ -155,8 +153,6 @@ impl<'a> ReplayBuffer<'a> {
         Ok(Window {
             records: &self.records.games,
             games: &self.games,
-            fresh_rows: fresh_training_rows,
-            total_rows: self.totals.training,
             dataset,
             mode: if offline {
                 Mode::Offline

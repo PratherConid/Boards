@@ -46,12 +46,21 @@ pub enum ValueTargets {
     Separate,
 }
 
-#[derive(Serialize)]
+/// One row's placement and orientation, in grid axis order (x fastest).
+#[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GridTransform {
+    /// Source axis for each output axis, followed by optional reflection.
     pub order: Vec<usize>,
-    pub flips: Vec<usize>,
-    /// Linear cell shifts before orientation, one per row when translating.
-    pub offsets: Vec<usize>,
+    pub flips: Vec<bool>,
+    /// Linear cell shift before orientation.
+    pub offset: usize,
+}
+
+#[derive(Default)]
+pub struct TrainingBatch<'a> {
+    pub rows: Vec<Pick<'a>>,
+    /// Empty for canonical inputs, otherwise one transform per row.
+    pub grid_transforms: Vec<GridTransform>,
 }
 
 #[derive(Serialize)]
@@ -70,7 +79,6 @@ pub struct Step {
     pub lr: f64,
     pub ownership: f64,
     pub value_targets: ValueTargets,
-    pub grid_transform: Option<GridTransform>,
 }
 
 pub struct Learner {
@@ -202,10 +210,11 @@ impl Learner {
         self.session.receive()
     }
 
-    pub fn train_step(&mut self, rows: &[Pick], step: Step) -> Result<()> {
+    pub fn train_step(&mut self, batch: &TrainingBatch, step: Step) -> Result<()> {
         let mut command = json!(step);
         command["op"] = json!("train_step");
-        self.batch(command, rows, true)
+        command["grid_transforms"] = json!(batch.grid_transforms);
+        self.batch(command, &batch.rows, true)
     }
 
     pub fn evaluate(&mut self, rows: &[Pick]) -> Result<BTreeMap<String, Vec<f64>>> {

@@ -139,16 +139,23 @@ class Training(RunnerCase):
                     torch.testing.assert_close(actual, alone)
                 self.assertEqual(tuple(owners.shape), (5, 3))
 
-    def test_grid_transform_moves_sites_and_edge_pixels_together(self):
+    def test_grid_orientations_move_sites_and_edge_pixels_per_sample(self):
         geometry = torch.zeros(2, 8, 9)
         slots = torch.tensor([0, 3, 9])
         geometry.view(16, 9)[slots, 0] = 1
         geometry[0, 3, 2] = 0.75
-        # Transform both cells and subpixels by (z, y, x) -> (1-y, x, z).
-        inputs = None, None, slots, geometry
-        _, _, moved, image = transform_grid(inputs, (2, 2, 2), 2, (1, 2, 0), (0,), [])
-        self.assertEqual(moved.tolist(), [4, 2, 14])
+        geometry[1, 1, 2] = 0.25
+        # Apply different axis cycles and reflections to the same subpixel.
+        transforms = [
+            dict(order=[2, 0, 1], flips=[False, False, True], offset=0),   # (z, x, 1-y)
+            dict(order=[1, 2, 0], flips=[True, False, False], offset=0),   # (1-y, z, x)
+        ]
+        inputs = dict(slots=slots, geometry=geometry)
+        result = transform_grid(inputs, dict(sideLens=[2, 2, 2], connPx=2), transforms)
+        moved, image = result["slots"], result["geometry"]
+        self.assertEqual(moved.tolist(), [4, 2, 13])
         self.assertEqual(image[0, 2, 7], 0.75)
+        self.assertEqual(image[1, 5, 6], 0.25)
         self.assertEqual(image.view(16, 9)[moved, 0].sum(), 3)
 
     def test_grid_translation_precedes_reflection_and_respects_board_boundaries(self):
@@ -157,14 +164,18 @@ class Training(RunnerCase):
         geometry = torch.zeros(2, 12, 2)
         geometry.view(24, 2)[slots, 0] = 1
         geometry[0, 1, 1] = 0.75  # edge through a hole
-        inputs = None, None, slots, geometry
-        for flips, expected, edge in (([], [11, 9, 12, 23], 10), ([1], [8, 10, 15, 20], 9)):
-            _, _, moved, image = transform_grid(inputs, (3, 4), 1, [0, 1], flips, [9, 0])
-            self.assertEqual(moved.tolist(), expected)
-            want = torch.zeros_like(geometry)
-            want.view(24, 2)[expected, 0] = 1
-            want[0, edge, 1] = 0.75
-            torch.testing.assert_close(image, want)
+        inputs = dict(slots=slots, geometry=geometry)
+        transforms = [
+            dict(order=[0, 1], flips=[True, False], offset=9),
+            dict(order=[0, 1], flips=[False, True], offset=0),
+        ]
+        result = transform_grid(inputs, dict(sideLens=[4, 3], connPx=1), transforms)
+        moved, image = result["slots"], result["geometry"]
+        self.assertEqual(moved.tolist(), [8, 10, 20, 15])
+        want = torch.zeros_like(geometry)
+        want.view(24, 2)[moved, 0] = 1
+        want[0, 9, 1] = 0.75
+        torch.testing.assert_close(image, want)
 
     def test_cnn_replays_real_3d_geometry_and_exports(self):
         cfg = small_go(cnn=True)

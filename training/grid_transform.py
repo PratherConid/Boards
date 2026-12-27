@@ -1,35 +1,45 @@
-"""Apply the trainer's grid transform without changing vertex or target order."""
+"""Apply the trainer's per-row transforms without changing vertex or target order."""
 
 from math import prod
 
 import torch
 
 
-def transform_grid(inputs, sides, pixels, order, flips, offsets):
-    """Translate each row within its grid, then orient the whole minibatch."""
-    nodes, context, slots, geometry = inputs
-    batch, _, channels = geometry.shape
-    size = prod(sides)
+def _source_indices(sides, order, flips):
+    """Map output cells back to source cells for all rows, with x fastest."""
+    strides = order.new_tensor([prod(sides[:i]) for i in range(len(sides))])[order]
+    source = order.new_zeros((len(order), 1))
+    for axis, side in enumerate(sides):
+        coord = torch.arange(side, device=order.device)
+        coord = torch.where(flips[:, axis, None], side - 1 - coord, coord)
+        # Each successive axis wraps the faster axes already in source.
+        term = coord * strides[:, axis, None]
+        source = (term[:, :, None] + source[:, None, :]).flatten(1)
+    return source
 
-    def remap(indices, shape):
-        return indices.reshape(shape).permute(order).flip(flips).flatten()
 
-    # For each output cell find its original cell. Rust bounds the shift by
-    # the embedded box, so only zero padding can wrap within a row's grid.
-    source = remap(torch.arange(size, device=slots.device), sides)
-    if offsets:
-        source = (source - slots.new_tensor(offsets)[:, None]) % size
+def transform_grid(inputs, grid, transforms):
+    """Translate then orient each row. Slots and geometry share the same map."""
+    sides, pixels = grid["sideLens"], grid["connPx"]
+    slots, geometry = inputs["slots"], inputs["geometry"]
+    batch, size, channels = geometry.shape
+    if len(transforms) != batch:
+        raise ValueError("Expected one grid transform per training row.")
+    order = slots.new_tensor([t["order"] for t in transforms])
+    flips = slots.new_tensor([t["flips"] for t in transforms], dtype=torch.bool)
+    offsets = slots.new_tensor([t["offset"] for t in transforms])
+
+    # The shift fits the embedded box, so only zero padding can wrap.
+    source = (_source_indices(sides, order, flips) - offsets[:, None]) % size
     cells = torch.arange(batch * size, device=slots.device)
     source = (cells[::size, None] + source).flatten()
     geometry = geometry.view(-1, channels).index_select(0, source).view(batch, size, channels)
 
-    # Edge subpixels rotate and reflect within their cell. Channel zero is validity.
+    # Orient edge subpixels inside each cell. Channel zero stays the validity plane.
     if pixels > 1:
-        indices = torch.arange(channels, device=slots.device)
-        subpixels = remap(indices[1:], (pixels,) * len(sides))
-        geometry = geometry.index_select(2, torch.cat((indices[:1], subpixels)))
+        subpixels = _source_indices((pixels,) * len(sides), order, flips)
+        channel = torch.nn.functional.pad(subpixels + 1, (1, 0))
+        geometry = geometry.gather(2, channel[:, None, :].expand_as(geometry))
 
-    # Write features to the new cells. Slots include the batch offset. Their
-    # order, vertex IDs, legal targets and ownership labels all stay intact.
     destination = torch.empty_like(cells).index_copy_(0, source, cells)
-    return nodes, context, destination.index_select(0, slots), geometry
+    return dict(inputs, slots=destination.index_select(0, slots), geometry=geometry)

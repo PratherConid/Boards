@@ -10,7 +10,7 @@ class Runs(RunnerCase):
     def test_min_rows_across_collections_and_resume(self):
         cfg = small_go()
         cfg["search"]["games"] = 1
-        cfg["training"].update(validation=0, steps=2)
+        cfg["training"].update(validation=0, steps=2, batch=6)
         cfg["sources"][0]["gameConfigGenerator"]["rules"]["forcedPassOnly"] = True
         cfg["gameConfigMatcher"]["rules"]["forcedPassOnly"] = True
         run = self.train("threshold", cfg, "--min-rows", 4, "--verbosity", 0,
@@ -23,11 +23,12 @@ class Runs(RunnerCase):
         first = report_at(run, 1)
         self.assertEqual(first["dataset"]["windowRows"], 0)
         self.assertEqual(first["training"]["constraint"], "min rows")
+        self.assertEqual(first["training"]["sampleLimit"], 0)
         self.assertIsNone(first["candidate"])
         self.assertEqual({p.name for p in (run / "trainer").iterdir()}, {"state.json", ".writer.lock"})
 
-        # Finish the entire second collection. All nine rows count for the
-        # first allowance, even though only the latest four can be drawn.
+        # Six fresh rows exceed the four-row window. At three samples per
+        # row the first update gets 12 samples, with no credit from waiting.
         self.train("threshold", None, "--iterations", 2, "--games-per-iteration", 2)
         self.assertIn("Restored iteration 1", self.training_output)
         self.assertIn("reloaded=3", self.training_output)
@@ -43,7 +44,7 @@ class Runs(RunnerCase):
         self.assertEqual(data["retained"]["training"], 4)
         self.assertEqual(data["rows"], [3, 3])
         metrics = second["training"]
-        self.assertEqual(metrics["sampleLimit"], 9)
+        self.assertEqual((metrics["sampleLimit"], metrics["samples"]), (12, 12))
         # A progress read after step one must leave the complete fit intact.
         self.assertIn("Training progress", self.training_output)
         self.assertEqual(metrics["steps"], 2)
@@ -68,7 +69,7 @@ class Runs(RunnerCase):
         self.assertEqual({f.name for f in run.iterdir()},
                          {"run.json", "metrics.jsonl", "trainer", "trajectories", "models"})
         fit = third["training"]
-        self.assertEqual(fit["sampleLimit"], 9)
+        self.assertEqual((fit["sampleLimit"], fit["samples"]), (9, 9))
         self.assertEqual(fit["averagedSteps"], fit["totalSteps"])
 
     def test_training_requires_an_explicit_match_for_every_source(self):
@@ -204,7 +205,7 @@ class Runs(RunnerCase):
 
     def test_deferred_move_survives_restart_and_eviction(self):
         cfg = small_go()
-        cfg["seed"] = 5  # After the first fit, draw the two-prefix move, then the one-prefix move.
+        cfg["seed"] = 5  # Draw the two-prefix move, then the one-prefix move.
         rules = cfg["sources"][0]["gameConfigGenerator"]["rules"]
         rules.update(forcedPassOnly=True, moveBounds={"maxPlies": 2})
         rules["turns"][0]["stones"] = [1, 2]
@@ -213,22 +214,24 @@ class Runs(RunnerCase):
         matcher["turns"][0] = rules["turns"][0]
         cfg["search"]["games"] = 1
         cfg["training"].update(validation=0, minRows=2, expandWindowPerRow=0,
-                               samplesPerFresh=0.5, sampleBy="game", averageDecay=0)
-        run = self.train("deferred", cfg, "--iterations", 2)
-        second = report_at(run, 2)
-        dataset = second["dataset"]
+                               samplesPerFresh=0.75, sampleBy="game", averageDecay=0)
+        run = self.train("deferred", cfg)
+        first = report_at(run, 1)
+        dataset = first["dataset"]
         # The cutoff bisects a two-prefix decision. Both prefixes must remain available.
         self.assertEqual((dataset["windowRows"], dataset["retained"]["training"]), (2, 3))
-        self.assertEqual(second["candidate"], 1)
-        self.assertEqual(second["training"]["deferredRows"], 2)
+        self.assertIsNone(first["candidate"])
+        self.assertEqual(first["training"]["sampleLimit"], 1)
+        self.assertEqual(first["training"]["deferredRows"], 2)
+        self.assertEqual(first["training"]["carriedRows"], 1.5)
         # Only trajectories persist. The deferred move must remain usable
         # even after the next collection pushes its game out of the window.
         self.assertFalse((run / "data").exists())
-        self.train("deferred", None, "--iterations", 3)
-        third = report_at(run, 3)
-        self.assertEqual(third["dataset"]["retained"]["training"], 3)
-        self.assertEqual(len(list((run / "trajectories").iterdir())), 3)
-        metrics = third["training"]
+        self.train("deferred", None, "--iterations", 2)
+        second = report_at(run, 2)
+        self.assertEqual(second["dataset"]["retained"]["training"], 3)
+        self.assertEqual(len(list((run / "trajectories").iterdir())), 2)
+        metrics = second["training"]
         self.assertEqual((metrics["steps"], metrics["samples"], metrics["effectiveWeight"]), (1, 3, 2))
         heads = metrics["headSums"]
         value = sum(heads[h] for h in ("pairwiseAhead", "valueLong", "valueMedium", "valueShort")) / 4
@@ -239,11 +242,11 @@ class Runs(RunnerCase):
         self.assertEqual(metrics["batches"], [dict(decisions=2, rows=3, count=1)])
         self.assertEqual(metrics["uniqueDecisions"], 2)
         import onnx
-        metadata = onnx.load(run / "models/000003.onnx").metadata_props
+        metadata = onnx.load(run / "models/000002.onnx").metadata_props
         model = json.loads(next(p.value for p in metadata if p.key == "boards"))
         self.assertEqual(model["gameConfigMatcher"], load(run / "run.json")["spec"]["gameConfigMatcher"])
         provenance = json.loads(next(p.value for p in metadata if p.key == "boards.training"))
-        self.assertEqual(provenance["drawsThisRun"], 4)
+        self.assertEqual(provenance["drawsThisRun"], 2)
 
     def test_game_split_and_zero_weight_ownership_transfer(self):
         import torch
@@ -266,7 +269,10 @@ class Runs(RunnerCase):
         self.assertEqual(len(load(parent / "run.json")["spec"]["gameConfigMatcher"]["board"]["cleg"]), 3)
         # Both board sizes have two games. Only one game goes to validation.
         self.assertCountEqual([(s["train"], s["valid"]) for s in coverage["sources"]], [(2, 0), (1, 1)])
-        self.assertEqual(report["training"]["sampleLimit"], 9)
+        # The optimizer step limit still caps actual draws below the row allowance.
+        self.assertEqual(report["training"]["sampleLimit"], 27)
+        self.assertEqual(report["training"]["samples"], 2)
+        self.assertEqual(report["training"]["constraint"], "step limit")
         valid = report["validation"]
         self.assertEqual(valid["overall"]["rows"], 1)
         self.assertGreater(valid["overall"]["uniformPolicy"], 0)

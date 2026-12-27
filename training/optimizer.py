@@ -8,7 +8,6 @@ import torch
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 from architectures import create_model
-from grid_transform import transform_grid
 from metrics import FitMetrics
 from networks import Inference
 from runtime import inside
@@ -93,11 +92,7 @@ class Learner:
     def freeze(self, enabled):
         self.reference = Inference(deepcopy(self.inference_model)).eval() if enabled else None
 
-    def train_step(self, batch, lr, ownership, value_targets, grid_transform=None):
-        if grid_transform:
-            grid = self.spec["grid"]
-            sides = tuple(reversed(grid["sideLens"]))
-            batch.inputs = transform_grid(batch.inputs, sides, grid["connPx"], **grid_transform)
+    def train_step(self, batch, lr, ownership, value_targets):
         self.model.train()
         for group in self.optimizer.param_groups:
             group["lr"] = lr

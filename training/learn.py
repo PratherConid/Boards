@@ -14,6 +14,7 @@ import torch
 
 from architectures import resolve as architecture
 from batches import Batch
+from grid_transform import transform_grid
 from optimizer import Learner, load
 from ports import resolve
 from wire import read_batch, write
@@ -26,7 +27,7 @@ class Session:
         self.learner = None
         self.pending_weights = None
 
-    def read(self, counts, *, supervised):
+    def read(self, counts, *, supervised, grid_transforms=()):
         inputs = self.ports["inputs"]
         ports = inputs + self.ports["supervision"] if supervised else inputs
         arrays = read_batch(self.source, ports, counts)
@@ -35,6 +36,8 @@ class Session:
         tensors = {p["name"]: torch.from_numpy(a).to(self.device)
                    for p, a in zip(ports, arrays, strict=True)}
         features = {p["name"]: tensors.pop(p["name"]) for p in inputs}
+        if grid_transforms:
+            features = transform_grid(features, self.learner.spec["grid"], grid_transforms)
         return Batch(features, tensors)
 
     def call(self, op, **args):
@@ -66,7 +69,8 @@ class Session:
         if op == "metrics":
             return learner.metrics(**args)
         if op == "train_step":
-            return learner.train_step(self.read(args.pop("counts"), supervised=True), **args)
+            batch = self.read(args.pop("counts"), supervised=True, grid_transforms=args.pop("grid_transforms"))
+            return learner.train_step(batch, **args)
         if op == "evaluate":
             return learner.evaluate(self.read(args.pop("counts"), supervised=True), **args)
         if op == "export":

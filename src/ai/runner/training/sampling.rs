@@ -23,8 +23,7 @@ pub struct Draw {
 #[derive(Serialize, Deserialize)]
 pub struct State {
     rng: u64,
-    /// Rows which earn samplesPerFresh. The first self-play fit has its
-    /// own allowance and does not contribute to the fractional balance.
+    /// Sum of min(fresh training rows, target window rows) across collections.
     rated_rows: usize,
     blocked: usize,
     pub(super) pending: Option<Draw>,
@@ -118,33 +117,27 @@ pub struct Draws<'a> {
 }
 
 impl<'a> Draws<'a> {
-    pub fn new(
-        state: &'a mut State,
-        window: &Window<'a>,
-        steps: usize,
-        training: &Training,
-    ) -> Result<Self> {
+    pub fn new(state: &'a mut State, window: &Window<'a>, training: &Training) -> Result<Self> {
         let rate = training.samples_per_fresh;
-        let (limit, fraction) = match window.mode {
-            Mode::Collecting => (0, credit(state.rated_rows, rate)?.1),
-            Mode::SelfPlay if steps == 0 => (window.total_rows, 0.),
-            Mode::SelfPlay | Mode::Offline => {
-                let previous = credit(state.rated_rows, rate)?.0;
-                state.rated_rows = state
-                    .rated_rows
-                    .checked_add(window.fresh_rows)
-                    .ok_or("Training row count overflow.")?;
-                let (allowance, fraction) = credit(state.rated_rows, rate)?;
-                let limit = (allowance - previous)
-                    .checked_add(state.blocked)
-                    .ok_or("Deferred credit overflow.")?;
-                (limit, fraction)
-            }
+        let data = &window.dataset;
+        let waiting = window.mode == Mode::Collecting;
+        let previous = credit(state.rated_rows, rate)?.0;
+        state.rated_rows = state
+            .rated_rows
+            .checked_add(data.fresh_training_rows.min(data.window_rows))
+            .ok_or("Training row count overflow.")?;
+        let (allowance, fraction) = credit(state.rated_rows, rate)?;
+        let limit = if waiting {
+            0
+        } else {
+            (allowance - previous)
+                .checked_add(state.blocked)
+                .ok_or("Deferred credit overflow.")?
         };
         Ok(Self {
             state,
             population: Population::new(window.games, training.sample_by),
-            waiting: window.mode == Mode::Collecting,
+            waiting,
             limit,
             fraction,
             deferred: 0,
