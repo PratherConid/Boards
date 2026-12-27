@@ -67,7 +67,7 @@ See the [AI implementation review](#ai-implementation-review) for code structure
 
 - [ ] **18 · Compare self-play strategies on Go.** Test policy-only openings, mixed budgets, reduced search in decided positions, surprise weighting and resignation separately at comparable cost. Compare fixed and growing replay windows. [Sampling and validation](training/Readme.md#sampling-and-validation)
 
-- [ ] **19 · Extend augmentation beyond Go grid orientations.** Let games define valid transformations for observations, histories, rules, seat assignments, selections, legal actions and labels. Keep transformed examples in the original validation group. [Current augmentation](training/Readme.md#training-orientations)
+- [ ] **19 · Extend augmentation beyond CNN grid transforms.** Let games define valid transformations for observations, histories, rules, seat assignments, selections, legal actions and labels. Keep transformed examples in the original validation group. [Current augmentation](training/Readme.md#grid-augmentation)
 
 - [ ] **20 · Improve run diagnostics.** Record where each run stopped and resumed. Retraining stops at the first rejected input. Before optimization, report accepted and rejected inputs by source and explain each rejection. [Collection](src/ai/runner/training/collection/mod.rs) · [Run state](src/ai/runner/training/run.rs)
 

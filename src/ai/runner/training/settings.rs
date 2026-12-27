@@ -63,6 +63,19 @@ pub enum SampleBy {
     Decision,
 }
 
+#[derive(Clone, Copy, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GridAugmentation {
+    pub orientation: bool,
+    pub translation: bool,
+}
+
+impl GridAugmentation {
+    pub fn enabled(self) -> bool {
+        self.orientation || self.translation
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Training {
@@ -85,7 +98,7 @@ pub struct Training {
     pub validation: f64,
     pub sample_by: SampleBy,
     pub value_targets: ValueTargets,
-    pub augment_grid: bool,
+    pub grid_augmentation: GridAugmentation,
 }
 
 fn defaults(section: &mut Value, defaults: Value) -> Result<()> {
@@ -120,8 +133,9 @@ impl Settings {
         )?;
         defaults(&mut search["exploration"], json!(Exploration::default()))?;
         defaults(&mut search["puct"], json!(Puct::SELF_PLAY))?;
+        let training = &mut data["training"];
         defaults(
-            &mut data["training"],
+            training,
             json!({
                 "savesEvery":8,
                 "minRows":2048, "taperWindowScale":50000., "taperWindowExponent":0.65,
@@ -130,8 +144,12 @@ impl Settings {
                 "decay":0.998, "averageDecay":0.98,
                 "policyLogFactor":8., "ownership":1., "surprise":false,
                 "validation":0.15, "sampleBy":"decision",
-                "valueTargets":"blend", "augmentGrid":false
+                "valueTargets":"blend", "gridAugmentation":{}
             }),
+        )?;
+        defaults(
+            &mut training["gridAugmentation"],
+            json!(GridAugmentation::default()),
         )?;
         if !data["grid"].is_null() {
             defaults(&mut data["grid"], json!({"embedScale":1.0, "connPx":0}))?;
@@ -198,8 +216,8 @@ impl Settings {
         }
         if let Some(grid) = &self.grid {
             grid.shape()?;
-        } else if t.augment_grid {
-            return Err("augmentGrid requires a grid.".into());
+        } else if t.grid_augmentation.enabled() {
+            return Err("training.gridAugmentation requires a grid.".into());
         }
         if let Some(gate) = &mut self.evaluation {
             gate.validate(self.sources.len())?;
@@ -246,6 +264,7 @@ fn training_defaults_do_not_depend_on_iteration_size() {
         (50000., 0.65, 0.4)
     );
     assert_eq!(t.policy_log_factor, 8.);
+    assert!(!t.grid_augmentation.enabled());
     assert_eq!((t.weight_decay, t.bias_decay), (0.005, 0.));
     assert_eq!((t.learning_rate, t.decay, t.ownership), (0.001, 0.998, 1.));
     assert!(t.sample_by == SampleBy::Decision && t.value_targets == ValueTargets::Blend);

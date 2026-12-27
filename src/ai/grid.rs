@@ -58,17 +58,16 @@ impl GridSpec {
         Ok(Shape { cells, channels })
     }
 
-    fn slots(&self, positions: &[&[f64]]) -> Result<Vec<i64>> {
+    fn slots(&self, positions: &[&[f64]]) -> Result<(Vec<i64>, [usize; 3])> {
         self.shape()?;
-        let points = quantize(positions, self.side_lens.len(), self.embed_scale)?;
+        let Quantized { points, extent } =
+            quantize(positions, self.side_lens.len(), self.embed_scale)?;
         let mut slots = Vec::with_capacity(points.len());
         for (i, p) in points.iter().enumerate() {
             let mut slot = 0;
             for (axis, &side) in self.side_lens.iter().enumerate().rev() {
                 if p[axis] >= side {
-                    let required: Vec<_> = (0..self.side_lens.len())
-                        .map(|d| points.iter().map(|q| q[d] + 1).max().unwrap())
-                        .collect();
+                    let required = &extent[..self.side_lens.len()];
                     return Err(format!(
                         "Vertex {i} exceeds CNN sideLens {:?} on axis {axis} at embedScale {}. Minimum sideLens for this draw: {required:?}.",
                         self.side_lens, self.embed_scale
@@ -78,7 +77,7 @@ impl GridSpec {
             }
             slots.push(slot as i64);
         }
-        Ok(slots)
+        Ok((slots, extent))
     }
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
@@ -94,18 +93,16 @@ impl GridSpec {
             conn_px: 0,
         };
         grid.shape()?;
-        for p in quantize(&positions(board), grid.side_lens.len(), grid.embed_scale)? {
-            for (side, coord) in grid.side_lens.iter_mut().zip(p) {
-                *side = (*side).max(coord + 1);
-            }
-        }
+        let dim = grid.side_lens.len();
+        let bounds = quantize(&positions(board), dim, scale)?;
+        grid.side_lens.copy_from_slice(&bounds.extent[..dim]);
         grid.shape()?;
         Ok(grid)
     }
 
     pub fn prepare(&self, board: &Graph) -> Result<GridInput> {
         let Shape { cells, channels } = self.shape()?;
-        let slots = self.slots(&positions(board))?;
+        let (slots, extent) = self.slots(&positions(board))?;
         let mut geometry = vec![0.; cells * channels];
         for &s in &slots {
             geometry[s as usize * channels] = 1.;
@@ -117,6 +114,7 @@ impl GridSpec {
             slots,
             geometry,
             cells,
+            extent,
         })
     }
 }
@@ -129,8 +127,13 @@ fn positions(board: &Graph) -> Vec<&[f64]> {
         .collect()
 }
 
+struct Quantized {
+    points: Vec<[usize; 3]>,
+    extent: [usize; 3],
+}
+
 // A fit check must scale with vertex count even when the box has many holes.
-fn quantize(positions: &[&[f64]], dim: usize, scale: f64) -> Result<Vec<[usize; 3]>> {
+fn quantize(positions: &[&[f64]], dim: usize, scale: f64) -> Result<Quantized> {
     let mut min = [f64::INFINITY; 3];
     for &p in positions {
         if p.len() != dim {
@@ -145,6 +148,7 @@ fn quantize(positions: &[&[f64]], dim: usize, scale: f64) -> Result<Vec<[usize; 
     }
     let mut occupied = HashMap::with_capacity(positions.len());
     let mut points = Vec::with_capacity(positions.len());
+    let mut extent = [1; 3];
     for (i, &p) in positions.iter().enumerate() {
         let mut point = [0; 3];
         for axis in 0..dim {
@@ -155,6 +159,7 @@ fn quantize(positions: &[&[f64]], dim: usize, scale: f64) -> Result<Vec<[usize; 
                 ));
             }
             point[axis] = x as usize;
+            extent[axis] = extent[axis].max(point[axis] + 1);
         }
         if let Some(j) = occupied.insert(point, i) {
             let why = if positions[j] == p {
@@ -169,7 +174,7 @@ fn quantize(positions: &[&[f64]], dim: usize, scale: f64) -> Result<Vec<[usize; 
         }
         points.push(point);
     }
-    Ok(points)
+    Ok(Quantized { points, extent })
 }
 
 /// Geometry is [cells, 1 + connPx^dimension]. Channel zero marks real vertices.
@@ -178,6 +183,10 @@ pub struct GridInput {
     pub slots: Vec<i64>,
     pub geometry: Vec<f32>,
     pub cells: usize,
+    /// Bounds of the zero-based embedding, in graph axis order. Edges stay
+    /// inside this box. Training uses it to place the whole board at once.
+    #[serde(skip)]
+    pub(super) extent: [usize; 3],
 }
 
 // Pixels are finite and deterministic. Hash only the sparse slots, then

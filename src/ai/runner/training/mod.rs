@@ -1,6 +1,7 @@
 //! Run orchestration, storage and training policy are native. The neural
 //! process sees requests for a specific operation on a model or minibatch.
 mod archive;
+mod augmentation;
 mod batches;
 mod checkpoint;
 mod cli;

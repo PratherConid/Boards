@@ -88,6 +88,7 @@ mod tests {
                 slots: vec![0],
                 geometry: vec![1., pixel],
                 cells: 1,
+                extent: [1; 3],
             }))
         };
         let input = |topology, x| {

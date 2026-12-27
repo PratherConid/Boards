@@ -1,7 +1,7 @@
 //! Rust chooses the examples and update schedule. Gradients, optimizer
 //! tensors and the reference network remain in the learner process.
 use super::{
-    batches::{self, Selection},
+    batches::Selection,
     checkpoint,
     data::window::Window,
     files,
@@ -96,22 +96,13 @@ impl State {
             if steps == 0 && cfg.surprise {
                 learner.freeze(true)?;
             }
-            let orientation = if cfg.augment_grid {
-                Some(batches::orientation(
-                    settings.grid.as_ref().ok_or("Missing orientation grid.")?,
-                    settings.seed,
-                    self.steps,
-                ))
-            } else {
-                None
-            };
             learner.train_step(
                 &batch,
                 Step {
                     lr,
                     ownership: cfg.ownership,
                     value_targets: cfg.value_targets,
-                    orientation,
+                    grid_transform: settings.grid_transform(self.steps, &batch)?,
                 },
             )?;
             steps += 1;

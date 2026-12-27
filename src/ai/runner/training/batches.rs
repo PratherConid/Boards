@@ -2,12 +2,10 @@
 //! while measurement and export may visit a subset of their rows.
 use super::{
     data::{window::Window, Partition},
-    runner::{game_record::Pick, learner::Orientation},
+    runner::game_record::Pick,
     sampling::Draws,
     Result,
 };
-use crate::{ai::grid::GridSpec, game::Sampler};
-use sha2::{Digest, Sha256};
 
 #[derive(Clone, Copy)]
 pub enum Selection {
@@ -74,25 +72,4 @@ impl Window<'_> {
         }
         Ok(())
     }
-}
-
-/// Independently shuffle axes of equal size and reflect any subset. PyTorch
-/// addresses spatial axes in reverse order relative to the saved embedding.
-pub fn orientation(grid: &GridSpec, seed: u64, step: usize) -> Orientation {
-    let digest = Sha256::new()
-        .chain_update(b"grid-orientation-v1")
-        .chain_update(seed.to_le_bytes())
-        .chain_update((step as u64).to_le_bytes())
-        .finalize();
-    let mut rng = Sampler(u64::from_le_bytes(digest[..8].try_into().unwrap()));
-    let sides = grid.side_lens.iter().rev().collect::<Vec<_>>();
-    let mut order = (0..sides.len()).collect::<Vec<_>>();
-    for i in 0..sides.len() {
-        let same = (i..sides.len())
-            .filter(|&j| sides[j] == sides[i])
-            .collect::<Vec<_>>();
-        order.swap(i, same[rng.index(same.len())]);
-    }
-    let flips = (0..sides.len()).filter(|_| rng.index(2) == 1).collect();
-    Orientation { order, flips }
 }

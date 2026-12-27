@@ -194,9 +194,23 @@ For a mixture, take the largest required length **on each axis** over all progra
 
 Each CNN checks the actual coordinates when preparing the game. A collision or out-of-bounds vertex fails the task. Two models in a match can have different grids. `metrics.jsonl` records occupied fractions and geometry bytes per row, per optimizer batch of single-prefix decisions and per serving batch. Extra prefixes increase optimizer memory. These estimates exclude model activations and framework overhead.
 
-### Training orientations
+### Grid augmentation
 
-Set `training.augmentGrid` to `true` to sample one orientation per optimizer batch. The CNN starter keeps the original orientation. The sampled transformation can reflect any axis and exchange axes of equal length. A square allows eight orientations, a cube 48. The validity plane, vertex slots and edge subpixels move together. Original vertex IDs and training targets stay in game order. The run seed and global optimizer step determine the orientation, so resuming preserves the sequence. Validation and deployed models always use the original orientation.
+The [Go CNN starter](go-cnn-run.json) enables both options inside `training`. Each option defaults to `false` when omitted. Enabling either requires a CNN grid.
+
+```json
+{
+  "gridAugmentation": {
+    "orientation": true,
+    "translation": true
+  }
+}
+```
+
+- `translation` samples an independent placement for each drawn decision. Along each axis the offset is a uniform integer from zero through the grid length minus the board's rounded extent, inclusive. A 9×9 board has 25 placements in a 13×13 grid. A full axis stays fixed. All prefixes of one decision share its placement.
+- `orientation` samples one orientation for the optimizer batch. It can reflect any axis and swap axes of equal **grid** length. A nonsquare 2D grid allows four orientations, a square eight and a cube 48. A reflection acts on the entire padded grid, so even with translation disabled it can move the board to the opposite edge.
+
+[Rust](../src/ai/runner/training/augmentation.rs) samples the two choices using independent streams keyed by the run seed and global optimizer step. [PyTorch](grid_transform.py) translates first, then orients the result. Vertex slots, the validity plane and edge subpixels move together. Vertex IDs and training targets stay in game order. Self-play, validation, export and deployed inference use the original placement and orientation.
 
 ### Train a 3D example
 
@@ -730,7 +744,7 @@ The [replay window](../src/ai/runner/training/data/retention.rs) selects the new
 
 In each `metrics.jsonl` entry, `dataset.totals.training` includes the subset `uniform`. `validation` counts held-out rows separately. `dataset.windowRows` is the target after the opening threshold, and `dataset.retained` gives the actual row counts after preserving whole decisions. `dataset.rows` contains one eligible row count per newly archived game in file order. `dataset.validationGames` lists the run-local completion numbers held out from that collection, starting at zero across the run. This index lets the trainer rebuild an earlier window without saving repeated snapshots of overlapping games.
 
-The [sampler](../src/ai/runner/training/sampling.rs) draws directly from the retained training split, with replacement. With the default `sampleBy: "decision"`, every retained training decision has the same probability. With `"game"`, each eligible game has the same probability, then each retained decision in that game has the same probability. Generation quotas affect which games enter the window. For example, if two sources contribute 90 and 10 retained training decisions, decision sampling draws from them with probabilities 90% and 10%. Rust uses SplitMix64 for the sampling stream and saves its position at each commit. Grid orientations use a separate stream keyed by seed and optimizer step. A complete decision contributes all its trained prefixes.
+The [sampler](../src/ai/runner/training/sampling.rs) draws directly from the retained training split, with replacement. With the default `sampleBy: "decision"`, every retained training decision has the same probability. With `"game"`, each eligible game has the same probability, then each retained decision in that game has the same probability. Generation quotas affect which games enter the window. For example, if two sources contribute 90 and 10 retained training decisions, decision sampling draws from them with probabilities 90% and 10%. Rust uses SplitMix64 for the sampling stream and saves its position at each commit. [Grid augmentation](#grid-augmentation) leaves this stream unchanged. A complete decision contributes all its trained prefixes.
 
 `training.batch` counts decisions. On the first self-play fit, every training row collected so far earns one sample. On later fits, each new training row earns `samplesPerFresh` samples, including rows that immediately fall outside the window. Sampling from the window can repeat a decision. The [Rust training loop](../src/ai/runner/training/fit.rs) stops at `steps` or when the next whole decision would exceed that credit. A partial batch can still produce an update. The [sampler state](../src/ai/runner/training/sampling.rs) preserves the exact deferred decision and blocked credit across resume and window eviction. Reaching the step limit carries only fractional credit.
 
@@ -868,7 +882,9 @@ You can use descriptive filenames and organize exports in any subfolders of `mod
 
 ## Benchmark Go checkpoints against KataGo
 
-The [KataGo network catalog](https://katagotraining.org/networks/) lists 63 `kata1-b6c96` networks from the historical g170 run. They provide opponents at different stages of training. In each filename, [`s` counts training samples consumed and `d` counts self-play samples generated](https://katagoarchive.org/g170/selfplay/README.txt). Choose opponents by `d` to compare progress at similar amounts of self-play data.
+The [KataGo network catalog](https://katagotraining.org/networks/) lists 63 `kata1-b6c96` networks from the historical g170 run. They provide opponents at different stages of training.
+
+Find the Boards checkpoint’s `iteration` in the run’s `metrics.jsonl`. To match self-play data, choose the [KataGo filename](https://github.com/lightvector/KataGo/blob/master/SelfplayTraining.md#asynchronous-training) whose `d` is closest to `dataset.totals.training` (rows generated for training). To match training samples including replay, choose the `s` closest to `training.totalSamples`. Both counts are cumulative. If the two choices differ, play both opponents using the same openings, color swaps, rules and visits per move, and report which count each match uses.
 
 Run this from the Boards root in PowerShell with [curl 8.10 or newer](https://curl.se/docs/optionswhen.html). It downloads the **Network File** links (about 300 MiB total) into a Git-ignored directory. Keep the `.txt.gz` files compressed. Rerunning the command skips existing files.
 

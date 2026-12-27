@@ -15,9 +15,9 @@ import torch
 from architectures import create_model, resolve
 from batches import Batch
 from convolution import Residual, VertexMask, pooling_indices
+from grid_transform import transform_grid
 from networks import GraphNetwork
 from optimizer import adamw
-from orientation import reorient
 from portable import probe, sample
 from ports import input_names
 
@@ -139,17 +139,32 @@ class Training(RunnerCase):
                     torch.testing.assert_close(actual, alone)
                 self.assertEqual(tuple(owners.shape), (5, 3))
 
-    def test_grid_orientation_moves_sites_and_edge_pixels_together(self):
+    def test_grid_transform_moves_sites_and_edge_pixels_together(self):
         geometry = torch.zeros(2, 8, 9)
         slots = torch.tensor([0, 3, 9])
         geometry.view(16, 9)[slots, 0] = 1
         geometry[0, 3, 2] = 0.75
         # Transform both cells and subpixels by (z, y, x) -> (1-y, x, z).
         inputs = None, None, slots, geometry
-        _, _, moved, image = reorient(inputs, (2, 2, 2), 2, (1, 2, 0), (0,))
+        _, _, moved, image = transform_grid(inputs, (2, 2, 2), 2, (1, 2, 0), (0,), [])
         self.assertEqual(moved.tolist(), [4, 2, 14])
         self.assertEqual(image[0, 2, 7], 0.75)
         self.assertEqual(image.view(16, 9)[moved, 0].sum(), 3)
+
+    def test_grid_translation_precedes_reflection_and_respects_board_boundaries(self):
+        # A sparse 3x1 board and a 4x3 board share a 4x3 grid.
+        slots = torch.tensor([2, 0, 12, 23])
+        geometry = torch.zeros(2, 12, 2)
+        geometry.view(24, 2)[slots, 0] = 1
+        geometry[0, 1, 1] = 0.75  # edge through a hole
+        inputs = None, None, slots, geometry
+        for flips, expected, edge in (([], [11, 9, 12, 23], 10), ([1], [8, 10, 15, 20], 9)):
+            _, _, moved, image = transform_grid(inputs, (3, 4), 1, [0, 1], flips, [9, 0])
+            self.assertEqual(moved.tolist(), expected)
+            want = torch.zeros_like(geometry)
+            want.view(24, 2)[expected, 0] = 1
+            want[0, edge, 1] = 0.75
+            torch.testing.assert_close(image, want)
 
     def test_cnn_replays_real_3d_geometry_and_exports(self):
         cfg = small_go(cnn=True)
@@ -185,6 +200,8 @@ class Training(RunnerCase):
         cfg["sources"][0]["gameConfigGenerator"] = source.name
         run = self.train("cube", cfg, "--past-occu", 8, "--past-action", 4)
         manifest = load(run / "run.json")
+        self.assertEqual(manifest["settings"]["training"]["gridAugmentation"],
+                         dict(orientation=True, translation=True))
         self.assertEqual(manifest["settings"]["sources"][0]["gameConfigGenerator"], generator)
         spec = manifest["spec"]
         self.assertNotIn("gameConfigGenerator", spec)

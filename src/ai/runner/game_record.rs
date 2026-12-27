@@ -135,6 +135,10 @@ pub struct Pick<'a> {
 }
 
 impl Pick<'_> {
+    pub fn starts_decision(&self) -> bool {
+        self.row == 0
+    }
+
     pub fn decision(&self) -> &Decision {
         &self.game.decisions[self.decision]
     }

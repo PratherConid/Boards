@@ -47,9 +47,11 @@ pub enum ValueTargets {
 }
 
 #[derive(Serialize)]
-pub struct Orientation {
+pub struct GridTransform {
     pub order: Vec<usize>,
     pub flips: Vec<usize>,
+    /// Linear cell shifts before orientation, one per row when translating.
+    pub offsets: Vec<usize>,
 }
 
 #[derive(Serialize)]
@@ -68,7 +70,7 @@ pub struct Step {
     pub lr: f64,
     pub ownership: f64,
     pub value_targets: ValueTargets,
-    pub orientation: Option<Orientation>,
+    pub grid_transform: Option<GridTransform>,
 }
 
 pub struct Learner {

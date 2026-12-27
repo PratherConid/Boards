@@ -9,9 +9,11 @@ fn translate_before_rounding_and_use_model_strides() {
         conn_px: 0,
     };
     let points: &[&[f64]] = &[&[1.25, -3., -2.], &[0., -3.5, -3.], &[0., -2., -3.]];
-    assert_eq!(grid.slots(points).unwrap(), [48, 0, 15]);
+    let (slots, extent) = grid.slots(points).unwrap();
+    assert_eq!(slots, [48, 0, 15]);
+    assert_eq!(extent, [4, 4, 3]);
     let shifted: &[&[f64]] = &[&[6., 0.5, 5.], &[4.75, 0., 4.], &[4.75, 1.5, 4.]];
-    assert_eq!(grid.slots(shifted).unwrap(), [48, 0, 15]);
+    assert_eq!(grid.slots(shifted).unwrap(), (slots, extent));
     grid.side_lens[2] = 2;
     assert!(grid.slots(points).unwrap_err().contains("axis 2"));
     assert!(grid.slots(&[&[1., 1.]]).unwrap_err().contains("3D"));
