@@ -1,6 +1,5 @@
 import { manifestFields } from "../../../ai/manifest.js";
-import type { KoRule } from "../config.js";
-import { isExternalScoring, type ExternalScoring } from "../external-scoring.js";
+import { isExternalScoring, type ExternalScoring, type KoRule } from "../config.js";
 
 interface Range {
   readonly min: number;

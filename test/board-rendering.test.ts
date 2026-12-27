@@ -9,8 +9,7 @@ import { checkersRules } from "../src/games/checkers/rules.js";
 import { pieceNames } from "../src/games/chess/pieces.js";
 import { xiangqiBoard, xiangqiOpening } from "../src/games/chess/position.js";
 import { chessPiece } from "../src/games/chess/web/piece-meshes.js";
-import { goBoard, standardGo, standardGoOptions } from "../src/games/go/config.js";
-import { scoringWeights } from "../src/games/go/external-scoring.js";
+import { goBoard, standardGo, standardGoOptions, standardScoring } from "../src/games/go/config.js";
 import { BoardCamera, project } from "../src/web/board/camera.js";
 import { cross, faceTriangles, sub, type Vec3 } from "../src/web/board/geometry.js";
 import { boardMeshes } from "../src/web/board/meshes.js";
@@ -298,7 +297,7 @@ test("Gomoku and Quantum Go switch ordinary stones between billboards and sphere
 test("Go territory marks owned empty regions by stone color and leaves the picking targets intact", () => {
   const rules = standardGo(5, 1);
   const games: GameRequest[] = [
-    { game: "go", rules: { ...rules, scoring: scoringWeights("stone") } },
+    { game: "go", rules: { ...rules, scoring: standardScoring.stone } },
     { game: "quantum-go", board: rules.board },
   ];
   for (const config of games) {

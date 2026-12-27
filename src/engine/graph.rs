@@ -114,14 +114,18 @@ impl Grid {
     }
 }
 
-pub(crate) fn label(mut x: usize, y: usize) -> String {
+pub(crate) fn label(x: usize, y: usize) -> String {
+    column_label(x, y, b"ABCDEFGHIJKLMNOPQRSTUVWXYZ")
+}
+
+pub(crate) fn column_label(mut x: usize, y: usize, files: &[u8]) -> String {
     let mut s = (y + 1).to_string();
     loop {
-        s.insert(0, (b'A' + (x % 26) as u8) as char);
-        if x < 26 {
+        s.insert(0, files[x % files.len()] as char);
+        if x < files.len() {
             return s;
         }
-        x = x / 26 - 1;
+        x = x / files.len() - 1;
     }
 }
 

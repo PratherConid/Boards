@@ -1,0 +1,26 @@
+{
+  "game": "go",
+  "board": {
+    "kind": "cleg",
+    "source": "rectB(9, 9);",
+    "sampling": "fixed",
+    "seed": 0
+  },
+  "rules": {
+    "seatCount": 2,
+    "colorCount": 2,
+    "turnCount": 2,
+    "stones": ["#282929", "#f9f5e8"],
+    "turns": [
+      { "player": 0, "stones": [1] },
+      { "player": 1, "stones": [2] }
+    ],
+    "komi": [0, 0],
+    "koRule": "situational",
+    "allowSuicide": false,
+    "scoring": [
+      { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
+      { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
+    ]
+  }
+}

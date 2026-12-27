@@ -1,5 +1,5 @@
-import { goBoard, goStonePalette, type GoConfig, type KoRule } from "./config.js";
-import { boardWeights, isExternalScoring, type ExternalScoring } from "./external-scoring.js";
+import { areaScoring, goBoard, goStonePalette, isExternalScoring,
+  type ExternalScoring, type GoConfig, type KoRule } from "./config.js";
 
 function flags(marked: number[] | undefined, count: number): number[] {
   if (marked === undefined) return [];
@@ -32,11 +32,14 @@ function goesScoring({ scoreRule = "area", numPlayers, numStones, stoneToPlayerM
     if (players.some(id => !Number.isInteger(id) || id < 0 || id >= numPlayers)) {
       throw new Error("Unknown scoring seat in Goes preset.");
     }
-    const weights = boardWeights(scoreRule, numPlayers, players);
-    if (scoreRule !== "territory") return weights;
+    const area = areaScoring(numPlayers, players);
+    if (scoreRule === "area") return area;
+    const zero = area.stones.map(() => 0);
+    if (scoreRule === "stone") return { ...area, territory: zero };
+    if (scoreRule === "territoryonly") return { ...area, stones: zero };
     // Preserve Goes records, which credit the mover even for self-captures.
-    const captures = weights.captures.map((row, actor) => row.map((_, seat) => Number(seat === actor)));
-    return { ...weights, captures };
+    const captures = area.captures.map((row, actor) => row.map((_, seat) => Number(seat === actor)));
+    return { ...area, stones: zero, captures };
   });
 }
 

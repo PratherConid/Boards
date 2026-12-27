@@ -30,7 +30,7 @@ pub struct Runtime {
     /// Maximum size of one packed inference batch in MiB.
     #[arg(long, default_value_t = 32)]
     pub batch_mib: usize,
-    /// Deadline for a model load or inference batch in milliseconds.
+    /// Deadline per model load, inference batch or external engine request, in milliseconds.
     #[arg(long)]
     pub inference_timeout_ms: Option<std::num::NonZeroU64>,
 }

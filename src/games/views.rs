@@ -3,7 +3,7 @@
 use crate::{
     chess::ChessMetadata,
     dots::DotsView,
-    go::{GoScoringView, GoView},
+    go::{GoMetadata, GoScoringView, GoView},
 };
 
 // Derive the fieldless ID for dispatch and setup from the same game list.
@@ -34,5 +34,6 @@ pub enum GameView<'a> {
 #[serde(untagged)]
 pub enum GameMetadata<'a> {
     Chess(ChessMetadata<'a>),
+    Go(GoMetadata),
     None,
 }

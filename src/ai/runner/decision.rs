@@ -1,26 +1,94 @@
-//! Budget, random streams and record bookkeeping for one searched event.
+//! One player binding per game. A player supplies a complete decision, while
+//! the game loop owns rule transitions and automatic events.
 use super::{
+    external,
     plan::SearchPlan,
     record::{Decision, Record},
     streams::Streams,
 };
 use crate::{
-    ai::{scorer::Scorer, search::Rollouts, selfplay::TrainingRoot, Evaluate, Search},
+    ai::{scorer::Scorer, search::Rollouts, selfplay::TrainingRoot, Evaluate, MoveSampler, Search},
     game::Position,
     moves::Choice,
     Id, Result,
 };
 use std::time::Instant;
 
-pub(super) async fn search<G: Evaluate>(
+pub(super) enum Strategy<'a, G: Evaluate> {
+    Mcts {
+        evaluator: Scorer<G>,
+        tree: Box<Search>,
+    },
+    Sample(&'static MoveSampler<G>),
+    External(Box<dyn external::Player + 'a>),
+}
+
+impl<G: Evaluate> Strategy<'_, G> {
+    pub fn tree(&mut self) -> Option<&mut Search> {
+        match self {
+            Self::Mcts { tree, .. } => Some(tree),
+            Self::Sample(_) | Self::External(_) => None,
+        }
+    }
+
+    pub async fn choose(
+        &mut self,
+        game: &G,
+        p: &Position<G::State>,
+        streams: &Streams,
+        record: &mut Record,
+    ) -> Result<(Choice, Decision)> {
+        let start = Instant::now();
+        let (choice, decision) = match self {
+            Self::Sample(sampler) => (
+                (sampler.pick)(
+                    game,
+                    p,
+                    &[],
+                    &mut streams.game("sample", record.events.len()),
+                )?,
+                Decision::Sample,
+            ),
+            Self::Mcts { evaluator, tree } => {
+                search(game, p, tree, evaluator, streams, record).await?
+            }
+            Self::External(player) => {
+                let turn = external::Turn {
+                    actor: p.actor,
+                    history: &mut record.events.iter().map(|event| &event.rule),
+                };
+                let mut reply = player.choose(turn).await?;
+                reply.selections.push(game.info().finish());
+                let choice = game.decode(p, &reply.selections).map_err(|e| {
+                    format!(
+                        "External player returned an illegal move at ply {}: {e}",
+                        p.ply
+                    )
+                })?;
+                (
+                    choice,
+                    Decision::External {
+                        visits: reply.visits,
+                    },
+                )
+            }
+        };
+        if let Some((full, visits)) = decision.budget() {
+            record.plan.limit(full)?.check_visits(visits)?;
+            record.searched(record.seat_players[p.actor.index()], visits, start);
+        }
+        Ok((choice, decision))
+    }
+}
+
+async fn search<G: Evaluate>(
     game: &G,
     p: &Position<G::State>,
     tree: &mut Search,
     evaluator: &mut Scorer<G>,
     streams: &Streams,
-    record: &mut Record,
+    record: &Record,
 ) -> Result<(Choice, Decision)> {
-    let start = Instant::now();
     let node = record.events.len();
     let id = Id::from(node);
     let plan = record.plan;
@@ -65,10 +133,6 @@ pub(super) async fn search<G: Evaluate>(
         // Only paired matches promote search statistics across moves.
         tree.clear();
     }
-    let k = record.seat_players[p.actor.index()];
-    record.searches[k] += 1;
-    record.visits[k] += u64::from(added);
-    record.latency_us[k].push(start.elapsed().as_micros() as u64);
     Ok((
         choice,
         Decision::Search {

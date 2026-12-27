@@ -39,9 +39,9 @@ pub(super) struct Round {
 impl Round {
     pub fn new(mut options: Options) -> Result<Self> {
         options.prepare()?;
-        let players = std::iter::once(&options.model)
-            .chain(options.against.iter())
-            .map(|player| Service::new(player, &options.runtime))
+        let players = options
+            .players()
+            .map(|player| Service::new(player, &options))
             .collect::<Result<Vec<_>>>()?;
         for model in players.iter().filter_map(Service::spec) {
             super::check_sources(&options.pool, model)?;

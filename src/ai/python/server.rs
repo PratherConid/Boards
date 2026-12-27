@@ -1,11 +1,14 @@
 //! Interactive inference. The host assigns slots and keeps them pinned
 //! until all predictions using the corresponding model have finished.
-use super::{connection::Connection, process, Hello, Model, Packed};
+mod wire;
+
+use super::{Hello, Model, Packed};
 use crate::{
     ai::tensors::{Batch, Prediction},
     Result,
 };
-use std::{path::Path, sync::Arc};
+use std::{path::Path, sync::Arc, time::Duration};
+use wire::Connection;
 
 pub(crate) struct Server {
     connection: Connection,
@@ -20,7 +23,7 @@ pub(crate) struct Resident {
 
 impl Server {
     pub fn start(python: &str, script: &Path, device: String, concurrency: u32) -> Result<Self> {
-        let child = process::spawn(
+        let child = super::spawn(
             python,
             script,
             &[
@@ -30,7 +33,7 @@ impl Server {
                 &concurrency.to_string(),
             ],
         )?;
-        let connection = Connection::start(child);
+        let connection = Connection::start(child, Duration::from_secs(120));
         if connection.call(b'R', 0, vec![], device.len())? != device.as_bytes() {
             return Err("Unexpected inference device.".into());
         }

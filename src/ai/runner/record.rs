@@ -22,6 +22,9 @@ pub enum Decision {
     Forced,
     Opening,
     Sample,
+    External {
+        visits: u32,
+    },
     Recovery,
     Search {
         full: bool,
@@ -38,6 +41,15 @@ pub enum Decision {
 }
 
 impl Decision {
+    /// Whether the full budget applied, and the visits spent on this turn.
+    pub fn budget(&self) -> Option<(bool, u32)> {
+        match self {
+            Self::Search { full, added, .. } => Some((*full, *added)),
+            Self::External { visits } => Some((true, *visits)),
+            _ => None,
+        }
+    }
+
     pub fn policies(&self) -> &[Box<[f32]>] {
         match self {
             Self::Search { policies, .. } => policies,
@@ -77,6 +89,10 @@ impl MoveTrace {
 #[derive(Clone, Serialize, Deserialize, Debug, PartialEq)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum Teacher {
+    External {
+        protocol: String,
+        model: String,
+    },
     Mcts {
         evaluator: String,
         encoder: Option<String>,
@@ -200,6 +216,12 @@ impl Record {
             .filter_map(|e| e.trace.as_ref())
             .map(|t| t.decision.policies().len())
             .sum()
+    }
+
+    pub fn searched(&mut self, player: usize, visits: u32, started: std::time::Instant) {
+        self.searches[player] += 1;
+        self.visits[player] += u64::from(visits);
+        self.latency_us[player].push(started.elapsed().as_micros() as u64);
     }
 
     /// Match standings follow the rules even when search optimizes a different payoff.

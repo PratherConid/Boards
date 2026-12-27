@@ -1,21 +1,14 @@
-//! Each thread keeps its games local, including the rules' non-Send history.
-//! One game has at most one pending prediction. The thread can advance other
-//! slots while it waits, and parks unfinished games between rounds.
+//! Each OS thread owns local futures for its games, including non-Send
+//! histories. The next ready slot may have received a prediction or a move.
 use super::{
     driver::Round,
     play::{self, End, Live},
     record::Record,
     report::Start,
 };
-use crate::{
-    ai::{
-        batch::Reply,
-        task::{Request, Step, Task},
-    },
-    Result,
-};
+use crate::Result;
+use futures::{executor::block_on, stream, TryStreamExt};
 use std::{
-    collections::VecDeque,
     sync::{
         mpsc::{sync_channel, SyncSender},
         Arc,
@@ -80,81 +73,42 @@ impl Drop for Thread {
     }
 }
 
-struct Actor<'a> {
-    task: Task<'a, End>,
-    index: usize,
-    start: Start,
-}
-
 fn run(round: &Round, parked: &mut Vec<Option<Live>>, records: &Output) -> Result<()> {
-    let o = &round.options;
-    let n = o.runtime.slots;
-    parked.resize_with(n, || None);
-    let (tx, rx) = sync_channel::<Reply>(n);
-    let mut waiting = std::iter::repeat_with(|| None)
-        .take(n)
-        .collect::<Vec<Option<(Actor<'_>, Request)>>>();
-    // Resume before drawing replacements, even when the target is small.
-    let mut available = (0..n)
-        .filter(|&i| parked[i].is_some())
-        .collect::<VecDeque<_>>();
-    available.extend((0..n).filter(|&i| parked[i].is_none()));
-    let mut pending = 0;
-    loop {
-        let (slot, mut actor) = if let Some(slot) = available.pop_front() {
-            if round.stopping() {
-                continue;
-            }
-            let live = if let Some(live) = parked[slot].take() {
-                live
-            } else {
-                let Some((index, setup)) = round.schedule.next(o)? else {
-                    continue;
+    parked.resize_with(round.options.runtime.slots, || None);
+    // Resume parked games before drawing replacements, even for a small round.
+    parked.sort_by_key(|slot| slot.is_none());
+    block_on(
+        stream::iter(parked.iter_mut().map(Ok)).try_for_each_concurrent(None, |slot| async move {
+            while !round.stopping() {
+                let live = if let Some(live) = slot.take() {
+                    live
+                } else {
+                    let Some((index, setup)) = round.schedule.next(&round.options)? else {
+                        break;
+                    };
+                    play::start(round, index, setup).map_err(|e| format!("Task {index}: {e}"))?
                 };
-                play::start(round, index, setup).map_err(|e| format!("Task {index}: {e}"))?
-            };
-            (
-                slot,
-                Actor {
-                    index: live.record.index,
-                    start: Start::at(&live.record),
-                    task: live.resume(round),
-                },
-            )
-        } else if pending > 0 {
-            let (slot, prediction) = rx.recv().map_err(|_| "Missing inference reply.")?;
-            let (actor, request) = waiting[slot]
-                .take()
-                .ok_or("No search waiting for this reply.")?;
-            pending -= 1;
-            request.answer(prediction.map_err(|e| format!("Task {}: {e}", actor.index))?);
-            (slot, actor)
-        } else {
-            return Ok(());
-        };
-        match actor
-            .task
-            .advance()
-            .map_err(|e| format!("Task {}: {e}", actor.index))?
-        {
-            Step::Done(End::Finished(mut record)) => {
-                round.account(&mut record, actor.start)?;
-                if records.send(Ok(record)).is_err() {
-                    return Ok(());
+                let index = live.record.index;
+                let start = Start::at(&live.record);
+                match live
+                    .resume(round)
+                    .await
+                    .map_err(|e| format!("Task {index}: {e}"))?
+                {
+                    End::Finished(mut record) => {
+                        round.account(&mut record, start)?;
+                        if records.send(Ok(record)).is_err() {
+                            break;
+                        }
+                    }
+                    End::Paused(mut live) => {
+                        round.account(&mut live.record, start)?;
+                        *slot = Some(live);
+                        break;
+                    }
                 }
-                available.push_back(slot);
             }
-            Step::Done(End::Paused(mut live)) => {
-                round.account(&mut live.record, actor.start)?;
-                parked[slot] = Some(live);
-            }
-            Step::Evaluate(request) => {
-                round.players[request.player]
-                    .queue()?
-                    .submit(slot, request.input.clone(), &tx)?;
-                waiting[slot] = Some((actor, request));
-                pending += 1;
-            }
-        }
-    }
+            Ok(())
+        }),
+    )
 }

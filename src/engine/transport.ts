@@ -116,8 +116,8 @@ export function lineClient(config: GameRequest, binding?: Binding) {
     resume: (fields: Queries["resume"][0]) => client.query("resume", fields),
     cancel: () => client.query("cancel", {}),
     turn() {
-      const { board, resolved: config } = client.info;
-      return { board, config, line: entries.map(e => e.event), input: client.input(client.checkpoint()) };
+      const { board, resolved: config, metadata } = client.info;
+      return { board, config, metadata, line: entries.map(e => e.event), input: client.input(client.checkpoint()) };
     },
     replay(events: readonly RecordEvent[]) {
       const keys = events.map(recordKey);

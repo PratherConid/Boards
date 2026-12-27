@@ -1,7 +1,8 @@
 import type { EmbeddedGraph, GraphDefinition } from "../../core/board.js";
 import { compileClegBoard } from "../../core/cleg/index.js";
+import { goProfiles, type ExternalScoring, type KoRule } from "../../core/views.generated.js";
 
-export type KoRule = "simple" | "positional" | "situational";
+export type { ExternalScoring, KoRule };
 
 export const goBoardDefaults = { preset: "rect_9_9", source: "rectB(9, 9);" } as const;
 export const goStonePalette = [
@@ -63,18 +64,17 @@ export function areaScoring(seats: number, beneficiaries: readonly number[]): Co
   return { territory: weights, stones: weights, captures: weights.map(() => Array<number>(seats).fill(0)) };
 }
 
-/** In two-seat territory scoring a removed stone is a prisoner of the other
- * color. Both rows agree even if the user enables self-capture. */
-export const territoryScoring: readonly ColorScoring[] = [
-  { territory: [1, 0], stones: [0, 0], captures: [[0, 1], [0, 1]] },
-  { territory: [0, 1], stones: [0, 0], captures: [[1, 0], [1, 0]] },
-];
+export const standardScoring: Readonly<Record<ExternalScoring, readonly ColorScoring[]>> = goProfiles.scoring;
+
+export function isExternalScoring(value: unknown): value is ExternalScoring {
+  return typeof value === "string" && Object.hasOwn(standardScoring, value);
+}
 
 export function standardGoOptions(): GoOptions {
   return {
     seatCount: 2,
     stones: goStonePalette.slice(0, 2),
-    scoring: [areaScoring(2, [0]), areaScoring(2, [1])],
+    scoring: standardScoring.area,
     turns: [{ player: 0, stones: [1] }, { player: 1, stones: [2] }],
     komi: [0, 7.5],
   };

@@ -1,4 +1,4 @@
-import type { BoardGraph } from "../core/board.js";
+import type { GameMetadata } from "../core/views.generated.js";
 import type { GameDefinition, GameId } from "../games/catalog.js";
 import { inspectUciGame } from "../games/chess/uci/position.js";
 import { activeUciSettings, describeUci, readUci, uciSettingsIssue } from "../games/chess/uci/settings.js";
@@ -11,7 +11,7 @@ import type { EngineHost, EngineSettings } from "./types.js";
 type GameOf<Id extends ExternalId> = ExternalAlgorithms[Id]["turn"]["game"];
 type Protocol<Id extends ExternalId> = {
   game: GameOf<Id>;
-  inspect(config: GameDefinition<GameOf<Id>>, board: BoardGraph): Compatibility<Id>;
+  inspect(config: GameDefinition<GameOf<Id>>, metadata: GameMetadata): Compatibility<Id>;
   read(input: Record<string, unknown>): EngineSettings<Id>;
   active(engine?: ExternalAlgorithms[Id]["info"], selection?: ExternalAlgorithms[Id]["settings"]):
     Record<AlgorithmSetting<Id>, boolean>;
@@ -24,8 +24,8 @@ type Protocol<Id extends ExternalId> = {
 const protocols: { [Id in ExternalId]: Protocol<Id> } = {
   gtp: {
     game: "go", read: readGtp, active: activeGtpSettings, issue: gtpSettingsIssue, describe: describeGtp,
-    inspect(config, board) {
-      const { position, error } = inspectGtpGame(config.rules, board);
+    inspect(_config, metadata) {
+      const { position, error } = inspectGtpGame(metadata);
       return position ? { position } : { issue: error };
     },
   },
@@ -40,13 +40,13 @@ function matches<Game extends GameId>(config: GameDefinition, game: Game): confi
   return config.game === game;
 }
 
-export function externalOptions(config: GameDefinition, board: BoardGraph, engines: ExternalEngines): ExternalOptions {
+export function externalOptions(config: GameDefinition, metadata: GameMetadata, engines: ExternalEngines): ExternalOptions {
   const result: ExternalOptions = {};
   function add<Id extends ExternalId>(id: Id) {
     const spec = protocols[id];
     if (!matches(config, spec.game)) return;
     const list: readonly ExternalAlgorithms[Id]["info"][] = engines[id] ?? [];
-    const options: ProtocolOptions<Id> = { ...spec.inspect(config, board), engines: list };
+    const options: ProtocolOptions<Id> = { ...spec.inspect(config, metadata), engines: list };
     Object.assign(result, { [id]: options });
   }
   for (const id of Object.keys(protocols) as ExternalId[]) add(id);

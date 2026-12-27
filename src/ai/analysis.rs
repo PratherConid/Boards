@@ -111,10 +111,11 @@ impl<G: Evaluate> Analysis<G> {
         // Binding owns the prepared evaluator. No references to the registry
         // or the host session can escape into the suspended future.
         let job = Job::new(|port| {
-            let mut evaluator = self
+            let evaluator = self
                 .binding
-                .scorer(&game, port, 0, self.builtin_utility.clone());
+                .scorer(&game, Some(port), self.builtin_utility.clone());
             async move {
+                let mut evaluator = evaluator?;
                 let p = &position;
                 let mut rng = Sampler(settings.seed.into());
                 let budget = Budget::new(settings.visits, settings.time_ms);
@@ -158,7 +159,6 @@ impl<G: Evaluate> Analysis<G> {
                     return Ok(result);
                 }
                 Step::Evaluate(request) => {
-                    debug_assert_eq!(request.player, 0);
                     if let Some(value) = self.cache.get(&request.input) {
                         request.answer(value);
                     } else {

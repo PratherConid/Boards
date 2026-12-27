@@ -2,39 +2,19 @@
 //! boundary it can give up its current model and resume on the same thread.
 use super::{
     branch,
+    decision::Strategy,
     driver::Round,
-    record::{Decision, Event, MoveTrace, Record, Teacher},
+    record::{Decision, Event, MoveTrace, Record},
     sources::{Opening, Setup},
     streams::Streams,
 };
 use crate::{
-    ai::{
-        scorer::Scorer,
-        task::{Port, Task},
-        Evaluate, MoveSampler, Registry, Search, Utility,
-    },
+    ai::{Evaluate, Registry, Utility},
     event::RuleEvent,
     game::{Position, Sampler, Status},
     sampling::ChanceTable,
     GameOperation, Id, Result,
 };
-
-enum Strategy<G: Evaluate> {
-    Mcts {
-        evaluator: Scorer<G>,
-        tree: Box<Search>,
-    },
-    Sample(&'static MoveSampler<G>),
-}
-
-impl<G: Evaluate> Strategy<G> {
-    fn tree(&mut self) -> Option<&mut Search> {
-        match self {
-            Self::Mcts { tree, .. } => Some(tree),
-            Self::Sample(_) => None,
-        }
-    }
-}
 
 /// The worker retains only unfinished games between collections.
 pub(super) struct Live {
@@ -47,12 +27,14 @@ pub(super) enum End {
     Paused(Live),
 }
 
+type Playing<'a> = futures::future::LocalBoxFuture<'a, Result<End>>;
+
 trait Play {
-    fn resume(self: Box<Self>, record: Record, round: &Round) -> Task<'_, End>;
+    fn resume(self: Box<Self>, record: Record, round: &Round) -> Playing<'_>;
 }
 
 impl Live {
-    pub fn resume(self, round: &Round) -> Task<'_, End> {
+    pub fn resume(self, round: &Round) -> Playing<'_> {
         self.state.resume(self.record, round)
     }
 }
@@ -133,10 +115,10 @@ impl GameOperation for Start<'_> {
 }
 
 impl<G: Evaluate> Play for State<G> {
-    fn resume(mut self: Box<Self>, mut record: Record, round: &Round) -> Task<'_, End> {
-        Task::new(|port| async move {
+    fn resume(mut self: Box<Self>, mut record: Record, round: &Round) -> Playing<'_> {
+        Box::pin(async move {
             let finished = self
-                .play(&mut record, round, port)
+                .play(&mut record, round)
                 .await
                 .map_err(|e| record.origin.failure(record.seed.value(), e))?;
             if finished {
@@ -156,41 +138,16 @@ impl<G: Evaluate> Play for State<G> {
 }
 
 impl<G: Evaluate> State<G> {
-    async fn play(&mut self, record: &mut Record, round: &Round, port: Port) -> Result<bool> {
-        let players = &round.players;
+    async fn play(&mut self, record: &mut Record, round: &Round) -> Result<bool> {
         let game = &self.game;
         let position = &mut self.position;
         let streams = &self.streams;
         let training = !record.plan.paired();
-        let mut strategies = Vec::with_capacity(players.len());
-        let mut teachers = Vec::with_capacity(players.len());
-        for (k, player) in players.iter().enumerate() {
-            if let Some(sampler) = player.selection.sampler(game, training)? {
-                strategies.push(Strategy::Sample(sampler));
-                teachers.push(Teacher::Sample {
-                    algorithm: sampler.id.into(),
-                });
-                continue;
-            }
-            let (entry, mut identity) = player.selection.resolve_mcts(&self.registry)?;
-            let binding = entry.prepare(game, player.spec())?;
-            let evaluator = binding.scorer(game, port.clone(), k, self.utility.clone());
-            if evaluator.utility != self.utility {
-                if training {
-                    return Err(
-                        "The self-play model and the game use different utility settings.".into(),
-                    );
-                }
-                if let Teacher::Mcts { model_utility, .. } = &mut identity {
-                    *model_utility = Some(evaluator.utility.settings());
-                }
-            }
-            strategies.push(Strategy::Mcts {
-                evaluator,
-                tree: Box::default(),
-            });
-            teachers.push(identity);
-        }
+        let (mut strategies, teachers) = round
+            .players
+            .iter()
+            .map(|player| player.bind(game, &self.registry, &self.utility, training))
+            .collect::<Result<(Vec<_>, Vec<_>)>>()?;
         // As in Goes, a saved game names the model that finished it.
         record.teachers = teachers;
         let finish = game.info().finish();
@@ -224,17 +181,12 @@ impl<G: Evaluate> State<G> {
                 ),
                 Status::Decision { actor } => {
                     let k = record.seat_players[actor.index()];
-                    match (&mut strategies[k], game.recovery_move(position)) {
-                        (_, Some(recovery)) => (recovery, Decision::Recovery),
-                        (Strategy::Sample(sampler), None) => (
-                            (sampler.pick)(game, position, &[], &mut streams.game("sample", node))?,
-                            Decision::Sample,
-                        ),
-                        (Strategy::Mcts { evaluator, tree }, None) => {
-                            super::decision::search(
-                                game, position, tree, evaluator, streams, record,
-                            )
-                            .await?
+                    match game.recovery_move(position) {
+                        Some(recovery) => (recovery, Decision::Recovery),
+                        None => {
+                            strategies[k]
+                                .choose(game, position, streams, record)
+                                .await?
                         }
                     }
                 }

@@ -18,11 +18,8 @@ fn game_options(command: &str) -> Options {
 
 fn run_builtin(round: &driver::Round) -> record::Record {
     let (index, setup) = round.schedule.next(&round.options).unwrap().unwrap();
-    let end = play::start(round, index, setup)
-        .unwrap()
-        .resume(round)
-        .run(|_, _| unreachable!())
-        .unwrap();
+    let live = play::start(round, index, setup).unwrap();
+    let end = futures::executor::block_on(live.resume(round)).unwrap();
     let play::End::Finished(record) = end else {
         panic!("Unexpected pause")
     };
@@ -166,7 +163,7 @@ fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
     let teacher = registry.get("uniform").unwrap();
     let binding = teacher.prepare(&game, None).unwrap();
     Task::new(|port| async move {
-        let mut scorer = binding.scorer(&game, port, 0, Default::default());
+        let mut scorer = binding.scorer(&game, Some(port), Default::default())?;
         let position = game.initial()?;
         // Nine sites plus pass, then two color choices at the selected site.
         for (prefix, count) in [(&[][..], 10), (&[0][..], 2)] {
@@ -178,7 +175,7 @@ fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
         }
         Ok(())
     })
-    .run(|_, _| panic!("Unexpected neural inference"))
+    .without_inference()
     .unwrap();
 }
 
@@ -284,6 +281,7 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
 }
 
 mod generators;
+mod mixed;
 
 #[test]
 fn standalone_games_replay_the_resolved_fields_and_audit_the_draw() {

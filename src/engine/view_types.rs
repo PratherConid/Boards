@@ -50,6 +50,7 @@ pub fn view_types() -> String {
     declarations.visit::<crate::ai::ModelTarget>();
     declarations.visit::<crate::ai::Puct>();
     let play_puct = serde_json::to_string(&crate::ai::Puct::PLAY).unwrap();
+    let go_profiles = crate::go::protocol_profiles();
     let names = serde_json::to_string(&crate::chess::NAMES[1..]).unwrap();
     let base = crate::chess::program::BASE_DEFINITIONS;
     let body = declarations
@@ -64,6 +65,7 @@ import type {{ Id64 }} from "./id.js";
 import type {{ Move }} from "./move.js";
 
 export const playPuct: Puct = {play_puct};
+export const goProfiles = {go_profiles} as const;
 export const chessPieceNames = {names} as const;
 export const chessProgramNames = ["{base}", ...chessPieceNames] as const;
 type ChessPieceName = typeof chessPieceNames[number];

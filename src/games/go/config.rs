@@ -21,6 +21,11 @@ pub struct Turn {
 }
 #[derive(Serialize, Deserialize, PartialEq, Default, Clone, Copy)]
 #[serde(rename_all = "lowercase")]
+#[cfg_attr(
+    feature = "view-types",
+    derive(ts_rs::TS, strum::VariantArray, Eq, PartialOrd, Ord),
+    ts(rename = "KoRule")
+)]
 pub enum Ko {
     Simple,
     Positional,

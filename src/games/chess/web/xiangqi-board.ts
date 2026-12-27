@@ -6,11 +6,17 @@ import { gridLabels } from "../../../web/board/surfaces.js";
 
 const wood = "#f2ca89", ink = "#593519";
 
+export function chessRectangle({ metadata }: BoardInfo) {
+  return metadata && "rectangle" in metadata ? metadata.rectangle : undefined;
+}
+
 /** The lines are ink on the playing surface. Picking goes through them to
  * the half-cell on either side of each intersection, including the river. */
-export function xiangqiBoard({ board, metadata }: BoardInfo): BoardBase {
-  if (!metadata?.rectangle) throw new Error("Xiangqi display requires a rectangular grid.");
-  const { width, height, river, palaceDiagonals } = metadata.rectangle;
+export function xiangqiBoard(info: BoardInfo): BoardBase {
+  const rectangle = chessRectangle(info);
+  if (!rectangle) throw new Error("Xiangqi display requires a rectangular grid.");
+  const { board } = info;
+  const { width, height, river, palaceDiagonals } = rectangle;
   const layout = boardLayout(board, .82);
   const { points, spacing: s, bounds } = layout;
   const base: BoardInstance[] = [

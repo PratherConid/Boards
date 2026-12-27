@@ -200,6 +200,9 @@ fn check_header<G: Evaluate>(r: &Record, game: &G) -> Result<()> {
                 ..
             } => evaluator.is_empty() || model.is_some() != encoder.is_some(),
             Teacher::Sample { algorithm } => algorithm.is_empty() || !r.plan.paired(),
+            Teacher::External { protocol, model } => {
+                protocol.is_empty() || model.is_empty() || !r.plan.paired()
+            }
         })
         || r.run.is_empty()
         || r.split.is_empty()

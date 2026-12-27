@@ -44,6 +44,15 @@ pub enum Limit {
 }
 
 impl Limit {
+    pub fn check_visits(self, visits: u32) -> Result<()> {
+        if visits == 0 || matches!(self, Self::Visits(n) if n != visits) {
+            return Err(format!(
+                "Incorrect search budget. Expected {self:?}, got {visits} visits."
+            ));
+        }
+        Ok(())
+    }
+
     pub fn budget(self) -> Budget {
         match self {
             Self::Visits(n) => Budget::new(n, None),

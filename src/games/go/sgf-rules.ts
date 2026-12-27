@@ -1,5 +1,5 @@
-import type { GoDefinition } from "./config.js";
-import { externalScoring, scoringWeights, type ExternalScoring } from "./external-scoring.js";
+import type { StandardGo } from "../../core/views.generated.js";
+import { standardScoring, type ExternalScoring, type GoDefinition } from "./config.js";
 
 type Rules = GoDefinition["rules"];
 interface Profile {
@@ -53,15 +53,10 @@ function profileRules(value: string | undefined) {
 
 export function readSgfRules(value: string | undefined) {
   const { scoring, ...rules } = profileRules(value);
-  return { ...rules, scoring: scoringWeights(scoring) };
+  return { ...rules, scoring: standardScoring[scoring] };
 }
 
-export function sgfRuleName(rules: Rules): string | undefined {
-  if (rules.seatCount !== 2 || rules.stones.length !== 2 || rules.turns.length !== 2 || rules.turns[0].player === rules.turns[1].player
-      || rules.turns.some(turn => turn.stones.length !== 1 || turn.stones[0] !== turn.player + 1 || turn.friendly.length || turn.protected.length)
-      || rules.forcedPassOnly || rules.maxPlies != null || rules.globalLimits.some(limit => limit !== null)
-      || rules.playerLimits.some(row => row.some(limit => limit !== null))) return undefined;
-  const scoring = externalScoring(rules.scoring);
-  return profiles.find(({ rules: profile }) => profile.koRule === rules.koRule
-    && profile.scoring === scoring && profile.allowSuicide === rules.allowSuicide)?.name;
+export function sgfRuleName({ ko, suicide, scoring }: StandardGo): string | undefined {
+  return profiles.find(({ rules }) => rules.koRule === ko
+    && rules.scoring === scoring && rules.allowSuicide === suicide)?.name;
 }

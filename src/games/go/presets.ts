@@ -1,4 +1,4 @@
-import { areaScoring, goStonePalette, standardGoOptions, territoryScoring, type GoOptions } from "./config.js";
+import { areaScoring, goStonePalette, standardGoOptions, standardScoring, type GoOptions } from "./config.js";
 
 const standard = standardGoOptions();
 const twoSeats: GoOptions = { ...standard, komi: [0, 0] };
@@ -35,7 +35,7 @@ export const goRulePresets: Readonly<Record<string, { label: string; rules: GoOp
   standard: { label: "Go (area scoring)", rules: standard },
   territory: {
     label: "Go (territory scoring)",
-    rules: { ...standard, komi: [0, 6.5], koRule: "simple", allowSuicide: false, scoring: territoryScoring },
+    rules: { ...standard, komi: [0, 6.5], koRule: "simple", allowSuicide: false, scoring: standardScoring.territory },
   },
   forced: { label: "Forced-pass-only Go", rules: { ...twoSeats, forcedPassOnly: true } },
   "two-ply": { label: "Two-ply Go", rules: { ...twoSeats, turns: [first, second, second, first] } },

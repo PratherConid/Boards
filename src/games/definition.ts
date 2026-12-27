@@ -1,4 +1,4 @@
-import type { BoardView, ChessMetadata, GameMetadata } from "../core/views.generated.js";
+import type { BoardView, ChessMetadata, GameMetadata, GoMetadata } from "../core/views.generated.js";
 import type { AmazonsDefinition, AmazonsGameConfig } from "./amazons/rules.js";
 import type { CheckersGameConfig } from "./checkers/rules.js";
 import type { ChessDefinition, ChessGameConfig } from "./chess/rules.js";
@@ -26,7 +26,7 @@ export type Games =
   | Game<CheckersGameConfig>
   | Game<ChessGameConfig, ChessDefinition, ChessMetadata>
   | Game<DotsGameConfig, DotsDefinition>
-  | Game<GoGameConfig, GoDefinition>
+  | Game<GoGameConfig, GoDefinition, GoMetadata>
   | Game<GomokuGameConfig>
   | Game<HexGameConfig>
   | Game<OthelloGameConfig>

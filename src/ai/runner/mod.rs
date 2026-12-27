@@ -6,6 +6,7 @@ mod decision;
 mod driver;
 mod encoding;
 mod evaluate;
+pub(crate) mod external;
 mod game_record;
 mod grid;
 mod learner;

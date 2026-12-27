@@ -2,10 +2,11 @@ import { wholeMoveIssue } from "../../../ai/capabilities.js";
 import type { ExternalPosition, ExternalRunner } from "../../../ai/external.js";
 import type { EngineReport, Evaluation, ReportProgress, SearchRequest } from "../../../ai/protocol.js";
 import { indexOfId } from "../../../core/id.js";
+import { goProfiles } from "../../../core/views.generated.js";
 import { pass } from "../../../core/move.js";
 import { placeStone } from "../move.js";
 import type { GtpEvaluation } from "./analysis.js";
-import { gtpColor, inspectGtpGame, type GtpPosition } from "./compatibility.js";
+import { inspectGtpGame, type GtpPosition } from "./compatibility.js";
 
 export interface GtpTurn extends GtpPosition {
   readonly game: "go";
@@ -19,20 +20,20 @@ export interface GtpTurn extends GtpPosition {
 
 /** Use the replayed branch's canonical events. No UI labels, Cleg source
  * or raw user input is ever interpolated into a protocol command. */
-export async function gtpMove({ config, board, line, input }: ExternalPosition,
+export async function gtpMove({ config, board, metadata, line, input }: ExternalPosition,
   request: Omit<SearchRequest<"gtp">, "config" | "line">,
   run: ExternalRunner<"gtp">, progress?: ReportProgress): Promise<EngineReport<"gtp">> {
   const { root, settings, stopAt, operation, includeOwnership } = request;
   if (config.game !== "go") throw new Error("GTP is only available for Go.");
   const issue = wholeMoveIssue(root.prefix);
   if (issue) throw new Error(issue);
-  const setup = inspectGtpGame(config.rules, board);
-  if (setup.error) throw new Error(setup.error);
+  const setup = inspectGtpGame(metadata);
+  if (!setup.position) throw new Error(setup.error);
   const { points, ownershipIndex } = setup.grid;
   const moves = line.map(event => {
     if (event.kind !== "move") throw new Error("GTP cannot replay this game event.");
     const { at } = event.move.fields;
-    return gtpColor(event.actor) + " " + (at?.kind === "vertex" ? points[indexOfId(at.id)] : "pass");
+    return goProfiles.colors[event.actor] + " " + (at?.kind === "vertex" ? points[indexOfId(at.id)] : "pass");
   });
   const sites = new Map(points.map((point, index) => [point, index]));
   function site(coordinate: string) {
@@ -68,7 +69,7 @@ export async function gtpMove({ config, board, line, input }: ExternalPosition,
     };
   }
   const result = await run({
-    game: config.game, settings, stopAt, operation, includeOwnership, ...setup.position, moves, color: gtpColor(root.actor),
+    game: config.game, settings, stopAt, operation, includeOwnership, ...setup.position, moves, color: goProfiles.colors[root.actor],
   }, update => progress?.(translate(update)));
   const evaluation = result.evaluation && translate(result.evaluation);
   if (operation === "continuous" && evaluation) return { evaluation };

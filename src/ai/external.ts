@@ -1,4 +1,5 @@
 import type { BoardGraph } from "../core/board.js";
+import type { GameMetadata } from "../core/views.generated.js";
 import type { MoveInput } from "../core/move.js";
 import type { RuleEvent } from "../core/rules.js";
 import type { GameDefinition } from "../games/definition.js";
@@ -14,6 +15,7 @@ import type { GtpTurn } from "../games/go/gtp/turn.js";
 /** External protocols see only the verified line and input at its tip. */
 export interface ExternalPosition {
   readonly board: BoardGraph;
+  readonly metadata: GameMetadata;
   readonly config: GameDefinition;
   readonly line: readonly RuleEvent[];
   readonly input: MoveInput;

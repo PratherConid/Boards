@@ -1,5 +1,5 @@
-//! A search is a single sequential future. Its only suspension point is
-//! an inference request. The caller explicitly drives it once per reply.
+//! A search awaits predictions from its own model. Interactive hosts drive
+//! a single search explicitly. Runner games await a shared batching queue.
 use super::tensors::{Input, Prediction};
 use crate::Result;
 use std::{
@@ -11,11 +11,15 @@ use std::{
     task::{Context, Poll, Waker},
 };
 
-#[derive(Clone, Default)]
-pub struct Port(Rc<Cell<Option<Request>>>);
+type Outbox = Rc<Cell<Option<Request>>>;
+
+pub enum Port {
+    Host(Outbox),
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    Batch(Arc<super::batch::Queue>),
+}
 
 pub struct Request {
-    pub player: usize,
     pub input: Arc<Input>,
     reply: Rc<Cell<Option<Arc<Prediction>>>>,
 }
@@ -27,14 +31,18 @@ impl Request {
 }
 
 impl Port {
-    pub async fn predict(&self, player: usize, input: Input) -> Arc<Prediction> {
+    pub async fn predict(&self, input: Input) -> Result<Arc<Prediction>> {
+        let outbox = match self {
+            Self::Host(outbox) => outbox,
+            #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+            Self::Batch(queue) => return queue.predict(input).await,
+        };
         let reply = Rc::new(Cell::new(None));
-        self.0.set(Some(Request {
-            player,
+        outbox.set(Some(Request {
             input: Arc::new(input),
             reply: Rc::clone(&reply),
         }));
-        poll_fn(|_| reply.take().map_or(Poll::Pending, Poll::Ready)).await
+        Ok(poll_fn(|_| reply.take().map_or(Poll::Pending, Poll::Ready)).await)
     }
 }
 
@@ -44,7 +52,7 @@ pub enum Step<T> {
 }
 
 pub struct Task<'a, T> {
-    port: Port,
+    outbox: Outbox,
     future: Pin<Box<dyn Future<Output = Result<T>> + 'a>>,
 }
 
@@ -53,9 +61,9 @@ impl<'a, T> Task<'a, T> {
     where
         F: Future<Output = Result<T>> + 'a,
     {
-        let port = Port::default();
-        let future = Box::pin(run(port.clone()));
-        Self { port, future }
+        let outbox = Outbox::default();
+        let future = Box::pin(run(Port::Host(outbox.clone())));
+        Self { outbox, future }
     }
 
     pub fn advance(&mut self) -> Result<Step<T>> {
@@ -63,8 +71,7 @@ impl<'a, T> Task<'a, T> {
         match self.future.as_mut().poll(&mut cx) {
             Poll::Ready(result) => result.map(Step::Done),
             Poll::Pending => self
-                .port
-                .0
+                .outbox
                 .take()
                 .map(Step::Evaluate)
                 .ok_or_else(|| "Search is still waiting for a prediction.".into()),
@@ -72,18 +79,10 @@ impl<'a, T> Task<'a, T> {
     }
 
     #[cfg(test)]
-    pub fn run(
-        mut self,
-        mut predict: impl FnMut(usize, Arc<Input>) -> Result<Arc<Prediction>>,
-    ) -> Result<T> {
-        loop {
-            match self.advance()? {
-                Step::Done(output) => return Ok(output),
-                Step::Evaluate(request) => {
-                    let reply = predict(request.player, Arc::clone(&request.input))?;
-                    request.answer(reply);
-                }
-            }
+    pub fn without_inference(mut self) -> Result<T> {
+        match self.advance()? {
+            Step::Done(output) => Ok(output),
+            Step::Evaluate(_) => Err("Unexpected neural inference.".into()),
         }
     }
 }

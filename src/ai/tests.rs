@@ -1,6 +1,6 @@
 use super::{
     search::Rollouts,
-    task::{Port, Task},
+    task::Task,
     tree::{Branch, Edge, Node},
     Budget, Registry,
 };
@@ -117,7 +117,7 @@ fn prepared_evaluator_initializes_once_per_registration() {
         assert_eq!(count.get(), expected - 1);
         let binding = entry.prepare(&game, None).unwrap();
         for _ in 0..2 {
-            binding.scorer(&game, Port::default(), 0, Default::default());
+            binding.scorer(&game, None, Default::default()).unwrap();
             assert_eq!(count.get(), expected);
         }
     }
@@ -225,7 +225,7 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
                 .get(registry.default_id())
                 .unwrap()
                 .prepare(&game, None)?
-                .scorer(&game, port, 0, Default::default());
+                .scorer(&game, Some(port), Default::default())?;
             let mut rng = Sampler(1350);
             tree.start(
                 &game,
@@ -267,7 +267,7 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
             .await?;
             Ok(json!(tree.report(&game, &position, 0)?))
         })
-        .run(|_, _| unreachable!())
+        .without_inference()
         .unwrap()
     };
     assert_eq!(search(true), search(false));

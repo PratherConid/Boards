@@ -127,34 +127,38 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                 return Err("Wrong recovery move.".into());
             }
             Decision::Recovery
-        } else if let Teacher::Mcts { .. } = &r.teachers[k] {
-            let Decision::Search {
-                full,
-                inherited,
-                pairwise_ahead,
-                added,
-                ..
-            } = decision
-            else {
-                return Err("Missing search details.".into());
-            };
-            let budget = r.plan.limit(*full)?;
-            if *added == 0
-                || training && *inherited != 0
-                || matches!(budget, super::plan::Limit::Visits(n) if n != *added)
-            {
-                return Err("Incorrect search budget.".into());
-            }
-            let estimate =
-                self.objectives[k].project(game, p, Forecast::pairs(pairwise_ahead.clone()))?;
-            if &estimate.pairwise_ahead != pairwise_ahead {
-                return Err("Pairwise predictions contradict the recorded position.".into());
-            }
-            self.searches[k] += 1;
-            self.visits[k] += u64::from(*added);
-            return Ok(training && *full);
-        } else {
+        } else if matches!(r.teachers[k], Teacher::Sample { .. }) {
             Decision::Sample
+        } else {
+            match (&r.teachers[k], decision) {
+                (Teacher::External { .. }, Decision::External { .. }) => {}
+                (
+                    Teacher::Mcts { .. },
+                    Decision::Search {
+                        inherited,
+                        pairwise_ahead,
+                        ..
+                    },
+                ) => {
+                    if training && *inherited != 0 {
+                        return Err("Incorrect search budget.".into());
+                    }
+                    let estimate = self.objectives[k].project(
+                        game,
+                        p,
+                        Forecast::pairs(pairwise_ahead.clone()),
+                    )?;
+                    if &estimate.pairwise_ahead != pairwise_ahead {
+                        return Err("Pairwise predictions contradict the recorded position.".into());
+                    }
+                }
+                _ => return Err("Decision does not match the recorded player.".into()),
+            }
+            let (full, added) = decision.budget().ok_or("Missing search details.")?;
+            r.plan.limit(full)?.check_visits(added)?;
+            self.searches[k] += 1;
+            self.visits[k] += u64::from(added);
+            return Ok(training && full);
         };
         if *decision != expected {
             return Err("Incorrect decision mode.".into());

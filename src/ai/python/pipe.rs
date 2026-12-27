@@ -1,5 +1,5 @@
 //! One bounded exchange per batch. Both workers send a length-prefixed greeting.
-use super::process;
+use crate::ai::process;
 use crate::Result;
 use std::{
     io::{BufReader, Read, Write},
@@ -25,7 +25,7 @@ impl Pipe {
         args: &[&str],
         timeout: Option<NonZeroU64>,
     ) -> Result<Self> {
-        let mut child = process::spawn(python, script, args)?;
+        let mut child = super::spawn(python, script, args)?;
         let output = BufReader::new(child.stdout.take().unwrap());
         Ok(Self {
             input: child.stdin.take().unwrap(),

@@ -1,76 +1,24 @@
-import type { BoardGraph } from "../../../core/board.js";
-import type { GoDefinition, KoRule } from "../config.js";
-import { externalScoring, type ExternalScoring } from "../external-scoring.js";
-import { gtpBoard } from "./board.js";
+import type { GameMetadata, StandardGo } from "../../../core/views.generated.js";
 import type { GtpCapabilities } from "./capabilities.js";
 
-type Rules = GoDefinition["rules"];
-
-export interface GtpPosition {
+export interface GtpPosition extends Pick<StandardGo, "ko" | "scoring" | "suicide" | "komi"> {
   readonly width: number;
   readonly height: number;
-  readonly ko: KoRule;
-  readonly scoring: ExternalScoring;
-  readonly suicide: boolean;
-  readonly komi: number;
   readonly initial: readonly string[];
 }
 
-export const gtpColor = (seat: number) => seat === 0 ? "B" : "W";
-
-// The supported set_position format requires setup stones connected through
-// their own color to an empty neighbor. Boards can start with other setups.
-function validSetup(stones: readonly number[], board: BoardGraph) {
-  const reachable = new Set<number>();
-  stones.forEach((color, site) => {
-    if (color && board.neighbors[site].some(i => !stones[i])) reachable.add(site);
-  });
-  for (const site of reachable) {
-    for (const next of board.neighbors[site]) {
-      if (stones[next] === stones[site]) reachable.add(next);
-    }
-  }
-  return stones.every((color, i) => !color || reachable.has(i));
-}
-
-function inspect(rules: Rules, board: BoardGraph) {
-  if (rules.seatCount !== 2 || rules.stones.length !== 2) {
-    return { error: "GTP needs two players, each owning one stone color." } as const;
-  }
-  const scoring = externalScoring(rules.scoring);
-  if (!scoring) return { error: "GTP cannot represent these scoring weights." } as const;
-  if (rules.turns.length !== 2 || rules.turns[0].player === rules.turns[1].player
-    || rules.turns.some(t => t.stones.length !== 1 || t.stones[0] !== t.player + 1 || t.friendly.length || t.protected.length)) {
-    return { error: "GTP needs alternating turns with ordinary captures." } as const;
-  }
-  if (rules.forcedPassOnly || rules.maxPlies != null || rules.globalLimits.some(n => n != null)
-    || rules.playerLimits.some(row => row.some(n => n != null))) {
-    return { error: "GTP needs voluntary passes and no placement or ply limits." } as const;
-  }
-  const grid = gtpBoard(board);
-  if (!grid) return { error: "GTP needs a rectangular grid with ordinary orthogonal edges." } as const;
-  if (rules.setup.some(Boolean) && !validSetup(rules.setup, board)) {
-    return { error: "GTP set_position needs every group of setup stones to have a liberty." } as const;
-  }
+/** The native rules supply the same verified coordinates to both protocols. */
+export function inspectGtpGame(metadata: GameMetadata) {
+  if (!metadata || !("standard" in metadata)) throw new Error("GTP requires a Go game.");
+  const { standard } = metadata;
+  if ("Err" in standard) return { error: standard.Err } as const;
+  const { grid, ko, komi, suicide, scoring } = standard.Ok;
+  if ("Err" in grid) return { error: grid.Err } as const;
+  const { width, height, initial } = grid.Ok;
   const position: GtpPosition = {
-    width: grid.width, height: grid.height, ko: rules.koRule,
-    scoring, suicide: rules.allowSuicide,
-    komi: rules.komi[1] - rules.komi[0],
-    initial: rules.setup.flatMap((stone, i) => stone ? [gtpColor(stone - 1) + " " + grid.points[i]] : []),
+    width, height, ko, komi, suicide, scoring, initial: initial.map(pair => pair.join(" ")),
   };
-  return { grid, position };
-}
-
-// Game definitions are immutable. A new draw of the same Cleg program
-// has a new board, so it must pass the topology check independently.
-const checked = new WeakMap<BoardGraph, { rules: Rules; result: ReturnType<typeof inspect> }>();
-
-export function inspectGtpGame(rules: Rules, board: BoardGraph) {
-  const previous = checked.get(board);
-  if (previous?.rules === rules) return previous.result;
-  const result = inspect(rules, board);
-  checked.set(board, { rules, result });
-  return result;
+  return { grid: grid.Ok, position };
 }
 
 /** Use the same check for the browser, saved seats and the normalized turn

@@ -6,8 +6,7 @@ import { gridBoard } from "../src/engine/graph.js";
 import { parseSquare } from "../src/games/chess/position.js";
 import { chessRules } from "../src/games/chess/rules.js";
 import { MatchSession } from "../src/match/session.js";
-import { areaScoring, goBoard, standardGo, standardGoOptions, type GoConfig } from "../src/games/go/config.js";
-import { scoringWeights } from "../src/games/go/external-scoring.js";
+import { areaScoring, goBoard, standardGo, standardGoOptions, standardScoring, type GoConfig } from "../src/games/go/config.js";
 import { placeStone } from "../src/games/go/move.js";
 import { goRulePresets } from "../src/games/go/presets.js";
 import { goRules } from "../src/games/go/rules.js";
@@ -240,7 +239,7 @@ test("Go territory scoring awards prisoners to the opponent even if self-capture
 
 test("Go counts territory separately from scoring and retains placements on the reviewed line", () => {
   const rules = goRules({
-    ...standardGo(3, 1), scoring: scoringWeights("stone"), komi: [0, 0],
+    ...standardGo(3, 1), scoring: standardScoring.stone, komi: [0, 0],
     globalLimits: [1, null], playerLimits: [[1, null], [null, 2]],
   });
   const tree = new GameTree(rules);

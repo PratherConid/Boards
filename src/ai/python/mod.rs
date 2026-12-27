@@ -1,10 +1,8 @@
 //! Native inference for the server and the offline runner. Only the runner
 //! owns learning, supervised labels and experiment configuration.
-mod connection;
 pub(super) mod pack;
 #[cfg(feature = "training")]
 mod pipe;
-mod process;
 mod server;
 
 use crate::{
@@ -17,6 +15,13 @@ pub(super) use pipe::Pipe;
 use serde::Deserialize;
 use serde_json::Value;
 pub(crate) use server::{Resident, Server};
+
+fn spawn(python: &str, script: &std::path::Path, args: &[&str]) -> Result<std::process::Child> {
+    let mut command = std::process::Command::new(python);
+    super::process::spawn(command.arg("-B").arg(script).args(args))
+        .map_err(|e| format!("{}: {e}", script.display()))
+}
+
 #[cfg(feature = "training")]
 use {
     crate::ai::tensors::Input,

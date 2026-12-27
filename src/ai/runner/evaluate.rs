@@ -32,7 +32,7 @@ impl Game {
         for (i, event) in r.events.iter().enumerate() {
             if matches!(
                 event.trace.as_ref().map(|t| &t.decision),
-                Some(Decision::Search { .. } | Decision::Sample)
+                Some(Decision::Search { .. } | Decision::Sample | Decision::External { .. })
             ) {
                 let RuleEvent::Move { actor, .. } = event.rule else {
                     return Err("Missing decision actor.".into());

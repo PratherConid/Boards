@@ -1,9 +1,11 @@
-use super::runtime::Runtime;
+use super::{decision::Strategy, external, lineup::Selection, record::Teacher, Options};
 use crate::{
     ai::{
         batch,
         python::{Model, Predictor},
+        task::Port,
         tensors::Input,
+        Evaluate, Registry, Utility,
     },
     Result,
 };
@@ -11,12 +13,15 @@ use serde_json::{json, Value};
 use std::{path::PathBuf, sync::Arc};
 
 /// Search threads borrow the same service. Only neural players own a pool.
-pub(super) struct Service {
-    pub selection: super::lineup::Selection,
-    network: Option<Network>,
+pub(super) enum Service {
+    Native {
+        selection: Selection,
+        network: Option<Network>,
+    },
+    External(Box<dyn external::Engine>),
 }
 
-struct Network {
+pub(super) struct Network {
     model: Arc<Model>,
     pool: batch::Pool,
 }
@@ -26,6 +31,7 @@ struct Network {
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerSpec {
     Named(String),
+    External(external::Program),
     Network {
         evaluator: Option<String>,
         path: PathBuf,
@@ -60,16 +66,17 @@ impl PlayerSpec {
 }
 
 impl Service {
-    pub fn new(player: &PlayerSpec, o: &Runtime) -> Result<Self> {
-        use super::lineup::Selection;
+    pub fn new(player: &PlayerSpec, options: &Options) -> Result<Self> {
+        let o = &options.runtime;
         let (id, path, label) = match player {
+            PlayerSpec::External(program) => return program.start(options).map(Self::External),
             PlayerSpec::Network {
                 evaluator,
                 path,
                 label,
             } => (evaluator, path, label),
             PlayerSpec::Named(name) => {
-                return Ok(Self {
+                return Ok(Self::Native {
                     selection: Selection::named(name),
                     network: None,
                 })
@@ -89,41 +96,91 @@ impl Service {
             model: Some(label.clone()),
             encoder: Some(model.spec.contract.encoder.clone()),
         };
-        let capacity = o.slots * o.workers;
-        let limits = batch::Limits {
-            capacity,
-            batch_size: o.batch_size.min(capacity),
-            batch_bytes: o.batch_mib << 20,
-        };
         let workers = predictors.into_iter().map(|(device, mut predictor)| {
             let model = model.clone();
             (device, move |inputs: &[Arc<Input>]| {
                 predictor.forward(&model, inputs)
             })
         });
-        let pool = batch::Pool::start(limits, workers)?;
-        Ok(Self {
+        let pool = batch::Pool::start(options.batch_limits(), workers)?;
+        Ok(Self::Native {
             selection,
             network: Some(Network { model, pool }),
         })
     }
 
     pub fn spec(&self) -> Option<&super::ModelSpec> {
-        self.network.as_ref().map(|n| &n.model.spec)
+        match self {
+            Self::Native {
+                network: Some(network),
+                ..
+            } => Some(&network.model.spec),
+            _ => None,
+        }
     }
 
-    pub fn queue(&self) -> Result<&batch::Queue> {
-        let network = self.network.as_ref().ok_or("No inference worker.")?;
-        Ok(&network.pool.queue)
+    pub fn bind<G: Evaluate>(
+        &self,
+        game: &G,
+        registry: &Registry<G>,
+        utility: &G::Utility,
+        training: bool,
+    ) -> Result<(Strategy<'_, G>, Teacher)> {
+        let (selection, network) = match self {
+            Self::External(engine) => {
+                return Ok((
+                    Strategy::External(engine.bind(game.metadata())?),
+                    Teacher::External {
+                        protocol: engine.protocol().into(),
+                        model: engine.model().into(),
+                    },
+                ))
+            }
+            Self::Native { selection, network } => (selection, network),
+        };
+        if let Some(sampler) = selection.sampler(game, training)? {
+            return Ok((
+                Strategy::Sample(sampler),
+                Teacher::Sample {
+                    algorithm: sampler.id.into(),
+                },
+            ));
+        }
+        let (entry, mut identity) = selection.resolve_mcts(registry)?;
+        let binding = entry.prepare(game, self.spec())?;
+        let port = network.as_ref().map(|n| Port::Batch(n.pool.queue.clone()));
+        let evaluator = binding.scorer(game, port, utility.clone())?;
+        if &evaluator.utility != utility {
+            if training {
+                return Err(
+                    "The self-play model and the game use different utility settings.".into(),
+                );
+            }
+            if let Teacher::Mcts { model_utility, .. } = &mut identity {
+                *model_utility = Some(evaluator.utility.settings());
+            }
+        }
+        Ok((
+            Strategy::Mcts {
+                evaluator,
+                tree: Box::default(),
+            },
+            identity,
+        ))
     }
 
     pub fn finish(self) -> Result<Option<Value>> {
-        let Some(Network { model, pool }) = self.network else {
-            return Ok(None);
+        let (selection, Network { model, pool }) = match self {
+            Self::Native {
+                selection,
+                network: Some(network),
+            } => (selection, network),
+            Self::Native { network: None, .. } => return Ok(None),
+            Self::External(engine) => return engine.finish().map(|()| None),
         };
         let stats = pool.finish()?;
         let mut value = json!(stats);
-        value["model"] = json!(self.selection.model);
+        value["model"] = json!(selection.model);
         value["runtime"] = json!(model.runtime);
         Ok(Some(value))
     }

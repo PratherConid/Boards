@@ -6,7 +6,7 @@ import { engineMove } from "../src/ai/decision.js";
 import { engineOptions } from "../src/ai/options.js";
 import { availableAlgorithms, describeEngine, effectiveEngine, readEngine } from "../src/ai/settings.js";
 import { pass } from "../src/core/move.js";
-import { standardGo } from "../src/games/go/config.js";
+import { standardGo, type GoConfig } from "../src/games/go/config.js";
 import { gtpPositionIssue, inspectGtpGame } from "../src/games/go/gtp/compatibility.js";
 import { kataSnapshot } from "../src/games/go/gtp/analysis.js";
 import { resolveGtpCapabilities } from "../src/games/go/gtp/capabilities.js";
@@ -31,29 +31,32 @@ test("Go offers GTP only on the server and checks the resolved grid independentl
   assert.throws(() => readEngine(settings, "server", engineOptions(session.game, [], {})), /unavailable/);
   const { board } = info;
   assert.ok(session.config.game === "go");
-  const { rules } = session.config;
+  const rules = standardGo(3);
+  function inspect(changes: Partial<GoConfig>) {
+    const resolved = new MatchSession({ game: "go", rules: { ...rules, ...changes } }, "Setup");
+    return inspectGtpGame(resolved.game.info.metadata);
+  }
   const shuffle = [4, 8, 3, 2, 0, 5, 6, 7, 1];
   const rotated = {
     ...board,
     vertices: shuffle.map(i => ({ ...board.vertices[i], position: [0, i, 1] })),
-    neighbors: shuffle.map(i => board.neighbors[i].map(j => shuffle.indexOf(j))),
     edges: board.edges.map(([i, j]) => [shuffle.indexOf(i), shuffle.indexOf(j)] as const),
   };
-  const { grid } = inspectGtpGame(rules, rotated);
+  const { grid } = inspect({ board: rotated });
   assert.ok(grid);
   assert.equal(grid.points[0], "B2");
   assert.equal(new Set(grid.points).size, 9);
-  const extra = { ...board, neighbors: board.neighbors.map((row, i) => i === 1 || i === 7 ? [...row, 8 - i] : row) };
-  assert.match(inspectGtpGame(rules, extra).error!, /rectangular/);
+  const extra = { ...board, edges: [...board.edges, [1, 7] as const] };
+  assert.match(inspect({ board: extra }).error!, /rectangular/);
   const setup = [1, 2, 0, 1, 2, 0, 0, 0, 0];
-  assert.ok(inspectGtpGame({ ...rules, setup }, board).grid);
+  assert.ok(inspect({ setup }).grid);
   setup[6] = 2;
-  assert.match(inspectGtpGame({ ...rules, setup }, board).error!, /liberty/);
+  assert.match(inspect({ setup }).error!, /liberty/);
   const scoring = [{ ...rules.scoring[0], captures: [[0, 0], [0, 0.5]] }, rules.scoring[1]];
-  assert.match(inspectGtpGame({ ...rules, scoring }, board).error!, /scoring weights/);
+  assert.match(inspect({ scoring }).error!, /scoring weights/);
   for (const invalid of [{ forcedPassOnly: true }, { maxPlies: 20 },
     { turns: [...rules.turns, rules.turns[0]] }, { globalLimits: [1, null] }]) {
-    assert.ok(inspectGtpGame({ ...rules, ...invalid }, board).error);
+    assert.ok(inspect(invalid).error);
   }
 });
 
@@ -79,7 +82,7 @@ test("eligibility and settings depend on the chosen installation, including fixe
   assert.equal(effectiveEngine(basic, options).algorithm, "mcts");
   assert.equal(effectiveEngine(settings, options), settings);
   assert.ok(session.config.game === "go");
-  const position = inspectGtpGame(session.config.rules, session.game.info.board).position!;
+  const position = inspectGtpGame(session.game.info.metadata).position!;
   for (const change of [{ width: 13 }, { width: 12, height: 12 }, { initial: ["B C3"] }]) {
     assert.ok(gtpPositionIssue({ ...position, ...change }, plain));
     assert.equal(gtpPositionIssue({ ...position, ...change }, extended), undefined);
@@ -142,10 +145,12 @@ test("GTP extensions replay the selected branch, setup and rules and must return
   assert.ok("choice" in report && !report.evaluation);
   assert.deepEqual(report.choice.move, placeStone(44, 1));
   assert.equal(session.head, live);
-  assert.deepEqual(commands, [
+  const rulesCommand = "kata-set-rules ";
+  const parsed = commands.map(line => line.startsWith(rulesCommand) ? JSON.parse(line.slice(rulesCommand.length)) : line);
+  assert.deepEqual(parsed, [
     "protocol_version", "rectangular_boardsize 9 5", "clear_board",
-    "kata-set-rules " + JSON.stringify({ ko: "POSITIONAL", scoring: "AREA", suicide: false, tax: "NONE",
-      hasButton: false, whiteHandicapBonus: "0", friendlyPassOk: false }),
+    { ko: "POSITIONAL", scoring: "AREA", suicide: false, tax: "NONE",
+      hasButton: false, whiteHandicapBonus: "0", friendlyPassOk: false },
     "komi 5.5", "set_position W A1", "play B J1", "play W pass",
     "kata-set-param maxVisits 8", "kata-set-param maxTime 60", "genmove B",
   ]);

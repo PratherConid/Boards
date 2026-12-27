@@ -2,6 +2,7 @@
 //! settings. Only self-play accepts learner inputs and root noise settings.
 use super::super::{
     encoding::EncoderArgs,
+    external::Program,
     lineup::UNIFORM,
     options::Tasks,
     plan::{Limit, SearchPlan, SelfPlay},
@@ -189,7 +190,7 @@ impl Games {
         self,
         plan: SearchPlan,
         output: Option<PathBuf>,
-        against: Option<String>,
+        against: Option<PlayerSpec>,
         inputs: Inputs,
         indices: Option<Vec<usize>>,
     ) -> Result<Options> {
@@ -215,7 +216,7 @@ impl Games {
             utility: super::fields(&self.utility),
             seed: self.seed,
             model: PlayerSpec::parse(&self.model),
-            against: against.as_deref().map(PlayerSpec::parse),
+            against,
             output: output.map(super::super::options::Output::New),
             encoder: inputs.encoder,
             grid: inputs.grid,
@@ -273,8 +274,21 @@ impl Selfplay {
 )]
 pub struct Match {
     /// Opposing evaluator, model or registered move sampler.
-    #[arg(long)]
-    against: String,
+    #[arg(
+        long,
+        required_unless_present = "against_katago",
+        conflicts_with = "against_katago"
+    )]
+    against: Option<String>,
+    /// Play against this KataGo network using parallel JSON analysis.
+    #[arg(long, value_name = "MODEL", requires = "config")]
+    against_katago: Option<PathBuf>,
+    /// KataGo executable. Defaults to katago on PATH.
+    #[arg(long, value_name = "FILE", requires = "against_katago")]
+    katago_bin: Option<PathBuf>,
+    /// Visible CUDA device for the KataGo process only.
+    #[arg(long, value_name = "INDEX", requires = "against_katago")]
+    katago_gpu: Option<usize>,
     /// New JSONL file for completed pairs.
     #[arg(long, value_name = "FILE")]
     output: Option<PathBuf>,
@@ -290,6 +304,17 @@ pub struct Match {
 
 impl Match {
     pub fn options(self) -> Result<Options> {
+        let opponent = match (self.against, self.against_katago) {
+            (Some(name), None) => PlayerSpec::parse(&name),
+            (None, Some(model)) => {
+                PlayerSpec::External(Program::KataGo(crate::go::katago::Launch {
+                    executable: self.katago_bin.unwrap_or_else(|| "katago".into()),
+                    model,
+                    gpu: self.katago_gpu,
+                }))
+            }
+            _ => return Err("Choose one match opponent.".into()),
+        };
         let plan = SearchPlan::PairedMatch {
             opening: self.opening,
             puct: with_overrides(Puct::PLAY, &self.common.puct)?,
@@ -298,12 +323,7 @@ impl Match {
                 .map(Limit::TimeMs)
                 .unwrap_or(Limit::Visits(self.common.visits)),
         };
-        self.common.options(
-            plan,
-            self.output,
-            Some(self.against),
-            Inputs::default(),
-            None,
-        )
+        self.common
+            .options(plan, self.output, Some(opponent), Inputs::default(), None)
     }
 }

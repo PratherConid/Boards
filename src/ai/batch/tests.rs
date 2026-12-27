@@ -20,26 +20,21 @@ fn input(n: usize) -> Arc<Input> {
 
 #[test]
 fn fifo_keeps_duplicates_and_the_first_input_that_did_not_fit() {
-    let (answer, replies) = sync_channel(4);
     let limits = Limits {
         capacity: 4,
         batch_size: 3,
         batch_bytes: 2 * input(2).packed_bytes(),
     };
     let queue = Queue::new(limits);
-    for (slot, size) in [2, 2, 3, 1].into_iter().enumerate() {
-        queue.submit(slot, input(size), &answer).unwrap();
-    }
-    assert!(queue.submit(4, input(5), &answer).is_err());
+    let mut replies = [2, 2, 3, 1].map(|size| queue.submit(input(size)).unwrap());
+    assert!(queue.submit(input(5)).is_err());
     for slots in [[0, 1], [2, 3]] {
         let batch = queue.gather().unwrap();
         assert_eq!(batch.inputs.len(), slots.len());
         assert_eq!(batch.bytes, queue.limits.batch_bytes);
         drop(batch);
         for slot in slots {
-            let (dest, status) = replies.try_recv().unwrap();
-            assert_eq!(dest, slot);
-            assert_eq!(status.unwrap_err(), "Inference worker stopped.");
+            assert!(replies[slot].try_recv().is_err());
         }
     }
 }
@@ -73,17 +68,15 @@ fn independent_workers_can_reply_out_of_order_to_the_same_search_thread() {
         workers,
     )
     .unwrap();
-    let (tx, replies) = sync_channel(2);
-    pool.queue.submit(0, input(1), &tx).unwrap();
+    let a = pool.queue.submit(input(1)).unwrap();
     let first = starts.recv_timeout(TIMEOUT).unwrap();
-    pool.queue.submit(1, input(2), &tx).unwrap();
+    let b = pool.queue.submit(input(2)).unwrap();
     let second = starts.recv_timeout(TIMEOUT).unwrap();
     assert_ne!(first, second);
-    for (expected, worker) in [(1, second), (0, first)] {
+    for (size, worker, reply) in [(2, second, b), (1, first, a)] {
         release[worker].send(()).unwrap();
-        let (slot, result) = replies.recv_timeout(TIMEOUT).unwrap();
-        assert_eq!(slot, expected);
-        assert_eq!(result.unwrap().sites.len(), slot + 1);
+        let result = futures::executor::block_on(reply).unwrap().unwrap();
+        assert_eq!(result.sites.len(), size);
     }
     let report = serde_json::to_value(pool.finish().unwrap()).unwrap();
     assert_eq!(report["evaluated"], 2);
@@ -107,16 +100,11 @@ fn failed_batch_wakes_queued_games_and_stops_admission() {
         batch_bytes: 1024,
     };
     let pool = Pool::start(limits, [("cpu".into(), fail)]).unwrap();
-    let (tx, replies) = sync_channel(2);
-    for slot in 0..2 {
-        pool.queue.submit(slot, input(1), &tx).unwrap();
-    }
+    let replies = [1, 1].map(|size| pool.queue.submit(input(size)).unwrap());
     release.send(()).unwrap();
-    for expected in 0..2 {
-        let (slot, result) = replies.recv_timeout(TIMEOUT).unwrap();
-        assert_eq!(slot, expected);
-        assert!(result.is_err());
+    for reply in replies {
+        assert!(!matches!(futures::executor::block_on(reply), Ok(Ok(_))));
     }
-    assert!(pool.queue.submit(0, input(1), &tx).is_err());
+    assert!(pool.queue.submit(input(1)).is_err());
     assert_eq!(pool.finish().err().unwrap(), "Backend failed");
 }

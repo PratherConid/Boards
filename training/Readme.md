@@ -4,7 +4,7 @@ Use [the play instructions](../Readme.md#using-a-neural-model) if you already ha
 
 Start training with `boards-ai train`. The [Rust trainer](../src/ai/runner/training/mod.rs) owns configuration, generation, replay, sampling, validation, checkpoint publication and promotion. It keeps a [PyTorch learner](learn.py) alive across iterations for neural operations. Each [prediction worker](serve.py) runs one forward pass per inference batch. Self-play loads PyTorch weights into the [same network](architectures.py) that the optimizer trains. Promotion matches load the ONNX export. See [the inference contract](../Architecture.md#the-inference-contract) and [open issues](../Issues.md#ai-search-and-training).
 
-[First run](#first-run) · [CNNs](#convolutional-go) · [Run files](#run-files-and-recovery) · [Settings](#configure-a-run) · [Native commands](#run-the-native-tools-directly) · [Deployment](#publish-an-export)
+[First run](#first-run) · [CNNs](#convolutional-go) · [Run files](#run-files-and-recovery) · [Settings](#configure-a-run) · [Native commands](#run-the-native-tools-directly) · [Deployment](#publish-an-export) · [KataGo benchmarks](#benchmark-go-checkpoints-against-katago)
 
 ## First run
 
@@ -865,3 +865,66 @@ if ($iteration) {
 ```
 
 You can use descriptive filenames and organize exports in any subfolders of `models/`. The server and terminal scan recursively at startup and read the game from each export. Restart the process after installing files. For browser inference, select the export in **Games → Import AI resources → Import browser networks**. Matching uses the game contract and content ID. The model file stays on the host running inference.
+
+## Benchmark Go checkpoints against KataGo
+
+The [KataGo network catalog](https://katagotraining.org/networks/) lists 63 `kata1-b6c96` networks from the historical g170 run. They provide opponents at different stages of training. In each filename, [`s` counts training samples consumed and `d` counts self-play samples generated](https://katagoarchive.org/g170/selfplay/README.txt). Choose opponents by `d` to compare progress at similar amounts of self-play data.
+
+Run this from the Boards root in PowerShell with [curl 8.10 or newer](https://curl.se/docs/optionswhen.html). It downloads the **Network File** links (about 300 MiB total) into a Git-ignored directory. Keep the `.txt.gz` files compressed. Rerunning the command skips existing files.
+
+```powershell
+$dir = 'external_engines/katago_models/kata1-b6c96'
+$page = curl.exe -fsS --retry 3 https://katagotraining.org/networks/
+$pattern = 'https://media\.katagotraining\.org/uploaded/networks/models/kata1/kata1-b6c96-s\d+-d\d+\.txt\.gz'
+$urls = [regex]::Matches(($page -join "`n"), $pattern).Value | Sort-Object -Unique
+if ($urls.Count -ne 63) { throw "Expected 63 networks, found $($urls.Count)" }
+New-Item -ItemType Directory -Force -Path $dir | Out-Null
+curl.exe -fsS --retry 3 --parallel --parallel-max 3 --remote-name-all --output-dir $dir --skip-existing --remove-on-error $urls
+if ($LASTEXITCODE -ne 0) { throw 'KataGo download failed' }
+```
+
+### Run parallel matches against KataGo
+
+**Use square boards only when matching Boards against `kata1-b6c96`.** The [archived g170 self-play configurations](https://katagoarchive.org/g170/selfplay/index.html) for these networks sample side lengths from 7 through 19 with `allowRectangleProb = 0.00`. Choose a size both models support. The bundled Boards Go configurations explicitly list 7×7, 9×9 and 13×13.
+
+Build `boards-ai` and install the [Python dependencies](#first-run). Use a KataGo executable with the [JSON analysis protocol](https://github.com/lightvector/KataGo/blob/master/docs/Analysis_Engine.md). Pass a Boards `.pt` or `.onnx` checkpoint to `--model` and one downloaded network to `--against-katago`. This option replaces `--against`. Use `--katago-bin PATH` if `katago` is outside `PATH`.
+
+This Linux example uses a server with about 100 CPU cores and two GPUs. Run from the repository root with a CUDA build of KataGo. Substitute your checkpoint paths and choose a new output filename for each match.
+
+```sh
+runner=./target/release/boards-ai
+model=checkpoints/go-cnn/run/models/000672.pt
+opponent=external_engines/katago_models/kata1-b6c96/kata1-b6c96-s69427456-d10051148.txt.gz
+out=checkpoints/go-672-vs-kata1-d10051148.jsonl
+
+CUDA_VISIBLE_DEVICES=0,1 "$runner" match \
+  --config training/go-benchmark.json --python .venv/bin/python \
+  --model "$model" --device cuda --selfplay-gpus 0 --nn-server-threads 2 \
+  --against-katago "$opponent" --katago-gpu 1 \
+  --workers 16 --games-per-worker 4 --batch-size 64 \
+  --games 64 --opening 4 --seed 431 --visits 256 --output "$out"
+
+"$runner" replay --input "$out" --audit training/go-benchmark.json
+"$runner" evaluate "$out"
+```
+
+The [benchmark configuration](go-benchmark.json) fixes a 9×9 board, area scoring, zero komi, situational superko and no suicide. For another size, copy the file, change `board.source` to a supported square such as `rectB(13, 13);`, and use that file for both `--config` and `--audit`. The runner requires ordinary two-player Go with voluntary passes, no placement or ply limits and a komi difference from −400 to 400 in half-point increments. It rejects incompatible rules and KataGo warnings about substitutions.
+
+Boards draws 32 four-ply openings and plays each twice with colors reversed. Boards enforces legality and scores both games. Each side gets the same visit budget per searched move. KataGo needs at least two visits to rank a move. Boards can reuse its search tree. KataGo analyzes the whole played line and returns its first-ranked move. Equal visit counts need not take equal time.
+
+Up to 64 games can advance concurrently. Boards batches its own predictions on GPU 0. A single [KataGo process](katago-analysis.cfg) on GPU 1 handles one search per active game, with one search thread per position. `--batch-size` caps both engines’ neural batches. For a timed match, replace `--visits 256` with `--ms` and a millisecond budget. Timed matches use one game per worker. `--inference-timeout-ms` limits a single model load, Boards inference batch or KataGo query.
+
+For a quick CPU check on Windows, use `$runner` and `$python` from [First run](#first-run) and point `--katago-bin` at your CPU build.
+
+```powershell
+$opponent = "external_engines/katago_models/kata1-b6c96/kata1-b6c96-s69427456-d10051148.txt.gz"
+$out = "checkpoints/go-katago-check.jsonl"
+& $runner match --config training/go-benchmark.json --python $python `
+  --model checkpoints/go-cnn/run/models/000672.onnx --against-katago $opponent `
+  --katago-bin external_engines/katago-cpu/katago.exe --workers 1 --games-per-worker 2 `
+  --games 2 --batch-size 2 --visits 8 --output $out
+& $runner replay --input $out --audit training/go-benchmark.json
+& $runner evaluate $out
+```
+
+Each JSONL record includes the players, opening, moves, visit counts and result. Replay checks the recorded game without launching either engine. In `evaluate`, `overall` reports wins, draws, losses and score for `--model`. `bySeat` gives its score as Black and White. `pairedSE` measures uncertainty across [opening pairs](#paired-evaluation). Check `excludedPairs` before comparing checkpoints.

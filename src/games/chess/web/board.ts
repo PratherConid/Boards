@@ -3,7 +3,7 @@ import { displayOption, type BoardBitmap, type BoardInfo, type BoardPresenter, t
 import { chessArtworkSize } from "./piece-artwork.generated.js";
 import { pieceBoard } from "./piece-board.js";
 import { chessModel, chessPieceGraphics } from "./piece-meshes.js";
-import { xiangqiBoard } from "./xiangqi-board.js";
+import { chessRectangle, xiangqiBoard } from "./xiangqi-board.js";
 
 const opaqueStop = .25, transparentStop = .89;
 
@@ -55,6 +55,6 @@ const rectangle = {
 };
 
 export function boardPresenter(info: BoardInfo, preferences: DisplayPreferences): BoardPresenter {
-  const choice = info.metadata?.rectangle ? rectangle : graphOnly;
+  const choice = chessRectangle(info) ? rectangle : graphOnly;
   return { ...displayOption(preferences, choice), displayChoices: [choice] };
 }

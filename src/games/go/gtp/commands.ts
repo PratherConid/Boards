@@ -1,3 +1,4 @@
+import { goProfiles } from "../../../core/views.generated.js";
 import { kataSnapshot, type GtpEvaluation, type GtpResult } from "./analysis.js";
 import { rootFields, type AnalysisCommand, type GtpPlan } from "./capabilities.js";
 import type { Gtp } from "./protocol.js";
@@ -11,13 +12,7 @@ async function replay(gtp: Gtp, plan: GtpPlan, turn: GtpTurn) {
   const size = width === height ? `boardsize ${width}` : `rectangular_boardsize ${width} ${height}`;
   await gtp.command(size, () => `The GTP engine rejected the ${width}×${height} board. Check its configured sizes.`);
   await gtp.command("clear_board");
-  if (plan.setRules) {
-    const rules = {
-      ko: turn.ko.toUpperCase(), scoring: turn.scoring.toUpperCase(), suicide: turn.suicide,
-      tax: "NONE", hasButton: false, whiteHandicapBonus: "0", friendlyPassOk: false,
-    };
-    await gtp.command("kata-set-rules " + JSON.stringify(rules));
-  }
+  if (plan.setRules) await gtp.command("kata-set-rules " + JSON.stringify(goProfiles.kataArea[turn.ko]));
   await gtp.command("komi " + turn.komi);
   if (initial.length) await gtp.command("set_position " + initial.join(" "));
   for (const move of turn.moves) await gtp.command("play " + move);

@@ -4,6 +4,8 @@ mod analysis;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 mod batch;
 mod budget;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod connection;
 mod encoder;
 mod evaluation;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
@@ -15,6 +17,8 @@ pub(crate) mod onnx;
 pub(crate) mod pairwise;
 mod ports;
 mod predictions;
+#[cfg(not(target_arch = "wasm32"))]
+pub(crate) mod process;
 mod puct;
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod python;

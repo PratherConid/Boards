@@ -126,6 +126,7 @@ test("all games return the same definition, status and tagged board view on both
     assert.equal(view.pieces.length, board.vertices.length);
     assert.equal("metadata" in view, false);
     if (id === "chess") assert.equal(metadata.pieceSymbols.knight, "N");
+    else if (id === "go") assert.equal(metadata.standard.Ok.grid.Ok.width, 5);
     else assert.equal(metadata, null);
     const session = new MatchSession(config, config.game);
     assert.deepEqual(session.header().config, resolved);

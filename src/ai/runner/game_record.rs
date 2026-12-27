@@ -72,6 +72,11 @@ impl GameRecord {
         let total = record.searches.iter().sum::<u64>() as usize;
         let mut turn = total;
         for (node, event) in record.events.iter().enumerate().rev() {
+            // A match has no rows, and no earlier search can affect a
+            // target once we have reached the first training decision.
+            if groups.peek().is_none() {
+                break;
+            }
             let Some(SearchDecision::Search { pairwise_ahead, .. }) =
                 event.trace.as_ref().map(|t| &t.decision)
             else {

@@ -22,9 +22,11 @@ function sgfBoard(board: BoardGraph) {
 
 function profile({ info, config }: OpenGame) {
   if (config.game !== "go" || info.board.vertices.length > 52 ** 2) return undefined;
+  const metadata = info.metadata;
+  if (!metadata || !("standard" in metadata) || "Err" in metadata.standard) return undefined;
   const board = sgfBoard(info.board);
-  const name = sgfRuleName(config.rules);
-  const komi = config.rules.komi[1] - config.rules.komi[0];
+  const name = sgfRuleName(metadata.standard.Ok);
+  const { komi } = metadata.standard.Ok;
   if (!board || !name || !/^-?\d+(\.\d+)?$/.test(String(komi))) return undefined;
   return { ...board, name, komi, rules: config.rules };
 }

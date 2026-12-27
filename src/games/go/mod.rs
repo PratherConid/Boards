@@ -2,13 +2,19 @@ mod ai;
 mod algo;
 mod config;
 mod core;
+mod external;
 pub(crate) use core::GoCore;
+#[cfg(feature = "view-types")]
+pub(crate) use external::protocol_profiles;
+pub(crate) use external::GoMetadata;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 mod generator;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 pub(crate) use generator::ConfigGenerator;
 mod history;
 mod id_set;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) mod katago;
 mod matcher;
 mod movement;
 pub(crate) use matcher::ModelMatcher;
@@ -165,6 +171,11 @@ impl Go {
 }
 impl Game for Go {
     type State = State;
+    fn metadata(&self) -> GameMetadata<'_> {
+        GameMetadata::Go(GoMetadata {
+            standard: self.standard(),
+        })
+    }
     fn setup(&self) -> impl serde::Serialize + '_ {
         #[derive(serde::Serialize)]
         struct Setup<'a> {

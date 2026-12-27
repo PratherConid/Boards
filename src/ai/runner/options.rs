@@ -6,7 +6,10 @@ use super::{
     schedule::Pool,
     service::PlayerSpec,
 };
-use crate::{ai::grid::GridSpec, Result};
+use crate::{
+    ai::{batch, grid::GridSpec},
+    Result,
+};
 use std::{collections::BTreeSet, ops::Range, path::PathBuf};
 
 pub enum Tasks {
@@ -86,10 +89,35 @@ pub struct Options {
 }
 
 impl Options {
+    pub fn players(&self) -> impl Iterator<Item = &PlayerSpec> {
+        std::iter::once(&self.model).chain(self.against.iter())
+    }
+
+    /// A finite match or self-play job can have fewer games than slots.
+    /// A training collection can keep playing beyond its completion target.
+    pub fn batch_limits(&self) -> batch::Limits {
+        let slots = self.runtime.workers * self.runtime.slots;
+        let capacity = match self.tasks {
+            Tasks::Training { .. } => slots,
+            _ => slots.min(self.tasks.target()),
+        };
+        batch::Limits {
+            capacity,
+            batch_size: self.runtime.batch_size.min(capacity),
+            batch_bytes: self.runtime.batch_mib << 20,
+        }
+    }
+
     pub fn prepare(&mut self) -> Result<()> {
         self.plan.validate()?;
         for source in self.pool.sources() {
-            crate::ai::utility::resolve(source.game()?, &self.utility)?;
+            let game = source.game()?;
+            crate::ai::utility::resolve(game, &self.utility)?;
+            for player in self.players() {
+                if let PlayerSpec::External(program) = player {
+                    program.validate(game, self.plan)?;
+                }
+            }
         }
         self.runtime.validate()?;
         let games = self.tasks.target();
@@ -99,7 +127,7 @@ impl Options {
             );
         }
         if self.plan.paired() != self.against.is_some() {
-            return Err("Specify --against for a match.".into());
+            return Err("A match requires exactly one opponent.".into());
         }
         if self.plan.paired()
             && !matches!(&self.tasks, Tasks::Range(r) if r.start.is_multiple_of(2) && games.is_multiple_of(2))

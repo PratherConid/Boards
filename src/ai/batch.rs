@@ -6,16 +6,16 @@ mod tests;
 
 use super::tensors::{Input, Prediction};
 use crate::Result;
+use futures::channel::oneshot;
 use metrics::{Metrics, Report};
 use std::{
     collections::VecDeque,
-    sync::{mpsc::SyncSender, Arc, Condvar, Mutex},
+    sync::{Arc, Condvar, Mutex},
     thread::{self, JoinHandle},
     time::Instant,
 };
 
 type Output = Result<Arc<Prediction>>;
-pub type Reply = (usize, Output);
 
 pub struct Limits {
     pub capacity: usize,
@@ -24,24 +24,8 @@ pub struct Limits {
 }
 
 struct Destination {
-    slot: usize,
-    tx: Option<SyncSender<Reply>>,
+    tx: oneshot::Sender<Output>,
     queued: Instant,
-}
-
-impl Destination {
-    fn send(mut self, result: Output) {
-        let _ = self.tx.take().unwrap().send((self.slot, result));
-    }
-}
-
-impl Drop for Destination {
-    fn drop(&mut self) {
-        // A dropped queue or a panicking backend must wake every waiter.
-        if let Some(tx) = self.tx.take() {
-            let _ = tx.send((self.slot, Err("Inference worker stopped.".into())));
-        }
-    }
 }
 
 struct Job {
@@ -72,27 +56,34 @@ impl Queue {
         }
     }
 
-    pub fn submit(&self, slot: usize, input: Arc<Input>, tx: &SyncSender<Reply>) -> Result<()> {
+    pub async fn predict(&self, input: Input) -> Output {
+        self.submit(Arc::new(input))?
+            .await
+            .map_err(|_| "Inference worker stopped.")?
+    }
+
+    fn submit(&self, input: Arc<Input>) -> Result<oneshot::Receiver<Output>> {
         let bytes = input.packed_bytes();
         if bytes > self.limits.batch_bytes {
             return Err("One input exceeds the inference memory budget. Raise --batch-mib.".into());
         }
         let mut lock = self.jobs.lock().unwrap();
         let jobs = lock.as_mut().ok_or("Inference queue closed.")?;
-        // Each destination is a slot in a search worker's bounded reply channel.
+        // Each live game can have only one outstanding request. Dropping a
+        // sender wakes its game on queue closure or a panicking backend.
         debug_assert!(jobs.len() < self.limits.capacity);
+        let (tx, reply) = oneshot::channel();
         jobs.push_back(Job {
             input,
             bytes,
             reply: Destination {
-                slot,
-                tx: Some(tx.clone()),
+                tx,
                 queued: Instant::now(),
             },
         });
         drop(lock);
         self.ready.notify_one();
-        Ok(())
+        Ok(reply)
     }
 
     fn gather(&self) -> Option<Pending> {
@@ -202,14 +193,14 @@ impl Worker {
                         .err()
                         .unwrap_or_else(|| "Missing batch predictions.".into());
                     for reply in batch.replies {
-                        reply.send(Err(error.clone()));
+                        let _ = reply.tx.send(Err(error.clone()));
                     }
                     return Err(error);
                 }
             };
             stats.completed(&batch, start);
             for (reply, value) in batch.replies.into_iter().zip(outputs) {
-                reply.send(Ok(value));
+                let _ = reply.tx.send(Ok(value));
             }
         }
         Ok(stats)

@@ -27,7 +27,7 @@ impl Prediction {
 pub(super) type Build<G> = dyn Fn(&G) -> Box<dyn Evaluator<G>>;
 
 /// A player's prepared resources live across searches. A new search adds
-/// only its prediction port and player index, or a fresh built-in evaluator.
+/// only its prediction port or a fresh built-in evaluator.
 pub(super) enum Binding<G: Evaluate> {
     Builtin {
         build: Rc<Build<G>>,
@@ -52,11 +52,10 @@ impl<G: Evaluate> Binding<G> {
     pub fn scorer(
         &self,
         game: &G,
-        port: Port,
-        player: usize,
+        port: Option<Port>,
         builtin_utility: G::Utility,
-    ) -> Scorer<G> {
-        match self {
+    ) -> Result<Scorer<G>> {
+        Ok(match self {
             Self::Builtin { build } => Scorer {
                 utility: builtin_utility,
                 backend: Backend::Builtin(build(game)),
@@ -70,11 +69,10 @@ impl<G: Evaluate> Binding<G> {
                 backend: Backend::Neural {
                     encoder: Rc::clone(encoder),
                     topology: Arc::clone(topology),
-                    port,
-                    player,
+                    port: port.ok_or("A neural evaluator needs a prediction port.")?,
                 },
             },
-        }
+        })
     }
 }
 
@@ -89,7 +87,6 @@ enum Backend<G: Game> {
         encoder: Rc<BoundEncoder<G>>,
         topology: Arc<Topology>,
         port: Port,
-        player: usize,
     },
 }
 
@@ -107,13 +104,12 @@ impl<G: Evaluate> Scorer<G> {
                 encoder,
                 topology,
                 port,
-                player,
             } => {
                 let input = Input {
                     topology: Arc::clone(topology),
                     features: encoder.features(game, position, prefix)?,
                 };
-                let raw = port.predict(*player, input).await;
+                let raw = port.predict(input).await?;
                 raw.decode(actions)?
             }
         };
