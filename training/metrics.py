@@ -8,18 +8,23 @@ from batches import Batch, Objective
 class FitMetrics:
     """Reduce detached tensors on device. Do not synchronize the GPU on every step."""
 
-    def __init__(self):
+    def __init__(self, parameter_count, clip_norm):
+        self.parameter_count = parameter_count
+        self.clip_norm = clip_norm
+        self.reset()
+
+    def reset(self):
         self.steps = 0
         self.totals = None
         self.heads = ()
         self.peak = None
         self.peak_bytes = 0
 
-    def add(self, batch: Batch, objective: Objective, norm, clip_norm):
+    def add(self, batch: Batch, objective: Objective, norm):
         self.steps += 1
         loss = objective.loss.detach()
         weight = objective.weights.sum()
-        scalars = torch.stack((weight, loss, loss * weight, norm, (norm > clip_norm).to(norm.dtype)))
+        scalars = torch.stack((weight, loss, loss * weight, norm, (norm > self.clip_norm).to(norm.dtype)))
         self.heads = tuple(objective.head_sums)
         values = torch.cat((scalars, torch.stack(tuple(objective.head_sums.values())))).double()
         self.totals = values if self.totals is None else self.totals + values
@@ -34,6 +39,7 @@ class FitMetrics:
             "steps": self.steps, "stepMeanLoss": step_sum / self.steps, "loss": loss_sum / weight,
             "effectiveWeight": weight, "headSums": dict(zip(self.heads, heads, strict=True)),
             "gradientNorm": {"mean": norm / self.steps, "max": self.peak.item(),
+                             "parameters": self.parameter_count, "limit": self.clip_norm,
                              "clipped": int(clipped), "clipFraction": clipped / self.steps},
             "peakInputBytes": self.peak_bytes,
         }

@@ -10,12 +10,13 @@ class Runs(RunnerCase):
     def test_min_rows_across_collections_and_resume(self):
         cfg = small_go()
         cfg["search"]["games"] = 1
-        cfg["training"].update(validation=0, steps=2, batch=6)
+        cfg["training"].update(validation=0, steps=2, batch=8)
         cfg["sources"][0]["gameConfigGenerator"]["rules"]["forcedPassOnly"] = True
         cfg["gameConfigMatcher"]["rules"]["forcedPassOnly"] = True
         run = self.train("threshold", cfg, "--min-rows", 4, "--verbosity", 0,
                          "--ply-bound-by-num-node", 2.5, 3.5)
-        source, = load(run / "run.json")["settings"]["sources"]
+        manifest = load(run / "run.json")
+        source, = manifest["settings"]["sources"]
         self.assertEqual(source["gameConfigGenerator"]["rules"]["moveBounds"], {
             "maxPlies": 3, "plyBoundByNumNode": {"kind": "uniform", "min": 2.5, "max": 3.5},
         })
@@ -48,6 +49,14 @@ class Runs(RunnerCase):
         # A progress read after step one must leave the complete fit intact.
         self.assertIn("Training progress", self.training_output)
         self.assertEqual(metrics["steps"], 2)
+        # Both batches share one model limit, excluding the moving average.
+        from architectures import create_model
+        model = create_model(manifest["spec"])
+        count = sum(p.numel() for p in model.parameters() if p.requires_grad)
+        self.assertEqual(metrics["gradientNorm"]["parameters"], count)
+        coefficient = manifest["settings"]["training"]["gradientClip"]
+        self.assertEqual(coefficient, 0.001)
+        self.assertAlmostEqual(metrics["gradientNorm"]["limit"], coefficient * count**0.5)
         self.assertNotIn("score", metrics["headSums"])
         for key in ("policy", "pairwiseAheadLoss", "scoreMarginPDF", "scoreMarginCDF",
                     "scorePDF", "scoreCDF", "ownership", "auxiliaryLoss"):
@@ -222,7 +231,8 @@ class Runs(RunnerCase):
         cfg["training"].update(validation=0, minRows=2, expandWindowPerRow=0,
                                samplesPerFresh=0.75, sampleBy="game", averageDecay=0)
         weights = [0.7, 0.1, 0.2, 0.3]
-        run = self.train("deferred", cfg, "--separate-value-weights", *weights)
+        run = self.train("deferred", cfg, "--separate-value-weights", *weights,
+                         "--gradient-clip", 1e-6)
         first = report_at(run, 1)
         dataset = first["dataset"]
         # The cutoff bisects a two-prefix decision. Both prefixes must remain available.
@@ -250,6 +260,9 @@ class Runs(RunnerCase):
                     + cfg["training"]["ownership"] * heads["ownership"] + heads["auxiliaryLoss"])
         self.assertAlmostEqual(weighted / metrics["effectiveWeight"], metrics["loss"], places=5)
         self.assertEqual(metrics["batches"], [dict(decisions=2, rows=3, count=1)])
+        gradient = metrics["gradientNorm"]
+        self.assertAlmostEqual(gradient["limit"], 1e-6 * gradient["parameters"]**0.5)
+        self.assertEqual(gradient["clipped"], 1)
         self.assertEqual(metrics["uniqueDecisions"], 2)
         import onnx
         metadata = onnx.load(run / "models/000002.onnx").metadata_props

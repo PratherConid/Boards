@@ -79,6 +79,7 @@ pub struct Init<'a> {
     pub seed: u64,
     pub optimizer: Optimizer,
     pub learning_rate: f64,
+    pub gradient_clip: f64,
     pub weight_decay: f64,
     pub bias_decay: f64,
     pub average_decay: f64,

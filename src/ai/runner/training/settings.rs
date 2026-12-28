@@ -96,6 +96,7 @@ pub struct Training {
     #[serde(default)]
     pub optimizer: Optimizer,
     pub learning_rate: f64,
+    pub gradient_clip: f64,
     pub weight_decay: f64,
     pub bias_decay: f64,
     pub decay: f64,
@@ -195,7 +196,8 @@ impl Settings {
                 "savesEvery":8,
                 "minRows":2048, "taperWindowScale":50000., "taperWindowExponent":0.65,
                 "expandWindowPerRow":0.4,
-                "learningRate":0.001, "weightDecay":weight_decay, "biasDecay":0.,
+                "learningRate":0.001, "gradientClip":0.001,
+                "weightDecay":weight_decay, "biasDecay":0.,
                 "decay":1., "averageDecay":0.98,
                 "policyLogFactor":8., "policyWeight":1., "ownership":1.,
                 "validation":0.15, "sampleBy":"decision",
@@ -253,6 +255,9 @@ impl Settings {
             || t.expand_window_per_row < 0.
         {
             return Err("minRows, taperWindowScale and taperWindowExponent must be positive. expandWindowPerRow must be nonnegative.".into());
+        }
+        if !t.gradient_clip.is_finite() || t.gradient_clip <= 0. {
+            return Err("training.gradientClip must be finite and positive.".into());
         }
         if !t.policy_log_factor.is_finite() || t.policy_log_factor <= 1. {
             return Err("training.policyLogFactor must be finite and greater than 1.".into());
@@ -385,6 +390,7 @@ fn training_defaults_do_not_depend_on_iteration_size() {
         (50000., 0.65, 0.4)
     );
     assert_eq!(t.policy_log_factor, 8.);
+    assert_eq!(t.gradient_clip, 0.001);
     assert_eq!(t.policy_weight, 1.);
     assert_eq!(
         (t.scalar_score_weight, t.score_pdf, t.score_cdf),

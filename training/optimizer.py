@@ -1,6 +1,7 @@
 """Stateful PyTorch operations. The caller supplies one batch and one update at a time."""
 
 from copy import deepcopy
+from math import sqrt
 from pathlib import Path
 
 import torch
@@ -10,8 +11,6 @@ from architectures import create_model
 from batches import LossConfig
 from metrics import FitMetrics
 from runtime import inside
-
-CLIP_NORM = 2.0
 
 
 def create_optimizer(model, kind, learning_rate, weight_decay, bias_decay):
@@ -44,17 +43,19 @@ def save(path, state):
 
 
 class Learner:
-    def __init__(self, *, spec, device, seed, optimizer, learning_rate, weight_decay, bias_decay,
-                 average_decay, loss):
+    def __init__(self, *, spec, device, seed, optimizer, learning_rate, gradient_clip,
+                 weight_decay, bias_decay, average_decay, loss):
         self.spec = spec
         self.device = device
         self.loss = LossConfig(**loss)
         torch.manual_seed(seed)
         self.model = create_model(spec).to(device)
+        parameter_count = sum(p.numel() for p in self.model.parameters() if p.requires_grad)
+        self.clip_norm = gradient_clip * sqrt(parameter_count)
         self.optimizer = create_optimizer(self.model, optimizer, learning_rate, weight_decay, bias_decay)
         self.average = (AveragedModel(self.model, multi_avg_fn=get_ema_multi_avg_fn(average_decay))
                         if average_decay else None)
-        self.stats = FitMetrics()
+        self.stats = FitMetrics(parameter_count, self.clip_norm)
 
     def apply_weights(self, weights):
         self.model.load_state_dict(weights)
@@ -104,16 +105,16 @@ class Learner:
         output = self.model(*batch.inputs, ownership=self.loss.ownership > 0)
         objective = batch.objective(output, self.loss)
         objective.loss.backward()
-        norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), CLIP_NORM, error_if_nonfinite=True)
+        norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), self.clip_norm, error_if_nonfinite=True)
         self.optimizer.step()
         if self.average:
             self.average.update_parameters(self.model)
-        self.stats.add(batch, objective, norm, CLIP_NORM)
+        self.stats.add(batch, objective, norm)
 
     def metrics(self, *, reset):
         report = self.stats.report()
         if reset:
-            self.stats = FitMetrics()
+            self.stats.reset()
         report["averagedSteps"] = int(self.average.n_averaged) if self.average else None
         return report
 

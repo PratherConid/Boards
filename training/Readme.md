@@ -67,6 +67,7 @@ If you use [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453f
 | Optimizer | Adam | [`--optimizer sgd` or `--optimizer adamw`](#optimizer), or `training.optimizer` (default `sgd`) |
 | Optimizer batch | `--batch-size` | `--training-batch` or `training.batch` |
 | Learning rate | `--lr` | `--lr` or `training.learningRate` |
+| Global gradient norm | Fixed at 1 | [`--gradient-clip COEFFICIENT` or `training.gradientClip`](#gradient-clipping) |
 | Weight decay | `--l2` | `--weight-decay` or `training.weightDecay` (default 0.00003 for SGD, 0.005 for AdamW) |
 | Bias decay | Shared with weights | `--bias-decay` or `training.biasDecay` (default 0) |
 | Console detail | `--verbosity` | [`--verbosity N`](#monitor-training) |
@@ -946,13 +947,21 @@ Set `training.ownership` to control the ownership loss coefficient.
 
 `training.optimizer` defaults to `"sgd"` for every game. Boards uses [PyTorch SGD with ordinary momentum 0.9](optimizer.py), the default update in [KataGo’s PyTorch trainer](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/train.py#L947-L955). Each step adds the regularized gradient to 90% of the previous momentum buffer, then subtracts the learning rate times that buffer from the weights.
 
-The Go starters set `learningRate` to 0.00384. Boards takes a [weighted mean](batches.py) of per-row losses. For 128 unit-weight rows before clipping, this matches [KataGo’s base SGD rate](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/train.py#L1238-L1249) of 0.00003 on the summed loss. Boards keeps its own schedule and gradient clipping.
+The Go starters set `learningRate` to 0.00384. Boards takes a [weighted mean](batches.py) of per-row losses. For 128 unit-weight rows before clipping, this matches [KataGo’s base SGD rate](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/train.py#L1238-L1249) of 0.00003 on the summed loss.
 
 The learning rate defaults to 0.001 when omitted and stays independent of batch-size overrides. After each successful fit, Boards multiplies it by `training.decay`. The default of 1 keeps the rate constant across iterations. Set a multiplier between 0 and 1 to reduce it. `averageDecay` controls model averaging per update.
 
 Both optimizers apply `weightDecay` to linear weights, convolution kernels and normalization scales, and `biasDecay` to additive biases. SGD adds L2 regularization before momentum. Boards uses a single weight coefficient, initially 0.00003 from [KataGo’s earlier L2 setting](https://github.com/lightvector/KataGo/blob/7062ac86328335727b6b526637819fdb8a183c14/python/model.py#L1646-L1650). AdamW decays the parameters separately from the gradient update. Both coefficients must be finite and nonnegative. Zero disables decay for that group.
 
 To use AdamW with the previous Go settings, pass `--optimizer adamw --lr 0.001 --weight-decay 0.005` on a new run. Explicit rates in the config still apply when only the optimizer is overridden. [Resume](#continue-initialize-or-reuse-data) preserves SGD momentum or AdamW moments. Use `--warm-start` to change optimizers while keeping the network weights.
+
+### Gradient clipping
+
+Before each optimizer step, the [learner](optimizer.py) clips the global gradient L2 norm at `training.gradientClip × √P`. It counts the live model’s trainable parameters `P` once, including biases and training-only heads. The limit stays constant across batch sizes and learning rates. Set the positive finite coefficient in the run JSON or with `--gradient-clip`.
+
+The [default coefficient](../src/ai/runner/training/settings.rs) is `0.001`. For a model with 4 million trainable parameters, the global norm limit is `0.001 × √4,000,000 = 2`.
+
+In `metrics.jsonl`, `training.gradientNorm` records the parameter count (`parameters`), the resulting cap (`limit`), the pre-clipping mean and maximum, and the number and fraction of steps clipped.
 
 ### Training metrics
 

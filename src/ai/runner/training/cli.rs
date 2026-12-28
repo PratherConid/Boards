@@ -107,6 +107,10 @@ struct TrainingArgs {
     #[arg(long = "lr", value_name = "RATE")]
     #[serde(skip_serializing_if = "Option::is_none")]
     learning_rate: Option<f64>,
+    /// Cap the global gradient L2 norm at this coefficient times sqrt(trainable parameter count).
+    #[arg(long, value_name = "COEFFICIENT")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    gradient_clip: Option<f64>,
     /// Decay for weights, including convolution kernels and normalization scales.
     #[arg(long, value_name = "RATE")]
     #[serde(skip_serializing_if = "Option::is_none")]
