@@ -3,8 +3,9 @@
 import torch
 import torch.nn.functional as F
 
+from policy_loss import auxiliary_policy_losses
 from ports import HORIZONS
-from score_distribution import bin_centers, histogram_losses
+from score_distribution import ScoreMoments
 
 SHORT = HORIZONS.index("valueShort")
 
@@ -25,17 +26,13 @@ def future_position(pred, cells, graph, sizes, lookaheads):
 
 def auxiliary_losses(batch, output, cfg, policy_divisor):
     aux = output.auxiliary
-    losses = {}
+    losses = auxiliary_policy_losses(batch.policies, output.policies, cfg, policy_divisor)
     if (aux.utilities is None) != (batch.utilities is None):
         raise ValueError("Utility head and targets disagree")
     if aux.utilities is not None:
         if aux.utilities.shape != batch.utilities.shape:
             raise ValueError("Utility head and targets have different shapes")
         losses["utility"] = cfg["utility"] * (aux.utilities - batch.utilities).square().mean(-1)
-    if aux.future_actions is not None:
-        losses["futureActions"] = batch.future_action_loss(
-            aux.future_actions, output.extras.shape[1], cfg["futureActions"]
-        ) / policy_divisor
     if aux.future is not None:
         losses["futurePosition"] = future_position(aux.future, batch.future, batch.graph, batch.sizes,
                                                    cfg["futurePosition"])
@@ -49,13 +46,14 @@ def auxiliary_losses(batch, output, cfg, policy_divisor):
         target = (residual[..., 0] - residual[..., 2]).square() + 1e-8
         losses["shortValueError"] = huber(cfg, "shortValueError", aux.short_error, target).mean(-1)
     if aux.scores is not None:
-        losses.update(score_losses(aux.scores, batch, cfg))
+        losses.update(score_losses(output, batch, cfg))
     if losses:
         losses["auxiliaryLoss"] = sum(losses.values())
     return losses
 
 
-def score_losses(pred, batch, cfg):
+def score_losses(output, batch, cfg):
+    pred = output.auxiliary.scores
     losses = {}
     scored = batch.score_scale > 0
     if pred.temporal is not None:
@@ -67,13 +65,7 @@ def score_losses(pred, batch, cfg):
             residual = pred.temporal[:, SHORT].detach() - temporal[:, SHORT]
             squared = residual.square() + 1e-4
             losses["shortScoreError"] = valid[:, SHORT] * huber(cfg, "shortScoreError", pred.short_error, squared).mean(-1)
-    if pred.total_log_probs is not None:
-        losses.update(histogram_losses(pred.total_log_probs, batch.scores, scored, "score",
-                                       cfg["scorePDF"], cfg["scoreCDF"]))
     if pred.stdev is not None:
-        probs = pred.total_log_probs.exp()
-        centers = bin_centers(probs.shape[-1], device=probs.device, dtype=probs.dtype)
-        mean = (probs * centers).sum(-1, keepdim=True)
-        deviation = ((probs * (centers - mean).square()).sum(-1) + 0.001).sqrt()
+        deviation = ScoreMoments(output.total_log_probs).stdev()
         losses["scoreStdev"] = scored * huber(cfg, "scoreStdev", pred.stdev, deviation).mean(-1)
     return losses

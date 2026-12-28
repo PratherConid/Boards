@@ -1,6 +1,6 @@
 //! Fold the complete sequence of search estimates backward from the result.
 //! The number of training copies never changes the time between searches.
-use crate::ai::{targets::AuxiliaryHeads, Estimate};
+use crate::ai::{targets::NetworkHeads, Estimate};
 
 pub struct Horizon {
     now: f64,
@@ -55,7 +55,7 @@ pub(super) struct Timeline {
 }
 
 impl Timeline {
-    pub fn new(sites: usize, terminal: &Estimate, heads: &AuxiliaryHeads) -> Self {
+    pub fn new(sites: usize, terminal: &Estimate, heads: &NetworkHeads) -> Self {
         let pairs = &terminal.pairwise_ahead;
         let scores = terminal.scores.as_deref().filter(|_| heads.temporal_score);
         Self {
@@ -141,7 +141,7 @@ impl Timeline {
 #[cfg(test)]
 #[test]
 fn direct_score_targets_need_only_this_search_and_a_scored_end() {
-    let heads = AuxiliaryHeads {
+    let heads = NetworkHeads {
         horizons: [0.2, 0.1, 0.],
         temporal_score: true,
         ..Default::default()

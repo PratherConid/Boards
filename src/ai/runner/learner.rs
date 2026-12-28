@@ -6,7 +6,7 @@ use crate::{
     ai::{
         ports::{self, Ports, Tensor},
         python::{pack::Packed, Pipe},
-        targets::{AuxiliaryHeads, AuxiliaryTargets},
+        targets::{AuxiliaryTargets, NetworkHeads},
         Contract,
     },
     Result,
@@ -89,9 +89,13 @@ pub struct Init<'a> {
 #[derive(Serialize)]
 pub struct LossConfig<'a> {
     pub policy_log_factor: f64,
+    pub policy_weight: f64,
     pub ownership: f64,
     pub value_targets: ValueTargets,
     pub separate_value_weights: [f64; 4],
+    pub scalar_score_weight: f64,
+    pub score_pdf: f64,
+    pub score_cdf: f64,
     pub score_margin_pdf: f64,
     pub score_margin_cdf: f64,
     pub auxiliary_targets: Option<&'a AuxiliaryTargets>,
@@ -102,6 +106,7 @@ pub struct Learner {
     ports: Ports,
     supervision: Vec<Tensor>,
     extras: usize,
+    policy_count: usize,
 }
 
 impl Session {
@@ -110,7 +115,7 @@ impl Session {
         let mut pipe = Pipe::open(python, &script, &["--device", device], None)?;
         let hello: Value = serde_json::from_slice(pipe.exchange(1 << 20)?)
             .map_err(|e| format!("Invalid learner greeting: {e}"))?;
-        if hello["protocol"] != "boards-learner-v1" || hello["device"] != device {
+        if hello["protocol"] != "boards-learner-v2" || hello["device"] != device {
             return Err("Incompatible neural training worker.".into());
         }
         let cuda_devices = hello["cudaDevices"]
@@ -154,7 +159,7 @@ impl Session {
         network: &Value,
         contract: &Contract,
         ownership: bool,
-        heads: &AuxiliaryHeads,
+        heads: &NetworkHeads,
     ) -> Result<Value> {
         self.call(json!({
             "op":"resolve", "network":network, "grid":contract.grid, "ownership":ownership,
@@ -165,7 +170,7 @@ impl Session {
     pub fn create(
         mut self,
         contract: &Contract,
-        heads: &AuxiliaryHeads,
+        heads: &NetworkHeads,
         init: Init<'_>,
     ) -> Result<Learner> {
         if init.spec["network"]["heads"] != json!(heads) {
@@ -185,6 +190,7 @@ impl Session {
             ports,
             supervision,
             extras: contract.layout.outputs.extras.len(),
+            policy_count: 1 + heads.future_action_count(),
         })
     }
 }
@@ -223,14 +229,25 @@ impl Learner {
                 .map(|pick| (&pick.game.topology, &pick.row.features)),
         )?;
         if supervised {
-            batch.counts.actions = rows.iter().map(|r| r.row.policy.len()).sum();
+            let sizes: Vec<usize> = (0..self.policy_count)
+                .map(|k| rows.iter().map(|r| r.policy(k).len()).sum())
+                .collect();
+            batch.counts.actions = sizes.iter().sum();
+            command["policy_sizes"] = json!(sizes);
         }
         command["counts"] = json!(batch.counts);
         self.session.send(command)?;
         let buf = &mut self.session.pipe.buffer;
         batch.inputs(buf, &self.ports)?;
         if supervised {
-            labels::append(buf, &self.supervision, &batch, rows, self.extras)?;
+            labels::append(
+                buf,
+                &self.supervision,
+                &batch,
+                rows,
+                self.extras,
+                self.policy_count,
+            )?;
         }
         self.session.receive()
     }

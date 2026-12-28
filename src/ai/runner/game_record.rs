@@ -1,10 +1,10 @@
 //! Finalized supervision. Each game owns its static inputs and final labels,
 //! each trained decision owns its temporal targets, and each non-forced prefix
-//! indexes the game's played choices independently of its policy label.
+//! indexes the same sequence of search policies.
 mod positions;
 mod temporal;
 use super::record::{Decision as SearchDecision, Record};
-use crate::ai::{pairwise, targets::AuxiliaryHeads, tensors::StaticInputs, Estimate, Features};
+use crate::ai::{pairwise, targets::NetworkHeads, tensors::StaticInputs, Estimate, Features};
 pub(super) use positions::Observations;
 use std::sync::Arc;
 pub(super) use temporal::Horizon;
@@ -16,7 +16,7 @@ pub struct GameRecord {
     /// Final comparisons, utilities and scores are always in fixed seat order.
     pub terminal: Estimate,
     /// One timeline for all prefixes and sample copies, in game action IDs.
-    pub(super) choices: Choices,
+    policies: Policies,
     decisions: Vec<Decision>,
     /// One index per sampled copy. Even highly surprising moves share all
     /// feature tensors, temporal targets and policies across their copies.
@@ -41,29 +41,25 @@ impl Decision {
 pub struct Row {
     pub features: Features,
     pub prefix: usize,
-    pub(super) next_choice: usize,
-    pub policy: Box<[(usize, f32)]>,
+    pub(super) policy_index: usize,
 }
 
-/// Only actual choices advance this timeline. It is independent of the
-/// game's neural encoder and of how often a search was sampled.
+/// Every legal action of a search, including actions with zero visits.
+pub(super) type Policy = [(usize, f32)];
+
+/// One slot per non-forced choice. Slots outside the requested windows
+/// and slots without a search need no storage for legal actions.
 #[derive(Default)]
-pub(super) struct Choices(Vec<usize>);
+pub(super) struct Policies(Vec<Box<Policy>>);
 
-impl Choices {
-    pub fn push(&mut self, action: usize) {
-        self.0.push(action);
-    }
-
+impl Policies {
     pub fn len(&self) -> usize {
         self.0.len()
     }
 
-    /// Starts immediately after this row's action, including within a move.
-    /// A short suffix leaves the remaining horizons without a target.
-    pub fn following(&self, start: usize, count: usize) -> &[usize] {
-        let rest = &self.0[start..];
-        &rest[..count.min(rest.len())]
+    /// Offset zero is the current policy. Past the end there is no loss.
+    pub fn at(&self, index: usize, offset: usize) -> &Policy {
+        self.0[index..].get(offset).map_or(&[], Box::as_ref)
     }
 }
 
@@ -82,7 +78,7 @@ impl GameRecord {
         score_scale: f32,
         topology: StaticInputs,
         observations: Observations,
-        heads: &AuxiliaryHeads,
+        heads: &NetworkHeads,
     ) -> Self {
         let sites = topology.vertices();
         let mut timeline = temporal::Timeline::new(sites, &terminal, heads);
@@ -135,7 +131,7 @@ impl GameRecord {
             owner,
             score_scale,
             terminal,
-            choices: observations.choices,
+            policies: observations.policies,
             decisions,
             sample_indices,
         }
@@ -177,8 +173,8 @@ pub struct Pick<'a> {
     pub row: &'a Row,
 }
 
-impl Pick<'_> {
-    pub fn future_actions(&self, count: usize) -> &[usize] {
-        self.game.choices.following(self.row.next_choice, count)
+impl<'a> Pick<'a> {
+    pub fn policy(&self, offset: usize) -> &'a Policy {
+        self.game.policies.at(self.row.policy_index, offset)
     }
 }

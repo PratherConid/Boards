@@ -8,6 +8,7 @@ import torch.nn.functional as F
 
 from auxiliary import auxiliary_losses
 from outputs import Predictions
+from policy_loss import PolicyTarget
 from ports import HORIZONS
 from score_distribution import histogram_losses
 
@@ -15,10 +16,14 @@ from score_distribution import histogram_losses
 @dataclass(frozen=True)
 class LossConfig:
     policy_log_factor: float
+    policy_weight: float
     ownership: float
     value_targets: str
     separate_value_weights: list[float]
     auxiliary_targets: dict | None
+    scalar_score_weight: float
+    score_pdf: float
+    score_cdf: float
     score_margin_pdf: float
     score_margin_cdf: float
 
@@ -39,26 +44,14 @@ def pairwise_loss(prediction, target, *, relative=False):
     return terms.sum(dim=-1).mean(dim=-1)
 
 
-def action_log_probs(logits, boards, count):
-    """Log softmax per board and policy column, without padding mixed-size boards."""
-    index = boards[:, None].expand_as(logits)
-    maxima = logits.new_full((count, logits.shape[1]), -torch.inf)
-    maxima.scatter_reduce_(0, index, logits.detach(), "amax")
-    centered = logits - maxima[boards]
-    totals = torch.zeros_like(maxima).scatter_add_(0, index, centered.exp())
-    return centered - totals.log()[boards]
-
-
 class Batch:
-    def __init__(self, inputs, labels):
+    def __init__(self, inputs, labels, policy_sizes):
         self.inputs = tuple(inputs.values())
         tensors = inputs | labels
         self.sizes = tensors["sizes"].flatten()
         self.count = self.sizes.numel()
         self.graph = tensors["graph"]
-        self.legal = labels["legal"]
-        self.sample = labels["sample"]
-        self.target = labels["target"]
+        self.policies = PolicyTarget.unpack(labels, policy_sizes, self.count)
         self.weight = labels["weight"]
         self.pairwise_ahead = labels.get("pairwiseAhead")
         self.utilities = labels.get("utilities")
@@ -69,34 +62,45 @@ class Batch:
         self.temporal_scores = labels.get("temporalScores")
         self.has_temporal_scores = labels.get("hasTemporalScores")
         self.variance_time = labels.get("varianceTime")
-        self.future_actions = labels.get("futureActions")
         self.future = labels.get("futureOccupancy")
         self.owner = labels["owner"]
 
     def reduce(self, values, ids):
         return values.new_zeros(self.count).scatter_add(0, ids, values)
 
-    def log_probs(self, output):
-        sites, extras = output[:2]
-        legal = torch.cat((sites, extras.flatten())).index_select(0, self.legal)
-        return action_log_probs(legal[:, None], self.sample, self.count).squeeze(1)
-
-    def future_action_loss(self, logits, extras, weights):
-        # Future choices can be illegal now. Normalize over every vertex and
-        # extra action of this board, independently at each future offset.
-        owners = torch.arange(self.count, device=logits.device).repeat_interleave(extras)
-        log_probs = action_log_probs(logits, torch.cat((self.graph, owners)), self.count)
-        # The wire stores a one-based index per one-hot vector. Index zero
-        # selects a constant zero, exactly the loss of an all-zero target.
-        selected = F.pad(log_probs, (0, 0, 1, 0)).gather(0, self.future_actions)
-        return -sum(w * p for w, p in zip(weights, selected.unbind(1), strict=True))
+    def final_score_losses(self, output: Predictions, cfg: LossConfig):
+        """Only scored games supervise the final point and margin predictions."""
+        if (output.margin_log_probs is None) != (self.score_margins is None):
+            raise ValueError("Score margin head and targets disagree")
+        has_points = output.scalar_scores is not None or output.total_log_probs is not None
+        if has_points != (self.scores is not None):
+            raise ValueError("Score head and targets disagree")
+        if not has_points and output.margin_log_probs is None:
+            return {}
+        if self.score_scale is None or self.score_scale.shape != self.sizes.shape:
+            raise ValueError("Expected one score scale per board")
+        scored = self.score_scale > 0
+        losses = {}
+        if output.margin_log_probs is not None:
+            losses.update(histogram_losses(output.margin_log_probs, self.score_margins, scored,
+                                           "scoreMargin", cfg.score_margin_pdf, cfg.score_margin_cdf))
+        if output.total_log_probs is not None:
+            losses.update(histogram_losses(output.total_log_probs, self.scores, scored,
+                                           "score", cfg.score_pdf, cfg.score_cdf))
+        if output.scalar_scores is not None:
+            if output.scalar_scores.shape != self.scores.shape:
+                raise ValueError("Scalar score head and targets have different shapes")
+            errors = (output.scalar_scores - self.scores) * self.score_scale[:, None]
+            losses["score"] = cfg.scalar_score_weight * errors.square().sum(dim=-1)
+        return losses
 
     def losses(self, output: Predictions, cfg: LossConfig, *, validation=False):
         aux = output.auxiliary
         if aux is None:
             raise ValueError("Supervised forward pass required for training losses")
         policy_divisor = log(cfg.policy_log_factor)
-        policy = self.reduce(-self.target * self.log_probs(output), self.sample) / policy_divisor
+        policy_scale = cfg.policy_weight / policy_divisor
+        policy = self.policies[0].loss(output.policies.current) * policy_scale
         ownership = torch.zeros_like(policy)
         if aux.ownership is not None:
             loss = F.cross_entropy(aux.ownership, self.owner, reduction="none", ignore_index=-1)
@@ -104,21 +108,8 @@ class Batch:
             ownership = self.reduce(loss, self.graph) / (self.sizes * log(aux.ownership.shape[-1]))
         losses = dict(policy=policy, ownership=ownership)
         if validation:
-            legal_count = self.reduce(torch.ones_like(self.target), self.sample)
-            losses["uniformPolicy"] = legal_count.log() / policy_divisor
-        if (output.margin_log_probs is None) != (self.score_margins is None):
-            raise ValueError("Score margin head and targets disagree")
-        if output.margin_log_probs is not None:
-            losses.update(histogram_losses(output.margin_log_probs, self.score_margins, self.score_scale > 0,
-                                           "scoreMargin", cfg.score_margin_pdf, cfg.score_margin_cdf))
-        if (output.scores is None) != (self.scores is None):
-            raise ValueError("Score head and targets disagree")
-        if output.scores is not None:
-            if (output.scores.shape != self.scores.shape or self.score_scale is None
-                    or self.score_scale.shape != self.sizes.shape):
-                raise ValueError("Score head, targets and scales have incompatible shapes")
-            errors = (output.scores - self.scores) * self.score_scale[:, None]
-            losses["score"] = errors.square().sum(dim=-1)
+            losses["uniformPolicy"] = self.policies[0].uniform_loss() * policy_scale
+        losses.update(self.final_score_losses(output, cfg))
         if (output.pairwise_ahead is None) != (self.pairwise_ahead is None):
             raise ValueError("pairwiseAhead head and targets disagree")
         if output.pairwise_ahead is not None:
@@ -151,7 +142,7 @@ class Batch:
         if output.pairwise_ahead is not None:
             losses["pairwiseAheadLoss"] = self.pairwise_objective(output, losses, cfg)
             combined = combined + losses["pairwiseAheadLoss"]
-        for head in ("scoreMarginPDF", "scoreMarginCDF", "score", "auxiliaryLoss"):
+        for head in ("scoreMarginPDF", "scoreMarginCDF", "scorePDF", "scoreCDF", "score", "auxiliaryLoss"):
             if head in losses:
                 combined = combined + losses[head]
         weights = self.weight

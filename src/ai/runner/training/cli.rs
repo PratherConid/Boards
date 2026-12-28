@@ -119,10 +119,14 @@ struct TrainingArgs {
     #[arg(long = "training-batch", value_name = "N")]
     #[serde(skip_serializing_if = "Option::is_none")]
     batch: Option<std::num::NonZeroUsize>,
-    /// Divide policy cross-entropy by ln(T). T is the typical choice count (default 8, must exceed 1).
+    /// Divide current and future policy losses by ln(T) (default 8, must exceed 1).
     #[arg(long, value_name = "T")]
     #[serde(skip_serializing_if = "Option::is_none")]
     policy_log_factor: Option<f64>,
+    /// Multiply the current policy loss only (default 1).
+    #[arg(long, value_name = "WEIGHT")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    policy_weight: Option<f64>,
 }
 
 #[derive(clap::Args, serde::Serialize)]
@@ -137,6 +141,18 @@ struct TargetArgs {
     #[arg(long, value_names = ["FINAL", "LONG", "MEDIUM", "SHORT"], num_args = 4)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     separate_value_weights: Vec<f64>,
+    /// Go direct score regression weight. Zero predicts the mean of each seat's distribution.
+    #[arg(long, value_name = "WEIGHT")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scalar_score_weight: Option<f64>,
+    /// Go per-seat score distribution cross-entropy weight (default 0.02).
+    #[arg(long)]
+    #[serde(rename = "scorePDF", skip_serializing_if = "Option::is_none")]
+    score_pdf: Option<f64>,
+    /// Go per-seat score distribution cumulative loss weight (default 0.02).
+    #[arg(long)]
+    #[serde(rename = "scoreCDF", skip_serializing_if = "Option::is_none")]
+    score_cdf: Option<f64>,
     /// Go pairwise score margin cross-entropy weight (default 0.02).
     #[arg(long)]
     #[serde(rename = "scoreMarginPDF", skip_serializing_if = "Option::is_none")]
@@ -159,10 +175,18 @@ struct TargetArgs {
 #[serde(rename_all = "camelCase")]
 #[command(next_help_heading = "Training targets")]
 struct AuxiliaryArgs {
-    /// Predict the next K non-forced actions at each training row (default 0).
-    #[arg(long, value_name = "K")]
+    /// Search policy weights for subsequent non-forced choices, e.g. [0.2,0.1]. Use [] to disable.
+    #[arg(long, value_name = "JSON", value_parser = super::runner::cli::parse_json::<Box<[f64]>>)]
     #[serde(skip_serializing_if = "Option::is_none")]
-    future_actions: Option<usize>,
+    future_actions: Option<Box<[f64]>>,
+    /// Weight for the softened current policy. Use 0 to disable.
+    #[arg(long = "soft-policy-weight", value_name = "WEIGHT")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    soft_policy: Option<f64>,
+    /// Softened search policy weights for subsequent non-forced choices. Use [] to disable.
+    #[arg(long, value_name = "JSON", value_parser = super::runner::cli::parse_json::<Box<[f64]>>)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    soft_future_actions: Option<Box<[f64]>>,
 }
 
 #[derive(clap::Args, serde::Serialize)]

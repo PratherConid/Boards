@@ -96,9 +96,9 @@ impl Log {
             ));
         }
         self.line(format_args!(
-            "Optimizer   batch={} decisions   max steps={}   samples/fresh={}   value targets={}   policy log factor={}   ownership weight={}",
+            "Optimizer   batch={} decisions   max steps={}   samples/fresh={}   value targets={}   policy log factor={}   policy weight={}   ownership weight={}",
             cfg.training.batch, cfg.training.steps, cfg.training.samples_per_fresh,
-            json!(cfg.training.value_targets), cfg.training.policy_log_factor, cfg.training.ownership
+            json!(cfg.training.value_targets), cfg.training.policy_log_factor, cfg.training.policy_weight, cfg.training.ownership
         ));
         self.line(format_args!(
             "Optimizer   kind={}   weight decay={}   bias decay={}",

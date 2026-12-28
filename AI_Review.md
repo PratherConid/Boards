@@ -75,9 +75,9 @@ Validation games use the [same sampling rules](training/Readme.md#visit-reductio
 
 ### Six policy predictions from two stored targets
 
-KataGo’s version 15 example uses [current and next-turn policies](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/dataio/trainingwrite.cpp#L1170-L1176) for [two direct and two softened predictions](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L637-L695), plus [two optimistic predictions](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L707-L774) that reweight the current policy. Boards can optionally predict [the next K non-forced actions](training/Readme.md#future-actions). Each target is a one-hot label for the action played, with zeros for missing steps.
+KataGo’s version 15 example uses [current and next-turn policies](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/dataio/trainingwrite.cpp#L1170-L1176) for [two direct and two softened predictions](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L637-L695), plus [two optimistic predictions](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L707-L774) that reweight the current policy. Boards’ Go starters train ordinary and [softened predictions](training/Readme.md#softened-policies) for three search distributions, one at the current choice and one at each of the next two non-forced choices. Each loss uses the legal mask of its target choice.
 
-A future choice may select a color within the current move or belong to the same seat after a chance event. For an opponent-policy experiment, specify whose next searched decision to use, retain that decision’s legal mask and give the auxiliary loss zero weight when the target is absent.
+A future choice may select a color within the current move or belong to the same seat after a chance event. KataGo’s next-turn offset corresponds to the opponent’s next decision in ordinary Go. Boards’ offset follows the sequence of genuine choices across games.
 
 ## Openings and replay
 

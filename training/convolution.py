@@ -52,7 +52,7 @@ class GridNetwork(nn.Module):
             Residual(conv, width, cfg["kernelSize"], cfg["globalPoolingChannels"] if i in pooled else 0)
             for i in range(cfg["layers"])
         )
-        self.policy = PolicyHead(width, cfg["policyChannels"], len(outputs["extras"]), cfg["heads"]["futureActions"])
+        self.policy = PolicyHead(width, cfg["policyChannels"], len(outputs["extras"]), cfg["heads"])
         self.heads = BoardHeads(cfg, outputs, pooled_width=2 * width)
 
     def project_inputs(self, nodes, context, slots, geometry):

@@ -57,14 +57,14 @@ impl<'a, G: Evaluate> Audit<'a, G> {
     }
 
     /// Visit every non-forced action once, even if the search was not sampled.
-    /// Only sampled searches supply a policy for the prefix.
+    /// Every self-play search supplies a policy for each such prefix.
     pub fn advance(
         &mut self,
         game: &G,
         p: &Position<G::State>,
         node: usize,
         event: &Event,
-        mut visit: impl FnMut(&[usize], usize, Vec<usize>, Option<&[f32]>) -> Result<()>,
+        mut visit: impl FnMut(&[usize], Vec<usize>, Option<&[f32]>) -> Result<()>,
     ) -> Result<Position<G::State>> {
         let applied = event.rule.apply(game, p, None)?;
         match (&event.rule, &event.trace) {
@@ -78,7 +78,8 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                 if choice.r#move != *r#move {
                     return Err("Selection path and structured move disagree.".into());
                 }
-                let labelled = !trace.decision.policies().is_empty();
+                let labelled =
+                    !self.record.plan.paired() && matches!(trace.decision, Decision::Search { .. });
                 let mut policies = trace.decision.policies().iter();
                 let mut has_choice = false;
                 for (step, selected) in path.iter().enumerate() {
@@ -99,7 +100,7 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                     } else {
                         None
                     };
-                    visit(draft, *selected, legal, policy)?;
+                    visit(draft, legal, policy)?;
                 }
                 if policies.next().is_some() {
                     return Err("Unexpected policy target.".into());
@@ -157,7 +158,6 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                         pairwise_ahead,
                         scores,
                         copies,
-                        policies,
                         ..
                     },
                 ) => {
@@ -167,8 +167,10 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                     if !training && *copies != 0 {
                         return Err("A match cannot supply training samples.".into());
                     }
-                    if (*copies == 0) != policies.is_empty() {
-                        return Err("Training sample count and policy targets disagree.".into());
+                    if !has_choice && *copies != 0 {
+                        return Err(
+                            "A search without a choice cannot supply training samples.".into()
+                        );
                     }
                     self.objectives[k].validate_search(
                         game,

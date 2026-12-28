@@ -27,18 +27,18 @@ class Session:
         self.learner = None
         self.pending_weights = None
 
-    def read(self, counts, *, supervised, grid_transforms=()):
+    def read(self, counts, policy_sizes=None, *, grid_transforms=()):
         inputs = self.ports["inputs"]
-        ports = inputs + self.supervision if supervised else inputs
+        ports = inputs if policy_sizes is None else inputs + self.supervision
         arrays = read_batch(self.source, ports, counts)
-        if not supervised:
+        if policy_sizes is None:
             return tuple(torch.from_numpy(a) for a in arrays)
         tensors = {p["name"]: torch.from_numpy(a).to(self.device)
                    for p, a in zip(ports, arrays, strict=True)}
         features = {p["name"]: tensors.pop(p["name"]) for p in inputs}
         if grid_transforms:
             features = transform_grid(features, self.learner.spec["grid"], grid_transforms)
-        return Batch(features, tensors)
+        return Batch(features, tensors, policy_sizes)
 
     def call(self, op, **args):
         if op == "resolve":
@@ -69,14 +69,14 @@ class Session:
         if op == "metrics":
             return learner.metrics(**args)
         if op == "train_step":
-            batch = self.read(args.pop("counts"), supervised=True, grid_transforms=args.pop("grid_transforms"))
+            batch = self.read(args.pop("counts"), args.pop("policy_sizes"), grid_transforms=args.pop("grid_transforms"))
             return learner.train_step(batch, **args)
         if op == "evaluate":
-            return learner.evaluate(self.read(args.pop("counts"), supervised=True), **args)
+            return learner.evaluate(self.read(args.pop("counts"), args.pop("policy_sizes")), **args)
         if op == "export":
             kind = args.pop("format")
             if kind == "onnx":
-                args["inputs"] = self.read(args.pop("counts"), supervised=False)
+                args["inputs"] = self.read(args.pop("counts"))
             elif kind != "pt":
                 raise ValueError(f"Unknown export format {kind}")
             return learner.export(**args)
@@ -85,7 +85,7 @@ class Session:
 
 def serve(device, source, sink):
     session = Session(device, source)
-    hello = {"protocol": "boards-learner-v1", "device": device,
+    hello = {"protocol": "boards-learner-v2", "device": device,
              "cudaDevices": torch.cuda.device_count() if device == "cuda" else 0}
     write(sink, json.dumps(hello).encode())
     while header := source.read(8):

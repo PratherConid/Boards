@@ -1,6 +1,6 @@
-//! Attach future boards while the rules already have each position in hand.
-//! A pass counts as a ply. Prefixes, repeated copies and search visits do not.
-use super::{Choices, Row};
+//! Attach targets while replay has each position in hand. Future boards
+//! advance by ply. Search policies advance by non-forced choice.
+use super::{Policies, Row};
 use crate::{ai::Evaluate, game::Position, Result};
 use std::sync::Arc;
 
@@ -13,7 +13,8 @@ pub(super) struct Observation {
 
 pub(in crate::ai::runner) struct Observations {
     pub(super) moves: Vec<Observation>,
-    pub choices: Choices,
+    pub policies: Policies,
+    last_sample: Option<usize>,
     // Each horizon advances over the selected moves just once.
     next: Vec<(usize, usize)>,
 }
@@ -22,9 +23,33 @@ impl Observations {
     pub fn new(offsets: &[usize]) -> Self {
         Self {
             moves: vec![],
-            choices: Choices::default(),
+            policies: Policies::default(),
+            last_sample: None,
             next: offsets.iter().map(|&offset| (offset, 0)).collect(),
         }
+    }
+
+    /// Each sampled prefix opens a window starting at the current choice.
+    /// Overlapping windows share the same targets, including zero-copy searches.
+    pub fn choice(
+        &mut self,
+        legal: Vec<usize>,
+        policy: Option<&[f32]>,
+        sampled: bool,
+        horizon: usize,
+    ) -> usize {
+        let index = self.policies.len();
+        if sampled {
+            self.last_sample = Some(index);
+        }
+        let needed = self
+            .last_sample
+            .is_some_and(|start| index - start <= horizon);
+        self.policies.0.push(match policy {
+            Some(p) if needed => legal.into_iter().zip(p.iter().copied()).collect(),
+            _ => Box::default(),
+        });
+        index
     }
 
     pub fn push(&mut self, event: usize, ply: usize, rows: Vec<Row>) {

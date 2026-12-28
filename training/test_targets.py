@@ -19,9 +19,10 @@ class Targets(RunnerCase):
         # site. After two sites the trailing Finish is compulsory.
         choices = [a for e in events if "trace" in e for a in e["trace"]["path"][:2]]
         self.assertIn(9, choices)
-        rows = json.loads(self.invoke("replay", "--input", path, "--future-actions", 1))["futureActions"]
-        for row, action in zip(rows, choices[1:] + [None], strict=True):
-            self.assertEqual(row, [[int(i == action) for i in range(10)]])
+        rows = json.loads(self.invoke("replay", "--input", path, "--future-actions", 1))["policyTargets"]
+        for i, ((current, following), action) in enumerate(zip(rows, choices, strict=True)):
+            self.assertGreater(dict(current)[action], 0)
+            self.assertEqual(following, rows[i + 1][0] if i + 1 < len(rows) else [])
 
     def test_future_boards_and_seat_scores_use_the_whole_played_line(self):
         source, path = self.base / "go.json", self.base / "game.jsonl"
@@ -38,11 +39,12 @@ class Targets(RunnerCase):
         data = json.loads(self.invoke("replay", "--input", path, "--features", "--future-actions", 2))
         # One choice of site, one of color, then a forced Finish. From
         # the second row the next site is already the first future action.
-        first, second, third = [e["trace"]["path"] for e in record["events"][:3]]
-        for targets, expected in zip(data["futureActions"][:2],
-                                     ((first[1], second[0]), (second[0], third[0])), strict=True):
-            for vector, action in zip(targets, expected, strict=True):
-                self.assertEqual(vector, [int(i == action) for i in range(49 + 3)])
+        policies = data["policyTargets"]
+        self.assertEqual(len(policies[0][0]), 49)
+        self.assertEqual(len(policies[0][1]), 2)
+        self.assertGreater(sum(p > 0 for _, p in policies[0][2]), 1)
+        for i, window in enumerate(policies):
+            self.assertEqual(window, [policies[j][0] if j < len(policies) else [] for j in range(i, i + 3)])
         # The first move has two rows. Look ahead by plies, then compare
         # with an independently encoded observation, including captures.
         inputs = data["contract"]["layout"]["inputs"]["vertex"]
@@ -71,11 +73,13 @@ class Targets(RunnerCase):
         config = small_go()
         self.train("no-margins", config, "--score-margin-pdf", 0, "--score-margin-cdf", 0,
                    error="Search requires a trained score margin distribution")
+        self.train("no-scores", config, "--score-pdf", 0, "--score-cdf", 0,
+                   error="Per-seat scores require a trained prediction")
         config["search"]["sampling"] = dict(reducedVisitsMin=3, reduceVisitsThresholdLookback=1)
         run = self.train("settings", config, "--root-noise-weight", 0, "--full-visits", 21,
                          "--min-rows", 1, "--policy-surprise-data-weight", 0.6, "--use-search-value-surprise",
                          "--forced-playouts", 1.5, "--value-targets", "blend", "--policy-log-factor", 4.5,
-                         "--punish-early-resign", "--static-utility-multiplier", 0.25,
+                         "--policy-weight", 1.25, "--punish-early-resign", "--static-utility-multiplier", 0.25,
                          "--auxiliary-targets", "null")
         cfg = load(run / "run.json")["settings"]
         search = cfg["search"]
@@ -83,8 +87,13 @@ class Targets(RunnerCase):
         self.assertEqual(search["exploration"]["rootNoiseWeight"], 0)
         self.assertEqual(search["exploration"]["forcedPlayouts"], 1.5)
         self.assertEqual(cfg["training"]["policyLogFactor"], 4.5)
+        self.assertEqual(cfg["training"]["policyWeight"], 1.25)
         self.assertFalse(cfg["network"]["heads"]["temporal"])
         self.assertIsNone(cfg["training"]["auxiliaryTargets"])
+        self.assertEqual(cfg["training"]["scalarScoreWeight"], 0)
+        self.assertFalse(cfg["network"]["heads"]["scalarScore"])
+        self.assertTrue(cfg["network"]["heads"]["scoreDistribution"])
+        self.assertIn("scorePDF", metrics(run, 1)["training"]["headSums"])
         self.assertNotIn("auxiliaryLoss", metrics(run, 1)["training"]["headSums"])
         self.assertEqual(cfg["network"]["heads"]["futurePlies"], [])
         self.assertFalse(cfg["network"]["heads"]["utility"])
@@ -92,7 +101,8 @@ class Targets(RunnerCase):
         decoded = json.loads(self.invoke("replay", "--input", trajectory(run, 1), "--features",
                                          "--learner", run / "run.json").splitlines()[0])
         self.assertIn("scoreMargins", decoded)
-        self.assertFalse({"futureActions", "temporalScores", "futureOccupancy",
+        self.assertTrue(all(len(window) == 1 for window in decoded["policyTargets"]))
+        self.assertFalse({"temporalScores", "futureOccupancy",
                           "varianceTime"} & decoded.keys())
         games = lines(trajectory(run, 1))
         record = games[0]
@@ -126,6 +136,9 @@ class Targets(RunnerCase):
         self.train("settings", None, "--min-rows", 0, error="--min-rows")
         self.train("invalid", small_go(), "--root-noise-concentration", 0, error="concentration")
         self.train("invalid", small_go(), "--policy-log-factor", 1, error="policyLogFactor")
+        self.train("invalid", small_go(), "--policy-weight=-1", error="policyWeight")
+        self.train("invalid", small_go(), "--future-actions", "1", error="--future-actions")
+        self.train("invalid", small_go(), "--future-actions", "[0]", error="futureActions")
 
     def test_go_pair_order_and_resignation_history(self):
         # No stone scores, so even random play must leave the active seats tied.
@@ -171,8 +184,8 @@ class Targets(RunnerCase):
                     "--cheap-visits", 2, "--cheap-probability", 0.4, "--opening", 1)
         game = load(path)
         decoded = json.loads(self.invoke("replay", "--input", path, "--features", "--future-actions", 4))
-        actions_only = json.loads(self.invoke("replay", "--input", path, "--future-actions", 4))
-        self.assertEqual(actions_only["futureActions"], decoded["futureActions"])
+        policies_only = json.loads(self.invoke("replay", "--input", path, "--future-actions", 4))
+        self.assertEqual(policies_only["policyTargets"], decoded["policyTargets"])
         searched = {i: e["trace"]["decision"] for i, e in enumerate(game["events"])
                     if "trace" in e and e["trace"]["decision"]["mode"] == "search"}
         cheap = {i for i, d in searched.items() if not d["full"]}
@@ -180,18 +193,21 @@ class Targets(RunnerCase):
         self.assertTrue(any(searched[i]["copies"] > 1 for i in cheap))
         self.assertTrue(any(d["copies"] == 0 for d in searched.values()))
         self.assertTrue(all(d["inherited"] == 0 for d in searched.values()))
-        self.assertTrue(all(("policies" in d) == (d["copies"] > 0) for d in searched.values()))
+        self.assertTrue(any("policies" in d and d["copies"] == 0 for d in searched.values()))
         rows = [(node, policy) for node, decision in searched.items()
                 for _ in range(decision["copies"])
                 for policy in decision.get("policies", [])]
         self.assertTrue(rows)
         self.assertEqual(decoded["samples"], len(rows))
-        # This 4x4 game includes an unsampled choice of vertex 13, three
-        # copies of one row, vertex zero, a forced pass and two forced sites.
-        expected = [[13, 12, 4, 8], [4, 8, 7, 0]] + [[8, 7, 0, 2]] * 3 + [[7, 0, 2], [2], [], []]
-        for targets, actions in zip(decoded["futureActions"], expected, strict=True):
-            padded = actions + [None] * (4 - len(actions))
-            self.assertEqual(targets, [[int(i == a) for i in range(17)] for a in padded])
+        # Othello contributes one policy per genuine choice. Forced sites
+        # and passes are absent, while zero-copy searches keep their place.
+        sequence = [(i, d["policies"][0]) for i, d in searched.items() if "policies" in d]
+        self.assertTrue(any(searched[a]["copies"] and not searched[b]["copies"]
+                            for (a, _), (b, _) in zip(sequence, sequence[1:])))
+        for (parent, _), window in zip(rows, decoded["policyTargets"], strict=True):
+            start = next(i for i, (node, _) in enumerate(sequence) if node == parent)
+            expected = [p for _, p in sequence[start:start + 5]]
+            self.assertEqual([[p for _, p in row] for row in window], expected + [[]] * (5 - len(expected)))
         # Reconstruct all three probabilities in a fixed order even when the actor changes.
         result = game["utilities"][0]
         final = [int(result == v) for v in (1, 0, -1)]
@@ -213,7 +229,7 @@ class Targets(RunnerCase):
                 actual = decoded["temporalTargets"][name][i]
                 for j, p in enumerate(final):
                     self.assertAlmostEqual(actual[j], expected[j] + rest * p, places=6)
-            actions = decoded["policyTargets"][i]
+            actions = decoded["policyTargets"][i][0]
             for (_, p), saved in zip(actions, policy, strict=True):
                 self.assertAlmostEqual(p, saved, places=7)
             self.assertAlmostEqual(sum(policy), 1., places=6)

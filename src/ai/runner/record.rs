@@ -13,7 +13,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v13";
+pub const FORMAT: &str = "boards-selfplay-v14";
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 #[serde(tag = "mode", rename_all = "camelCase", deny_unknown_fields)]
@@ -40,7 +40,8 @@ pub enum Decision {
         /// Number of training copies of this decision. Zero for unselected
         /// searches and paired matches, regardless of the visit budget.
         copies: u32,
-        /// Store each genuine choice's policy once, only for selected decisions.
+        /// One target per non-forced self-play choice, independent of copies.
+        /// Paired matches do not produce training targets.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         policies: PolicyTargets,
     },

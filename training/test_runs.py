@@ -48,7 +48,9 @@ class Runs(RunnerCase):
         # A progress read after step one must leave the complete fit intact.
         self.assertIn("Training progress", self.training_output)
         self.assertEqual(metrics["steps"], 2)
-        for key in ("policy", "pairwiseAheadLoss", "scoreMarginPDF", "scoreMarginCDF", "score", "ownership", "auxiliaryLoss"):
+        self.assertNotIn("score", metrics["headSums"])
+        for key in ("policy", "pairwiseAheadLoss", "scoreMarginPDF", "scoreMarginCDF",
+                    "scorePDF", "scoreCDF", "ownership", "auxiliaryLoss"):
             mean = metrics["headSums"][key] / metrics["effectiveWeight"]
             self.assertIn(f"{key}={mean:.5f}", self.training_output)
         self.assertEqual(second["collection"]["schedule"]["teacher"]["id"], "uniform")
@@ -243,7 +245,8 @@ class Runs(RunnerCase):
         names = ("pairwiseAhead", "valueLong", "valueMedium", "valueShort")
         value = sum(w * heads[h] for w, h in zip(weights, names, strict=True))
         self.assertAlmostEqual(heads["pairwiseAheadLoss"], value, places=5)
-        weighted = (heads["policy"] + value + heads["scoreMarginPDF"] + heads["scoreMarginCDF"] + heads["score"]
+        weighted = (heads["policy"] + value + heads["scoreMarginPDF"] + heads["scoreMarginCDF"]
+                    + heads["scorePDF"] + heads["scoreCDF"]
                     + cfg["training"]["ownership"] * heads["ownership"] + heads["auxiliaryLoss"])
         self.assertAlmostEqual(weighted / metrics["effectiveWeight"], metrics["loss"], places=5)
         self.assertEqual(metrics["batches"], [dict(decisions=2, rows=3, count=1)])
@@ -283,7 +286,8 @@ class Runs(RunnerCase):
         valid = report["validation"]
         self.assertEqual(valid["overall"]["rows"], 1)
         self.assertGreater(valid["overall"]["uniformPolicy"], 0)
-        self.assertGreaterEqual(valid["overall"]["score"], 0)
+        self.assertNotIn("score", valid["overall"])
+        self.assertGreaterEqual(valid["overall"]["scorePDF"], 0)
         phases = [v for k, v in valid.items() if k.startswith("phase.")]
         self.assertEqual(sum(s["rows"] for s in phases), valid["overall"]["rows"])
         self.assertTrue(all("valueShort" in s and "valueShortFinal" in s for s in phases))

@@ -8,10 +8,35 @@ from test_support import heads
 import torch
 
 from architectures import resolve
+from outputs import BoardHeads
+from policy import Policies, Policy
 from score_distribution import ScoreMixture, score_distribution
 
 
 class ScoreDistributions(unittest.TestCase):
+    def test_scores_use_each_seats_mean_in_points_without_a_scalar_head(self):
+        outputs = dict(scores=["a", "b"], pairwiseAhead=["a.b"], scoreBins=4)
+        cfg = resolve(dict(kind="residual-graph-v1", layers=1, width=1, scoreComponents=1), None,
+                      ownership=False, heads=heads(scoreDistribution=True), outputs=outputs)
+        model = BoardHeads(cfg, outputs)
+        self.assertIsNone(model.scalar_score)
+        with torch.no_grad():
+            # A uniform margin and opposing per-seat preferences, independent of board size.
+            hist = model.distribution
+            hist.context.weight.zero_()
+            hist.context.bias.fill_(2)
+            hist.offset.weight.fill_(20)
+            hist.logits.weight.copy_(torch.tensor([[0.], [1.], [-1.]]))
+        bins = torch.tensor([-1.5, -.5, .5, 1.5])
+        mean = bins.softmax(0) @ bins
+        expected = torch.stack((mean, -mean)).expand(2, 2)
+        sizes = torch.tensor([[3.], [7.]])
+        policies = Policies(Policy(torch.zeros(10), torch.zeros(2, 1)))
+        for supervised in (True, False):
+            out = model(torch.zeros(2, 1), torch.zeros(10, 1), policies, sizes, supervised=supervised, ownership=False)
+            torch.testing.assert_close(out.inference()[-1], expected)
+            torch.testing.assert_close(out.margin_log_probs.exp(), torch.full((2, 1, 4), .25))
+
     def test_score_distribution_preserves_seat_totals_and_interpolates_half_points(self):
         scores = torch.tensor([[-10., -1., .25, .5, 20.], [1., 1., 1.25, 1.5, 21.]])
         centers, pdf, cdf = score_distribution(scores, 6)

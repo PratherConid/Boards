@@ -21,7 +21,6 @@
     {"name":"sample", "dtype":"int64", "axis":"actions", "dims":[]},
     {"name":"target", "dtype":"float32", "axis":"actions", "dims":[]},
     {"name":"weight", "dtype":"float32", "axis":"boards", "dims":[]},
-    {"name":"futureActions", "dtype":"int64", "axis":"boards", "dims":["futureActions"]},
     {"name":"scoreScale", "dtype":"float32", "axis":"boards", "dims":[]},
     {"name":"utilities", "dtype":"float32", "axis":"boards", "dims":["outputs.utilities"]},
     {"name":"scoreMargins", "dtype":"float32", "axis":"boards", "dims":["outputs.pairwiseAhead"]},

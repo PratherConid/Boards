@@ -2,12 +2,12 @@
 //! number generator nor the board compiler is involved.
 use super::{
     encoding::EncoderArgs,
-    game_record::{Choices, GameRecord, Observations, Row},
+    game_record::{GameRecord, Observations, Policies, Row},
     record::{self, Record, Teacher},
     streams,
     verify::Audit,
 };
-use crate::ai::{targets::AuxiliaryHeads, tensors::StaticInputs};
+use crate::ai::{targets::NetworkHeads, tensors::StaticInputs};
 use crate::{
     ai::{BoundEncoder, Contract, Evaluate, ModelSpec, Registry, Utility},
     GameOperation, Result,
@@ -19,19 +19,17 @@ pub(super) struct Decoded {
     pub contract: Contract,
 }
 
-/// Action-only replay needs neither a feature encoder nor a network. The
-/// diagnostic stores offsets in the same order as sampled policy rows.
+/// Policy inspection for games without a feature encoder.
 #[derive(Default)]
-pub(super) struct ActionRows {
-    pub width: usize,
-    pub choices: Choices,
-    pub offsets: Vec<usize>,
+pub(super) struct PolicyRows {
+    pub policies: Policies,
+    pub indices: Vec<usize>,
 }
 
 pub(super) enum Collect<'a> {
     Verify,
-    Actions(&'a mut ActionRows),
-    Features(&'a AuxiliaryHeads),
+    Policies(usize, &'a mut PolicyRows),
+    Features(&'a NetworkHeads),
 }
 
 pub(super) struct Replay<'a> {
@@ -86,7 +84,7 @@ impl Replay<'_> {
 pub(super) fn decode(
     record: &Record,
     learner: &ModelSpec,
-    heads: &AuxiliaryHeads,
+    heads: &NetworkHeads,
     teacher: Option<&super::lineup::Selection>,
 ) -> Result<Decoded> {
     Replay {
@@ -125,9 +123,10 @@ impl GameOperation for Replay<'_> {
                 return Err("Unexpected teacher for scheduled game.".into());
             }
         }
-        let heads = match &self.collect {
-            Collect::Features(h) => Some(*h),
-            _ => None,
+        let (heads, horizon) = match &self.collect {
+            Collect::Verify => (None, None),
+            Collect::Policies(count, _) => (None, Some(*count)),
+            Collect::Features(h) => (Some(*h), Some(h.future_action_count())),
         };
         let encoding = self.bound_encoder(&game, &registry)?.zip(heads);
         let utility = G::Utility::read(&r.utility)?;
@@ -136,31 +135,31 @@ impl GameOperation for Replay<'_> {
         }
         let mut audit = Audit::<G>::new(r, &utility)?;
         let mut observations = Observations::new(heads.map_or(&[], |h| h.future_plies.as_slice()));
-        let track_choices = matches!(self.collect, Collect::Actions(_))
-            || heads.is_some_and(|h| h.future_actions > 0);
         let mut p = game.initial()?;
         for (node, event) in r.events.iter().enumerate() {
             let mut rows = vec![];
-            let before = observations.choices.len();
+            let copies = event.decision().map_or(0, |d| d.copies());
+            let encoder = encoding.as_ref().filter(|_| copies > 0);
+            let before = observations.policies.len();
             let next = audit
-                .advance(&game, &p, node, event, |draft, action, legal, policy| {
-                    if track_choices {
-                        observations.choices.push(action);
-                    }
-                    if let (Some((bound, _)), Some(policy)) = (&encoding, policy) {
+                .advance(&game, &p, node, event, |draft, legal, policy| {
+                    let Some(count) = horizon else {
+                        return Ok(());
+                    };
+                    let policy_index = observations.choice(legal, policy, copies > 0, count);
+                    if let Some((bound, _)) = encoder {
                         rows.push(Row {
                             features: bound.features(&game, &p, draft)?,
                             prefix: draft.len(),
-                            next_choice: observations.choices.len(),
-                            policy: legal.into_iter().zip(policy.iter().copied()).collect(),
+                            policy_index,
                         });
                     }
                     Ok(())
                 })
                 .map_err(|e| format!("Event {node}: {e}"))?;
-            if let (Collect::Actions(out), Some(decision)) = (&mut self.collect, event.decision()) {
-                for _ in 0..decision.copies() {
-                    out.offsets.extend(before + 1..=observations.choices.len());
+            if let Collect::Policies(_, out) = &mut self.collect {
+                for _ in 0..copies {
+                    out.indices.extend(before..observations.policies.len());
                 }
             }
             if !rows.is_empty() {
@@ -183,9 +182,8 @@ impl GameOperation for Replay<'_> {
             return Err("Terminal result, utility or labels do not match the replay.".into());
         }
         let Some((bound, heads)) = encoding else {
-            if let Collect::Actions(out) = self.collect {
-                out.width = game.info().finish() + 1;
-                out.choices = observations.choices;
+            if let Collect::Policies(_, out) = self.collect {
+                out.policies = observations.policies;
             }
             return Ok(None);
         };

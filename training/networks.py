@@ -4,7 +4,7 @@ import torch
 from torch import nn
 
 from outputs import BoardHeads
-from policy import FutureActions, Policy, PolicyHead
+from policy import PolicyHead, PolicyProjection
 from pooling import GraphPool, sum_rows
 
 
@@ -20,14 +20,13 @@ class Pointwise(nn.Module):
         inputs = layout["inputs"]
         width = cfg["width"]
         self.hidden = nn.Linear(len(inputs["vertex"]) + len(inputs["global"]), width)
-        self.policy = nn.Linear(width, 1, bias=False)
-        self.future = FutureActions(width, len(layout["outputs"]["extras"]), cfg["heads"]["futureActions"])
+        self.policy = PolicyProjection(width, cfg["heads"])
         self.heads = BoardHeads(cfg, layout["outputs"])
 
     def forward(self, nodes, context, sources, targets, degree, graph, sizes, *, ownership=True, supervised=True):
         h = self.hidden(vertex_inputs(nodes, context, graph)).relu()
         board = sum_rows(h, graph, sizes) / sizes.sqrt()
-        policy = Policy(self.policy(h).flatten(), sizes * 0, self.future(h, board, supervised))
+        policy = self.policy(h, board, supervised=supervised)
         return self.heads(board, h, policy, sizes, supervised=supervised, ownership=ownership)
 
 
@@ -56,7 +55,7 @@ class GraphNetwork(nn.Module):
         width = cfg["width"]
         self.input = nn.Linear(len(inputs["vertex"]) + len(inputs["global"]), width)
         self.blocks = nn.ModuleList(MessageBlock(width) for _ in range(cfg["layers"]))
-        self.policy = PolicyHead(width, cfg["policyChannels"], len(outputs["extras"]), cfg["heads"]["futureActions"])
+        self.policy = PolicyHead(width, cfg["policyChannels"], len(outputs["extras"]), cfg["heads"])
         self.heads = BoardHeads(cfg, outputs)
 
     def forward(self, nodes, context, sources, targets, degree, graph, sizes, *, ownership=True, supervised=True):

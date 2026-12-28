@@ -9,12 +9,12 @@ use super::{
     history::{History, Rows},
     Game,
 };
-use crate::ai::{targets::AuxiliaryHeads, ModelSpec};
+use crate::ai::{targets::NetworkHeads, ModelSpec};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Records<'a> {
     pub model: &'a ModelSpec,
-    pub heads: AuxiliaryHeads,
+    pub heads: NetworkHeads,
     pub(super) training: &'a Training,
     pub(super) games: BTreeMap<usize, GameRecord>,
 }

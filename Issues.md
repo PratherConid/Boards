@@ -139,7 +139,7 @@ These experiments expand issues 10 and 27, in suggested priority order. Their im
 
 - [x] **39 · Give the policy head global context.** The [shared policy head](training/policy.py) combines local features with a pooled board summary before ReLU and the final site projection. Graph networks and 2D and 3D CNNs use the same summary for extra actions. See [policy settings](training/Readme.md#policy-head).
 
-- [ ] **40 · Test additional policy targets.** Boards can [predict the next K non-forced actions](training/Readme.md#future-actions) from the played sequence. Compare this with a target distribution from a subsequent search. Test softened current and reply policies and [KataGo’s optimistic policies](AI_Review.md#six-policy-predictions-from-two-stored-targets).
+- [ ] **40 · Test optimistic policy targets.** Evaluate [KataGo’s optimistic policies](AI_Review.md#six-policy-predictions-from-two-stored-targets) alongside the existing [ordinary and softened search policies](training/Readme.md#softened-policies).
 
 - [ ] **41 · Predict action values.** Some KataGo models predict [win/loss and score for each move](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L90-L118). Determine which child search statistics Boards would need to retain and how to represent these values for multiple seats.
 

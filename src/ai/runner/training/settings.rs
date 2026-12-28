@@ -18,7 +18,7 @@ use crate::ai::{
     grid::GridSpec,
     model::EncoderOptions,
     selfplay::Exploration,
-    targets::{default_horizons, AuxiliaryHeads, AuxiliaryTargets},
+    targets::{default_horizons, AuxiliaryTargets, NetworkHeads},
     Contract, Puct,
 };
 use serde::{Deserialize, Serialize};
@@ -101,12 +101,18 @@ pub struct Training {
     pub decay: f64,
     pub average_decay: f64,
     pub policy_log_factor: f64,
+    pub policy_weight: f64,
     pub ownership: f64,
     pub validation: f64,
     pub sample_by: SampleBy,
     pub value_targets: ValueTargets,
     /// Final, long, medium and short coefficients for separate outcome heads.
     pub separate_value_weights: [f64; 4],
+    pub scalar_score_weight: f64,
+    #[serde(rename = "scorePDF")]
+    pub score_pdf: f64,
+    #[serde(rename = "scoreCDF")]
+    pub score_cdf: f64,
     #[serde(rename = "scoreMarginPDF")]
     pub score_margin_pdf: f64,
     #[serde(rename = "scoreMarginCDF")]
@@ -118,13 +124,22 @@ pub struct Training {
 }
 
 impl Training {
-    pub fn heads(&self, contract: &Contract) -> AuxiliaryHeads {
-        AuxiliaryHeads::resolve(
-            self.auxiliary_targets.as_ref(),
-            &contract.layout.outputs,
-            self.value_targets == ValueTargets::Separate,
-            self.temporal_horizons,
-        )
+    fn requested_heads(&self) -> NetworkHeads {
+        NetworkHeads {
+            horizons: self.temporal_horizons,
+            temporal: self.value_targets == ValueTargets::Separate,
+            scalar_score: self.scalar_score_weight > 0.,
+            score_distribution: self.score_pdf > 0. || self.score_cdf > 0.,
+            ..self
+                .auxiliary_targets
+                .as_ref()
+                .map(NetworkHeads::auxiliary)
+                .unwrap_or_default()
+        }
+    }
+
+    pub fn heads(&self, contract: &Contract) -> NetworkHeads {
+        self.requested_heads().for_outputs(&contract.layout.outputs)
     }
 }
 
@@ -182,9 +197,10 @@ impl Settings {
                 "expandWindowPerRow":0.4,
                 "learningRate":0.001, "weightDecay":weight_decay, "biasDecay":0.,
                 "decay":1., "averageDecay":0.98,
-                "policyLogFactor":8., "ownership":1.,
+                "policyLogFactor":8., "policyWeight":1., "ownership":1.,
                 "validation":0.15, "sampleBy":"decision",
                 "valueTargets":"separate", "separateValueWeights":[0.25, 0.25, 0.25, 0.25],
+                "scalarScoreWeight":0., "scorePDF":0.02, "scoreCDF":0.02,
                 "scoreMarginPDF":0.02, "scoreMarginCDF":0.02,
                 "auxiliaryTargets":{}, "gridAugmentation":{}
             }),
@@ -250,17 +266,20 @@ impl Settings {
         if let Some(targets) = &t.auxiliary_targets {
             targets.validate()?;
         }
-        if [t.score_margin_pdf, t.score_margin_cdf]
-            .iter()
-            .any(|w| !w.is_finite() || *w < 0.)
-        {
-            return Err("Score margin weights must be finite and nonnegative.".into());
-        }
         let [long, medium, short] = t.temporal_horizons;
         if !(long.is_finite() && long >= medium && medium >= short && short >= 0.) {
             return Err("training.temporalHorizons requires nonnegative coefficients in long, medium, short order.".into());
         }
-        for (name, value) in [("weightDecay", t.weight_decay), ("biasDecay", t.bias_decay)] {
+        for (name, value) in [
+            ("policyWeight", t.policy_weight),
+            ("scalarScoreWeight", t.scalar_score_weight),
+            ("scorePDF", t.score_pdf),
+            ("scoreCDF", t.score_cdf),
+            ("scoreMarginPDF", t.score_margin_pdf),
+            ("scoreMarginCDF", t.score_margin_cdf),
+            ("weightDecay", t.weight_decay),
+            ("biasDecay", t.bias_decay),
+        ] {
             if !value.is_finite() || value < 0. {
                 return Err(format!("training.{name} must be finite and nonnegative.").into());
             }
@@ -299,6 +318,28 @@ impl Settings {
 
     pub fn encoder(&self) -> EncoderArgs {
         EncoderArgs::new(self.encoder.clone(), self.encoder_options.clone())
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn go_starters_set_one_weight_per_future_action() {
+    for source in [
+        include_str!("../../../../training/go-run.json"),
+        include_str!("../../../../training/go-cnn-run.json"),
+    ] {
+        let mut data: Value = serde_json::from_str(source).unwrap();
+        let training = Settings::from_config(data.clone()).unwrap().training;
+        let heads = training.requested_heads();
+        let targets = training.auxiliary_targets.unwrap();
+        let weights = json!(targets);
+        assert_eq!(weights["futureActions"], json!([0.2, 0.1]));
+        assert_eq!(weights["softPolicy"], 8.);
+        assert_eq!(weights["softFutureActions"], json!([1.6, 0.8]));
+        assert!(heads.soft_policy);
+        assert_eq!((heads.future_actions, heads.soft_future_actions), (2, 2));
+        data["training"]["auxiliaryTargets"]["futureActions"] = json!(1);
+        assert!(Settings::from_config(data).is_err());
     }
 }
 
@@ -344,10 +385,17 @@ fn training_defaults_do_not_depend_on_iteration_size() {
         (50000., 0.65, 0.4)
     );
     assert_eq!(t.policy_log_factor, 8.);
+    assert_eq!(t.policy_weight, 1.);
+    assert_eq!(
+        (t.scalar_score_weight, t.score_pdf, t.score_cdf),
+        (0., 0.02, 0.02)
+    );
     assert_eq!(t.separate_value_weights, [0.25; 4]);
     assert_eq!(t.temporal_horizons, [0.176, 0.056, 0.016]);
-    let heads = AuxiliaryHeads::requested(t.auxiliary_targets.as_ref().unwrap());
-    assert_eq!(heads.future_actions, 0);
+    let heads = t.requested_heads();
+    assert!(!heads.scalar_score);
+    assert_eq!(heads.future_action_count(), 0);
+    assert!(!heads.soft_policy);
     assert_eq!(heads.future_plies, [8, 32]);
     assert!(heads.temporal_score && heads.score_distribution && heads.variance_time);
     assert!(!heads.utility);

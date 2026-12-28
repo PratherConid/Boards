@@ -32,11 +32,11 @@ impl Retained {
             };
             let decision = sample.decision;
             rows += decision.rows.len();
-            for row in &decision.rows {
+            for pick in sample.picks() {
                 prefixes
-                    .entry(row.prefix)
+                    .entry(pick.row.prefix)
                     .or_default()
-                    .observe(row, decision.weight());
+                    .observe(pick.policy(0), decision.weight());
             }
         }
         Self {

@@ -92,6 +92,13 @@ impl Run {
 }
 
 fn create(session: Session, spec: &Value, contract: &Contract, cfg: &Settings) -> Result<Learner> {
+    let heads = cfg.training.heads(contract);
+    if !contract.layout.outputs.scores.is_empty()
+        && !heads.scalar_score
+        && !heads.score_distribution
+    {
+        return Err("Per-seat scores require a trained prediction. Set training.scorePDF, training.scoreCDF or training.scalarScoreWeight above zero.".into());
+    }
     if contract.layout.outputs.margin_bins() > 0
         && cfg.training.score_margin_pdf == 0.
         && cfg.training.score_margin_cdf == 0.
@@ -100,7 +107,7 @@ fn create(session: Session, spec: &Value, contract: &Contract, cfg: &Settings) -
     }
     Ok(session.create(
         contract,
-        &cfg.training.heads(contract),
+        &heads,
         Init {
             spec,
             seed: cfg.model_seed,
@@ -111,9 +118,13 @@ fn create(session: Session, spec: &Value, contract: &Contract, cfg: &Settings) -
             average_decay: cfg.training.average_decay,
             loss: LossConfig {
                 policy_log_factor: cfg.training.policy_log_factor,
+                policy_weight: cfg.training.policy_weight,
                 ownership: cfg.training.ownership,
                 value_targets: cfg.training.value_targets,
                 separate_value_weights: cfg.training.separate_value_weights,
+                scalar_score_weight: cfg.training.scalar_score_weight,
+                score_pdf: cfg.training.score_pdf,
+                score_cdf: cfg.training.score_cdf,
                 score_margin_pdf: cfg.training.score_margin_pdf,
                 score_margin_cdf: cfg.training.score_margin_cdf,
                 auxiliary_targets: cfg.training.auxiliary_targets.as_ref(),

@@ -1,17 +1,13 @@
-//! KataGo's per-game surprise sampling. Keep predictions only while a game
-//! is live. A saved decision needs its search result, count and one label.
+//! Per-game surprise sampling sets the copy count of each search.
+//! Its policy remains a target for earlier decisions even with zero copies.
 use super::{
     game_record::Horizon,
     plan::{Sampling, SearchPlan},
     record::{Decision, Record},
 };
 use crate::{
-    ai::{
-        ports::horizons,
-        selfplay::{kl_term, Play, PolicyTargets},
-    },
+    ai::{ports::horizons, selfplay::kl_term},
     game::Sampler,
-    moves::Choice,
     Result,
 };
 
@@ -67,7 +63,6 @@ pub(super) struct Candidates {
 
 struct Candidate {
     node: usize,
-    policies: PolicyTargets,
     prediction: Vec<f32>,
     weight: f64,
     policy_surprise: f64,
@@ -82,16 +77,14 @@ impl Candidates {
         }
     }
 
-    pub fn push(&mut self, node: usize, base: f64, play: Play) -> Choice {
+    pub fn push(&mut self, node: usize, weight: f64, prediction: Vec<f32>, policy_surprise: f64) {
         self.decisions.push(Candidate {
             node,
-            prediction: play.prediction,
-            weight: if play.policies.is_empty() { 0. } else { base },
-            policy_surprise: play.policy_surprise,
+            prediction,
+            weight,
+            policy_surprise,
             value_surprise: 0.,
-            policies: play.policies,
         });
-        play.choice
     }
 
     pub fn finish(
@@ -131,18 +124,13 @@ impl Candidates {
         }
         redistribute(&mut self.decisions, settings);
         for candidate in self.decisions {
-            let Some(Decision::Search {
-                copies, policies, ..
-            }) = record.events[candidate.node].decision_mut()
+            let Some(Decision::Search { copies, .. }) =
+                record.events[candidate.node].decision_mut()
             else {
                 unreachable!("each candidate belongs to a search")
             };
             let weight = candidate.weight;
-            let count = weight.floor() as u32 + u32::from(rng.fraction() < weight.fract());
-            *copies = count;
-            if count > 0 {
-                *policies = candidate.policies;
-            }
+            *copies = weight.floor() as u32 + u32::from(rng.fraction() < weight.fract());
         }
     }
 }
@@ -215,7 +203,6 @@ fn saved_counts_follow_rounding_and_surprise_limits() {
 fn surprise_rescues_cheap_searches_and_tapers_small_value_signals() {
     let turn = |weight, policy_surprise, value_surprise| Candidate {
         node: 0,
-        policies: vec![],
         prediction: vec![],
         weight,
         policy_surprise,

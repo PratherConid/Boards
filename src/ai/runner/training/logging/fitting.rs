@@ -39,6 +39,8 @@ impl Log {
             let mut extra = String::new();
             for key in [
                 "pairwiseAhead",
+                "scorePDF",
+                "scoreCDF",
                 "scoreMarginPDF",
                 "scoreMarginCDF",
                 "score",
@@ -92,6 +94,8 @@ impl FitLog<'_> {
         for name in [
             "policy",
             "pairwiseAheadLoss",
+            "scorePDF",
+            "scoreCDF",
             "scoreMarginPDF",
             "scoreMarginCDF",
             "score",

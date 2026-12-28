@@ -1,5 +1,5 @@
-//! The loss sees a sparse list of legal logits per row. Site logits from
-//! every board precede all extra logits in the flattened policy.
+//! Every policy offset has the same sparse legal-action representation.
+//! Each column is packed by offset, then by row, then in legal action order.
 use crate::{
     ai::{
         ports::Tensor,
@@ -15,43 +15,22 @@ pub(super) fn append(
     batch: &Packed,
     picks: &[Pick],
     extras: usize,
+    policy_count: usize,
 ) -> Result<()> {
     let counts = &batch.counts;
     for port in supervision {
         let start = buffer.len();
-        let mut base = 0;
+        if port.axis == "actions" {
+            for offset in 0..policy_count {
+                policy_column(buffer, &port.name, picks, offset, counts.vertices, extras)?;
+            }
+            counts.check(port, buffer.len() - start)?;
+            continue;
+        }
         for (i, pick) in picks.iter().enumerate() {
             let n = pick.game.topology.vertices();
             let decision = pick.decision;
-            let policy = pick.row.policy.as_ref();
-            let packed = |action: usize| -> Result<i64> {
-                if action < n {
-                    Ok((base + action) as i64)
-                } else if action - n < extras {
-                    Ok((counts.vertices + i * extras + (action - n)) as i64)
-                } else {
-                    Err("Target action exceeds the policy layout.".into())
-                }
-            };
             match port.name.as_str() {
-                "legal" => {
-                    for &(action, _) in policy {
-                        buffer.extend(packed(action)?.to_le_bytes());
-                    }
-                }
-                "futureActions" => {
-                    // Sparse one-hot target. Index zero means an all-zero
-                    // vector, so even the first site's index is shifted by one.
-                    let k = port.dims[0];
-                    let actions = pick.future_actions(k);
-                    for &action in actions {
-                        buffer.extend((packed(action)? + 1).to_le_bytes());
-                    }
-                    buffer.resize(buffer.len() + 8 * (k - actions.len()), 0);
-                }
-                "sample" => buffer
-                    .extend(std::iter::repeat_n((i as i64).to_le_bytes(), policy.len()).flatten()),
-                "target" => buffer.extend(policy.iter().flat_map(|(_, p)| p.to_le_bytes())),
                 "weight" => buffer.extend(decision.weight().to_le_bytes()),
                 "pairwiseAhead" => floats(buffer, &pick.game.terminal.pairwise_ahead),
                 "utilities" => floats(buffer, &pick.game.terminal.utilities),
@@ -102,9 +81,45 @@ pub(super) fn append(
                 "sizes" => buffer.extend((n as f32).to_le_bytes()),
                 _ => return Err(format!("Missing training target {}", port.name)),
             }
-            base += n;
         }
         counts.check(port, buffer.len() - start)?;
+    }
+    Ok(())
+}
+
+fn policy_column(
+    buffer: &mut Vec<u8>,
+    name: &str,
+    picks: &[Pick],
+    offset: usize,
+    vertices: usize,
+    extras: usize,
+) -> Result<()> {
+    let mut base = 0;
+    for (i, pick) in picks.iter().enumerate() {
+        let policy = pick.policy(offset);
+        let n = pick.game.topology.vertices();
+        match name {
+            "legal" => {
+                // All site logits precede all extra logits, for every offset.
+                for &(action, _) in policy {
+                    let index = if action < n {
+                        base + action
+                    } else if action - n < extras {
+                        vertices + i * extras + (action - n)
+                    } else {
+                        return Err("Target action exceeds the policy layout.".into());
+                    };
+                    buffer.extend((index as i64).to_le_bytes());
+                }
+            }
+            "sample" => {
+                buffer.extend(std::iter::repeat_n((i as i64).to_le_bytes(), policy.len()).flatten())
+            }
+            "target" => buffer.extend(policy.iter().flat_map(|(_, p)| p.to_le_bytes())),
+            _ => return Err(format!("Missing policy column {name}")),
+        }
+        base += n;
     }
     Ok(())
 }

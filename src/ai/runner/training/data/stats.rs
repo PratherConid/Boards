@@ -1,6 +1,6 @@
 //! Coverage is measured on the same finalized probabilities the learner sees.
 use super::super::runner::{
-    game_record::Row,
+    game_record::Policy,
     plan::SearchPlan,
     record::{Decision, Record},
 };
@@ -29,11 +29,11 @@ impl Prefix {
         self.weight += other.weight;
     }
 
-    pub fn observe(&mut self, row: &Row, weight: f32) {
+    pub fn observe(&mut self, policy: &Policy, weight: f32) {
         self.rows += 1;
-        self.legal += row.policy.len();
+        self.legal += policy.len();
         self.weight += f64::from(weight);
-        for &(_, probability) in &row.policy {
+        for &(_, probability) in policy {
             if probability > 0. {
                 self.positive += 1;
                 let p = f64::from(probability);
@@ -53,7 +53,6 @@ pub fn event_counts(game: &Record) -> BTreeMap<String, usize> {
                 full,
                 added,
                 copies,
-                policies,
                 ..
             }) => {
                 if *full {
@@ -61,7 +60,7 @@ pub fn event_counts(game: &Record) -> BTreeMap<String, usize> {
                     if matches!(game.plan, SearchPlan::SelfPlay(plan) if *added < plan.visits) {
                         add("reduced");
                     }
-                    if policies.is_empty() {
+                    if *copies == 0 {
                         add("fullWithoutRows");
                     }
                     if cheap {
@@ -69,7 +68,7 @@ pub fn event_counts(game: &Record) -> BTreeMap<String, usize> {
                     }
                 } else {
                     add("cheap");
-                    if !policies.is_empty() {
+                    if *copies > 0 {
                         add("cheapWithRows");
                     }
                 }

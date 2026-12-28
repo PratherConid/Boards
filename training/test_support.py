@@ -39,7 +39,8 @@ def save(path, data):
 
 
 def heads(**enabled):
-    return dict(temporal=False, futurePlies=[], futureActions=0, scoreDistribution=False,
+    return dict(temporal=False, futurePlies=[], futureActions=0, softPolicy=False, softFutureActions=0,
+                scalarScore=False, scoreDistribution=False,
                 utility=False, scoreStdev=False,
                 temporalScore=False, shortScoreError=False, shortValueError=False, varianceTime=False) | enabled
 

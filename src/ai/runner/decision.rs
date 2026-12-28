@@ -106,7 +106,7 @@ async fn search<G: Evaluate>(
 
     tree.start(game, id, p, &[], plan.puct(), evaluator).await?;
     let inherited = tree.visits();
-    let choice = if let SearchPlan::SelfPlay(s) = plan {
+    let (choice, policies) = if let SearchPlan::SelfPlay(s) = plan {
         let root = TrainingRoot::start(
             tree,
             &s.exploration,
@@ -124,11 +124,17 @@ async fn search<G: Evaluate>(
         let play = rollouts
             .root
             .finish(tree, game, p, &mut streams.game("sampling", node))?;
-        candidates.push(node, turn.weight, play)
+        let weight = if play.policies.is_empty() {
+            0.
+        } else {
+            turn.weight
+        };
+        candidates.push(node, weight, play.prediction, play.policy_surprise);
+        (play.choice, play.policies)
     } else {
         tree.run(game, p, &mut Rollouts::new(budget, &mut rng), evaluator)
             .await?;
-        tree.candidates(finish)?[0].choice.clone()
+        (tree.candidates(finish)?[0].choice.clone(), vec![])
     };
 
     let added = tree.visits() - inherited;
@@ -156,7 +162,7 @@ async fn search<G: Evaluate>(
             pairwise_ahead,
             scores,
             copies: 0,
-            policies: vec![],
+            policies,
         },
     ))
 }

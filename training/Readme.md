@@ -48,9 +48,14 @@ If you use [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453f
 | Keep a model every N iterations | `--saves-every N` | [`--saves-every N`](#saving-models) or `training.savesEvery` (default 8) |
 | Previous Go boards | `--past-occu N` | [`--past-occu N`](#go-occupancy-history) or `encoderOptions.pastOccu` |
 | Previous Go actions | — | [`--past-action N`](#go-action-history) or `encoderOptions.pastAction` |
-| Predict subsequent choices | — | [`--future-actions K`](#future-actions) or `training.auxiliaryTargets.futureActions` |
+| Weight the current policy | — | `--policy-weight W` or `training.policyWeight` (default 1) |
+| Predict subsequent search policies | — | [`--future-actions '[0.2,0.1]'`](#future-actions) or `training.auxiliaryTargets.futureActions` |
+| Soften the current policy | — | [`--soft-policy-weight W`](#softened-policies) or `training.auxiliaryTargets.softPolicy` |
+| Soften subsequent search policies | — | [`--soft-future-actions '[1.6,0.8]'`](#softened-policies) or `training.auxiliaryTargets.softFutureActions` |
 | Order resigned Go seats | — | [`--punish-early-resign`](#game-utility) or `utility.punishEarlyResign` |
 | Weight the Go score term | — | [`--static-utility-multiplier X`](#game-utility) or `utility.staticUtilityMultiplier` (default 1) |
+| Train direct score regression | — | [`--scalar-score-weight W`](#score-distribution) or `training.scalarScoreWeight` (default 0) |
+| Train per-seat score distributions | — | [`--score-pdf W` and `--score-cdf W`](#score-distribution) or `training.scorePDF` and `training.scoreCDF` (default 0.02 each) |
 | Go ply limit by board size | `--linear-move-bound MIN MAX` | [`--ply-bound-by-num-node MIN MAX`](#go-move-bounds) or `rules.moveBounds.plyBoundByNumNode` in the generator |
 | Go vertex bound | `--n-bound N` | [`--n-bound N`](#go-vertex-bound) or `encoderOptions.nBound` |
 | Full search budget | `--full-visits` | `--full-visits` or `search.visits` |
@@ -84,7 +89,7 @@ The self-play summary shows how many games finished, how many were already runni
 
 If no game finishes for `--progress-seconds N` seconds (default 30), the trainer reports how many have finished. Recovered games count toward completion. Only games played since resuming contribute to the rate estimate. The optimizer reports after the first step, periodically at step boundaries and at completion. ETA applies to the current phase. Training can reach either the step limit or the row allowance first.
 
-The reported `loss` adds `policy`, `pairwiseAheadLoss`, `scoreMarginPDF`, `scoreMarginCDF`, `score`, weighted `ownership` and `auxiliaryLoss` when those terms apply. `auxiliaryLoss` is the sum of the optional direct utility loss, the [future action loss](#future-actions) and the [future board, score distribution, temporal score and uncertainty losses](#auxiliary-targets). The running means use the same weights as `metrics.jsonl`. The commit line confirms the checkpoint is available for resume.
+The reported `loss` adds `policy`, `pairwiseAheadLoss`, `scorePDF`, `scoreCDF`, `scoreMarginPDF`, `scoreMarginCDF`, `score`, weighted `ownership` and `auxiliaryLoss` when those terms apply. `auxiliaryLoss` is the sum of the optional direct utility loss, the [future action loss](#future-actions), the [softened policy losses](#softened-policies) and the [future board, temporal score and uncertainty losses](#auxiliary-targets). The running means use the same weights as `metrics.jsonl`. The commit line confirms the checkpoint is available for resume.
 
 ### Choose a network
 
@@ -245,7 +250,7 @@ To reuse a historical replay window with another architecture, use `--retrain-wi
 
 ## Run files and recovery
 
-Each training run lives in its own directory under the repository root. The examples use `$run = ".\checkpoints\go\trial"`. As in [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L902-L923), each iteration produces **one trajectory file**. In Boards each line is a complete `boards-selfplay-v13` game, so the native replay command can read a whole iteration directly.
+Each training run lives in its own directory under the repository root. The examples use `$run = ".\checkpoints\go\trial"`. As in [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L902-L923), each iteration produces **one trajectory file**. In Boards each line is a complete `boards-selfplay-v14` game, so the native replay command can read a whole iteration directly.
 
 ```text
 run.json
@@ -314,7 +319,7 @@ The interval controls permanent exports only. Resume state advances every iterat
 & $runner train --python $python --config training/go-run.json --run checkpoints/go/window --retrain-window $run 1
 ```
 
-- **Resume** reads `run.json` and restores the latest live and averaged weights, optimizer, learning rate, sampler, counters and replay window. Omit `--config` and `--optimizer`. The original settings file, source tree revision, Python package versions and device can change. The checkpoint omits PyTorch random state. You can switch `--device`, change concurrency, inference, search and exploration settings, adjust the [replay window](#sampling-and-validation), set `--games-per-iteration`, `--training-batch`, `--weight-decay`, `--bias-decay`, `--policy-log-factor` or `--saves-every`, and choose the total `--iterations`. These overrides apply to this invocation and leave `run.json` unchanged. `--lr` sets the next learning rate and subsequent decay continues from it. Game rules, encoder, utility and training targets come from the run.
+- **Resume** reads `run.json` and restores the latest live and averaged weights, optimizer, learning rate, sampler, counters and replay window. Omit `--config` and `--optimizer`. The original settings file, source tree revision, Python package versions and device can change. The checkpoint omits PyTorch random state. You can switch `--device`, change concurrency, inference, search and exploration settings, adjust the [replay window](#sampling-and-validation), set `--games-per-iteration`, `--training-batch`, `--weight-decay`, `--bias-decay`, `--policy-log-factor`, `--policy-weight` or `--saves-every`, and choose the total `--iterations`. These overrides apply to this invocation and leave `run.json` unchanged. `--lr` sets the next learning rate and subsequent decay continues from it. Game rules, encoder, utility and training targets come from the run.
 - **Recovery** starts from the last committed iteration. Unfinished games stay in memory only. After a process exits, fresh draws begin at the saved `nextTask`. An interrupted collection keeps its completion target, teacher and search plans. New self-play settings take effect on the next collection. Recovery checks complete lines from interrupted attempts against the teacher, plan, indexed source and replay. An incomplete final line is truncated before play continues. The trainer draws more games only if needed to reach the target, skipping recovered task IDs. Invalid complete games stop the iteration and leave the offending file and a diagnostic in `trajectories/NNNNNN.rejected.json`. The `collection` report in `metrics.jsonl` lists the completed task IDs for each attempt alongside its aggregate work counters. Recovered games with missing statistics still count toward `verifiedGames` and appear in `gamesMissingTelemetry`.
 - **Warm start** imports a PyTorch export with matching game, rule revision, encoder, encoder options, input and output layouts, utility settings, network and grid. The file can stand alone. The new run starts with a fresh optimizer, replay window and validation split.
 - **Retrain** accepts raw JSONL files through `--retrain FILE ...` and historical windows through `--retrain-window RUN ITERATION`. Combine them or repeat the window option. A window keeps the original validation assignments and any partial games at its boundary. Adding a raw trajectory also includes earlier decisions from those games. The [importer](../src/ai/runner/training/collection/retrain.rs) takes a union by `(run, split, index)`, counts identical games once and rejects conflicting records or assignments. Games supplied only as raw records receive a fresh split. `collection.imports` in `metrics.jsonl` lists unique and duplicate counts. The learner re-encodes all selected games, skips the self-play threshold and window trimming, then fits once using `samplesPerFresh`. Set `evaluation` to `null` to skip comparisons.
@@ -335,7 +340,7 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 | `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
 | `utility` | Optional [game-specific settings](#game-utility) for evaluating outcomes. Go and Quantum Go accept `punishEarlyResign` and `staticUtilityMultiplier`. Other games accept an empty object. |
 | `search` | Set the completion target `games`, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. Choose [`teacherPolicy`](#choose-the-self-play-teacher) for self-play. See [PUCT settings](#puct-settings), [self-play exploration](#self-play-exploration) and [sampling](#visit-reduction-and-surprise-sampling). |
-| `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. Set `savesEvery` for [model retention](#saving-models). Set the [replay window](#sampling-and-validation) with `minRows`, `expandWindowPerRow`, `taperWindowScale` and `taperWindowExponent`. `samplesPerFresh` controls the sample allowance for every iteration. Set [policy scaling and value targets](#how-training-examples-are-formed) with `policyLogFactor`, `valueTargets` and `separateValueWeights`. Adjust [auxiliary targets](#auxiliary-targets) with `auxiliaryTargets` and `temporalHorizons`. |
+| `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. Set `savesEvery` for [model retention](#saving-models). Set the [replay window](#sampling-and-validation) with `minRows`, `expandWindowPerRow`, `taperWindowScale` and `taperWindowExponent`. `samplesPerFresh` controls the sample allowance for every iteration. Set [policy scaling and value targets](#how-training-examples-are-formed) with `policyWeight`, `policyLogFactor`, `valueTargets` and `separateValueWeights`. Adjust [auxiliary targets](#auxiliary-targets) with `auxiliaryTargets` and `temporalHorizons`. |
 | `evaluation` | Set `pairs`, `visits`, optional `ms` for a second comparison, `opening`, a map of `opponents` to thresholds and the `incumbent` threshold. Set the entire section to `null` for training without automatic promotion, including multiplayer Go. |
 
 ### Game configuration generators
@@ -730,7 +735,7 @@ When this lead exceeds the threshold, interpolate both visits and base weight by
 - **Policy surprise** measures KL divergence from the search target to the prior used by search, including root temperature and noise. A multi-action decision uses the mean over its non-forced choices. The policy share follows base weight times surprise. The unused fraction of each decision’s base weight also gets credit for surprise above 1.5 times the game’s weighted mean. This can select a cheap turn even at zero base weight.
 - **Value surprise** compares the short temporal target to the evaluator’s prediction before search. It averages KL over seat pairs and caps the result at 1. Set `useSearchValueSurprise` to compare the current search result directly. The value share follows base weight times value surprise. It scales down linearly when the weighted mean falls below 0.01 nats. Solo games have no pairwise value signal.
 
-A separate random stream rounds the resulting weight to an integer once. For example, 1.25 gives one copy 75% of the time and two copies 25% of the time. Each copy enters the replay window as a whole decision. Every MCTS search must save `trace.decision.copies`, including zero. A selected decision stores its policies once. Self-play records also require `plan.sampling`, which holds the resolved settings for the game. Replay, validation and retraining use the saved counts. To collect one copy of each full decision and omit cheap ones, set `reduceVisits` to false and both surprise weights and `cheapSearchTargetWeight` to zero.
+A separate random stream rounds the resulting weight to an integer once. For example, 1.25 gives one copy 75% of the time and two copies 25% of the time. Each copy enters the replay window as a whole decision. Every MCTS search must save `trace.decision.copies`, including zero. Every self-play search saves its policies once so that earlier rows can use them as future targets, even when `copies` is zero. Self-play records also require `plan.sampling`, which holds the resolved settings for the game. Replay, validation and retraining use the saved counts. To collect one copy of each full decision and omit cheap ones, set `reduceVisits` to false and both surprise weights and `cheapSearchTargetWeight` to zero.
 
 For example, add `"sampling": { "reduceVisitsThreshold": 0.95, "valueSurpriseDataWeight": 0 }` inside `search` to require a larger lead and use only policy surprise. The equivalent flags are `--reduce-visits-threshold 0.95 --value-surprise-data-weight 0`.
 
@@ -744,7 +749,9 @@ Following [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453fe
 
 For example, if a Go player chooses both a site and a stone color, the first vector covers the legal site choices and the second covers colors available at that site. The forced Finish adds no vector.
 
-**Policy loss.** Set `training.policyLogFactor` or `--policy-log-factor T` to the typical number of strong choices (default 8, any finite number greater than 1). Training and validation divide cross-entropy over all legal actions by `ln(T)`. A uniform prediction over eight legal choices scores 1 at the default. The `uniformPolicy` validation baseline uses the same divisor. Target entropy and the KL divergence used for surprise sampling remain in nats.
+**Policy loss.** The current policy learns the search distribution over legal actions. Set `training.policyWeight` or `--policy-weight W` to multiply its cross-entropy by a finite, nonnegative weight (default 1). The same weight applies to the `uniformPolicy` validation baseline. [Future actions](#future-actions) and [softened policies](#softened-policies) have independent weights.
+
+Both current and future policy losses divide by `ln(T)`, where `training.policyLogFactor` or `--policy-log-factor T` sets the typical number of strong choices (default 8, any finite number greater than 1). With the defaults, a uniform current prediction over eight legal choices scores 1. Target entropy and the KL divergence used for surprise sampling remain in nats.
 
 **Pairwise results.** All networks use the same [head](outputs.py) for `pairwiseAhead`. With P seats there are P(P−1)/2 pairs in order `(0,1), (0,2), …, (P−2,P−1)`. Each triple gives the probabilities that the first seat finishes ahead, tied or behind. The final label Z puts probability one on the actual result. Othello predicts one triple. For search, seat 0 gets P(ahead) − P(behind) and seat 1 gets the opposite. Solo Go has no pairwise or utility predictions. All seat-specific score and spatial targets still apply.
 
@@ -762,9 +769,9 @@ As in [KataGo’s temporal loss](https://github.com/lightvector/KataGo/blob/d91e
 
 **Direct utility loss is off by default.** For Go with at least two seats, `training.auxiliaryTargets.utility` weights the [mean squared error](auxiliary.py) across seats. At `0`, training omits the head and its labels. Set it to `1` to train a tanh output per seat on that seat’s [realized terminal utility](../src/ai/runner/learner/labels.rs). In either case, search derives [expected utility](#game-utility) from `pairwiseAhead` and `scoreMarginDistribution`.
 
-**Scores.** Go predicts one final point total per seat, including in solo games. The [score head](outputs.py) learns points per vertex and multiplies by the number of real vertices before returning `scores`. Each target includes komi and all stone, territory and capture contributions under the game’s scoring weights. Predicted points can be negative or exceed the board size. Analysis reports them separately from the utility used to choose moves.
+**Scores.** Go reports one predicted final point total per seat, including in solo games. Each target includes komi and all stone, territory and capture contributions under the game’s scoring weights. By default, the [network](outputs.py) takes the mean of each seat’s [score distribution](#score-distribution). These estimates feed analysis and the temporal score targets. Search computes utility from pairwise outcomes and margin distributions.
 
-For C stone colors and N vertices, the score loss is `sum(((predicted − final) × C/N)²)` over seats. This uses [Goes’ scaling and sum](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L552-L558). Goes derives a total per color from ownership. Boards learns each seat’s total directly, including captures through the end of the game. Pass and ply-limit endings supply targets. An unscored ending contributes zero score loss. The score head trains even with `training.ownership` set to zero.
+**Optional scalar regression.** `training.scalarScoreWeight` defaults to 0, which omits the linear score head and its loss. A positive weight W enables the head and uses its prediction for `scores`. The head learns points per vertex and multiplies by the number of real vertices N. For C stone colors, its loss is `W × sum(((predicted − final) × C/N)²)` over seats, using [Goes’ scaling and sum](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L552-L558). Set W to 1 to restore the original regression loss. Switching between zero and a positive weight changes the network layout and requires a new run. Pass and ply-limit endings supply targets. An unscored ending contributes zero score loss.
 
 Each outcome loss is averaged over pairs. The objective adds the normalized policy loss, the selected outcome loss, any score and margin losses, weighted ownership loss and the [auxiliary losses](#auxiliary-targets).
 
@@ -774,25 +781,53 @@ Each outcome loss is averaged over pairs. The objective adds the normalized poli
 
 ### Future actions
 
-Set `training.auxiliaryTargets.futureActions` to a nonnegative integer or pass `--future-actions K` when starting a run. The default is 0 (disabled). The flag overrides only this field. If `auxiliaryTargets` is `null`, replace it with an object to enable auxiliary training. Each training row predicts the next K **non-forced** serialized actions from the current observation. These predictions share the policy features and are omitted from search and ONNX inference. The ordinary policy still learns the current search distribution.
+Each future head predicts the **search policy** at a later non-forced choice from the current observation. Every head produces one logit per vertex and one per extra action. Offset zero is the ordinary current policy. Offset one uses exactly the target that the next choice would use as its current policy, even when that choice received zero training copies.
+
+Set `training.auxiliaryTargets.futureActions` to a list of positive weights, one per future offset. [Go graph](go-run.json) and [Go CNN](go-cnn-run.json) set `[0.2, 0.1]`. Omitting the field or using `[]` disables the ordinary future heads. The [softened heads](#softened-policies) have their own settings.
+
+When starting a run, `--future-actions '[0.2]'` predicts one choice and `--future-actions '[]'` disables the feature. The flag replaces just the list. If `auxiliaryTargets` is `null`, replace it with an object first. Each prediction uses the current observation and shares the policy features. Search and ONNX inference omit these predictions.
 
 For example, a Go turn selects A, chooses a color and finishes. The next player selects B and finishes. Both Finish actions are forced. If the game ends there, the targets for K = 2 are
 
-| Current choice | +1 | +2 |
+| Current search policy | +1 | +2 |
 | --- | --- | --- |
-| A | Color | B |
-| Color | B | All zeros |
-| B | All zeros | All zeros |
+| Sites before A | Colors at A | Sites before B |
+| Colors at A | Sites before B | All zeros |
+| Sites before B | All zeros | All zeros |
 
 An action counts whenever the player had at least two legal continuations. An optional Finish counts, including a voluntary pass. A forced pass and a chance outcome do not count. Choices from unsampled moves still count once. This differs from [Go’s past-action input](#go-action-history), which records every serialized action.
 
-Each offset has a one-hot target for the action actually played. The loss uses cross-entropy over all vertices and extra actions on that board, divided by `ln(policyLogFactor)`. Actions illegal now can become legal later. Missing offsets have all-zero targets and contribute no loss or gradient. A count K divides [KataGo’s 0.15 reply weight](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L84-L88) equally among the K offsets. To choose weights individually, use positive weights such as `"futureActions": [0.10, 0.04, 0.01]` for three offsets. The run saves the resolved weights and the model saves K.
+At each offset, cross-entropy covers the actions legal **at that choice**, including legal actions with zero visits. Only the loss sees the later legal set. A choice without a search leaves its offset empty. Offsets past the end of the game are also empty. Both cases give zero loss and zero gradient, with the other offsets and weights unchanged.
 
-Inspect any game's self-play trajectories with `boards-ai replay --input games.jsonl --future-actions 3`. The output `futureActions[row][offset][action]` uses the game's action IDs, with offset 0 representing the next choice. This works without a neural encoder. For a trained model, `replay --features --learner PATH/TO/run.json` uses its saved K. Changing K requires a new model. You can [reuse recorded games](#continue-initialize-or-reuse-data).
+### Softened policies
+
+Both Go starters train three extra policy predictions on the same features. These [training-only heads](policy.py) run during fitting and validation. Search, self-play move selection and ONNX inference use only the ordinary current policy.
+
+| Target | `training.auxiliaryTargets` field | Go starters | Disabled |
+| --- | --- | --- | --- |
+| Softened current search distribution | `softPolicy` | `8` | `0` |
+| Softened future search distributions | `softFutureActions` | `[1.6, 0.8]` | `[]` |
+
+Use `--soft-policy-weight 0 --soft-future-actions '[]'` to disable both. Each future list requires one positive number per offset, even for a single choice. The two lists can have different lengths. The model stores the lengths and the run saves the individual weights. Omitting a setting leaves the corresponding predictions disabled.
+
+For a target distribution `p`, the [learner](policy_loss.py) uses [KataGo’s transform](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L594-L605). It computes `(p + 1e-7) ^ 0.25` and normalizes the result to sum to one.
+
+All offsets use the saved search probabilities and legal set for the corresponding choice. Softening gives unvisited legal actions a small positive target and preserves the ordering among visited actions. An empty offset stays empty.
+
+For the Go starters, the total policy loss per row is
+
+```text
+(CE_current + 0.2 × CE_next + 0.1 × CE_second
+ + 8 × CE_soft_current + 1.6 × CE_soft_next + 0.8 × CE_soft_second) / ln(8)
+```
+
+Each CE is the cross-entropy of that head against its own target. All six share the divisor `ln(training.policyLogFactor)`. The softened coefficients are independent of `training.policyWeight` and `futureActions`.
+
+For inspection, `boards-ai replay --input games.jsonl --future-actions 3` shows the current and next three targets without requiring a neural encoder. Each `policyTargets[row][offset]` lists `[action ID, probability]` pairs in legal order. Offset 0 is current and 1 is next. An empty list represents all zeros. With `replay --features --learner PATH/TO/run.json`, the longer of the two configured lists determines the last offset. Changing the head counts requires a new model. You can [reuse recorded games](#continue-initialize-or-reuse-data).
 
 ### Auxiliary targets
 
-The [shared heads](outputs.py) supply [auxiliary losses](auxiliary.py) during fitting and validation. The loss terms below follow [KataGo’s target construction](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/dataio/trainingwrite.cpp#L570-L615) and [loss scales](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L129-L323). Boards averages auxiliary losses for point totals and utilities over seats and those for outcomes over pairs. Both types of score targets include komi and capture contributions.
+The [shared heads](outputs.py) supply [auxiliary losses](auxiliary.py) during fitting and validation. The loss terms below follow [KataGo’s target construction](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/dataio/trainingwrite.cpp#L570-L615) and [loss scales](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L129-L323). Boards averages auxiliary losses for temporal scores and utilities over seats and those for outcomes over pairs. Final and temporal score targets include komi and capture contributions.
 
 **To train without auxiliary heads**, set `training.auxiliaryTargets` to `null` or pass `--auxiliary-targets null`. The example below also blends the outcome targets into one prediction. This keeps ownership and final scores where applicable. Multiplayer Go always trains the pairwise margin distributions used in search.
 
@@ -807,14 +842,14 @@ Omit `training.auxiliaryTargets` or use `{}` for the [defaults](../src/ai/target
 
 ```json
 {
-  "futureActions": 0,
+  "futureActions": [],
+  "softPolicy": 0,
+  "softFutureActions": [],
   "futurePosition": [
     { "plies": 8, "weight": 0.25 },
     { "plies": 32, "weight": 0.0625 }
   ],
   "temporalScore": 0.0004,
-  "scorePDF": 0.02,
-  "scoreCDF": 0.02,
   "utility": 0,
   "scoreStdev": 0.001,
   "shortScoreError": 0.00002,
@@ -830,13 +865,13 @@ Omit `training.auxiliaryTargets` or use `{}` for the [defaults](../src/ai/target
 }
 ```
 
-Set scalar loss weights to zero to disable individual terms. For [future actions](#future-actions), use `0` or `[]` to disable all offsets. Explicit per-offset weights must be positive. Set `futurePosition` to `[]` to disable future boards, or list strictly increasing positive ply offsets with positive weights. Disabling `temporalScore` also disables `shortScoreError`. Only `separate` supports `shortValueError`. The positive thresholds in `huber` determine where each loss switches from quadratic to linear.
+Set scalar loss weights to zero to disable individual terms. For [future actions](#future-actions), use `[]` to disable all offsets. Explicit per-offset weights must be positive. Set `futurePosition` to `[]` to disable future boards, or list strictly increasing positive ply offsets with positive weights. Disabling `temporalScore` also disables `shortScoreError`. Only `separate` supports `shortValueError`. The positive thresholds in `huber` determine where each loss switches from quadratic to linear.
 
 Use `network.headScales` to change how raw predictions map to target units. These positive multipliers default to `temporalScore` 20, `scoreStdev` 20, `shortScoreError` 150, `shortValueError` 0.25 and `varianceTime` 40. The weights above apply after scaling.
 
 - **Future occupancy** uses the stones or discs after each configured number of plies. A pass counts. Multiple action selections in one ply advance the board once. Offsets past the end of the game use the final board. Each color predicts +1 for itself, −1 for another color and 0 for empty. Two colors need only one signed plane per offset. The loss averages squared errors over planes, applies each offset’s weight, sums over vertices and divides by `√N`.
 - **Temporal scores** use the same three coefficients as the outcome horizons. The final points anchor the reverse pass. If a search lacks scores, as can happen with the uniform teacher, each horizon that depends on it is masked. A zero coefficient only needs the current search. Later complete targets stay valid. The temporal score loss sums Huber losses over horizons.
-- **[Score distributions](#score-distribution)** for each seat’s final points supplement the scalar score head. The separate pairwise margin distributions have their own loss settings under `training`.
+- **Score deviation** trains `scoreStdev` against the standard deviation of the predicted [per-seat distribution](#score-distribution). This target requires the per-seat distributions even when scalar regression is enabled.
 - **Short-term error** predicts the squared error of the shortest horizon. For outcomes, use the probability of finishing ahead minus the probability of finishing behind for each pair. For scores, use each seat’s points. Detaching each residual keeps this loss from changing the prediction it measures.
 - **Variance timing** predicts when each pair’s advantage changes. Sum the squared change from each search to the next, including the final result, multiplied by the number of search steps from the current position to the later estimate.
 
@@ -846,7 +881,9 @@ Without a learner, `replay --features` uses the default targets and shows `futur
 
 For P seats, Go predicts P(P−1)/2 final margin distributions and, by default, P final point distributions. The target for pair `(i, j)` is `scores[i] − scores[j]` with `i < j`, in the same order as `pairwiseAhead`. For example, totals `[40, 32.5, 47.25]` give margins `[7.5, −7.25, −14.75]`. The totals include komi and all points awarded for stones, territory and captures. Resignation penalties affect rank and utility separately. Solo games have no margin targets.
 
-Two seats’ individual distributions do not tell us how their scores vary together. The [histogram head](score_distribution.py) learns the margin distribution directly. All seats and pairs share the board and bin projections. Each has its own component predictions and mixture weights. Inference evaluates only the pair distributions. It returns the unbounded scalar scores separately for analysis.
+Two seats’ individual distributions do not tell us how their scores vary together. The [histogram head](score_distribution.py) learns the margin distribution directly. All seats and pairs share the board and bin projections. Each has its own component predictions and mixture weights.
+
+By default, PyTorch and ONNX return `scores[i] = sum(p[i, b] × center[b])` over the bins of seat i’s total. Bin centers are already in points. Linear interpolation preserves the mean of in-range labels. The outer bins absorb out-of-range scores, so reported means stay within the bin range even for games with many captures. Positive `scalarScoreWeight` selects the unbounded regression output instead and lets inference skip the per-seat mixtures.
 
 | Setting | Default | Effect |
 | --- | --- | --- |
@@ -856,10 +893,10 @@ Two seats’ individual distributions do not tell us how their scores vary toget
 
 All three settings take positive integers. The 128-channel starters use 64 hidden channels and six components, following [KataGo’s b10c128 settings](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/modelconfigs.py#L168-L196). Increasing the radius adds work per batch without adding parameters. Changing the architecture requires a new training run. You can [reuse saved trajectories](#continue-initialize-or-reuse-data).
 
-The PDF loss uses cross-entropy. The CDF loss sums squared cumulative probability errors over bins. Both average over pairs for the margin heads and over seats for the optional point distributions.
+The PDF loss uses cross-entropy. The CDF loss sums squared cumulative probability errors over bins. Both average over pairs for the margin heads and over seats for the point distributions. Their weights are finite, nonnegative fields of `training` and apply even with `auxiliaryTargets: null`.
 
 - `training.scoreMarginPDF` and `training.scoreMarginCDF` each default to 0.02. Override them with `--score-margin-pdf` and `--score-margin-cdf`. Multiplayer Go requires at least one positive weight so search gets a trained margin distribution.
-- `training.auxiliaryTargets.scorePDF` and `training.auxiliaryTargets.scoreCDF` each default to 0.02. Setting both to zero removes the seat histograms and the `scoreStdev` prediction, which learns each seat distribution’s standard deviation.
+- `training.scorePDF` and `training.scoreCDF` each default to 0.02. Override them with `--score-pdf` and `--score-cdf`. Setting both to zero removes the seat histograms and `scoreStdev`. Go then requires a positive `training.scalarScoreWeight` or `--scalar-score-weight` to provide point predictions.
 
 #### Utility error from margin bins
 
@@ -870,7 +907,7 @@ The examples below use two seats, 13×13, the default utility weights and a mode
 - **Interpolation in points.** A margin of +7.25 puts 25% of the target on +6.5 and 75% on +7.5. This preserves the mean margin. Averaging the two bins’ arctangents gives a utility about 0.000021 lower than using +7.25 directly. A tie splits evenly between −0.5 and +0.5, so the two terms cancel exactly.
 - **Clipping at the endpoints.** Margins outside [−228.5, +228.5] go entirely into the nearest end bin. A +300 win receives the same target as +228.5, reducing the winner’s projected utility by about 0.00855. The clipping error alone is at most 0.0361 per seat in this example, even for arbitrarily large margins.
 
-Increasing `encoderOptions.scoreRadius` reduces clipping while keeping the one-point spacing. Neither approximation changes the rank labels, recorded scores, terminal utility or targets for the scalar score and utility heads.
+Increasing `encoderOptions.scoreRadius` reduces clipping while keeping the one-point spacing. Neither approximation changes the rank labels, recorded scores, terminal utility or the labels for the optional scalar score and utility heads.
 
 #### Why omit score parity?
 
@@ -919,7 +956,7 @@ To use AdamW with the previous Go settings, pass `--optimizer adamw --lr 0.001 -
 
 ### Training metrics
 
-[Training metrics](metrics.py) and the [Rust reports](../src/ai/runner/training/metrics.rs) include loss weighted over all sampled rows, the mean of step losses, head sums and effective weight, batch sizes, total and distinct decisions drawn, gradients, clipping and the binding limit. Validation holds out whole games and evaluates the same sampled distribution, including repeated copies. Distinct decisions count each underlying move once. `metrics.jsonl` reports errors overall and by size, prefix length and game phase. `phase.early`, `phase.middle` and `phase.late` group the first, middle and last thirds of the searched continuation, including cheap turns when locating each decision. `pairwiseAhead` measures the primary prediction’s cross-entropy against the final pair results. `valueShort`, `valueMedium` and `valueLong` report the KL divergence from each temporal target to its prediction. The `Final` suffix reports cross-entropy against the actual outcome. Training’s `headSums.pairwiseAheadLoss` tracks the pairwise term used in the objective. `headSums.score`, `headSums.scoreMarginPDF` and `headSums.scoreMarginCDF` track scalar point and margin losses when present. The components of `auxiliaryLoss` are `utility`, `futureActions`, `futurePosition`, `temporalScore`, `scorePDF`, `scoreCDF`, `scoreStdev`, `shortScoreError`, `shortValueError` and `varianceTime` when applicable. These already include their loss coefficients.
+[Training metrics](metrics.py) and the [Rust reports](../src/ai/runner/training/metrics.rs) include loss weighted over all sampled rows, the mean of step losses, head sums and effective weight, batch sizes, total and distinct decisions drawn, gradients, clipping and the binding limit. Validation holds out whole games and evaluates the same sampled distribution, including repeated copies. Distinct decisions count each underlying move once. `metrics.jsonl` reports errors overall and by size, prefix length and game phase. `phase.early`, `phase.middle` and `phase.late` group the first, middle and last thirds of the searched continuation, including cheap turns when locating each decision. `pairwiseAhead` measures the primary prediction’s cross-entropy against the final pair results. `valueShort`, `valueMedium` and `valueLong` report the KL divergence from each temporal target to its prediction. The `Final` suffix reports cross-entropy against the actual outcome. Training’s `headSums.pairwiseAheadLoss` tracks the pairwise term used in the objective. `headSums.scorePDF` and `headSums.scoreCDF` track losses for per-seat distributions. The corresponding margin keys are `scoreMarginPDF` and `scoreMarginCDF`. `headSums.score` appears only with scalar regression. The components of `auxiliaryLoss` are `utility`, `futureActions`, `softPolicy`, `softFutureActions`, `futurePosition`, `temporalScore`, `scoreStdev`, `shortScoreError`, `shortValueError` and `varianceTime` when applicable. These already include their loss coefficients.
 
 In `metrics.jsonl`, `dataset.summary.prefixes["0"]` describes root rows from the latest collection. For each prefix length, `rows` counts training examples, `weight` sums their weights and `entropySum` sums policy entropies in nats. `targetCoverage` is the fraction of legal actions with positive target probability (`positive` divided by `legal`). The [coverage report](../src/ai/runner/training/data/coverage.rs) lists fresh, retained training and retained validation game counts in `dataset.coverage.sources`. The pair `(run, source)` identifies a source even when combining recorded games from different runs.
 
@@ -992,7 +1029,7 @@ Runner outputs are created exclusively. Choose new names when repeating a comman
 
 - Pass a game configuration generator or a saved game directly to `--config`. For a saved game in a source pool, use `{"savedGame":"position.json"}`. A saved game uses the selected head, or a node specified by `--branch`. This restores the actual path, including chance, automatic moves and repetition history. Earlier moves receive no new targets. All current games can play with their [registered built-ins](../Readme.md#built-in-evaluators). Sampling algorithms are available in matches only. The `--sizes 6,8,6x8` shortcut is specific to Othello.
 - [Cleg generators](go.json) specify `game`, `board` and `rules`. Use `"kind": "cleg"` in the board object with `"sampling": "per-game"` or `"sampling": "fixed"` plus a 32-bit `seed`. For Quantum Go supply its ordinary configuration fields under `rules`, excluding the board and game ID. For Dots and Boxes use `"rules": {"selector": "(all quad)"}`. For graph Chess and Amazons use their graph settings and optionally `"randomized": true`. A separate stream controls opening or face generation. A failed setup reports the task and seed.
-- **Replay** checks the played path, actors, search budgets, chance outcomes and terminal supervision. It checks each policy against the legal actions and verifies that its probabilities sum to one. The saved board and events are sufficient. `--audit` also reconstructs the start from its source. `--future-actions K` shows the [next K non-forced actions](#future-actions) for each training row, including games without an encoder. `--features` reconstructs vertex and global observations from the recorded encoder and options and lists `policyTargets` as `[action ID, probability]` pairs. Standalone replay supplies graph topology. `--past-occu N` and `--past-action N` override the respective depths for that replay. `--encoder ID` starts from that encoder's defaults. `--learner run.json` uses the specified run's exact contract, including its grid and geometry for a CNN. Use this flag on its own without encoder overrides. `--extract` writes a normal game JSON file for the Boards UI.
+- **Replay** checks the played path, actors, search budgets, chance outcomes and terminal supervision. It checks each policy against the legal actions and verifies that its probabilities sum to one. The saved board and events are sufficient. `--audit` also reconstructs the start from its source. `--future-actions K` shows the [current and next K search policies](#future-actions) for each training row, including games without an encoder. `--features` reconstructs vertex and global observations from the recorded encoder and options and lists `policyTargets[row][offset]` as `[action ID, probability]` pairs. Standalone replay supplies graph topology. `--past-occu N` and `--past-action N` override the respective depths for that replay. `--encoder ID` starts from that encoder's defaults. `--learner run.json` uses the specified run's exact contract, including its grid and geometry for a CNN. Use this flag on its own without encoder overrides. `--extract` writes a normal game JSON file for the Boards UI.
 ### Inference workers and GPUs
 
 The runner defaults to two search workers and one game per worker. Each game runs on one thread. With `--workers 2 --games-per-worker 3`, each thread can switch among three independent games while waiting for neural predictions. Timed matches always use one game per worker. You can change these flags when resuming training.

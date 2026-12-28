@@ -12,6 +12,19 @@ def bin_centers(bins, *, device=None, dtype=torch.float32):
     return torch.arange(bins, device=device, dtype=dtype) - (bins - 1) / 2
 
 
+class ScoreMoments:
+    """Read point totals in the same units used to construct the targets."""
+
+    def __init__(self, log_probs):
+        self.probs = log_probs.exp()
+        self.centers = bin_centers(log_probs.shape[-1], device=log_probs.device, dtype=log_probs.dtype)
+        self.mean = (self.probs * self.centers).sum(-1)
+
+    def stdev(self):
+        squared = (self.centers - self.mean.unsqueeze(-1)).square()
+        return ((self.probs * squared).sum(-1) + 0.001).sqrt()
+
+
 def score_distribution(scores, bins):
     """Interpolate in points. The two outer bins absorb the tails."""
     centers = bin_centers(bins, device=scores.device, dtype=scores.dtype)
@@ -60,8 +73,8 @@ class ScoreMixture(nn.Module):
         # Compute the board and coordinate projections once each. Only
         # their sum depends on both the position and the bin.
         hidden = (self.context(board)[:, None, :] + self.offset(self.offsets)).relu()
-        # Pairwise margins come first. Inference skips the per-seat rows,
-        # including their mixture weights and softmax over bins.
+        # Margins come first. A trained scalar head can serve point totals
+        # without evaluating the per-seat mixtures during inference.
         count, components = self.component_shape
         if targets is not None:
             count = targets

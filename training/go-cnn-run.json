@@ -98,7 +98,11 @@
     "valueTargets": "separate",
     "separateValueWeights": [0.25, 0.25, 0.25, 0.25],
     "temporalHorizons": [0.176, 0.056, 0.016],
-    "auxiliaryTargets": {},
+    "auxiliaryTargets": {
+      "futureActions": [0.2, 0.1],
+      "softPolicy": 8,
+      "softFutureActions": [1.6, 0.8]
+    },
     "gridAugmentation": {
       "orientation": true,
       "translation": true

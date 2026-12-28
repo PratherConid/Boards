@@ -79,15 +79,15 @@ impl GeneratorArgs {
 #[command(bin_name = "boards-ai", no_binary_name = true)]
 pub(super) enum Command {
     /// Train from self-play or saved games, or continue an existing run.
-    Train(training::Args),
+    Train(Box<training::Args>),
     /// List committed game and match counts and check for missing or empty files.
     Archive { run: PathBuf },
     /// Score a JSONL file of paired matches.
     Evaluate { matches: PathBuf },
     /// Generate training games using MCTS.
-    Selfplay(play::Selfplay),
+    Selfplay(Box<play::Selfplay>),
     /// Play paired games with reversed seats and identical openings.
-    Match(play::Match),
+    Match(Box<play::Match>),
     /// Verify JSONL trajectories, inspect training features or extract a game.
     Replay(replay_cli::Args),
     /// Describe the neural inputs and outputs for the selected sources.
@@ -119,7 +119,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
         Err(e) => return Err(e.to_string()),
     };
     match command {
-        Command::Train(args) => training::train(args).map_err(|e| e.to_string())?,
+        Command::Train(args) => training::train(*args).map_err(|e| e.to_string())?,
         Command::Archive { run } => training::audit(run).map_err(|e| e.to_string())?,
         Command::Evaluate { matches } => println!("{}", json!(evaluate::report(&matches)?)),
         Command::Selfplay(args) => println!("{}", generate(args.options()?)?),
