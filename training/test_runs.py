@@ -55,7 +55,7 @@ class Runs(RunnerCase):
         count = sum(p.numel() for p in model.parameters() if p.requires_grad)
         self.assertEqual(metrics["gradientNorm"]["parameters"], count)
         coefficient = manifest["settings"]["training"]["gradientClip"]
-        self.assertEqual(coefficient, 0.001)
+        self.assertEqual(coefficient, 0.01)
         self.assertAlmostEqual(metrics["gradientNorm"]["limit"], coefficient * count**0.5)
         self.assertNotIn("score", metrics["headSums"])
         for key in ("policy", "pairwiseAheadLoss", "scoreMarginPDF", "scoreMarginCDF",

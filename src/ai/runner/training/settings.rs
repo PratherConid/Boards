@@ -196,7 +196,7 @@ impl Settings {
                 "savesEvery":8,
                 "minRows":2048, "taperWindowScale":50000., "taperWindowExponent":0.65,
                 "expandWindowPerRow":0.4,
-                "learningRate":0.001, "gradientClip":0.001,
+                "learningRate":0.001, "gradientClip":0.01,
                 "weightDecay":weight_decay, "biasDecay":0.,
                 "decay":1., "averageDecay":0.98,
                 "policyLogFactor":8., "policyWeight":1., "ownership":1.,
@@ -390,7 +390,7 @@ fn training_defaults_do_not_depend_on_iteration_size() {
         (50000., 0.65, 0.4)
     );
     assert_eq!(t.policy_log_factor, 8.);
-    assert_eq!(t.gradient_clip, 0.001);
+    assert_eq!(t.gradient_clip, 0.01);
     assert_eq!(t.policy_weight, 1.);
     assert_eq!(
         (t.scalar_score_weight, t.score_pdf, t.score_cdf),

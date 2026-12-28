@@ -959,7 +959,7 @@ To use AdamW with the previous Go settings, pass `--optimizer adamw --lr 0.001 -
 
 Before each optimizer step, the [learner](optimizer.py) clips the global gradient L2 norm at `training.gradientClip × √P`. It counts the live model’s trainable parameters `P` once, including biases and training-only heads. The limit stays constant across batch sizes and learning rates. Set the positive finite coefficient in the run JSON or with `--gradient-clip`.
 
-The [default coefficient](../src/ai/runner/training/settings.rs) is `0.001`. For a model with 4 million trainable parameters, the global norm limit is `0.001 × √4,000,000 = 2`.
+The [default coefficient](../src/ai/runner/training/settings.rs) is `0.01`. For a model with 4 million trainable parameters, the global norm limit is `0.01 × √4,000,000 = 20`.
 
 In `metrics.jsonl`, `training.gradientNorm` records the parameter count (`parameters`), the resulting cap (`limit`), the pre-clipping mean and maximum, and the number and fraction of steps clipped.
 
