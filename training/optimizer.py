@@ -9,25 +9,28 @@ from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 from architectures import create_model
 from metrics import FitMetrics
-from networks import Inference
 from runtime import inside
 
 CLIP_NORM = 2.0
 
 
-def adamw(model, learning_rate, weight_decay, bias_decay):
+def create_optimizer(model, kind, learning_rate, weight_decay, bias_decay):
     # Keep both groups in a stable order even when their rates are equal.
     params = {"weight": [], "bias": []}
     for name, parameter in model.named_parameters():
         role = name.rpartition(".")[2]
         if role not in params:
-            raise ValueError(f"No AdamW decay group for parameter {name}")
+            raise ValueError(f"No decay group for parameter {name}")
         params[role].append(parameter)
     groups = [
         {"params": params["weight"], "weight_decay": weight_decay},
         {"params": params["bias"], "weight_decay": bias_decay},
     ]
-    return torch.optim.AdamW(groups, lr=learning_rate, betas=(0.9, 0.999), eps=1e-8)
+    if kind == "sgd":
+        return torch.optim.SGD(groups, lr=learning_rate, momentum=0.9)
+    if kind == "adamw":
+        return torch.optim.AdamW(groups, lr=learning_rate, betas=(0.9, 0.999), eps=1e-8)
+    raise ValueError(f"Unknown optimizer {kind}")
 
 
 def load(path):
@@ -41,17 +44,16 @@ def save(path, state):
 
 
 class Learner:
-    def __init__(self, *, spec, device, seed, learning_rate, weight_decay, bias_decay,
+    def __init__(self, *, spec, device, seed, optimizer, learning_rate, weight_decay, bias_decay,
                  average_decay, policy_log_factor):
         self.spec = spec
         self.device = device
         self.policy_divisor = log(policy_log_factor)
         torch.manual_seed(seed)
         self.model = create_model(spec).to(device)
-        self.optimizer = adamw(self.model, learning_rate, weight_decay, bias_decay)
+        self.optimizer = create_optimizer(self.model, optimizer, learning_rate, weight_decay, bias_decay)
         self.average = (AveragedModel(self.model, multi_avg_fn=get_ema_multi_avg_fn(average_decay))
                         if average_decay else None)
-        self.reference = None
         self.stats = FitMetrics()
 
     def apply_weights(self, weights):
@@ -76,6 +78,15 @@ class Learner:
 
     def restore(self, path, model):
         state = load(path)
+        optimizer = state["optimizer"]
+        for saved, current in zip(optimizer["param_groups"], self.optimizer.param_groups, strict=True):
+            # PyTorch otherwise accepts a different optimizer's parameter groups until step().
+            if self.optimizer.defaults.keys() - saved.keys():
+                raise ValueError(f"Cannot restore {type(self.optimizer).__name__} from this checkpoint. "
+                                 "Check settings.training.optimizer in run.json or use --warm-start to switch.")
+            # Keep this invocation's decay overrides while restoring momentum or moments.
+            saved["weight_decay"] = current["weight_decay"]
+        self.optimizer.load_state_dict(optimizer)
         weights = load(model)["weights"]
         if self.average:
             self.model.load_state_dict(state["live"])
@@ -83,23 +94,15 @@ class Learner:
             self.average.n_averaged.copy_(state["averagedSteps"])
         else:
             self.model.load_state_dict(weights)
-        # PyTorch restores group settings too. Keep this invocation's decay rates.
-        optimizer = state["optimizer"]
-        for saved, current in zip(optimizer["param_groups"], self.optimizer.param_groups, strict=True):
-            saved["weight_decay"] = current["weight_decay"]
-        self.optimizer.load_state_dict(optimizer)
-
-    def freeze(self, enabled):
-        self.reference = Inference(deepcopy(self.inference_model)).eval() if enabled else None
 
     def train_step(self, batch, lr, ownership, value_targets):
         self.model.train()
         for group in self.optimizer.param_groups:
             group["lr"] = lr
         self.optimizer.zero_grad(set_to_none=True)
-        # An inactive ownership head must receive neither gradients nor AdamW decay.
+        # An inactive ownership head must receive neither gradients nor decay.
         output = self.model(*batch.inputs, ownership=ownership > 0)
-        objective = batch.objective(output, value_targets, ownership, self.policy_divisor, self.reference)
+        objective = batch.objective(output, value_targets, ownership, self.policy_divisor)
         objective.loss.backward()
         norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), CLIP_NORM, error_if_nonfinite=True)
         self.optimizer.step()

@@ -31,7 +31,7 @@ impl Game {
         let mut opening = r.events.len();
         for (i, event) in r.events.iter().enumerate() {
             if matches!(
-                event.trace.as_ref().map(|t| &t.decision),
+                event.decision(),
                 Some(Decision::Search { .. } | Decision::Sample | Decision::External { .. })
             ) {
                 let RuleEvent::Move { actor, .. } = event.rule else {

@@ -7,8 +7,8 @@ use super::{
     cli::Args,
     runner::{
         encoding::EncoderArgs,
-        learner::ValueTargets,
-        plan::{SearchPlan, SelfPlay},
+        learner::{Optimizer, ValueTargets},
+        plan::{Sampling, SearchPlan, SelfPlay},
         schedule::Pool,
         sources::{read_config, Declaration},
     },
@@ -87,6 +87,8 @@ pub struct Training {
     pub taper_window_exponent: f64,
     pub expand_window_per_row: f64,
     pub samples_per_fresh: f64,
+    #[serde(default)]
+    pub optimizer: Optimizer,
     pub learning_rate: f64,
     pub weight_decay: f64,
     pub bias_decay: f64,
@@ -94,7 +96,6 @@ pub struct Training {
     pub average_decay: f64,
     pub policy_log_factor: f64,
     pub ownership: f64,
-    pub surprise: bool,
     pub validation: f64,
     pub sample_by: SampleBy,
     pub value_targets: ValueTargets,
@@ -126,23 +127,36 @@ impl Settings {
             search,
             json!({
                 "maxEvents":10000, "teacherPolicy":"latest",
-                "opening":0, "exploration":{}, "puct":{},
+                "opening":0, "exploration":{}, "puct":{}, "sampling":{},
                 "cheapProbability":SelfPlay::DEFAULT_CHEAP_PROBABILITY,
                 "cheapVisits":SelfPlay::default_cheap_visits(visits)
             }),
         )?;
         defaults(&mut search["exploration"], json!(Exploration::default()))?;
         defaults(&mut search["puct"], json!(Puct::SELF_PLAY))?;
+        let cheap = serde_json::from_value(search["cheapVisits"].clone())
+            .map_err(|_| "Expected a positive integer for search.cheapVisits.")?;
+        defaults(&mut search["sampling"], json!(Sampling::new(cheap)))?;
         let training = &mut data["training"];
+        // SGD adds L2 to the gradient. AdamW applies decay directly to the weights.
+        let weight_decay = match training
+            .get("optimizer")
+            .map(Optimizer::deserialize)
+            .transpose()?
+            .unwrap_or_default()
+        {
+            Optimizer::Sgd => 0.00003,
+            Optimizer::AdamW => 0.005,
+        };
         defaults(
             training,
             json!({
                 "savesEvery":8,
                 "minRows":2048, "taperWindowScale":50000., "taperWindowExponent":0.65,
                 "expandWindowPerRow":0.4,
-                "learningRate":0.001, "weightDecay":0.005, "biasDecay":0.,
-                "decay":0.998, "averageDecay":0.98,
-                "policyLogFactor":8., "ownership":1., "surprise":false,
+                "learningRate":0.001, "weightDecay":weight_decay, "biasDecay":0.,
+                "decay":1., "averageDecay":0.98,
+                "policyLogFactor":8., "ownership":1.,
                 "validation":0.15, "sampleBy":"decision",
                 "valueTargets":"blend", "gridAugmentation":{}
             }),
@@ -183,8 +197,8 @@ impl Settings {
         let t = &self.training;
         let s = &self.search;
         SearchPlan::SelfPlay(s.plan).validate()?;
-        if s.plan.cheap_probability == 1. {
-            return Err("Training needs a nonzero probability of full searches.".into());
+        if s.plan.cheap_probability == 1. && s.plan.sampling.cheap_search_target_weight == 0. {
+            return Err("Training needs a nonzero probability of full searches or positive cheap search weight.".into());
         }
         if self.sources.is_empty() || [s.games, s.max_events, t.steps, t.batch].contains(&0) {
             return Err("Expected sources, positive game counts, limits and batch size.".into());
@@ -248,10 +262,29 @@ fn training_defaults_do_not_depend_on_iteration_size() {
         serde_json::from_str(include_str!("../../../../training/go-run.json")).unwrap();
     data["search"] = json!({"games":3, "visits":600});
     data["training"] = json!({"steps":1, "batch":2, "samplesPerFresh":1});
-    let cfg = Settings::from_config(data).unwrap();
+    let cfg = Settings::from_config(data.clone()).unwrap();
     assert_eq!(cfg.search.plan.puct, Puct::SELF_PLAY);
     assert_eq!(cfg.search.plan.cheap_visits, 100);
     assert_eq!(cfg.search.plan.cheap_probability, 0.75);
+    let sampling = cfg.search.plan.sampling;
+    assert!(sampling.reduce_visits && !sampling.use_search_value_surprise);
+    assert_eq!(
+        (
+            sampling.reduce_visits_threshold,
+            sampling.reduce_visits_threshold_lookback,
+            sampling.reduced_visits_min,
+            sampling.reduced_visits_weight
+        ),
+        (0.9, 3, 100, 0.1)
+    );
+    assert_eq!(
+        (
+            sampling.cheap_search_target_weight,
+            sampling.policy_surprise_data_weight,
+            sampling.value_surprise_data_weight
+        ),
+        (0., 0.5, 0.1)
+    );
     let t = cfg.training;
     assert_eq!(t.saves_every.get(), 8);
     assert_eq!(t.min_rows, 2048);
@@ -265,7 +298,12 @@ fn training_defaults_do_not_depend_on_iteration_size() {
     );
     assert_eq!(t.policy_log_factor, 8.);
     assert!(!t.grid_augmentation.enabled());
-    assert_eq!((t.weight_decay, t.bias_decay), (0.005, 0.));
-    assert_eq!((t.learning_rate, t.decay, t.ownership), (0.001, 0.998, 1.));
+    assert!(t.optimizer == Optimizer::Sgd);
+    assert_eq!((t.weight_decay, t.bias_decay), (0.00003, 0.));
+    assert_eq!((t.learning_rate, t.decay, t.ownership), (0.001, 1., 1.));
     assert!(t.sample_by == SampleBy::Decision && t.value_targets == ValueTargets::Blend);
+    data["training"]["optimizer"] = json!("adamw");
+    let adam = Settings::from_config(data).unwrap().training;
+    assert!(adam.optimizer == Optimizer::AdamW);
+    assert_eq!(adam.weight_decay, 0.005);
 }

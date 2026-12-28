@@ -61,16 +61,11 @@ impl TrainingRoot {
             }
         }
         // A self-play root starts empty. Every visit goes to one child.
-        adjust(
-            &children,
-            root.edges.len(),
-            tree.puct.scale(root.visits),
-            self.full,
-        )
+        adjust(&children, root.edges.len(), tree.puct.scale(root.visits))
     }
 }
 
-fn adjust(children: &[Child], actions: usize, scale: f64, full: bool) -> Result<Vec<Weight>> {
+fn adjust(children: &[Child], actions: usize, scale: f64) -> Result<Vec<Weight>> {
     let best = children
         .iter()
         .reduce(|a, b| if b.goodness() > a.goodness() { b } else { a })
@@ -91,9 +86,6 @@ fn adjust(children: &[Child], actions: usize, scale: f64, full: bool) -> Result<
             play: kept,
             target: kept.into(),
         };
-    }
-    if !full {
-        return Ok(weights);
     }
 
     // LCB raises at most one well-supported action. A pruned action stays zero.
@@ -127,7 +119,7 @@ fn root_weights_invert_puct_and_boost_only_the_training_label() {
         Child::new(2, 0.125, -1., &stats(1, 0.)),
     ];
     // Leader score 0.5 retains ceil(5*0.25/0.5 - 1) = 2 visits on action 1.
-    let w = adjust(&children, 4, 5., true).unwrap();
+    let w = adjust(&children, 4, 5.).unwrap();
     assert_eq!(
         w.iter().map(|w| (w.play, w.target)).collect::<Vec<_>>(),
         [(4, 4.), (2, 2.), (0, 0.), (0, 0.)]
@@ -135,7 +127,7 @@ fn root_weights_invert_puct_and_boost_only_the_training_label() {
 
     children[0] = Child::new(0, 0.5, 0., &stats(4, 4.));
     children[1].mean = 0.8;
-    let w = adjust(&children, 4, 5., true).unwrap();
+    let w = adjust(&children, 4, 5.).unwrap();
     assert_eq!(w[0].play, 4);
     assert_eq!(w[1].play, 3);
     assert!(w[1].target > 4.);

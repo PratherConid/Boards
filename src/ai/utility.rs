@@ -131,12 +131,7 @@ impl<G: Game> Utility<G> for WinLoss {
         let seats = game.info().seats.len();
         let ranks = forecast.pairwise_ahead;
         pairwise::validate(&ranks, pairwise::count(seats))?;
-        let mut utilities = vec![0.; seats];
-        for ((a, b), row) in pairwise::pairs(seats).zip(ranks.as_chunks::<3>().0) {
-            let advantage = (row[0] - row[2]) / (seats - 1) as f32;
-            utilities[a] += advantage;
-            utilities[b] -= advantage;
-        }
+        let utilities = pairwise::advantages(seats, &ranks);
         Ok(Estimate::projected(utilities, ranks))
     }
 

@@ -9,10 +9,10 @@ use super::{
 use std::collections::BTreeMap;
 
 /// A suffix of a verified game. The underlying game stays intact, so
-/// sampler draws and deferred decisions use absolute decision indices.
+/// sampler draws and deferred decisions use absolute sample indices.
 #[derive(Clone)]
 pub struct Retained {
-    pub first_decision: usize,
+    pub first_sample: usize,
     pub decisions: usize,
     pub rows: usize,
     pub prefixes: BTreeMap<usize, Prefix>,
@@ -23,13 +23,15 @@ impl Retained {
     /// oldest decision when the cutoff falls between two of its prefixes.
     pub(super) fn tail(game: &GameRecord, limit: usize) -> Self {
         let mut rows = 0;
-        let mut first = game.decisions.len();
-        while rows < limit && first > 0 {
-            first -= 1;
-            rows += game.decisions[first].rows.len();
-        }
+        let mut samples = game.samples();
+        let count = samples.len();
         let mut prefixes = BTreeMap::<usize, Prefix>::new();
-        for decision in &game.decisions[first..] {
+        while rows < limit {
+            let Some(sample) = samples.next_back() else {
+                break;
+            };
+            let decision = sample.decision;
+            rows += decision.rows.len();
             for row in &decision.rows {
                 prefixes
                     .entry(row.prefix)
@@ -38,8 +40,8 @@ impl Retained {
             }
         }
         Self {
-            first_decision: first,
-            decisions: game.decisions.len() - first,
+            first_sample: samples.len(),
+            decisions: count - samples.len(),
             rows,
             prefixes,
         }
@@ -73,7 +75,7 @@ impl Records<'_> {
             }
             let retained = &game.retained;
             let index = if retained.rows > remaining
-                || (retained.first_decision > 0 && retained.rows < remaining)
+                || (retained.first_sample > 0 && retained.rows < remaining)
             {
                 let mut cut = game.clone();
                 cut.retained = self.retained(game.id, remaining)?;

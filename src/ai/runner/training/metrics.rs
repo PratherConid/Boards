@@ -26,9 +26,9 @@ pub fn validation(learner: &mut Learner, window: &Window, batch_size: usize) -> 
     window.visit(Selection::Validation, batch_size, |batch| {
         let losses = learner.evaluate(batch)?;
         for (i, pick) in batch.iter().enumerate() {
-            let row = pick.row();
-            let weight = f64::from(pick.decision().weight());
-            let phase = ["early", "middle", "late"][pick.decision().phase];
+            let row = pick.row;
+            let weight = f64::from(pick.decision.weight());
+            let phase = ["early", "middle", "late"][pick.decision.phase];
             for name in [
                 "overall".into(),
                 format!("vertices.{}", pick.game.topology.vertices()),

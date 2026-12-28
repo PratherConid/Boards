@@ -46,6 +46,15 @@ pub enum ValueTargets {
     Separate,
 }
 
+#[derive(Clone, Copy, Default, Serialize, Deserialize, PartialEq, clap::ValueEnum)]
+#[serde(rename_all = "lowercase")]
+#[value(rename_all = "lower")]
+pub enum Optimizer {
+    #[default]
+    Sgd,
+    AdamW,
+}
+
 /// One row's placement and orientation, in grid axis order (x fastest).
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct GridTransform {
@@ -67,6 +76,7 @@ pub struct TrainingBatch<'a> {
 pub struct Init<'a> {
     pub spec: &'a Value,
     pub seed: u64,
+    pub optimizer: Optimizer,
     pub learning_rate: f64,
     pub weight_decay: f64,
     pub bias_decay: f64,
@@ -179,10 +189,6 @@ impl Learner {
             "model":model,"metadata":metadata}))
     }
 
-    pub fn freeze(&mut self, enabled: bool) -> Result<()> {
-        self.session.call(json!({"op":"freeze","enabled":enabled}))
-    }
-
     pub fn metrics(&mut self, reset: bool) -> Result<Diagnostics> {
         self.session.call(json!({"op":"metrics","reset":reset}))
     }
@@ -195,10 +201,10 @@ impl Learner {
     ) -> Result<T> {
         let mut batch = Packed::new(
             rows.iter()
-                .map(|pick| (&pick.game.topology, &pick.row().features)),
+                .map(|pick| (&pick.game.topology, &pick.row.features)),
         )?;
         if supervised {
-            batch.counts.actions = rows.iter().map(|r| r.row().policy.len()).sum();
+            batch.counts.actions = rows.iter().map(|r| r.row.policy.len()).sum();
         }
         command["counts"] = json!(batch.counts);
         self.session.send(command)?;

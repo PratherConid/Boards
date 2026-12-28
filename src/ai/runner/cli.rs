@@ -1,6 +1,7 @@
 //! One command tree owns parsing, argument relationships and help. The
 //! training loop constructs Options directly without going through clap.
 mod play;
+mod sampling;
 
 use super::{
     describe, evaluate, generate, grid, replay_cli,
@@ -14,6 +15,7 @@ use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 
 pub(super) use play::{ExplorationArgs, PuctArgs, UtilityArgs};
+pub(super) use sampling::SamplingArgs;
 
 pub(super) fn parse_json<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {
     serde_json::from_str(text)

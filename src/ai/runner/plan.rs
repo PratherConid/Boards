@@ -26,6 +26,7 @@ pub struct SelfPlay {
     pub opening: usize,
     pub puct: Puct,
     pub exploration: Exploration,
+    pub sampling: Sampling,
 }
 
 impl SelfPlay {
@@ -33,6 +34,59 @@ impl SelfPlay {
 
     pub fn default_cheap_visits(visits: u32) -> u32 {
         visits.min(100)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Sampling {
+    pub cheap_search_target_weight: f64,
+    pub reduce_visits: bool,
+    pub reduce_visits_threshold: f64,
+    pub reduce_visits_threshold_lookback: usize,
+    pub reduced_visits_min: u32,
+    pub reduced_visits_weight: f64,
+    pub policy_surprise_data_weight: f64,
+    pub value_surprise_data_weight: f64,
+    pub use_search_value_surprise: bool,
+}
+
+impl Sampling {
+    pub fn new(cheap_visits: u32) -> Self {
+        Self {
+            cheap_search_target_weight: 0.,
+            reduce_visits: true,
+            reduce_visits_threshold: 0.9,
+            reduce_visits_threshold_lookback: 3,
+            reduced_visits_min: cheap_visits,
+            reduced_visits_weight: 0.1,
+            policy_surprise_data_weight: 0.5,
+            value_surprise_data_weight: 0.1,
+            use_search_value_surprise: false,
+        }
+    }
+
+    fn validate(&self, visits: u32) -> Result<()> {
+        if !(0.0..1.).contains(&self.reduce_visits_threshold)
+            || self.reduce_visits_threshold_lookback == 0
+            || !(1..=visits).contains(&self.reduced_visits_min)
+        {
+            return Err("Visit reduction requires a threshold in [0,1), a positive lookback and a minimum between 1 and the full visit budget.".into());
+        }
+        if !(0.0..=1.).contains(&self.cheap_search_target_weight)
+            || !(0.0..=1.).contains(&self.reduced_visits_weight)
+        {
+            return Err("Cheap and reduced target weights must be in [0,1].".into());
+        }
+        let policy = self.policy_surprise_data_weight;
+        let value = self.value_surprise_data_weight;
+        if !(0.0..=1.).contains(&policy) || !(0.0..=1.).contains(&value) || policy + value > 1. {
+            return Err(
+                "Policy and value surprise weights must be nonnegative and sum to at most 1."
+                    .into(),
+            );
+        }
+        Ok(())
     }
 }
 
@@ -90,6 +144,7 @@ impl SearchPlan {
                 {
                     return Err("Invalid cheap search visits or probability.".into());
                 }
+                s.sampling.validate(s.visits)?;
                 s.exploration.validate()
             }
             Self::PairedMatch {
@@ -100,14 +155,10 @@ impl SearchPlan {
         }
     }
 
-    pub fn limit(self, full: bool) -> Result<Limit> {
+    pub fn match_limit(self) -> Result<Limit> {
         match self {
-            Self::SelfPlay(s) if full && s.cheap_probability < 1. => Ok(Limit::Visits(s.visits)),
-            Self::SelfPlay(s) if !full && s.cheap_probability > 0. => {
-                Ok(Limit::Visits(s.cheap_visits))
-            }
-            Self::PairedMatch { budget, .. } if full => Ok(budget),
-            _ => Err("Search mode disagrees with the plan.".into()),
+            Self::PairedMatch { budget, .. } => Ok(budget),
+            Self::SelfPlay(_) => Err("Expected a paired match.".into()),
         }
     }
 }

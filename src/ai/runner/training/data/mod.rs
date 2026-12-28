@@ -60,7 +60,8 @@ impl Records<'_> {
         let game = replay::decode(&r, self.model, teacher)?.game;
         let retained = Retained::tail(&game, rows.unwrap_or_else(|| r.samples()));
         let size = game.topology.vertices();
-        if !game.decisions.is_empty() {
+        // A pending draw may need a game with no rows left in the window.
+        if game.samples().len() > 0 {
             self.games.insert(id, game);
         }
         Game::metadata(id, r, raw.len(), size, retained)

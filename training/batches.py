@@ -102,7 +102,7 @@ class Batch:
             return pairwise_loss(output.pairwise_ahead, target)
         return losses["pairwiseAhead"]
 
-    def objective(self, output: Predictions, value_targets, ownership, policy_divisor, reference=None):
+    def objective(self, output: Predictions, value_targets, ownership, policy_divisor):
         losses = self.losses(output, policy_divisor)
         combined = losses["policy"] + ownership * losses["ownership"]
         if output.pairwise_ahead is not None:
@@ -112,11 +112,6 @@ class Batch:
             if head in losses:
                 combined = combined + losses[head]
         weights = self.weight
-        if reference is not None:
-            with torch.no_grad():
-                prior = self.log_probs(reference(*self.inputs))
-                divergence = self.reduce(self.target * (self.target.clamp_min(1e-12).log() - prior), self.sample)
-                weights = weights * (1 + divergence.clamp_min(0))
         loss = (combined * weights).sum() / weights.sum()
         sums = {key: (v.detach() * weights).sum() for key, v in losses.items()}
         return Objective(loss, sums, weights)

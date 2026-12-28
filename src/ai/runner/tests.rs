@@ -56,6 +56,91 @@ fn puct_defaults_follow_the_kind_of_search_and_overrides_travel_with_the_plan() 
 }
 
 #[test]
+fn selfplay_replays_the_adjusted_budget_and_rejects_invalid_sampling_settings() {
+    let plan::SearchPlan::SelfPlay(defaults) = game_options("selfplay --output unused").plan else {
+        unreachable!()
+    };
+    assert_eq!(
+        (
+            defaults.visits,
+            defaults.cheap_visits,
+            defaults.sampling.reduced_visits_min
+        ),
+        (600, 100, 100)
+    );
+    assert_eq!(defaults.cheap_probability, 0.75);
+    assert_eq!(
+        game_options("match --against random")
+            .plan
+            .match_limit()
+            .unwrap(),
+        plan::Limit::Visits(64)
+    );
+    let cmd = "selfplay --output unused --sizes 4 --visits 32 --cheap-visits 3 --model default --cheap-probability 0";
+    for invalid in [
+        "--reduce-visits-threshold 1",
+        "--reduce-visits-threshold-lookback 0",
+        "--reduced-visits-min 33",
+        "--reduced-visits-weight 1.1",
+        "--policy-surprise-data-weight 0.95",
+    ] {
+        assert!(game_options(&format!("{cmd} {invalid}")).prepare().is_err());
+    }
+    let options = game_options(&format!(
+        "{cmd} --reduce-visits-threshold 0 --reduce-visits-threshold-lookback 1"
+    ));
+    let mut game = run_builtin(&driver::Round::new(options).unwrap());
+    replay::validate(&game).unwrap();
+    let reduced = game
+        .events
+        .iter_mut()
+        .filter_map(record::Event::decision_mut)
+        .find_map(|d| match d {
+            record::Decision::Search {
+                full: true, added, ..
+            } if *added < 32 => Some(added),
+            _ => None,
+        })
+        .unwrap();
+    // Preserve the visit total so only checking the actual budget can catch it.
+    *reduced += 1;
+    game.visits[0] += 1;
+    assert!(replay::validate(&game)
+        .unwrap_err()
+        .contains("Incorrect search budget"));
+}
+
+#[test]
+fn sampled_copies_share_a_decision_and_keep_their_absolute_offsets() {
+    let options = game_options(
+        "selfplay --output unused --sizes 4 --games 1 --start-index 5 \
+        --visits 8 --cheap-visits 2 --cheap-probability 0.4 --opening 1",
+    );
+    let record = run_builtin(&driver::Round::new(options).unwrap());
+    let game = replay::Replay {
+        record: &record,
+        features: true,
+        learner: None,
+        teacher: None,
+        encoder: &encoding::EncoderArgs::default(),
+    }
+    .execute()
+    .unwrap()
+    .unwrap()
+    .game;
+    let events: Vec<_> = game.samples().map(|s| s.decision.event).collect();
+    let offset = events
+        .windows(2)
+        .position(|pair| pair[0] == pair[1])
+        .unwrap();
+    let first = game.sample(offset).unwrap();
+    let next = game.sample(offset + 1).unwrap();
+    assert!(std::ptr::eq(first.decision, next.decision));
+    assert_eq!(next.decision.event, events[offset]);
+    assert!(game.sample(events.len()).is_none());
+}
+
+#[test]
 fn training_uses_one_game_per_worker_unless_overridden() {
     for (flags, expected) in [
         ("--config run.json", 1),
@@ -107,6 +192,7 @@ fn resume_only_accepts_training_and_search_controls() {
         "--config run.json",
         "--ply-bound-by-num-node 2.5 3.5",
         "--past-occu 2",
+        "--optimizer sgd",
         "--value-targets blend",
         "--punish-early-resign",
         "--static-utility-multiplier 0",
@@ -120,13 +206,15 @@ fn resume_only_accepts_training_and_search_controls() {
         );
     }
     let args = "train --run saved --resume --training-batch 8 --saves-every 3 --lr 0.01 --root-noise-weight 0 --puct-log-growth-base 120 \
+                --reduce-visits false --value-surprise-data-weight 0.15 \
                 --min-rows 50 --taper-window-scale 300 --taper-window-exponent 0.5 --expand-window-per-row 0";
     let Command::Train(train) = Command::try_parse_from(args.split_whitespace()).unwrap() else {
         unreachable!()
     };
     let mut settings = json!({
         "encoderOptions":{"pastOccu":4,"nBound":81},
-        "search":{"visits":32,"puct":{"logGrowthCoeff":0.4},"exploration":{"rootNoiseWeight":0.25,"forcedPlayouts":2}},
+        "search":{"visits":32,"puct":{"logGrowthCoeff":0.4},"exploration":{"rootNoiseWeight":0.25,"forcedPlayouts":2},
+                  "sampling":{"reduceVisits":true,"policySurpriseDataWeight":0.4}},
         "training":{"valueTargets":"terminal"}
     });
     let mut expected = settings.clone();
@@ -139,6 +227,8 @@ fn resume_only_accepts_training_and_search_controls() {
     expected["training"]["expandWindowPerRow"] = json!(0.);
     expected["search"]["exploration"]["rootNoiseWeight"] = json!(0.);
     expected["search"]["puct"]["logGrowthBase"] = json!(120.);
+    expected["search"]["sampling"]["reduceVisits"] = json!(false);
+    expected["search"]["sampling"]["valueSurpriseDataWeight"] = json!(0.15);
     train.apply(&mut settings).unwrap();
     assert_eq!(settings, expected);
 }
@@ -240,6 +330,13 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
         .iter()
         .position(|event| event["rule"]["kind"] == "chance")
         .unwrap();
+    // A valid full search still needs an explicit count and sampling plan.
+    let mut decision = data["events"][multi]["trace"]["decision"].clone();
+    decision.as_object_mut().unwrap().remove("copies");
+    assert!(serde_json::from_value::<record::Decision>(decision).is_err());
+    let mut plan = data["plan"].clone();
+    plan.as_object_mut().unwrap().remove("sampling");
+    assert!(serde_json::from_value::<plan::SearchPlan>(plan).is_err());
     let corrupt = |edit: &dyn Fn(&mut Value)| {
         let mut value = data.clone();
         edit(&mut value);
@@ -254,6 +351,8 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     corrupt(&|r| r["events"][multi]["trace"]["path"][0] = json!(999999));
     corrupt(&|r| r["utilities"][0] = json!(0.25));
     corrupt(&|r| r["events"][multi]["trace"]["decision"]["pairwiseAhead"][0] = json!(1.5));
+    corrupt(&|r| r["events"][multi]["trace"]["decision"]["copies"] = json!(0));
+    corrupt(&|r| r["events"][multi]["trace"]["decision"]["copies"] = json!(u32::MAX));
     corrupt(&|r| {
         r["events"][multi]["trace"]["decision"]["policies"]
             .as_array_mut()

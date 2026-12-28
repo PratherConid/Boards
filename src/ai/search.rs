@@ -117,9 +117,14 @@ impl Search {
             let mut i = 0;
             let first = rollouts.root.select(&self.nodes, rollouts.rng, &self.puct);
             let mut advances = 0;
+            let mut need_prediction = self.visits() == 0;
             loop {
                 path.push(i);
                 let node = &self.nodes[i];
+                if need_prediction && advances == 0 && node.edges.len() > 1 {
+                    rollouts.root.initial_prediction(node);
+                    need_prediction = false;
+                }
                 let slot = if i == 0 {
                     first
                 } else {

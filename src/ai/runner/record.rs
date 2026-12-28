@@ -5,15 +5,15 @@ use super::{
     streams, Options,
 };
 use crate::{
-    ai::{model::EncoderOptions, selfplay::PolicyTargets, Evaluate, Utility},
+    ai::{model::EncoderOptions, selfplay::PolicyTargets, Evaluate},
     event::RuleEvent,
-    game::{Outcome, Position},
+    game::Outcome,
     Id, Result,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v12";
+pub const FORMAT: &str = "boards-selfplay-v13";
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 #[serde(tag = "mode", rename_all = "camelCase", deny_unknown_fields)]
@@ -33,15 +33,17 @@ pub enum Decision {
         /// Mean outcome predictions in game order, including cheap decisions.
         #[serde(rename = "pairwiseAhead")]
         pairwise_ahead: Vec<f32>,
-        /// Final policy per genuine choice, in played order. Cheap searches
-        /// and paired matches supply outcomes without any training rows.
+        /// Number of training copies of this decision. Zero for unselected
+        /// searches and paired matches, regardless of the visit budget.
+        copies: u32,
+        /// Store each genuine choice's policy once, only for selected decisions.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         policies: PolicyTargets,
     },
 }
 
 impl Decision {
-    /// Whether the full budget applied, and the visits spent on this turn.
+    /// Whether the full-search branch was chosen, and the actual visits spent.
     pub fn budget(&self) -> Option<(bool, u32)> {
         match self {
             Self::Search { full, added, .. } => Some((*full, *added)),
@@ -56,6 +58,13 @@ impl Decision {
             _ => &[],
         }
     }
+
+    pub fn copies(&self) -> usize {
+        match self {
+            Self::Search { copies, .. } => *copies as usize,
+            _ => 0,
+        }
+    }
 }
 
 /// The rule event is exactly what the interactive game tree stores.
@@ -65,6 +74,16 @@ pub struct Event {
     pub rule: RuleEvent,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trace: Option<MoveTrace>,
+}
+
+impl Event {
+    pub fn decision(&self) -> Option<&Decision> {
+        self.trace.as_ref().map(|trace| &trace.decision)
+    }
+
+    pub fn decision_mut(&mut self) -> Option<&mut Decision> {
+        self.trace.as_mut().map(|trace| &mut trace.decision)
+    }
 }
 
 #[derive(Serialize, Deserialize)]
@@ -193,28 +212,11 @@ impl Record {
         })
     }
 
-    pub fn complete<G: Evaluate>(
-        &mut self,
-        game: &G,
-        p: &Position<G::State>,
-        utility: &G::Utility,
-    ) -> Result<()> {
-        let result = p.result.as_ref().ok_or("Incomplete game.")?;
-        self.result = Some(result.clone());
-        self.utility = utility.settings();
-        self.utilities = utility.terminal(game, p, result).utilities;
-        let terminal = game.terminal_data(p);
-        self.ownership = terminal.ownership;
-        self.counts = terminal.counts;
-        self.plies = p.ply;
-        Ok(())
-    }
-
     pub fn samples(&self) -> usize {
         self.events
             .iter()
-            .filter_map(|e| e.trace.as_ref())
-            .map(|t| t.decision.policies().len())
+            .filter_map(Event::decision)
+            .map(|decision| decision.policies().len() * decision.copies())
             .sum()
     }
 

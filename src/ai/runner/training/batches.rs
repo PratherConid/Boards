@@ -3,7 +3,10 @@
 use super::{
     augmentation::Augmenter,
     data::{window::Window, Partition},
-    runner::{game_record::Pick, learner::TrainingBatch},
+    runner::{
+        game_record::{Pick, Sample},
+        learner::TrainingBatch,
+    },
     sampling::Draws,
     Result,
 };
@@ -14,38 +17,34 @@ pub enum Selection {
     Export,
 }
 
-impl Window<'_> {
-    pub(super) fn draw(
-        &self,
-        draws: &mut Draws,
+impl<'a> Draws<'a> {
+    pub(super) fn next_batch(
+        &mut self,
         count: usize,
         mut augmenter: Option<Augmenter>,
-    ) -> Result<TrainingBatch<'_>> {
+    ) -> Result<TrainingBatch<'a>> {
         let mut batch = TrainingBatch::default();
         let mut decisions = 0;
         for _ in 0..count {
-            let Some(draw) = draws.next() else {
+            let Some(sample) = self.next_sample()? else {
                 break;
             };
-            let game = self.record(draw.id)?;
-            let rows = game.picks(draw.index);
-            if !draws.accept(draw, rows.len()) {
-                break;
-            }
             if let Some(augmenter) = &mut augmenter {
-                batch
-                    .grid_transforms
-                    .extend(augmenter.for_decision(&game.topology, rows.len())?);
+                batch.grid_transforms.extend(
+                    augmenter.for_decision(&sample.game.topology, sample.decision.rows.len())?,
+                );
             }
             decisions += 1;
-            batch.rows.extend(rows);
+            batch.rows.extend(sample.picks());
         }
         if !batch.rows.is_empty() {
-            draws.batch(decisions, batch.rows.len());
+            self.record_batch(decisions, batch.rows.len());
         }
         Ok(batch)
     }
+}
 
+impl Window<'_> {
     pub fn visit(
         &self,
         selection: Selection,
@@ -66,8 +65,10 @@ impl Window<'_> {
         let mut batch = vec![];
         for item in self.games.iter().filter(|g| g.partition == Some(partition)) {
             let game = self.record(item.id)?;
-            let rows =
-                (item.retained.first_decision..game.decisions.len()).flat_map(|i| game.picks(i));
+            let rows = game
+                .samples()
+                .skip(item.retained.first_sample)
+                .flat_map(Sample::picks);
             for pick in rows {
                 batch.push(pick);
                 if batch.len() == limit {

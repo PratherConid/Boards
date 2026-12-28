@@ -2,9 +2,9 @@
 //! the run's settings, including during a resume without the original config.
 use super::{
     runner::{
-        cli::{fields, ExplorationArgs, GeneratorArgs, PuctArgs, UtilityArgs},
+        cli::{fields, ExplorationArgs, GeneratorArgs, PuctArgs, SamplingArgs, UtilityArgs},
         encoding::GoInputs,
-        learner::ValueTargets,
+        learner::{Optimizer, ValueTargets},
         runtime::Runtime,
     },
     Result,
@@ -60,6 +60,8 @@ pub struct Args {
     #[command(flatten)]
     exploration: Option<ExplorationArgs>,
     #[command(flatten)]
+    sampling: Option<SamplingArgs>,
+    #[command(flatten)]
     targets: Option<TargetArgs>,
     #[command(flatten)]
     utility: Option<UtilityArgs>,
@@ -95,15 +97,19 @@ struct TrainingArgs {
     #[arg(long, value_name = "N")]
     #[serde(skip_serializing_if = "Option::is_none")]
     saves_every: Option<std::num::NonZeroUsize>,
+    /// Optimizer for a new run. Defaults to SGD with momentum 0.9.
+    #[arg(long, value_enum, conflicts_with = "resume")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    optimizer: Option<Optimizer>,
     /// Learning rate for the next update. Decay continues from this rate.
     #[arg(long = "lr", value_name = "RATE")]
     #[serde(skip_serializing_if = "Option::is_none")]
     learning_rate: Option<f64>,
-    /// AdamW decay for weights, including convolution kernels and normalization scales (default 0.005).
+    /// Decay for weights, including convolution kernels and normalization scales.
     #[arg(long, value_name = "RATE")]
     #[serde(skip_serializing_if = "Option::is_none")]
     weight_decay: Option<f64>,
-    /// AdamW decay for additive biases (default 0).
+    /// Decay for additive biases (default 0).
     #[arg(long, value_name = "RATE")]
     #[serde(skip_serializing_if = "Option::is_none")]
     bias_decay: Option<f64>,
@@ -143,7 +149,7 @@ struct SearchArgs {
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     cheap_visits: Option<u32>,
-    /// Probability of a cheap search without a training row. Defaults to 0.75.
+    /// Probability of choosing the cheap visit budget. Defaults to 0.75.
     #[arg(long)]
     #[serde(skip_serializing_if = "Option::is_none")]
     cheap_probability: Option<f64>,
@@ -164,6 +170,7 @@ impl Args {
                 || self.search.is_some()
                 || self.puct.is_some()
                 || self.exploration.is_some()
+                || self.sampling.is_some()
                 || self.replay.is_some())
         {
             return Err(
@@ -199,6 +206,7 @@ impl Args {
         apply_group(settings, "search", &self.search)?;
         apply_group(&mut settings["search"], "puct", &self.puct)?;
         apply_group(&mut settings["search"], "exploration", &self.exploration)?;
+        apply_group(&mut settings["search"], "sampling", &self.sampling)?;
         apply_group(settings, "training", &self.targets)?;
         apply_group(settings, "training", &self.replay)?;
         apply_group(settings, "training", &self.training)

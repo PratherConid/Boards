@@ -1,5 +1,5 @@
-//! Rust chooses the examples and update schedule. Gradients, optimizer
-//! tensors and the reference network remain in the learner process.
+//! Rust chooses the examples and update schedule. Gradients and optimizer
+//! tensors remain in the learner process.
 use super::{
     batches::Selection,
     checkpoint,
@@ -72,7 +72,7 @@ impl State {
     }
 
     pub fn pending_game(&self) -> Option<usize> {
-        self.sampler.pending.as_ref().map(|draw| draw.id)
+        self.sampler.pending_game()
     }
 
     pub fn optimize(
@@ -89,12 +89,9 @@ impl State {
         let mut display = log.fitting(cfg, lr, self.samples, start);
         let mut steps = 0;
         while steps < cfg.steps {
-            let batch = window.draw(&mut draws, cfg.batch, settings.augmenter(self.steps)?)?;
+            let batch = draws.next_batch(cfg.batch, settings.augmenter(self.steps)?)?;
             if batch.rows.is_empty() {
                 break;
-            }
-            if steps == 0 && cfg.surprise {
-                learner.freeze(true)?;
             }
             learner.train_step(
                 &batch,
@@ -112,9 +109,6 @@ impl State {
         }
         let trained = steps > 0;
         if trained {
-            if cfg.surprise {
-                learner.freeze(false)?;
-            }
             self.learning_rate *= cfg.decay;
         }
         self.samples += draws.used;

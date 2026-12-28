@@ -69,6 +69,7 @@ class Runs(RunnerCase):
         self.assertEqual({f.name for f in run.iterdir()},
                          {"run.json", "metrics.jsonl", "trainer", "trajectories", "models"})
         fit = third["training"]
+        self.assertEqual(fit["learningRate"], metrics["learningRate"])
         self.assertEqual((fit["sampleLimit"], fit["samples"]), (9, 9))
         self.assertEqual(fit["averagedSteps"], fit["totalSteps"])
 
@@ -154,14 +155,17 @@ class Runs(RunnerCase):
             stats = attempt["runtime"]
             self.assertEqual((attempt["indices"], stats["carriedIn"], stats["inProgress"]),
                              (tasks, carried, live))
-            self.assertEqual((stats["plies"], stats["visits"], stats["samples"]), (2, [8], 2))
+            # Work counts when played. Samples count once the whole game is finalized.
+            self.assertEqual((stats["plies"], stats["visits"], stats["samples"]), (2, [8], 2 + carried - live))
         self.assertEqual(second["nextTask"], 3)
         self.assertEqual((third["games"], third["nextTask"]), (4, 4))
         self.assertEqual({p.name for p in (run / "trainer").iterdir()},
                          {"state.json", "model.pt", "optimizer.pt", ".writer.lock"})
 
     def test_repair_interrupted_out_of_order_collection(self):
-        run = self.train("repair", small_go(), "--saves-every", 1, "--min-rows", 100)
+        cfg = small_go()
+        cfg["training"]["decay"] = 0.9
+        run = self.train("repair", cfg, "--saves-every", 1, "--min-rows", 100)
         (self.base / "repair.json").unlink()
         manifest = load(run / "run.json")
         self.assertEqual(manifest["settings"]["training"]["savesEvery"], 1)
@@ -192,7 +196,7 @@ class Runs(RunnerCase):
         self.assertEqual((plan["startIndex"], plan["games"], plan["plan"]["visits"]), (4, 2, 7))
         training = second["training"]
         self.assertEqual(report_at(run, 1)["training"]["learningRate"], 0.01)
-        self.assertAlmostEqual(training["learningRate"], 0.01 * manifest["settings"]["training"]["decay"])
+        self.assertAlmostEqual(training["learningRate"], 0.01 * cfg["training"]["decay"])
         self.assertEqual((training["totalSteps"], training["samples"]), (2, 1))
         self.assertEqual(load(run / "run.json"), manifest)
         self.assertEqual(load(state)["iteration"], 2)

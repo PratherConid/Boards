@@ -49,7 +49,9 @@ def small_go(*, cnn=False):
     cfg["network"] = dict(kind=cfg["network"]["kind"], width=8, layers=1)
     if not cnn:
         cfg["encoderOptions"]["nBound"] = 81
-    cfg["search"] = dict(games=4, visits=4, cheapProbability=0)
+    # Window and recovery tests count exactly one copy per searched decision.
+    cfg["search"] = dict(games=4, visits=4, cheapProbability=0,
+                         sampling=dict(reduceVisits=False, policySurpriseDataWeight=0, valueSurpriseDataWeight=0))
     cfg["training"] = dict(steps=1, batch=2, minRows=6, samplesPerFresh=3,
                            ownership=0.2, valueTargets="separate",
                            gridAugmentation=dict(orientation=cnn, translation=cnn))

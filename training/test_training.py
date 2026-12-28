@@ -17,7 +17,7 @@ from batches import Batch
 from convolution import Residual, VertexMask, pooling_indices
 from grid_transform import transform_grid
 from networks import GraphNetwork
-from optimizer import adamw
+from optimizer import create_optimizer
 from portable import probe, sample
 from ports import input_names
 
@@ -25,7 +25,7 @@ from ports import input_names
 class Training(RunnerCase):
     def test_adamw_separates_weights_and_biases(self):
         model = torch.nn.Sequential(torch.nn.Conv2d(1, 2, 3), torch.nn.LayerNorm(2), torch.nn.Linear(2, 1))
-        optimizer = adamw(model, learning_rate=0.5, weight_decay=0.25, bias_decay=0.125)
+        optimizer = create_optimizer(model, "adamw", learning_rate=0.5, weight_decay=0.25, bias_decay=0.125)
         # Zero gradients isolate the decoupled decay, including for 1D normalization scales.
         for param in model.parameters():
             torch.nn.init.ones_(param)
@@ -34,6 +34,18 @@ class Training(RunnerCase):
         for layer in model:
             torch.testing.assert_close(layer.weight, torch.full_like(layer.weight, 0.875))
             torch.testing.assert_close(layer.bias, torch.full_like(layer.bias, 0.9375))
+
+    def test_sgd_accumulates_gradients_and_decay_in_momentum(self):
+        model = torch.nn.Linear(1, 1)
+        optimizer = create_optimizer(model, "sgd", learning_rate=0.1, weight_decay=0.25, bias_decay=0)
+        for param in model.parameters():
+            torch.nn.init.ones_(param)
+            param.grad = torch.ones_like(param)
+        optimizer.step()
+        # The second step keeps 90% of the first gradient and adds decay at the new weight.
+        optimizer.step()
+        self.assertAlmostEqual(model.weight.item(), 0.875 - 0.1 * (0.9 * 1.25 + 1 + 0.25 * 0.875))
+        self.assertAlmostEqual(model.bias.item(), 0.9 - 0.1 * (0.9 + 1))
 
     def test_mixed_graphs_are_independent_and_equivariant(self):
         layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
@@ -317,7 +329,7 @@ class Training(RunnerCase):
 
     def test_rust_selfplay_through_resident_pytorch(self):
         cfg = small_go()
-        cfg["training"]["weightDecay"] = 0.003
+        cfg["training"].update(optimizer="adamw", weightDecay=0.003)
         second = copy.deepcopy(cfg["sources"][0])
         second["gameConfigGenerator"]["board"]["source"] = "rectB(4, 5);"
         second["gameConfigGenerator"]["rules"]["turns"][0]["stones"] = [1, 2]
@@ -328,7 +340,8 @@ class Training(RunnerCase):
         cfg["encoderOptions"]["globalStoneBudget"] = [2, None]
         cfg["encoderOptions"]["pastAction"] = 5
         cfg["sources"].append(second)
-        run = self.train("resident", cfg, "--past-occu", 3, "--games-per-iteration", 6, "--bias-decay", 0.003)
+        run = self.train("resident", cfg, "--past-occu", 3, "--games-per-iteration", 6, "--bias-decay", 0.003,
+                         "--optimizer", "sgd")
         self.train("resident", None, "--past-occu", 2, error="--past-occu")
         first = metrics(run, 1)
         self.assertEqual(len(first["dataset"]["rows"]), 6)
@@ -340,8 +353,11 @@ class Training(RunnerCase):
                    "--nn-server-threads", 2, "--games-per-worker", 2, "--batch-mib", 1,
                    "--inference-timeout-ms", 60000, "--weight-decay", 0)
         optimizer = torch.load(run / "trainer/optimizer.pt", weights_only=True)["optimizer"]
+        settings = load(run / "run.json")["settings"]["training"]
+        self.assertEqual(settings["optimizer"], "sgd")
+        self.assertIn("momentum_buffer", next(iter(optimizer["state"].values())))
         self.assertEqual([g["weight_decay"] for g in optimizer["param_groups"]], [0, 0.003])
-        self.assertEqual(load(run / "run.json")["settings"]["training"]["weightDecay"], 0.003)
+        self.assertEqual(settings["weightDecay"], 0.003)
         report = metrics(run, 2)["collection"]
         attempt, = report["attempts"]
         # Two slots can finish on the last ply or leave one more game live.

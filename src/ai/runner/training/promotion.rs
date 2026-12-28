@@ -63,7 +63,7 @@ impl super::Play<'_> {
         let mut promoted = true;
         let stage = tempfile::tempdir_in(&folder)?;
         for plan in gate.plans() {
-            let (key, amount) = match plan.limit(true)? {
+            let (key, amount) = match plan.match_limit()? {
                 Limit::Visits(n) => ("visits", u64::from(n)),
                 Limit::TimeMs(ms) => ("ms", ms),
             };

@@ -5,6 +5,7 @@ use super::{
         window::{Mode, Window},
         Game, Partition,
     },
+    runner::game_record::Sample,
     settings::{SampleBy, Training},
     Result,
 };
@@ -15,9 +16,9 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 
 #[derive(Serialize, Deserialize)]
-pub struct Draw {
-    pub id: usize,
-    pub index: usize,
+struct Draw {
+    id: usize,
+    index: usize,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -26,11 +27,15 @@ pub struct State {
     /// Sum of min(fresh training rows, target window rows) across collections.
     rated_rows: usize,
     blocked: usize,
-    pub(super) pending: Option<Draw>,
+    pending: Option<Draw>,
     pub decisions: usize,
 }
 
 impl State {
+    pub fn pending_game(&self) -> Option<usize> {
+        self.pending.as_ref().map(|draw| draw.id)
+    }
+
     pub fn new(seed: u64) -> Self {
         Self {
             rng: seed,
@@ -98,13 +103,14 @@ impl<'a> Population<'a> {
         };
         Some(Draw {
             id: game.id,
-            index: game.retained.first_decision + offset,
+            index: game.retained.first_sample + offset,
         })
     }
 }
 
 pub struct Draws<'a> {
     state: &'a mut State,
+    window: &'a Window<'a>,
     population: Population<'a>,
     waiting: bool,
     pub limit: usize,
@@ -117,7 +123,7 @@ pub struct Draws<'a> {
 }
 
 impl<'a> Draws<'a> {
-    pub fn new(state: &'a mut State, window: &Window<'a>, training: &Training) -> Result<Self> {
+    pub fn new(state: &'a mut State, window: &'a Window<'a>, training: &Training) -> Result<Self> {
         let rate = training.samples_per_fresh;
         let data = &window.dataset;
         let waiting = window.mode == Mode::Collecting;
@@ -136,6 +142,7 @@ impl<'a> Draws<'a> {
         };
         Ok(Self {
             state,
+            window,
             population: Population::new(window.games, training.sample_by),
             waiting,
             limit,
@@ -148,7 +155,7 @@ impl<'a> Draws<'a> {
         })
     }
 
-    pub fn next(&mut self) -> Option<Draw> {
+    fn next_draw(&mut self) -> Option<Draw> {
         if self.used == self.limit || self.deferred > 0 {
             return None;
         }
@@ -161,20 +168,30 @@ impl<'a> Draws<'a> {
         Some(draw)
     }
 
-    pub fn accept(&mut self, draw: Draw, rows: usize) -> bool {
+    /// Defer a whole sample if its prefixes exceed the remaining row allowance.
+    pub(super) fn next_sample(&mut self) -> Result<Option<Sample<'a>>> {
+        let Some(draw) = self.next_draw() else {
+            return Ok(None);
+        };
+        let sample = self
+            .window
+            .record(draw.id)?
+            .sample(draw.index)
+            .ok_or_else(|| format!("Missing sample {} in game {}.", draw.index, draw.id))?;
+        let rows = sample.decision.rows.len();
         if rows > self.limit - self.used {
             self.state.pending = Some(draw);
             self.deferred = rows;
-            return false;
+            return Ok(None);
         }
         self.state.decisions += 1;
-        self.unique.insert((draw.id, draw.index));
+        self.unique.insert((draw.id, sample.decision.event));
         self.decisions += 1;
         self.used += rows;
-        true
+        Ok(Some(sample))
     }
 
-    pub fn batch(&mut self, decisions: usize, rows: usize) {
+    pub(super) fn record_batch(&mut self, decisions: usize, rows: usize) {
         *self.batches.entry((decisions, rows)).or_default() += 1;
     }
 

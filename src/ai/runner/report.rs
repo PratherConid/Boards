@@ -6,7 +6,6 @@ use serde_json::{json, Value};
 
 pub(super) struct Start {
     plies: usize,
-    samples: usize,
     visits: Vec<u64>,
 }
 
@@ -14,7 +13,6 @@ impl Start {
     pub fn at(record: &Record) -> Self {
         Self {
             plies: record.plies,
-            samples: record.samples(),
             visits: record.visits.clone(),
         }
     }
@@ -42,7 +40,6 @@ impl Totals {
     }
 
     pub fn add(&mut self, record: &mut Record, start: Start) -> Result<()> {
-        self.samples += record.samples() - start.samples;
         self.plies += record.plies - start.plies;
         for (k, latency) in record.latency_us.iter_mut().enumerate() {
             self.visits[k] += record.visits[k] - start.visits[k];
@@ -50,6 +47,9 @@ impl Totals {
             self.latency[k].append(latency);
         }
         if record.result.is_some() {
+            // All sample counts become final together, even for a game that
+            // was parked across several collections.
+            self.samples += record.samples();
             self.games += 1;
             if record.plan.paired() {
                 if let Some(winner) = record.winning_player()? {

@@ -2,12 +2,15 @@
 
 import json
 
-from test_support import RunnerCase, lines, load, save, small_go, trajectory
+from test_support import RunnerCase, lines, load, metrics, save, small_go, trajectory
 
 
 class Targets(RunnerCase):
     def test_search_settings_are_saved_and_checked(self):
-        run = self.train("settings", small_go(), "--root-noise-weight", 0, "--full-visits", 21,
+        config = small_go()
+        config["search"]["sampling"] = dict(reducedVisitsMin=3, reduceVisitsThresholdLookback=1)
+        run = self.train("settings", config, "--root-noise-weight", 0, "--full-visits", 21,
+                         "--min-rows", 1, "--policy-surprise-data-weight", 0.6, "--use-search-value-surprise",
                          "--forced-playouts", 1.5, "--value-targets", "blend", "--policy-log-factor", 4.5,
                          "--punish-early-resign", "--static-utility-multiplier", 0.25)
         cfg = load(run / "run.json")["settings"]
@@ -17,7 +20,13 @@ class Targets(RunnerCase):
         self.assertEqual(search["exploration"]["forcedPlayouts"], 1.5)
         self.assertEqual(cfg["training"]["policyLogFactor"], 4.5)
         self.assertFalse(cfg["network"]["temporal"])
-        record = lines(trajectory(run, 1))[0]
+        games = lines(trajectory(run, 1))
+        record = games[0]
+        data = metrics(run, 1)["dataset"]
+        samples = [sum(d["copies"] * len(d.get("policies", [])) for e in game["events"]
+                       if (d := e.get("trace", {}).get("decision", {})).get("mode") == "search") for game in games]
+        self.assertEqual(data["rows"], samples)
+        self.assertEqual(sum(samples), data["summary"]["rows"])
         self.assertEqual(record["utility"], {"punishEarlyResign": True, "staticUtilityMultiplier": 0.25})
         self.assertEqual(cfg["utility"], record["utility"])
         self.assertEqual(load(run / "run.json")["spec"]["utility"], record["utility"])
@@ -33,6 +42,11 @@ class Targets(RunnerCase):
         plan = record["plan"]
         self.assertEqual(plan["kind"], "selfPlay")
         self.assertEqual(plan["exploration"], search["exploration"])
+        self.assertEqual(plan["sampling"], search["sampling"])
+        self.assertEqual(plan["sampling"]["reducedVisitsMin"], 3)
+        self.assertEqual(plan["sampling"]["policySurpriseDataWeight"], 0.6)
+        self.assertEqual(plan["sampling"]["valueSurpriseDataWeight"], 0.1)
+        self.assertTrue(plan["sampling"]["useSearchValueSurprise"])
         self.train("settings", None, "--min-rows", 0, error="--min-rows")
         self.train("invalid", small_go(), "--root-noise-concentration", 0, error="concentration")
         self.train("invalid", small_go(), "--policy-log-factor", 1, error="policyLogFactor")
@@ -74,9 +88,9 @@ class Targets(RunnerCase):
             save(path, game)
             self.invoke("replay", "--input", path, error="contradict")
 
-    def test_cheap_searches_advance_horizons_without_policy_rows(self):
+    def test_unselected_searches_advance_horizons_once_regardless_of_copies(self):
         path = self.base / "game.jsonl"
-        self.invoke("selfplay", "--output", path, "--sizes", 4, "--games", 1, "--visits", 8,
+        self.invoke("selfplay", "--output", path, "--sizes", 4, "--games", 1, "--start-index", 5, "--visits", 8,
                     "--cheap-visits", 2, "--cheap-probability", 0.4, "--opening", 1)
         game = load(path)
         decoded = json.loads(self.invoke("replay", "--input", path, "--features"))
@@ -84,9 +98,12 @@ class Targets(RunnerCase):
                     if "trace" in e and e["trace"]["decision"]["mode"] == "search"}
         cheap = {i for i, d in searched.items() if not d["full"]}
         self.assertTrue(cheap)
+        self.assertTrue(any(searched[i]["copies"] > 1 for i in cheap))
+        self.assertTrue(any(d["copies"] == 0 for d in searched.values()))
         self.assertTrue(all(d["inherited"] == 0 for d in searched.values()))
-        self.assertTrue(all("policies" not in searched[i] for i in cheap))
+        self.assertTrue(all(("policies" in d) == (d["copies"] > 0) for d in searched.values()))
         rows = [(node, policy) for node, decision in searched.items()
+                for _ in range(decision["copies"])
                 for policy in decision.get("policies", [])]
         self.assertTrue(rows)
         self.assertEqual(decoded["samples"], len(rows))

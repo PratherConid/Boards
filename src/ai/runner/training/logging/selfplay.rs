@@ -27,6 +27,7 @@ impl Log {
                 "Self-play   target={total} games   teacher={model}   visits full={} cheap={} ({:.1}% cheap)",
                 p.visits, p.cheap_visits, 100. * p.cheap_probability
             ));
+            self.line(format_args!("Self-play sampling   {}", json!(p.sampling)));
         }
         if recovered > 0 {
             self.line(format_args!(

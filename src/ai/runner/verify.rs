@@ -1,6 +1,10 @@
 //! Validate each policy against the legal choices at the played prefix.
 //! Root search statistics have already served their purpose at this point.
-use super::record::{Decision, Event, Record, Teacher};
+use super::{
+    plan::SearchPlan,
+    record::{Decision, Event, Record, Teacher},
+    weighting::CopyBudget,
+};
 use crate::{
     ai::{Evaluate, Forecast, Utility},
     event::RuleEvent,
@@ -14,6 +18,7 @@ pub struct Audit<'a, G: Evaluate> {
     objectives: Vec<G::Utility>,
     searches: Vec<u64>,
     visits: Vec<u64>,
+    copies: CopyBudget,
 }
 
 impl<'a, G: Evaluate> Audit<'a, G> {
@@ -40,6 +45,7 @@ impl<'a, G: Evaluate> Audit<'a, G> {
             objectives,
             searches: vec![0; record.teachers.len()],
             visits: vec![0; record.teachers.len()],
+            copies: CopyBudget::new(record.events.len()),
         })
     }
 
@@ -70,8 +76,9 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                 if choice.r#move != *r#move {
                     return Err("Selection path and structured move disagree.".into());
                 }
-                let labelled = self.decision(game, p, node, &trace.decision, &choice)?;
+                let labelled = !trace.decision.policies().is_empty();
                 let mut policies = trace.decision.policies().iter();
+                let mut has_choice = false;
                 for (step, selected) in path.iter().enumerate() {
                     let draft = &path[..step];
                     let (legal, _) = game.inspect(p, draft).into_actions(game.info());
@@ -79,7 +86,11 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                         .iter()
                         .position(|id| id == selected)
                         .ok_or("Illegal step in recorded path.")?;
-                    if labelled && legal.len() > 1 {
+                    if legal.len() == 1 {
+                        continue;
+                    }
+                    has_choice = true;
+                    if labelled {
                         let policy = policies.next().ok_or("Missing policy target.")?;
                         validate_policy(policy, legal.len(), slot)?;
                         visit(draft, legal, policy)?;
@@ -88,6 +99,7 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                 if policies.next().is_some() {
                     return Err("Unexpected policy target.".into());
                 }
+                self.decision(game, p, node, &trace.decision, &choice, has_choice)?;
             }
             (RuleEvent::Move { .. }, None) | (_, Some(_)) => {
                 return Err("Missing or unexpected move trace.".into())
@@ -106,7 +118,8 @@ impl<'a, G: Evaluate> Audit<'a, G> {
         node: usize,
         decision: &Decision,
         choice: &Choice,
-    ) -> Result<bool> {
+        has_choice: bool,
+    ) -> Result<()> {
         let r = self.record;
         let training = !r.plan.paired();
         let k = r.seat_players[p.actor.index()];
@@ -137,11 +150,19 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                     Decision::Search {
                         inherited,
                         pairwise_ahead,
+                        copies,
+                        policies,
                         ..
                     },
                 ) => {
                     if training && *inherited != 0 {
                         return Err("Incorrect search budget.".into());
+                    }
+                    if !training && *copies != 0 {
+                        return Err("A match cannot supply training samples.".into());
+                    }
+                    if (*copies == 0) != policies.is_empty() {
+                        return Err("Training sample count and policy targets disagree.".into());
                     }
                     let estimate = self.objectives[k].project(
                         game,
@@ -155,15 +176,22 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                 _ => return Err("Decision does not match the recorded player.".into()),
             }
             let (full, added) = decision.budget().ok_or("Missing search details.")?;
-            r.plan.limit(full)?.check_visits(added)?;
+            let turn = r.turn(node, full)?;
+            turn.limit.check_visits(added)?;
             self.searches[k] += 1;
             self.visits[k] += u64::from(added);
-            return Ok(training && full);
+            if let SearchPlan::SelfPlay(plan) = r.plan {
+                if has_choice {
+                    plan.sampling
+                        .check_copies(turn.weight, decision.copies(), &mut self.copies)?;
+                }
+            }
+            return Ok(());
         };
         if *decision != expected {
             return Err("Incorrect decision mode.".into());
         }
-        Ok(false)
+        Ok(())
     }
 }
 

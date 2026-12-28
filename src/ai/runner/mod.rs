@@ -1,6 +1,7 @@
 //! Self-play and paired evaluation. Each worker owns its rules,
 //! sampler and trees. Neural services queue one observation per request.
 mod branch;
+mod budget;
 mod cli;
 mod decision;
 mod driver;
@@ -28,6 +29,7 @@ mod streams;
 mod tests;
 mod training;
 mod verify;
+mod weighting;
 mod worker;
 
 use super::{Contract, Evaluate, GameConfigMatcher, ModelSpec, Registry};

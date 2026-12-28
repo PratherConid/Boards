@@ -141,7 +141,8 @@ fn write_summary(
         }
         let mut features = vec![];
         let mut temporal = vec![vec![]; horizons().len()];
-        for decision in &decoded.game.decisions {
+        for sample in decoded.game.samples() {
+            let decision = sample.decision;
             for row in &decision.rows {
                 features.push(&row.features);
                 policies.push(&row.policy);

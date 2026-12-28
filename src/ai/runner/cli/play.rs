@@ -5,7 +5,7 @@ use super::super::{
     external::Program,
     lineup::UNIFORM,
     options::Tasks,
-    plan::{Limit, SearchPlan, SelfPlay},
+    plan::{Limit, Sampling, SearchPlan, SelfPlay},
     runtime::Runtime,
     schedule::Pool,
     service::PlayerSpec,
@@ -225,6 +225,7 @@ impl Games {
 }
 
 #[derive(Args)]
+#[command(mut_arg("visits", |a| a.default_value("600")))]
 pub struct Selfplay {
     /// New JSONL file for completed games.
     #[arg(long, value_name = "FILE")]
@@ -238,7 +239,7 @@ pub struct Selfplay {
     /// Visits for a cheap search. Defaults to 100, capped at the full budget.
     #[arg(long)]
     cheap_visits: Option<u32>,
-    /// Probability of a cheap search without a training row.
+    /// Probability of choosing the cheap visit budget.
     #[arg(long, default_value_t = SelfPlay::DEFAULT_CHEAP_PROBABILITY)]
     cheap_probability: f64,
     #[command(flatten)]
@@ -247,16 +248,20 @@ pub struct Selfplay {
     inputs: Inputs,
     #[command(flatten)]
     exploration: Option<ExplorationArgs>,
+    #[command(flatten)]
+    sampling: Option<super::SamplingArgs>,
 }
 
 impl Selfplay {
     pub fn options(self) -> Result<Options> {
         let visits = self.common.visits;
+        let cheap_visits = self
+            .cheap_visits
+            .unwrap_or_else(|| SelfPlay::default_cheap_visits(visits));
         let plan = SearchPlan::SelfPlay(SelfPlay {
             visits,
-            cheap_visits: self
-                .cheap_visits
-                .unwrap_or_else(|| SelfPlay::default_cheap_visits(visits)),
+            cheap_visits,
+            sampling: with_overrides(Sampling::new(cheap_visits), &self.sampling)?,
             cheap_probability: self.cheap_probability,
             opening: self.opening,
             puct: with_overrides(Puct::SELF_PLAY, &self.common.puct)?,

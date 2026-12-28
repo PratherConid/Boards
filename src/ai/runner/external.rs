@@ -26,7 +26,7 @@ impl Program {
         match self {
             Self::KataGo(program) => Ok(Box::new(program.start(
                 super::project_root(),
-                o.plan.limit(true)?,
+                o.plan.match_limit()?,
                 limits.capacity,
                 limits.batch_size,
                 o.runtime.inference_timeout_ms,

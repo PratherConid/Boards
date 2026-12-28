@@ -7,6 +7,7 @@ use super::{
     record::{Decision, Event, MoveTrace, Record},
     sources::{Opening, Setup},
     streams::Streams,
+    weighting::Candidates,
 };
 use crate::{
     ai::{Evaluate, Registry, Utility},
@@ -61,6 +62,7 @@ struct State<G: Evaluate> {
     registry: Registry<G>,
     position: Position<G::State>,
     utility: G::Utility,
+    candidates: Candidates,
     streams: Streams,
     open_rng: Sampler,
     chance_rng: Sampler,
@@ -106,6 +108,7 @@ impl GameOperation for Start<'_> {
             registry,
             position,
             utility,
+            candidates: Candidates::default(),
             open_rng: streams.shared("opening"),
             chance_rng: streams.shared("chance"),
             streams,
@@ -122,8 +125,7 @@ impl<G: Evaluate> Play for State<G> {
                 .await
                 .map_err(|e| record.origin.failure(record.seed.value(), e))?;
             if finished {
-                record
-                    .complete(&self.game, &self.position, &self.utility)
+                self.finish(&mut record)
                     .map_err(|e| record.origin.failure(record.seed.value(), e))?;
                 Ok(End::Finished(record))
             } else {
@@ -138,6 +140,26 @@ impl<G: Evaluate> Play for State<G> {
 }
 
 impl<G: Evaluate> State<G> {
+    fn finish(self, record: &mut Record) -> Result<()> {
+        let p = &self.position;
+        let result = p.result.as_ref().ok_or("Incomplete game.")?;
+        let estimate = self.utility.terminal(&self.game, p, result);
+        let terminal = self.game.terminal_data(p);
+        record.result = Some(result.clone());
+        record.utility = self.utility.settings();
+        record.utilities = estimate.utilities;
+        record.ownership = terminal.ownership;
+        record.counts = terminal.counts;
+        record.plies = p.ply;
+        self.candidates.finish(
+            record,
+            self.game.info().board.len(),
+            &estimate.pairwise_ahead,
+            &mut self.streams.shared("sample-counts"),
+        );
+        Ok(())
+    }
+
     async fn play(&mut self, record: &mut Record, round: &Round) -> Result<bool> {
         let game = &self.game;
         let position = &mut self.position;
@@ -185,7 +207,7 @@ impl<G: Evaluate> State<G> {
                         Some(recovery) => (recovery, Decision::Recovery),
                         None => {
                             strategies[k]
-                                .choose(game, position, streams, record)
+                                .choose(game, position, streams, record, &mut self.candidates)
                                 .await?
                         }
                     }

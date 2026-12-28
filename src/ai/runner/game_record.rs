@@ -10,10 +10,15 @@ pub struct GameRecord {
     pub score_scale: f32,
     /// Final comparisons, utilities and scores are always in fixed seat order.
     pub terminal: Estimate,
-    pub decisions: Vec<Decision>,
+    decisions: Vec<Decision>,
+    /// One index per sampled copy. Even highly surprising moves share all
+    /// feature tensors, temporal targets and policies across their copies.
+    sample_indices: Vec<usize>,
 }
 
 pub struct Decision {
+    /// Identifies the move within this game, including games with several moves per ply.
+    pub event: usize,
     pub rows: Box<[Row]>,
     pub temporal: Box<[f32]>,
     pub phase: usize,
@@ -31,16 +36,26 @@ pub struct Row {
     pub policy: Box<[(usize, f32)]>,
 }
 
-struct Horizon {
+pub(super) struct Horizon {
     now: f64,
     future: Vec<f64>,
 }
 
 impl Horizon {
-    fn observe(&mut self, values: &[f32]) {
+    pub(super) fn new(sites: usize, coefficient: f64, terminal: &[f32]) -> Self {
+        Self {
+            now: 1. / (1. + sites as f64 * coefficient),
+            future: terminal.iter().copied().map(f64::from).collect(),
+        }
+    }
+
+    /// Walk backward from the final result, one completed search at a time.
+    pub(super) fn observe(&mut self, values: &[f32]) -> &[f64] {
+        debug_assert_eq!(self.future.len(), values.len());
         for (target, &value) in self.future.iter_mut().zip(values) {
             *target += self.now * (f64::from(value) - *target);
         }
+        &self.future
     }
 }
 
@@ -57,18 +72,11 @@ impl GameRecord {
         let sites = topology.vertices();
         let mut horizons: Vec<_> = crate::ai::ports::horizons()
             .iter()
-            .map(|(_, k)| Horizon {
-                now: 1. / (1. + sites as f64 * k),
-                future: terminal
-                    .pairwise_ahead
-                    .iter()
-                    .copied()
-                    .map(f64::from)
-                    .collect(),
-            })
+            .map(|(_, k)| Horizon::new(sites, *k, &terminal.pairwise_ahead))
             .collect();
         let mut decisions = Vec::with_capacity(groups.len());
-        let mut groups = groups.into_iter().rev().peekable();
+        let mut sample_indices = Vec::with_capacity(groups.len());
+        let mut groups = groups.into_iter().enumerate().rev().peekable();
         let total = record.searches.iter().sum::<u64>() as usize;
         let mut turn = total;
         for (node, event) in record.events.iter().enumerate().rev() {
@@ -77,8 +85,7 @@ impl GameRecord {
             if groups.peek().is_none() {
                 break;
             }
-            let Some(SearchDecision::Search { pairwise_ahead, .. }) =
-                event.trace.as_ref().map(|t| &t.decision)
+            let Some(decision @ SearchDecision::Search { pairwise_ahead, .. }) = event.decision()
             else {
                 continue;
             };
@@ -86,13 +93,15 @@ impl GameRecord {
             for h in &mut horizons {
                 h.observe(pairwise_ahead);
             }
-            if let Some((_, rows)) = groups.next_if(|(index, _)| *index == node) {
+            if let Some((index, (_, rows))) = groups.next_if(|(_, (event, _))| *event == node) {
+                sample_indices.extend(std::iter::repeat_n(index, decision.copies()));
                 let temporal = horizons
                     .iter()
                     .flat_map(|h| &h.future)
                     .map(|&v| v as f32)
                     .collect();
                 decisions.push(Decision {
+                    event: node,
                     rows: rows.into_boxed_slice(),
                     temporal,
                     // Center each decision in its third of the searched continuation.
@@ -102,6 +111,7 @@ impl GameRecord {
         }
         debug_assert!(groups.next().is_none());
         decisions.reverse();
+        sample_indices.reverse();
         let owner = record
             .ownership
             .as_ref()
@@ -113,15 +123,34 @@ impl GameRecord {
             score_scale,
             terminal,
             decisions,
+            sample_indices,
         }
     }
 
-    /// A decision is sampled as a whole, even when its prefixes occupy
-    /// several rows. Only these indices are copied into the minibatch.
-    pub fn picks<'a>(&'a self, decision: usize) -> impl ExactSizeIterator<Item = Pick<'a>> + 'a {
-        (0..self.decisions[decision].rows.len()).map(move |row| Pick {
+    /// A saved draw addresses one copy in the complete game, even after eviction.
+    pub fn sample(&self, index: usize) -> Option<Sample<'_>> {
+        self.samples().nth(index)
+    }
+
+    pub fn samples(&self) -> impl DoubleEndedIterator<Item = Sample<'_>> + ExactSizeIterator {
+        self.sample_indices.iter().map(|&i| Sample {
             game: self,
-            decision,
+            decision: &self.decisions[i],
+        })
+    }
+}
+
+/// One sampled copy. All its prefixes share the same decision and game.
+pub struct Sample<'a> {
+    pub game: &'a GameRecord,
+    pub decision: &'a Decision,
+}
+
+impl<'a> Sample<'a> {
+    pub fn picks(self) -> impl ExactSizeIterator<Item = Pick<'a>> {
+        self.decision.rows.iter().map(move |row| Pick {
+            game: self.game,
+            decision: self.decision,
             row,
         })
     }
@@ -130,16 +159,6 @@ impl GameRecord {
 /// A batch borrows finalized records for the duration of the fit.
 pub struct Pick<'a> {
     pub game: &'a GameRecord,
-    decision: usize,
-    row: usize,
-}
-
-impl Pick<'_> {
-    pub fn decision(&self) -> &Decision {
-        &self.game.decisions[self.decision]
-    }
-
-    pub fn row(&self) -> &Row {
-        &self.decision().rows[self.row]
-    }
+    pub decision: &'a Decision,
+    pub row: &'a Row,
 }

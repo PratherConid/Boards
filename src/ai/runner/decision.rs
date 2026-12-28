@@ -5,6 +5,7 @@ use super::{
     plan::SearchPlan,
     record::{Decision, Record},
     streams::Streams,
+    weighting::Candidates,
 };
 use crate::{
     ai::{scorer::Scorer, search::Rollouts, selfplay::TrainingRoot, Evaluate, MoveSampler, Search},
@@ -37,6 +38,7 @@ impl<G: Evaluate> Strategy<'_, G> {
         p: &Position<G::State>,
         streams: &Streams,
         record: &mut Record,
+        candidates: &mut Candidates,
     ) -> Result<(Choice, Decision)> {
         let start = Instant::now();
         let (choice, decision) = match self {
@@ -50,7 +52,7 @@ impl<G: Evaluate> Strategy<'_, G> {
                 Decision::Sample,
             ),
             Self::Mcts { evaluator, tree } => {
-                search(game, p, tree, evaluator, streams, record).await?
+                search(game, p, tree, evaluator, streams, record, candidates).await?
             }
             Self::External(player) => {
                 let turn = external::Turn {
@@ -58,6 +60,7 @@ impl<G: Evaluate> Strategy<'_, G> {
                     history: &mut record.events.iter().map(|event| &event.rule),
                 };
                 let mut reply = player.choose(turn).await?;
+                record.plan.match_limit()?.check_visits(reply.visits)?;
                 reply.selections.push(game.info().finish());
                 let choice = game.decode(p, &reply.selections).map_err(|e| {
                     format!(
@@ -73,8 +76,7 @@ impl<G: Evaluate> Strategy<'_, G> {
                 )
             }
         };
-        if let Some((full, visits)) = decision.budget() {
-            record.plan.limit(full)?.check_visits(visits)?;
+        if let Some((_, visits)) = decision.budget() {
             record.searched(record.seat_players[p.actor.index()], visits, start);
         }
         Ok((choice, decision))
@@ -88,6 +90,7 @@ async fn search<G: Evaluate>(
     evaluator: &mut Scorer<G>,
     streams: &Streams,
     record: &Record,
+    candidates: &mut Candidates,
 ) -> Result<(Choice, Decision)> {
     let node = record.events.len();
     let id = Id::from(node);
@@ -96,17 +99,18 @@ async fn search<G: Evaluate>(
         SearchPlan::SelfPlay(s) => streams.game("budget", node).fraction() >= s.cheap_probability,
         SearchPlan::PairedMatch { .. } => true,
     };
-    let budget = plan.limit(full)?.budget();
+    let turn = record.turn(node, full)?;
+    let budget = turn.limit.budget();
     let mut rng = streams.game("search", node);
     let finish = game.info().finish();
 
     tree.start(game, id, p, &[], plan.puct(), evaluator).await?;
     let inherited = tree.visits();
-    let (choice, policies) = if let SearchPlan::SelfPlay(s) = plan {
+    let choice = if let SearchPlan::SelfPlay(s) = plan {
         let root = TrainingRoot::start(
             tree,
             &s.exploration,
-            full,
+            full || turn.weight > 0.,
             p.ply,
             game.info().board.len(),
             &mut streams.game("exploration", node),
@@ -120,14 +124,15 @@ async fn search<G: Evaluate>(
         let play = rollouts
             .root
             .finish(tree, game, p, &mut streams.game("sampling", node))?;
-        (play.choice, play.policies)
+        candidates.push(node, turn.weight, play)
     } else {
         tree.run(game, p, &mut Rollouts::new(budget, &mut rng), evaluator)
             .await?;
-        (tree.candidates(finish)?[0].choice.clone(), vec![])
+        tree.candidates(finish)?[0].choice.clone()
     };
 
     let added = tree.visits() - inherited;
+    turn.limit.check_visits(added)?;
     let pairwise_ahead = tree.nodes[0].estimate.pairwise_ahead.clone();
     if !plan.paired() {
         // Only paired matches promote search statistics across moves.
@@ -140,7 +145,8 @@ async fn search<G: Evaluate>(
             inherited,
             added,
             pairwise_ahead,
-            policies,
+            copies: 0,
+            policies: vec![],
         },
     ))
 }

@@ -94,16 +94,16 @@
     "minRows": 2048,
     "samplesPerFresh": 4,
     "sampleBy": "decision",
-    "validation": 0,
+    "validation": 0.05,
     "ownership": 1,
     "valueTargets": "blend",
     "gridAugmentation": {
       "orientation": true,
       "translation": true
     },
-    "learningRate": 0.001,
-    "decay": 0.998,
-    "weightDecay": 0.005,
+    "optimizer": "sgd",
+    "learningRate": 0.00384,
+    "weightDecay": 0.00003,
     "biasDecay": 0
   },
   "evaluation": null

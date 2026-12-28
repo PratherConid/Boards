@@ -22,8 +22,8 @@ pub(super) fn append(
         let mut base = 0;
         for (i, pick) in picks.iter().enumerate() {
             let n = pick.game.topology.vertices();
-            let decision = pick.decision();
-            let policy = pick.row().policy.as_ref();
+            let decision = pick.decision;
+            let policy = pick.row.policy.as_ref();
             match port.name.as_str() {
                 "legal" => {
                     for &(action, _) in policy {

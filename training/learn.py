@@ -64,8 +64,6 @@ class Session:
             return learner.restore(**args)
         if op == "save_state":
             return learner.save_state(**args)
-        if op == "freeze":
-            return learner.freeze(**args)
         if op == "metrics":
             return learner.metrics(**args)
         if op == "train_step":

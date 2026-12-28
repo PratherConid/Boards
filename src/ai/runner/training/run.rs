@@ -97,6 +97,7 @@ fn create(session: Session, spec: &Value, contract: &Contract, cfg: &Settings) -
         Init {
             spec,
             seed: cfg.model_seed,
+            optimizer: cfg.training.optimizer,
             learning_rate: cfg.training.learning_rate,
             weight_decay: cfg.training.weight_decay,
             bias_decay: cfg.training.bias_decay,

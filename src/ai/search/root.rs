@@ -4,6 +4,10 @@ use crate::ai::{tree::Node, Budget, Puct};
 use crate::game::Sampler;
 
 pub trait RootPolicy {
+    /// The first choice in a move can follow one or more forced actions.
+    /// Observe its prediction before any backup replaces it with a search mean.
+    fn initial_prediction(&mut self, _node: &Node) {}
+
     fn select(&self, nodes: &[Node], rng: &mut Sampler, puct: &Puct) -> usize {
         nodes[0].select(nodes, rng, puct, true)
     }

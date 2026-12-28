@@ -101,8 +101,10 @@ impl Log {
             json!(cfg.training.value_targets), cfg.training.policy_log_factor, cfg.training.ownership
         ));
         self.line(format_args!(
-            "AdamW   weight decay={}   bias decay={}",
-            cfg.training.weight_decay, cfg.training.bias_decay
+            "Optimizer   kind={}   weight decay={}   bias decay={}",
+            json!(cfg.training.optimizer),
+            cfg.training.weight_decay,
+            cfg.training.bias_decay
         ));
         self.line(format_args!(
             "Keep exports every {} iterations and at iteration {}",

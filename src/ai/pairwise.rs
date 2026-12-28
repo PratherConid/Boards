@@ -28,6 +28,18 @@ pub fn count(seats: usize) -> usize {
     seats * (seats - 1) / 2
 }
 
+/// Mean win-minus-loss against all other seats, in fixed seat order.
+/// This excludes any score term a game may use in its search utility.
+pub fn advantages(seats: usize, probabilities: &[f32]) -> Vec<f32> {
+    let mut values = vec![0.; seats];
+    for ((a, b), row) in pairs(seats).zip(probabilities.as_chunks::<3>().0) {
+        let margin = (row[0] - row[2]) / (seats - 1) as f32;
+        values[a] += margin;
+        values[b] -= margin;
+    }
+    values
+}
+
 /// Allow float32 roundoff from softmax and incremental search means.
 pub fn validate(probabilities: &[f32], pairs: usize) -> Result<()> {
     let (rows, rest) = probabilities.as_chunks::<3>();

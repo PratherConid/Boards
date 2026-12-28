@@ -1,6 +1,7 @@
 //! Coverage is measured on the same finalized probabilities the learner sees.
 use super::super::runner::{
     game_record::Row,
+    plan::SearchPlan,
     record::{Decision, Record},
 };
 use super::{Game, Partition};
@@ -47,10 +48,19 @@ pub fn event_counts(game: &Record) -> BTreeMap<String, usize> {
     let mut add = |name: &str| *counts.entry(name.to_owned()).or_default() += 1;
     let mut cheap = false;
     for event in &game.events {
-        match event.trace.as_ref().map(|t| &t.decision) {
-            Some(Decision::Search { full, policies, .. }) => {
+        match event.decision() {
+            Some(Decision::Search {
+                full,
+                added,
+                copies,
+                policies,
+                ..
+            }) => {
                 if *full {
                     add("full");
+                    if matches!(game.plan, SearchPlan::SelfPlay(plan) if *added < plan.visits) {
+                        add("reduced");
+                    }
                     if policies.is_empty() {
                         add("fullWithoutRows");
                     }
@@ -59,6 +69,12 @@ pub fn event_counts(game: &Record) -> BTreeMap<String, usize> {
                     }
                 } else {
                     add("cheap");
+                    if !policies.is_empty() {
+                        add("cheapWithRows");
+                    }
+                }
+                if *copies > 1 {
+                    add("repeated");
                 }
                 cheap = !*full;
             }
