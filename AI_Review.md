@@ -75,9 +75,9 @@ Validation games use the [same sampling rules](training/Readme.md#visit-reductio
 
 ### Six policy predictions from two stored targets
 
-KataGo’s version 15 example uses [current and next-turn policies](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/dataio/trainingwrite.cpp#L1170-L1176) for [two direct and two softened predictions](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L637-L695), plus [two optimistic predictions](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L707-L774) that reweight the current policy. For Boards the first question is which turn supplies the second target.
+KataGo’s version 15 example uses [current and next-turn policies](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/dataio/trainingwrite.cpp#L1170-L1176) for [two direct and two softened predictions](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L637-L695), plus [two optimistic predictions](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L707-L774) that reweight the current policy. Boards can optionally predict [the next K non-forced actions](training/Readme.md#future-actions). Each target is a one-hot label for the action played, with zeros for missing steps.
 
-The next selection might only choose a color. The next decision might belong to the same seat, and a chance event can intervene. For an opponent-policy experiment, specify whose next searched decision to use, retain that decision’s legal mask and give the auxiliary loss zero weight when the target is absent.
+A future choice may select a color within the current move or belong to the same seat after a chance event. For an opponent-policy experiment, specify whose next searched decision to use, retain that decision’s legal mask and give the auxiliary loss zero weight when the target is absent.
 
 ## Openings and replay
 

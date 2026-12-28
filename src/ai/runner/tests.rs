@@ -119,7 +119,7 @@ fn sampled_copies_share_a_decision_and_keep_their_absolute_offsets() {
     let record = run_builtin(&driver::Round::new(options).unwrap());
     let game = replay::Replay {
         record: &record,
-        features: Some(&crate::ai::targets::AuxiliaryHeads::requested(
+        collect: replay::Collect::Features(&crate::ai::targets::AuxiliaryHeads::requested(
             &Default::default(),
         )),
         learner: None,
@@ -194,6 +194,7 @@ fn resume_only_accepts_training_and_search_controls() {
         "--config run.json",
         "--ply-bound-by-num-node 2.5 3.5",
         "--past-occu 2",
+        "--future-actions 3",
         "--optimizer sgd",
         "--value-targets blend",
         "--punish-early-resign",

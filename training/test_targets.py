@@ -6,6 +6,23 @@ from test_support import RunnerCase, lines, load, metrics, save, small_go, traje
 
 
 class Targets(RunnerCase):
+    def test_future_actions_skip_chance_but_keep_optional_finish_without_an_encoder(self):
+        source, path = self.base / "quantum.json", self.base / "game.jsonl"
+        save(source, dict(game="quantum-go", board=dict(kind="cleg", source="rectB(3,3);", sampling="fixed", seed=1),
+                          rules=dict(groupSizes=[1, 2], touchAutocollapse=False, resolution="random")))
+        self.invoke("selfplay", "--config", source, "--output", path, "--games", 1, "--visits", 4,
+                    "--cheap-probability", 0, "--reduce-visits", "false",
+                    "--policy-surprise-data-weight", 0, "--value-surprise-data-weight", 0)
+        events = load(path)["events"]
+        self.assertTrue(any(e["rule"]["kind"] == "chance" for e in events))
+        # This game can finish a group after one site or choose a second
+        # site. After two sites the trailing Finish is compulsory.
+        choices = [a for e in events if "trace" in e for a in e["trace"]["path"][:2]]
+        self.assertIn(9, choices)
+        rows = json.loads(self.invoke("replay", "--input", path, "--future-actions", 1))["futureActions"]
+        for row, action in zip(rows, choices[1:] + [None], strict=True):
+            self.assertEqual(row, [[int(i == action) for i in range(10)]])
+
     def test_future_boards_and_seat_scores_use_the_whole_played_line(self):
         source, path = self.base / "go.json", self.base / "game.jsonl"
         game = small_go()["sources"][0]["gameConfigGenerator"]
@@ -18,7 +35,14 @@ class Targets(RunnerCase):
                     "--policy-surprise-data-weight", 0, "--value-surprise-data-weight", 0)
         record = load(path)
         searches = [e["trace"]["decision"] for e in record["events"]]
-        data = json.loads(self.invoke("replay", "--input", path, "--features"))
+        data = json.loads(self.invoke("replay", "--input", path, "--features", "--future-actions", 2))
+        # One choice of site, one of color, then a forced Finish. From
+        # the second row the next site is already the first future action.
+        first, second, third = [e["trace"]["path"] for e in record["events"][:3]]
+        for targets, expected in zip(data["futureActions"][:2],
+                                     ((first[1], second[0]), (second[0], third[0])), strict=True):
+            for vector, action in zip(targets, expected, strict=True):
+                self.assertEqual(vector, [int(i == action) for i in range(49 + 3)])
         # The first move has two rows. Look ahead by plies, then compare
         # with an independently encoded observation, including captures.
         inputs = data["contract"]["layout"]["inputs"]["vertex"]
@@ -64,7 +88,7 @@ class Targets(RunnerCase):
         self.assertNotIn("scoreRadius", cfg["network"])
         decoded = json.loads(self.invoke("replay", "--input", trajectory(run, 1), "--features",
                                          "--learner", run / "run.json").splitlines()[0])
-        self.assertFalse({"temporalScores", "futureOccupancy", "varianceTime"} & decoded.keys())
+        self.assertFalse({"futureActions", "temporalScores", "futureOccupancy", "varianceTime"} & decoded.keys())
         games = lines(trajectory(run, 1))
         record = games[0]
         data = metrics(run, 1)["dataset"]
@@ -140,7 +164,9 @@ class Targets(RunnerCase):
         self.invoke("selfplay", "--output", path, "--sizes", 4, "--games", 1, "--start-index", 5, "--visits", 8,
                     "--cheap-visits", 2, "--cheap-probability", 0.4, "--opening", 1)
         game = load(path)
-        decoded = json.loads(self.invoke("replay", "--input", path, "--features"))
+        decoded = json.loads(self.invoke("replay", "--input", path, "--features", "--future-actions", 4))
+        actions_only = json.loads(self.invoke("replay", "--input", path, "--future-actions", 4))
+        self.assertEqual(actions_only["futureActions"], decoded["futureActions"])
         searched = {i: e["trace"]["decision"] for i, e in enumerate(game["events"])
                     if "trace" in e and e["trace"]["decision"]["mode"] == "search"}
         cheap = {i for i, d in searched.items() if not d["full"]}
@@ -154,6 +180,12 @@ class Targets(RunnerCase):
                 for policy in decision.get("policies", [])]
         self.assertTrue(rows)
         self.assertEqual(decoded["samples"], len(rows))
+        # This 4x4 game includes an unsampled choice of vertex 13, three
+        # copies of one row, vertex zero, a forced pass and two forced sites.
+        expected = [[13, 12, 4, 8], [4, 8, 7, 0]] + [[8, 7, 0, 2]] * 3 + [[7, 0, 2], [2], [], []]
+        for targets, actions in zip(decoded["futureActions"], expected, strict=True):
+            padded = actions + [None] * (4 - len(actions))
+            self.assertEqual(targets, [[int(i == a) for i in range(17)] for a in padded])
         # Reconstruct all three probabilities in a fixed order even when the actor changes.
         result = game["utilities"][0]
         final = [int(result == v) for v in (1, 0, -1)]

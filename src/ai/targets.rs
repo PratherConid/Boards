@@ -12,6 +12,42 @@ struct Lookahead {
     weight: f64,
 }
 
+/// A count shares KataGo's 0.15 reply-policy weight across the horizons.
+/// Resolve once so the model only needs the length and the learner gets
+/// one coefficient per offset, including for explicitly weighted runs.
+fn future_action_weights<'de, D: serde::Deserializer<'de>>(
+    input: D,
+) -> std::result::Result<Vec<f64>, D::Error> {
+    #[derive(Deserialize)]
+    #[serde(untagged)]
+    enum Horizons {
+        Count(usize),
+        Weights(Vec<f64>),
+    }
+    use serde::de::Error;
+    const INVALID: &str =
+        "futureActions needs a nonnegative count or a list of positive loss weights.";
+    Ok(
+        match Horizons::deserialize(input).map_err(|_| D::Error::custom(INVALID))? {
+            Horizons::Count(0) => vec![],
+            Horizons::Count(k) => {
+                let mut weights = Vec::new();
+                weights
+                    .try_reserve_exact(k)
+                    .map_err(|_| D::Error::custom("Cannot allocate futureActions weights."))?;
+                weights.resize(k, 0.15 / k as f64);
+                weights
+            }
+            Horizons::Weights(weights) => {
+                if weights.iter().any(|w| !w.is_finite() || *w <= 0.) {
+                    return Err(D::Error::custom(INVALID));
+                }
+                weights
+            }
+        },
+    )
+}
+
 #[derive(Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 struct Huber {
@@ -37,6 +73,8 @@ impl Default for Huber {
 #[derive(Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct AuxiliaryTargets {
+    #[serde(deserialize_with = "future_action_weights")]
+    future_actions: Vec<f64>,
     future_position: Vec<Lookahead>,
     temporal_score: f64,
     short_score_error: f64,
@@ -53,6 +91,7 @@ pub struct AuxiliaryTargets {
 impl Default for AuxiliaryTargets {
     fn default() -> Self {
         Self {
+            future_actions: vec![],
             future_position: vec![
                 Lookahead {
                     plies: 8,
@@ -126,6 +165,7 @@ pub fn default_horizons() -> [f64; 3] {
 pub struct AuxiliaryHeads {
     pub horizons: [f64; 3],
     pub temporal: bool,
+    pub future_actions: usize,
     pub future_plies: Vec<usize>,
     pub temporal_score: bool,
     pub short_score_error: bool,
@@ -142,6 +182,7 @@ impl AuxiliaryHeads {
         Self {
             horizons: default_horizons(),
             temporal: true,
+            future_actions: w.future_actions.len(),
             future_plies: w.future_position.iter().map(|x| x.plies).collect(),
             temporal_score,
             short_score_error: temporal_score && w.short_score_error > 0.,

@@ -56,13 +56,15 @@ impl<'a, G: Evaluate> Audit<'a, G> {
         Ok(())
     }
 
+    /// Visit every non-forced action once, even if the search was not sampled.
+    /// Only sampled searches supply a policy for the prefix.
     pub fn advance(
         &mut self,
         game: &G,
         p: &Position<G::State>,
         node: usize,
         event: &Event,
-        mut visit: impl FnMut(&[usize], Vec<usize>, &[f32]) -> Result<()>,
+        mut visit: impl FnMut(&[usize], usize, Vec<usize>, Option<&[f32]>) -> Result<()>,
     ) -> Result<Position<G::State>> {
         let applied = event.rule.apply(game, p, None)?;
         match (&event.rule, &event.trace) {
@@ -90,11 +92,14 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                         continue;
                     }
                     has_choice = true;
-                    if labelled {
+                    let policy = if labelled {
                         let policy = policies.next().ok_or("Missing policy target.")?;
                         validate_policy(policy, legal.len(), slot)?;
-                        visit(draft, legal, policy)?;
-                    }
+                        Some(policy.as_ref())
+                    } else {
+                        None
+                    };
+                    visit(draft, *selected, legal, policy)?;
                 }
                 if policies.next().is_some() {
                     return Err("Unexpected policy target.".into());

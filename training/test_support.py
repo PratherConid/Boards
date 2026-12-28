@@ -38,6 +38,11 @@ def save(path, data):
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
+def heads(**enabled):
+    return dict(temporal=False, futurePlies=[], futureActions=0, scoreDistribution=False, scoreStdev=False,
+                temporalScore=False, shortScoreError=False, shortValueError=False, varianceTime=False) | enabled
+
+
 def small_go(*, cnn=False):
     cfg = load(ROOT / "training" / ("go-cnn-run.json" if cnn else "go-run.json"))
     generator = load(ROOT / "training/go.json")

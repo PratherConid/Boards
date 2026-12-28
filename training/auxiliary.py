@@ -4,6 +4,7 @@ import torch
 import torch.nn.functional as F
 
 from ports import HORIZONS
+from score_distribution import bin_centers
 
 SHORT = HORIZONS.index("valueShort")
 
@@ -22,8 +23,13 @@ def future_position(pred, cells, graph, sizes, lookaheads):
     return torch.zeros_like(sizes).scatter_add_(0, graph, by_site) / sizes.sqrt()
 
 
-def auxiliary_losses(batch, aux, cfg):
+def auxiliary_losses(batch, output, cfg, policy_divisor):
+    aux = output.auxiliary
     losses = {}
+    if aux.future_actions is not None:
+        losses["futureActions"] = batch.future_action_loss(
+            aux.future_actions, output.extras.shape[1], cfg["futureActions"]
+        ) / policy_divisor
     if aux.future is not None:
         losses["futurePosition"] = future_position(aux.future, batch.future, batch.graph, batch.sizes,
                                                    cfg["futurePosition"])
@@ -46,10 +52,8 @@ def auxiliary_losses(batch, aux, cfg):
 
 def score_distribution(scores, bins):
     """Interpolate between half-point centers. The two end bins include the tails."""
-    index = torch.arange(bins, device=scores.device, dtype=scores.dtype)
-    centers = index - (bins - 1) / 2
-    location = (scores.unsqueeze(-1) + (bins - 1) / 2).clamp(0, bins - 1)
-    distance = index - location
+    centers = bin_centers(bins, device=scores.device, dtype=scores.dtype)
+    distance = centers - scores.unsqueeze(-1).clamp(centers[0], centers[-1])
     return centers, (1 - distance.abs()).relu(), (1 + distance).clamp(0, 1)
 
 
@@ -63,11 +67,11 @@ def score_losses(pred, scores, scored, temporal, has_temporal, cfg):
             residual = pred.temporal[:, SHORT].detach() - temporal[:, SHORT]
             squared = residual.square() + 1e-4
             losses["shortScoreError"] = valid[:, SHORT] * huber(cfg, "shortScoreError", pred.short_error, squared).mean(-1)
-    if pred.distribution is None:
+    log_probs = pred.log_probs
+    if log_probs is None:
         return losses
 
-    centers, pdf, cdf = score_distribution(scores, pred.distribution.shape[-1])
-    log_probs = pred.distribution.log_softmax(-1)
+    centers, pdf, cdf = score_distribution(scores, log_probs.shape[-1])
     probs = log_probs.exp()
     if cfg["scorePDF"]:
         losses["scorePDF"] = cfg["scorePDF"] * scored * -(pdf * log_probs).sum(-1).mean(-1)

@@ -1,24 +1,27 @@
 """Shared supervised heads and the smaller set served to search."""
 
-from math import prod
 from typing import NamedTuple
 
 import torch
 from torch import Tensor, nn
 import torch.nn.functional as F
 
+from layers import projection
 from ports import HORIZONS
+from policy import Policy
+from score_distribution import ScoreMixture
 
 
 class ScorePredictions(NamedTuple):
     """One set of predictions per scoring seat in game order."""
     temporal: Tensor | None
-    distribution: Tensor | None
+    log_probs: Tensor | None
     stdev: Tensor | None
     short_error: Tensor | None
 
 
 class Auxiliary(NamedTuple):
+    future_actions: Tensor | None
     future: Tensor | None
     ownership: Tensor | None
     temporal: Tensor | None
@@ -47,10 +50,6 @@ class Predictions(NamedTuple):
         return outputs
 
 
-def projection(width, *shape):
-    return nn.Sequential(nn.Linear(width, prod(shape)), nn.Unflatten(1, shape))
-
-
 class Positive(torch.autograd.Function):
     """KataGo's positive outputs keep a gradient even far below zero."""
 
@@ -75,7 +74,10 @@ class ScoreHeads(nn.Module):
         width, heads = cfg["width"], cfg["heads"]
         self.scales = cfg["headScales"]
         self.temporal = projection(width, len(HORIZONS), seats) if heads["temporalScore"] else None
-        self.distribution = projection(width, seats, 2 * cfg["scoreRadius"]) if heads["scoreDistribution"] else None
+        self.distribution = None
+        if heads["scoreDistribution"]:
+            self.distribution = ScoreMixture(width, seats, radius=cfg["scoreRadius"],
+                                             channels=cfg["scoreChannels"], components=cfg["scoreComponents"])
         self.stdev = nn.Linear(width, seats) if heads["scoreStdev"] else None
         self.short_error = nn.Linear(width, seats) if heads["shortScoreError"] else None
 
@@ -107,8 +109,9 @@ class TrainingHeads(nn.Module):
         self.scores = (ScoreHeads(cfg, len(outputs["scores"]))
                        if heads["temporalScore"] or heads["scoreDistribution"] else None)
 
-    def forward(self, board, vertices, ownership, temporal):
+    def forward(self, board, vertices, ownership, temporal, future_actions):
         return Auxiliary(
+            future_actions,
             self.future(vertices).tanh() if self.future is not None else None,
             self.ownership(vertices) if ownership and self.ownership is not None else None,
             temporal,
@@ -136,7 +139,7 @@ class BoardHeads(nn.Module):
             self.board_features = nn.Sequential(nn.Linear(pooled_width, width), nn.ReLU())
         self.auxiliary = TrainingHeads(cfg, outputs)
 
-    def forward(self, board, vertices, sites, extras, sizes, *, supervised, ownership):
+    def forward(self, board, vertices, policy: Policy, sizes, *, supervised, ownership):
         if self.board_features is not None:
             board = self.board_features(board)
         ranks = self.pairwise_ahead(board) if self.pairwise_ahead is not None else None
@@ -144,5 +147,5 @@ class BoardHeads(nn.Module):
         utilities = self.utilities(board) if self.utilities is not None else None
         # Learn points per real vertex, then expose totals in the game's units.
         scores = self.scores(board) * sizes if self.scores is not None else None
-        aux = self.auxiliary(board, vertices, ownership, temporal) if supervised else None
-        return Predictions(sites, extras, ranks, utilities, scores, aux)
+        aux = self.auxiliary(board, vertices, ownership, temporal, policy.future) if supervised else None
+        return Predictions(policy.sites, policy.extras, ranks, utilities, scores, aux)

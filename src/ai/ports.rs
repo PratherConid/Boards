@@ -58,6 +58,7 @@ impl Ports {
             layout: &model.layout,
             grid: model.grid.as_ref().map(|g| g.shape()).transpose()?,
             lookaheads: 0,
+            future_actions: 0,
         };
         let mut inputs: Vec<_> = schema.common.iter().collect();
         if model.grid.is_some() {
@@ -87,6 +88,7 @@ pub(super) fn supervision(
         layout: &model.layout,
         grid: None,
         lookaheads: heads.future_plies.len(),
+        future_actions: heads.future_actions,
     };
     let mut labels = dimensions.with_heads(&SCHEMA.supervision)?;
     labels.retain(|p| match p.name.as_str() {
@@ -107,6 +109,7 @@ struct Dimensions<'a> {
     layout: &'a Layout,
     grid: Option<Shape>,
     lookaheads: usize,
+    future_actions: usize,
 }
 
 impl Dimensions<'_> {
@@ -125,6 +128,7 @@ impl Dimensions<'_> {
                     "outputs.scores" => layout.outputs.scores.len(),
                     "horizons" => SCHEMA.horizons.len(),
                     "lookaheads" => self.lookaheads,
+                    "futureActions" => self.future_actions,
                     "cells" => self.grid.ok_or("Missing grid")?.cells,
                     "channels" => self.grid.ok_or("Missing grid")?.channels,
                     _ => return Err(format!("Unknown dimension {field}")),

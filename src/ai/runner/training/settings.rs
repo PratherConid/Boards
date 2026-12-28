@@ -336,6 +336,7 @@ fn training_defaults_do_not_depend_on_iteration_size() {
     assert_eq!(t.separate_value_weights, [0.25; 4]);
     assert_eq!(t.temporal_horizons, [0.176, 0.056, 0.016]);
     let heads = AuxiliaryHeads::requested(t.auxiliary_targets.as_ref().unwrap());
+    assert_eq!(heads.future_actions, 0);
     assert_eq!(heads.future_plies, [8, 32]);
     assert!(heads.temporal_score && heads.score_distribution && heads.variance_time);
     assert!(!t.grid_augmentation.enabled());

@@ -39,8 +39,18 @@ def _point(spec):
     return Pointwise(layout, spec["network"])
 
 
+def _quarter_width(width):
+    return max(1, (width + 2) // 4)
+
+
+def _policy_channels(network):
+    channels = network.get("policyChannels", _quarter_width(network["width"]))
+    positive(policyChannels=channels)
+    return channels
+
+
 def _graph_settings(network, grid):
-    net = fields(network, ("kind", "width", "layers"))
+    net = fields(network, ("kind", "width", "layers"), policyChannels=_policy_channels(network))
     positive(layers=net["layers"])
     return net
 
@@ -53,14 +63,14 @@ def _graph(spec):
 def _cnn_settings(network, grid):
     width = network["width"]
     layers = network.get("layers", max(grid["sideLens"]))
-    positive(width=width, layers=layers)
+    positive(layers=layers)
     blocks = network.get("globalPoolingBlocks", (layers + 1) // 3)
     if type(blocks) is not int or not 0 <= blocks <= layers:
         raise ValueError(f"Expected globalPoolingBlocks to be an integer from 0 to {layers}")
     if blocks and width < 2:
         raise ValueError("Global pooling needs width of at least 2. Set globalPoolingBlocks to 0 for width 1.")
-    default_channels = max(1, (width + 2) // 4) if blocks else 0
-    net = fields(network, ("kind",), width=width, layers=layers, kernelSize=3,
+    default_channels = _quarter_width(width) if blocks else 0
+    net = fields(network, ("kind", "width"), layers=layers, kernelSize=3, policyChannels=_policy_channels(network),
                  globalPoolingBlocks=blocks, globalPoolingChannels=default_channels)
     channels = net["globalPoolingChannels"]
     minimum = 1 if blocks else 0
@@ -95,15 +105,18 @@ def resolve(network, grid, *, ownership, heads, future_colors, score_board_size=
     """Resolve architecture parameters against the requested input and output heads."""
     network = network.copy()
     network.setdefault("width", 128)
+    positive(width=network["width"])
     arch = architecture(network)
     if arch.uses_grid != (grid is not None):
         raise ValueError("Network and input layout disagree")
-    # One point per bin plus KataGo's 60 points of headroom on either side.
-    # Only games with point totals provide a bound.
-    radius = None
+    # Only games with point totals provide a bound. At width 128 the
+    # defaults match KataGo b10c128's 64 channels and six components.
+    histogram = {}
     if score_board_size is not None:
-        radius = network.pop("scoreRadius", score_board_size + 60)
-        positive(scoreRadius=radius)
+        histogram = dict(scoreRadius=network.pop("scoreRadius", score_board_size + 60),
+                         scoreChannels=network.pop("scoreChannels", (network["width"] + 1) // 2),
+                         scoreComponents=network.pop("scoreComponents", 6))
+        positive(**histogram)
     scales = network.pop("headScales", {})
     if not isinstance(scales, dict):
         raise ValueError("network.headScales must be an object")
@@ -122,10 +135,9 @@ def resolve(network, grid, *, ownership, heads, future_colors, score_board_size=
         positive(futureColors=future_colors)
         settings["futureColors"] = future_colors
     if heads["scoreDistribution"]:
-        if radius is None:
+        if not histogram:
             raise ValueError("The game does not provide score targets")
-        settings["scoreRadius"] = radius
-    positive(width=settings["width"])
+        settings.update(histogram)
     return settings
 
 

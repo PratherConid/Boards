@@ -36,6 +36,16 @@ def pairwise_loss(prediction, target, *, relative=False):
     return terms.sum(dim=-1).mean(dim=-1)
 
 
+def action_log_probs(logits, boards, count):
+    """Log softmax per board and policy column, without padding mixed-size boards."""
+    index = boards[:, None].expand_as(logits)
+    maxima = logits.new_full((count, logits.shape[1]), -torch.inf)
+    maxima.scatter_reduce_(0, index, logits.detach(), "amax")
+    centered = logits - maxima[boards]
+    totals = torch.zeros_like(maxima).scatter_add_(0, index, centered.exp())
+    return centered - totals.log()[boards]
+
+
 class Batch:
     def __init__(self, inputs, labels):
         self.inputs = tuple(inputs.values())
@@ -55,6 +65,7 @@ class Batch:
         self.temporal_scores = labels.get("temporalScores")
         self.has_temporal_scores = labels.get("hasTemporalScores")
         self.variance_time = labels.get("varianceTime")
+        self.future_actions = labels.get("futureActions")
         self.future = labels.get("futureOccupancy")
         self.owner = labels["owner"]
 
@@ -64,11 +75,17 @@ class Batch:
     def log_probs(self, output):
         sites, extras = output[:2]
         legal = torch.cat((sites, extras.flatten())).index_select(0, self.legal)
-        maxima = legal.new_full((self.count,), -torch.inf)
-        maxima.scatter_reduce_(0, self.sample, legal.detach(), "amax")
-        centered = legal - maxima[self.sample]
-        normalizer = self.reduce(centered.exp(), self.sample).log()
-        return centered - normalizer[self.sample]
+        return action_log_probs(legal[:, None], self.sample, self.count).squeeze(1)
+
+    def future_action_loss(self, logits, extras, weights):
+        # Future choices can be illegal now. Normalize over every vertex and
+        # extra action of this board, independently at each future offset.
+        owners = torch.arange(self.count, device=logits.device).repeat_interleave(extras)
+        log_probs = action_log_probs(logits, torch.cat((self.graph, owners)), self.count)
+        # The wire stores a one-based index per one-hot vector. Index zero
+        # selects a constant zero, exactly the loss of an all-zero target.
+        selected = F.pad(log_probs, (0, 0, 1, 0)).gather(0, self.future_actions)
+        return -sum(w * p for w, p in zip(weights, selected.unbind(1), strict=True))
 
     def losses(self, output: Predictions, cfg: LossConfig, *, validation=False):
         aux = output.auxiliary
@@ -110,7 +127,7 @@ class Batch:
                 targets = self.pairwise_ahead.unsqueeze(1).expand_as(aux.temporal)
                 final = pairwise_loss(aux.temporal, targets)
                 losses.update((name + "Final", err) for name, err in zip(HORIZONS, final.unbind(1), strict=True))
-        losses.update(auxiliary_losses(self, aux, cfg.auxiliary_targets))
+        losses.update(auxiliary_losses(self, output, cfg.auxiliary_targets, policy_divisor))
         return losses
 
     def pairwise_objective(self, output, losses, cfg):

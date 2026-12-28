@@ -24,18 +24,30 @@ pub(super) fn append(
             let n = pick.game.topology.vertices();
             let decision = pick.decision;
             let policy = pick.row.policy.as_ref();
+            let packed = |action: usize| -> Result<i64> {
+                if action < n {
+                    Ok((base + action) as i64)
+                } else if action - n < extras {
+                    Ok((counts.vertices + i * extras + (action - n)) as i64)
+                } else {
+                    Err("Target action exceeds the policy layout.".into())
+                }
+            };
             match port.name.as_str() {
                 "legal" => {
                     for &(action, _) in policy {
-                        let index = if action < n {
-                            base + action
-                        } else if action - n < extras {
-                            counts.vertices + i * extras + (action - n)
-                        } else {
-                            return Err("Target action exceeds the policy layout.".into());
-                        };
-                        buffer.extend((index as i64).to_le_bytes());
+                        buffer.extend(packed(action)?.to_le_bytes());
                     }
+                }
+                "futureActions" => {
+                    // Sparse one-hot target. Index zero means an all-zero
+                    // vector, so even the first site's index is shifted by one.
+                    let k = port.dims[0];
+                    let actions = pick.future_actions(k);
+                    for &action in actions {
+                        buffer.extend((packed(action)? + 1).to_le_bytes());
+                    }
+                    buffer.resize(buffer.len() + 8 * (k - actions.len()), 0);
                 }
                 "sample" => buffer
                     .extend(std::iter::repeat_n((i as i64).to_le_bytes(), policy.len()).flatten()),

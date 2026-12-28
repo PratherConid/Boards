@@ -1,15 +1,11 @@
 """The training and self-play networks."""
 
 import torch
-from torch import Tensor, nn
+from torch import nn
 
 from outputs import BoardHeads
-
-
-def sum_rows(rows: Tensor, index: Tensor, like: Tensor) -> Tensor:
-    """One row for every destination, including those with no incoming edges."""
-    dest = rows.new_zeros((like.shape[0], rows.shape[1]))
-    return dest.scatter_add(0, index[:, None].expand_as(rows), rows)
+from policy import FutureActions, Policy, PolicyHead
+from pooling import GraphPool, sum_rows
 
 
 def vertex_inputs(nodes, context, graph):
@@ -25,16 +21,14 @@ class Pointwise(nn.Module):
         width = cfg["width"]
         self.hidden = nn.Linear(len(inputs["vertex"]) + len(inputs["global"]), width)
         self.policy = nn.Linear(width, 1, bias=False)
+        self.future = FutureActions(width, len(layout["outputs"]["extras"]), cfg["heads"]["futureActions"])
         self.heads = BoardHeads(cfg, layout["outputs"])
 
     def forward(self, nodes, context, sources, targets, degree, graph, sizes, *, ownership=True, supervised=True):
         h = self.hidden(vertex_inputs(nodes, context, graph)).relu()
         board = sum_rows(h, graph, sizes) / sizes.sqrt()
-        return self.heads(board, h, self.policy(h).flatten(), sizes * 0, sizes, supervised=supervised, ownership=ownership)
-
-
-def pool(rows, graph, sizes):
-    return sum_rows(rows, graph, sizes) / sizes
+        policy = Policy(self.policy(h).flatten(), sizes * 0, self.future(h, board, supervised))
+        return self.heads(board, h, policy, sizes, supervised=supervised, ownership=ownership)
 
 
 class MessageBlock(nn.Module):
@@ -47,10 +41,10 @@ class MessageBlock(nn.Module):
             nn.LayerNorm(width),
         )
 
-    def forward(self, h, sources, targets, degree, graph, sizes):
+    def forward(self, h, sources, targets, degree, pool: GraphPool):
         messages = sum_rows(h.index_select(0, sources), targets, h)
         neighbors = messages / degree.clamp_min(1)
-        board = pool(h, graph, sizes).index_select(0, graph)
+        board = pool.broadcast(pool.mean(h))
         update = self.update(torch.cat((h, neighbors, degree, board), dim=1))
         return (h + update).relu()
 
@@ -62,16 +56,16 @@ class GraphNetwork(nn.Module):
         width = cfg["width"]
         self.input = nn.Linear(len(inputs["vertex"]) + len(inputs["global"]), width)
         self.blocks = nn.ModuleList(MessageBlock(width) for _ in range(cfg["layers"]))
-        self.policy = nn.Linear(width, 1)
-        self.extras = nn.Linear(width, len(outputs["extras"]))
+        self.policy = PolicyHead(width, cfg["policyChannels"], len(outputs["extras"]), cfg["heads"]["futureActions"])
         self.heads = BoardHeads(cfg, outputs)
 
     def forward(self, nodes, context, sources, targets, degree, graph, sizes, *, ownership=True, supervised=True):
+        pool = GraphPool(graph, sizes)
         h = self.input(vertex_inputs(nodes, context, graph)).relu()
         for block in self.blocks:
-            h = block(h, sources, targets, degree, graph, sizes)
-        board = pool(h, graph, sizes)
-        return self.heads(board, h, self.policy(h).flatten(), self.extras(board), sizes,
+            h = block(h, sources, targets, degree, pool)
+        policy = self.policy(h, pool, supervised=supervised)
+        return self.heads(pool.mean(h), h, policy, sizes,
                           supervised=supervised, ownership=ownership)
 
 

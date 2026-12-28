@@ -3,7 +3,7 @@ use super::{
     encoding::EncoderArgs,
     lineup::Selection,
     record::Record,
-    replay::{Decoded, Replay},
+    replay::{ActionRows, Collect, Decoded, Replay},
 };
 use crate::{
     ai::{ports::horizons, targets::AuxiliaryHeads},
@@ -25,6 +25,9 @@ pub struct Args {
     /// Include observations and training targets. Final labels are in fixed seat order.
     #[arg(long, conflicts_with = "extract")]
     features: bool,
+    /// Show K subsequent non-forced actions per training row, even without an encoder.
+    #[arg(long, conflicts_with_all = ["extract", "learner"], value_name = "K")]
+    future_actions: Option<usize>,
     /// Write one game as a Boards save file.
     #[arg(long, value_names = ["INDEX", "FILE"], num_args = 2, action = clap::ArgAction::Set)]
     extract: Vec<String>,
@@ -58,7 +61,9 @@ pub fn run(args: Args) -> Result<()> {
             .map_err(|e| format!("Invalid learner heads: {e}"))?;
         (Some(crate::ai::ModelSpec::read(run["spec"].take())?), heads)
     } else {
-        (None, AuxiliaryHeads::requested(&Default::default()))
+        let mut heads = AuxiliaryHeads::requested(&Default::default());
+        heads.future_actions = args.future_actions.unwrap_or_default();
+        (None, heads)
     };
     let pool = args
         .audit
@@ -94,9 +99,15 @@ pub fn run(args: Args) -> Result<()> {
             super::regenerate::check(pool, &game)
                 .map_err(|e| format!("Source audit of task {}: {e}", game.index))?;
         }
+        let mut actions = (!args.features && args.future_actions.unwrap_or_default() > 0)
+            .then(ActionRows::default);
         let decoded = Replay {
             record: &game,
-            features: args.features.then_some(&heads),
+            collect: match &mut actions {
+                Some(rows) => Collect::Actions(rows),
+                None if args.features => Collect::Features(&heads),
+                None => Collect::Verify,
+            },
             learner: learner.as_ref(),
             teacher: args.teacher.as_ref(),
             encoder: &args.encoder,
@@ -105,7 +116,8 @@ pub fn run(args: Args) -> Result<()> {
         if extract.is_some() {
             snapshot = Some(super::branch::snapshot(&game));
         } else {
-            write_summary(&mut writer, &game, decoded, &heads).map_err(|e| e.to_string())?;
+            write_summary(&mut writer, &game, decoded, actions, &heads)
+                .map_err(|e| e.to_string())?;
             writeln!(writer).map_err(|e| e.to_string())?;
         }
     }
@@ -127,6 +139,7 @@ fn write_summary(
     writer: &mut impl Write,
     r: &Record,
     decoded: Option<Decoded>,
+    mut actions: Option<ActionRows>,
     heads: &AuxiliaryHeads,
 ) -> serde_json::Result<()> {
     let mut serializer = serde_json::Serializer::new(writer);
@@ -149,6 +162,7 @@ fn write_summary(
         let mut temporal = vec![vec![]; horizons().len()];
         let mut scores = vec![];
         let mut variance = vec![];
+        let mut offsets = vec![];
         let mut future = vec![vec![]; heads.future_plies.len()];
         for sample in decoded.game.samples() {
             let decision = sample.decision;
@@ -156,6 +170,9 @@ fn write_summary(
             for row in &decision.rows {
                 features.push(&row.features);
                 policies.push(&row.policy);
+                if heads.future_actions > 0 {
+                    offsets.push(row.next_choice);
+                }
                 for (i, rows) in temporal.iter_mut().enumerate() {
                     rows.push(&targets.outcomes[i * pairs.len()..(i + 1) * pairs.len()]);
                 }
@@ -199,6 +216,45 @@ fn write_summary(
             summary.serialize_entry("futureOccupancy", &future)?;
         }
         summary.serialize_entry("features", &features)?;
+        if heads.future_actions > 0 {
+            actions = Some(ActionRows {
+                width: decoded.game.topology.vertices()
+                    + decoded.contract.layout.outputs.extras.len(),
+                offsets,
+                choices: decoded.game.choices,
+            });
+        }
+    }
+    if let Some(log) = actions {
+        let targets = log
+            .offsets
+            .iter()
+            .map(|&i| FutureActions {
+                choices: log.choices.following(i, heads.future_actions),
+                width: log.width,
+                count: heads.future_actions,
+            })
+            .collect::<Vec<_>>();
+        summary.serialize_entry("futureActions", &targets)?;
     }
     summary.end()
+}
+
+/// Expand sparse labels one row at a time for inspection, in local action order.
+struct FutureActions<'a> {
+    choices: &'a [usize],
+    width: usize,
+    count: usize,
+}
+
+impl serde::Serialize for FutureActions<'_> {
+    fn serialize<S: Serializer>(&self, serializer: S) -> std::result::Result<S::Ok, S::Error> {
+        serializer.collect_seq((0..self.count).map(|i| {
+            let mut target = vec![0u8; self.width];
+            if let Some(&action) = self.choices.get(i) {
+                target[action] = 1;
+            }
+            target
+        }))
+    }
 }

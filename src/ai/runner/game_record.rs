@@ -1,6 +1,6 @@
 //! Finalized supervision. Each game owns its static inputs and final labels,
 //! each trained decision owns its temporal targets, and each non-forced prefix
-//! owns just its observation and sparse policy.
+//! indexes the game's played choices independently of its policy label.
 mod positions;
 mod temporal;
 use super::record::{Decision as SearchDecision, Record};
@@ -15,6 +15,8 @@ pub struct GameRecord {
     pub score_scale: f32,
     /// Final comparisons, utilities and scores are always in fixed seat order.
     pub terminal: Estimate,
+    /// One timeline for all prefixes and sample copies, in game action IDs.
+    pub(super) choices: Choices,
     decisions: Vec<Decision>,
     /// One index per sampled copy. Even highly surprising moves share all
     /// feature tensors, temporal targets and policies across their copies.
@@ -39,12 +41,35 @@ impl Decision {
 pub struct Row {
     pub features: Features,
     pub prefix: usize,
+    pub(super) next_choice: usize,
     pub policy: Box<[(usize, f32)]>,
+}
+
+/// Only actual choices advance this timeline. It is independent of the
+/// game's neural encoder and of how often a search was sampled.
+#[derive(Default)]
+pub(super) struct Choices(Vec<usize>);
+
+impl Choices {
+    pub fn push(&mut self, action: usize) {
+        self.0.push(action);
+    }
+
+    pub fn len(&self) -> usize {
+        self.0.len()
+    }
+
+    /// Starts immediately after this row's action, including within a move.
+    /// A short suffix leaves the remaining horizons without a target.
+    pub fn following(&self, start: usize, count: usize) -> &[usize] {
+        let rest = &self.0[start..];
+        &rest[..count.min(rest.len())]
+    }
 }
 
 impl GameRecord {
     /// One reverse pass over searched decisions, including cheap searches.
-    /// A rule event or a second action in a move never advances a horizon.
+    /// Multiple choices within a move share its temporal value targets.
     pub fn finish(
         record: &Record,
         terminal: Estimate,
@@ -104,6 +129,7 @@ impl GameRecord {
             owner,
             score_scale,
             terminal,
+            choices: observations.choices,
             decisions,
             sample_indices,
         }
@@ -143,4 +169,10 @@ pub struct Pick<'a> {
     pub game: &'a GameRecord,
     pub decision: &'a Decision,
     pub row: &'a Row,
+}
+
+impl Pick<'_> {
+    pub fn future_actions(&self, count: usize) -> &[usize] {
+        self.game.choices.following(self.row.next_choice, count)
+    }
 }

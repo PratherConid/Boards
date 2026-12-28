@@ -23,7 +23,7 @@ pub struct Args {
     pub config: Option<PathBuf>,
     /// Continue from run.json and the latest checkpoint in --run.
     #[arg(long, conflicts_with_all = ["config", "warm_start", "retrain", "retrain_window", "GoInputs",
-        "UtilityArgs", "TargetArgs", "GeneratorArgs"])]
+        "UtilityArgs", "TargetArgs", "AuxiliaryArgs", "GeneratorArgs"])]
     pub resume: bool,
     /// Initialize the learner and first teacher from supplied weights.
     #[arg(long, value_name = "WEIGHTS.pt")]
@@ -63,6 +63,8 @@ pub struct Args {
     sampling: Option<SamplingArgs>,
     #[command(flatten)]
     targets: Option<TargetArgs>,
+    #[command(flatten)]
+    auxiliary: Option<AuxiliaryArgs>,
     #[command(flatten)]
     utility: Option<UtilityArgs>,
 }
@@ -147,6 +149,16 @@ struct TargetArgs {
 
 #[derive(clap::Args, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
+#[command(next_help_heading = "Training targets")]
+struct AuxiliaryArgs {
+    /// Predict the next K non-forced actions at each training row (default 0).
+    #[arg(long, value_name = "K")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    future_actions: Option<usize>,
+}
+
+#[derive(clap::Args, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
 #[command(next_help_heading = "Self-play")]
 struct SearchArgs {
     /// Target completions per iteration. Games finishing on the last ply count too.
@@ -221,6 +233,11 @@ impl Args {
         apply_group(&mut settings["search"], "sampling", &self.sampling)?;
         apply_group(settings, "training", &self.targets)?;
         apply_group(settings, "training", &self.replay)?;
-        apply_group(settings, "training", &self.training)
+        apply_group(settings, "training", &self.training)?;
+        apply_group(
+            &mut settings["training"],
+            "auxiliaryTargets",
+            &self.auxiliary,
+        )
     }
 }

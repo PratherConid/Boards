@@ -2,7 +2,7 @@
 //! number generator nor the board compiler is involved.
 use super::{
     encoding::EncoderArgs,
-    game_record::{GameRecord, Observations, Row},
+    game_record::{Choices, GameRecord, Observations, Row},
     record::{self, Record, Teacher},
     streams,
     verify::Audit,
@@ -19,10 +19,24 @@ pub(super) struct Decoded {
     pub contract: Contract,
 }
 
+/// Action-only replay needs neither a feature encoder nor a network. The
+/// diagnostic stores offsets in the same order as sampled policy rows.
+#[derive(Default)]
+pub(super) struct ActionRows {
+    pub width: usize,
+    pub choices: Choices,
+    pub offsets: Vec<usize>,
+}
+
+pub(super) enum Collect<'a> {
+    Verify,
+    Actions(&'a mut ActionRows),
+    Features(&'a AuxiliaryHeads),
+}
+
 pub(super) struct Replay<'a> {
     pub record: &'a Record,
-    /// None verifies the trajectory without collecting observations.
-    pub features: Option<&'a AuxiliaryHeads>,
+    pub collect: Collect<'a>,
     pub encoder: &'a EncoderArgs,
     pub learner: Option<&'a ModelSpec>,
     pub teacher: Option<&'a super::lineup::Selection>,
@@ -36,6 +50,7 @@ impl Replay<'_> {
         game: &G,
         registry: &Registry<G>,
     ) -> Result<Option<BoundEncoder<G>>> {
+        let features = matches!(self.collect, Collect::Features(_));
         if let Some(spec) = self.learner {
             if self.record.utility != spec.utility {
                 return Err("Record and learner use different game utility settings.".into());
@@ -44,14 +59,14 @@ impl Replay<'_> {
                 .training_encoder(Some(&spec.contract.encoder))?
                 .ok_or("No encoder for this learner.")?;
             let bound = encoder.bind(game, spec)?;
-            if self.features.is_none() {
+            if !features {
                 if let Some(grid) = &bound.contract.grid {
                     grid.check(&game.info().board)?;
                 }
             }
             return Ok(Some(bound));
         }
-        if self.features.is_none() && !self.encoder.specified() {
+        if !features && !self.encoder.specified() {
             return Ok(None);
         }
         let saved = self
@@ -76,7 +91,7 @@ pub(super) fn decode(
 ) -> Result<Decoded> {
     Replay {
         record,
-        features: Some(heads),
+        collect: Collect::Features(heads),
         encoder: &EncoderArgs::default(),
         learner: Some(learner),
         teacher,
@@ -89,7 +104,7 @@ pub(super) fn decode(
 pub fn validate(record: &Record) -> Result<()> {
     Replay {
         record,
-        features: None,
+        collect: Collect::Verify,
         encoder: &EncoderArgs::default(),
         learner: None,
         teacher: None,
@@ -100,7 +115,7 @@ pub fn validate(record: &Record) -> Result<()> {
 
 impl GameOperation for Replay<'_> {
     type Output = Option<Decoded>;
-    fn apply<G: Evaluate>(self, game: G) -> Result<Self::Output> {
+    fn apply<G: Evaluate>(mut self, game: G) -> Result<Self::Output> {
         let r = self.record;
         check_header(r, &game)?;
         let registry = super::lineup::registry(&game)?;
@@ -110,29 +125,44 @@ impl GameOperation for Replay<'_> {
                 return Err("Unexpected teacher for scheduled game.".into());
             }
         }
-        let encoding = self.bound_encoder(&game, &registry)?.zip(self.features);
+        let heads = match &self.collect {
+            Collect::Features(h) => Some(*h),
+            _ => None,
+        };
+        let encoding = self.bound_encoder(&game, &registry)?.zip(heads);
         let utility = G::Utility::read(&r.utility)?;
         if r.utility != utility.settings() {
             return Err("Incomplete game utility settings.".into());
         }
         let mut audit = Audit::<G>::new(r, &utility)?;
-        let mut observations =
-            Observations::new(self.features.map_or(&[], |h| h.future_plies.as_slice()));
+        let mut observations = Observations::new(heads.map_or(&[], |h| h.future_plies.as_slice()));
+        let track_choices = matches!(self.collect, Collect::Actions(_))
+            || heads.is_some_and(|h| h.future_actions > 0);
         let mut p = game.initial()?;
         for (node, event) in r.events.iter().enumerate() {
             let mut rows = vec![];
+            let before = observations.choices.len();
             let next = audit
-                .advance(&game, &p, node, event, |draft, legal, policy| {
-                    if let Some((bound, _)) = &encoding {
+                .advance(&game, &p, node, event, |draft, action, legal, policy| {
+                    if track_choices {
+                        observations.choices.push(action);
+                    }
+                    if let (Some((bound, _)), Some(policy)) = (&encoding, policy) {
                         rows.push(Row {
                             features: bound.features(&game, &p, draft)?,
                             prefix: draft.len(),
+                            next_choice: observations.choices.len(),
                             policy: legal.into_iter().zip(policy.iter().copied()).collect(),
                         });
                     }
                     Ok(())
                 })
                 .map_err(|e| format!("Event {node}: {e}"))?;
+            if let (Collect::Actions(out), Some(decision)) = (&mut self.collect, event.decision()) {
+                for _ in 0..decision.copies() {
+                    out.offsets.extend(before + 1..=observations.choices.len());
+                }
+            }
             if !rows.is_empty() {
                 observations.push(node, p.ply, rows);
             }
@@ -153,6 +183,10 @@ impl GameOperation for Replay<'_> {
             return Err("Terminal result, utility or labels do not match the replay.".into());
         }
         let Some((bound, heads)) = encoding else {
+            if let Collect::Actions(out) = self.collect {
+                out.width = game.info().finish() + 1;
+                out.choices = observations.choices;
+            }
             return Ok(None);
         };
         if labels.score_scale > 0.

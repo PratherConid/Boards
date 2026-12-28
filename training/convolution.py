@@ -1,39 +1,17 @@
 """Residual grid CNN. Rust supplies the vertex-to-cell map for each board."""
 
-from functools import cached_property
-
 import torch
 from torch import nn
 
-from ports import grid_shape
 from outputs import BoardHeads
+from policy import PolicyHead
+from pooling import GlobalBias, GridPool
+from ports import grid_shape
 
 
 def pooling_indices(layers, count):
     """Zero-based block at the midpoint of each equal interval. Ties go later."""
     return {(2 * i + 1) * layers // (2 * count) for i in range(count)}
-
-
-class VertexMask:
-    """Share one mask and vertex count across the trunk and heads of each batch."""
-
-    def __init__(self, valid):
-        self.valid = valid  # [boards, cells, 1]
-        self.holes = valid == 0
-        self.count = valid.sum(dim=1)
-
-    @cached_property
-    def size_scale(self):
-        # KataGo's size feature uses the number of real points, even on a sparse 3D grid.
-        return (self.count.sqrt() - 14) / 10
-
-    def mean_max(self, rows):
-        mean = (rows * self.valid).sum(dim=1) / self.count
-        maximum = rows.masked_fill(self.holes, -torch.inf).amax(dim=1)
-        return mean, maximum
-
-    def broadcast(self, context, grid):
-        return (context.unsqueeze(-1) * self.valid.transpose(1, 2)).reshape_as(grid)
 
 
 class Residual(nn.Module):
@@ -42,18 +20,17 @@ class Residual(nn.Module):
         local = width - pooled
         self.first = conv(width, width, kernel, padding=kernel // 2)
         self.split = (local, pooled)
-        self.projection = nn.Linear(3 * pooled, local, bias=False) if pooled else None
+        self.global_bias = GlobalBias(pooled, local) if pooled else None
         self.second = conv(local, width, kernel, padding=kernel // 2)
 
-    def forward(self, x, mask):
+    def forward(self, x, pool: GridPool):
         h = self.first(x)
-        if self.projection is not None:
+        if self.global_bias is not None:
             # One convolution produces both branches. Only the local channels
             # continue through the second convolution after the global update.
             h, features = h.split(self.split, dim=1)
-            mean, maximum = mask.mean_max(features.relu().flatten(2).transpose(1, 2))
-            summary = torch.cat((mean, mean * mask.size_scale, maximum), dim=1)
-            h = h + mask.broadcast(self.projection(summary), h)
+            bias, _ = self.global_bias(features.flatten(2).transpose(1, 2), pool)
+            h = h + bias.transpose(1, 2).reshape_as(h)
         return (x + self.second(h.relu())).relu()
 
 
@@ -75,15 +52,13 @@ class GridNetwork(nn.Module):
             Residual(conv, width, cfg["kernelSize"], cfg["globalPoolingChannels"] if i in pooled else 0)
             for i in range(cfg["layers"])
         )
-        self.policy = nn.Linear(width, 1)
-        self.attention = nn.Linear(width, 1)
-        self.extras = nn.Linear(width, len(outputs["extras"]))
+        self.policy = PolicyHead(width, cfg["policyChannels"], len(outputs["extras"]), cfg["heads"]["futureActions"])
         self.heads = BoardHeads(cfg, outputs, pooled_width=2 * width)
 
     def project_inputs(self, nodes, context, slots, geometry):
         """Return the initial feature grid and the mask of real vertices."""
         batch = geometry.shape[0]
-        mask = VertexMask(geometry[:, :, :1])
+        pool = GridPool(geometry[:, :, :1], slots)
         # Slots already include the per-board offset. The same map gathers
         # output rows back into game order, including non-row-major Cleg IDs.
         x = nodes.new_zeros((batch * self.cells, nodes.shape[1])).index_copy(0, slots, nodes)
@@ -91,20 +66,18 @@ class GridNetwork(nn.Module):
         x = x.transpose(1, 2).reshape(batch, x.shape[2], *self.spatial)
         h = self.conv_spatial(x)
         if self.linear_global is not None:
-            h = h + mask.broadcast(self.linear_global(context), h)
-        return h.relu(), mask
+            bias = pool.broadcast(self.linear_global(context))
+            h = h + bias.transpose(1, 2).reshape_as(h)
+        return h.relu(), pool
 
     def forward(self, nodes, context, slots, geometry, *, ownership=True, supervised=True):
-        h, mask = self.project_inputs(nodes, context, slots, geometry)
+        h, pool = self.project_inputs(nodes, context, slots, geometry)
         for block in self.blocks:
-            h = block(h, mask)
+            h = block(h, pool)
         h = h.flatten(2).transpose(1, 2)
-        vertices = h.flatten(0, 1).index_select(0, slots)
-
-        # Holes transmit information inside the residual stack. Only real
-        # vertices contribute to attention, pooling and supervision.
-        weights = self.attention(h).masked_fill(mask.holes, -torch.inf).softmax(dim=1)
-        extras = self.extras((weights * h).sum(dim=1))
-        board = torch.cat(mask.mean_max(h), dim=1) if self.heads.board_features is not None else None
-        return self.heads(board, vertices, self.policy(vertices).flatten(), extras, mask.count,
+        # Pool on the grid, then restore the game's vertex order for every site output.
+        policy = self.policy(h, pool, supervised=supervised)
+        vertices = pool.vertices(h)
+        board = torch.cat(pool.mean_max(h), dim=1) if self.heads.board_features is not None else None
+        return self.heads(board, vertices, policy, pool.count,
                           supervised=supervised, ownership=ownership)

@@ -1,6 +1,6 @@
 //! Attach future boards while the rules already have each position in hand.
 //! A pass counts as a ply. Prefixes, repeated copies and search visits do not.
-use super::Row;
+use super::{Choices, Row};
 use crate::{ai::Evaluate, game::Position, Result};
 use std::sync::Arc;
 
@@ -13,6 +13,7 @@ pub(super) struct Observation {
 
 pub(in crate::ai::runner) struct Observations {
     pub(super) moves: Vec<Observation>,
+    pub choices: Choices,
     // Each horizon advances over the selected moves just once.
     next: Vec<(usize, usize)>,
 }
@@ -21,6 +22,7 @@ impl Observations {
     pub fn new(offsets: &[usize]) -> Self {
         Self {
             moves: vec![],
+            choices: Choices::default(),
             next: offsets.iter().map(|&offset| (offset, 0)).collect(),
         }
     }
