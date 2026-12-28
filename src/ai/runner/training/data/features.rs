@@ -9,11 +9,12 @@ use super::{
     history::{History, Rows},
     Game,
 };
-use crate::ai::ModelSpec;
+use crate::ai::{targets::AuxiliaryHeads, ModelSpec};
 use std::collections::{BTreeMap, BTreeSet};
 
 pub struct Records<'a> {
     pub model: &'a ModelSpec,
+    pub heads: AuxiliaryHeads,
     pub(super) training: &'a Training,
     pub(super) games: BTreeMap<usize, GameRecord>,
 }
@@ -22,6 +23,7 @@ impl<'a> Records<'a> {
     pub fn new(model: &'a ModelSpec, cfg: &'a Settings) -> Self {
         Self {
             model,
+            heads: cfg.training.heads(&model.contract),
             training: &cfg.training,
             games: BTreeMap::new(),
         }

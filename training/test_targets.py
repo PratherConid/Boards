@@ -6,20 +6,65 @@ from test_support import RunnerCase, lines, load, metrics, save, small_go, traje
 
 
 class Targets(RunnerCase):
+    def test_future_boards_and_seat_scores_use_the_whole_played_line(self):
+        source, path = self.base / "go.json", self.base / "game.jsonl"
+        game = small_go()["sources"][0]["gameConfigGenerator"]
+        game["board"]["source"] = "rectB(7, 7);"
+        game["rules"].update(moveBounds={"maxPlies": 36}, forcedPassOnly=True, allowSuicide=False)
+        game["rules"]["turns"][0]["stones"] = [1, 2]
+        save(source, game)
+        self.invoke("selfplay", "--config", source, "--output", path, "--games", 1, "--model", "default",
+                    "--visits", 4, "--cheap-probability", 0, "--reduce-visits", "false",
+                    "--policy-surprise-data-weight", 0, "--value-surprise-data-weight", 0)
+        record = load(path)
+        searches = [e["trace"]["decision"] for e in record["events"]]
+        data = json.loads(self.invoke("replay", "--input", path, "--features"))
+        # The first move has two rows. Look ahead by plies, then compare
+        # with an independently encoded observation, including captures.
+        inputs = data["contract"]["layout"]["inputs"]["vertex"]
+        self.assertEqual(inputs[:2], ["stoneOccupancy.1", "stoneOccupancy.2"])
+        for distance in (8, 32):
+            row = sum(len(d["policies"]) for d in searches[:distance])
+            nodes = data["features"][row]["nodes"]
+            expected = [nodes[i] + 2 * nodes[i + 1] for i in range(0, len(nodes), len(inputs))]
+            actual = data["futureOccupancy"][str(distance)]
+            self.assertEqual(actual[:2], [expected, expected])
+            self.assertEqual(actual[-1], [v if v <= 2 else 0 for v in record["ownership"]])
+        for horizon, coefficient in zip(data["temporalScores"][0], (.176, .056, .016), strict=True):
+            alpha = 1 / (1 + 49 * coefficient)
+            for seat, final in enumerate(data["scores"]):
+                expected = sum(alpha * (1-alpha)**t * d["scores"][seat] for t, d in enumerate(searches))
+                self.assertAlmostEqual(horizon[seat], expected + (1-alpha)**len(searches) * final, places=4)
+        # A uniform teacher can leave a score unavailable. Only earlier
+        # targets and this search depend on the missing value.
+        del searches[1]["scores"]
+        save(path, record)
+        masked = json.loads(self.invoke("replay", "--input", path, "--features"))
+        self.assertEqual(masked["temporalScores"][:3], [None] * 3)
+        self.assertEqual(masked["temporalScores"][3:], data["temporalScores"][3:])
+
     def test_search_settings_are_saved_and_checked(self):
         config = small_go()
         config["search"]["sampling"] = dict(reducedVisitsMin=3, reduceVisitsThresholdLookback=1)
         run = self.train("settings", config, "--root-noise-weight", 0, "--full-visits", 21,
                          "--min-rows", 1, "--policy-surprise-data-weight", 0.6, "--use-search-value-surprise",
                          "--forced-playouts", 1.5, "--value-targets", "blend", "--policy-log-factor", 4.5,
-                         "--punish-early-resign", "--static-utility-multiplier", 0.25)
+                         "--punish-early-resign", "--static-utility-multiplier", 0.25,
+                         "--auxiliary-targets", "null")
         cfg = load(run / "run.json")["settings"]
         search = cfg["search"]
         self.assertEqual(search["visits"], 21)
         self.assertEqual(search["exploration"]["rootNoiseWeight"], 0)
         self.assertEqual(search["exploration"]["forcedPlayouts"], 1.5)
         self.assertEqual(cfg["training"]["policyLogFactor"], 4.5)
-        self.assertFalse(cfg["network"]["temporal"])
+        self.assertFalse(cfg["network"]["heads"]["temporal"])
+        self.assertIsNone(cfg["training"]["auxiliaryTargets"])
+        self.assertNotIn("auxiliaryLoss", metrics(run, 1)["training"]["headSums"])
+        self.assertNotIn("futureColors", cfg["network"])
+        self.assertNotIn("scoreRadius", cfg["network"])
+        decoded = json.loads(self.invoke("replay", "--input", trajectory(run, 1), "--features",
+                                         "--learner", run / "run.json").splitlines()[0])
+        self.assertFalse({"temporalScores", "futureOccupancy", "varianceTime"} & decoded.keys())
         games = lines(trajectory(run, 1))
         record = games[0]
         data = metrics(run, 1)["dataset"]
@@ -35,8 +80,10 @@ class Targets(RunnerCase):
         source = self.base / "source.json"
         save(source, cfg["sources"][0]["gameConfigGenerator"])
         args = ("--config", source, "--model", run / "models/000001.onnx", "--games", 1, "--visits", 2)
-        self.invoke("selfplay", *args, "--output", game)
-        self.assertEqual(load(game)["utility"], record["utility"])
+        self.invoke("selfplay", *args, "--output", game, "--record-scores", "false")
+        standalone = load(game)
+        self.assertEqual(standalone["utility"], record["utility"])
+        self.assertFalse(any("scores" in e["trace"]["decision"] for e in standalone["events"]))
         self.invoke("selfplay", *args, "--output", self.base / "conflict.jsonl",
                     "--static-utility-multiplier", 1, error="conflict")
         plan = record["plan"]
@@ -111,7 +158,11 @@ class Targets(RunnerCase):
         result = game["utilities"][0]
         final = [int(result == v) for v in (1, 0, -1)]
         self.assertEqual(decoded["pairwiseAhead"], final)
+        advantage = {node: d["pairwiseAhead"][0] - d["pairwiseAhead"][2] for node, d in searched.items()}
         for i, (parent, policy) in enumerate(rows):
+            values = [value for node, value in advantage.items() if node >= parent] + [result]
+            timing = sum(k * (b-a)**2 for k, (a, b) in enumerate(zip(values, values[1:]), 1))
+            self.assertAlmostEqual(decoded["varianceTime"][i][0], timing, places=4)
             for name, coeff in (("valueLong", .176), ("valueMedium", .056), ("valueShort", .016)):
                 factor = 1 / (1 + 16 * coeff)
                 expected = [0., 0., 0.]

@@ -133,7 +133,17 @@ async fn search<G: Evaluate>(
 
     let added = tree.visits() - inherited;
     turn.limit.check_visits(added)?;
-    let pairwise_ahead = tree.nodes[0].estimate.pairwise_ahead.clone();
+    let estimate = &tree.nodes[0].estimate;
+    let pairwise_ahead = estimate.pairwise_ahead.clone();
+    let scores = if candidates.record_scores {
+        let scores: Vec<_> = estimate.scores.iter().map(|&x| x as f32).collect();
+        if scores.iter().any(|v| !v.is_finite()) {
+            return Err("Search score exceeds the training tensor range.".into());
+        }
+        scores
+    } else {
+        vec![]
+    };
     if !plan.paired() {
         // Only paired matches promote search statistics across moves.
         tree.clear();
@@ -145,6 +155,7 @@ async fn search<G: Evaluate>(
             inherited,
             added,
             pairwise_ahead,
+            scores,
             copies: 0,
             policies: vec![],
         },

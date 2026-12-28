@@ -1,6 +1,7 @@
 """Network-specific settings and factories. Import torch only when building."""
 
 from dataclasses import dataclass
+from math import isfinite
 from typing import Callable
 
 
@@ -25,9 +26,7 @@ class Architecture:
     uses_grid: bool = False
 
 
-def _point_settings(network, grid, auxiliary):
-    if auxiliary:
-        raise ValueError("Pointwise has no ownership head")
+def _point_settings(network, grid):
     return fields(network, ("kind", "width"))
 
 
@@ -37,23 +36,21 @@ def _point(spec):
     outputs = layout["outputs"]
     if outputs["extras"] != ["finish"]:
         raise ValueError("Pointwise requires a single Finish slot")
-    net = spec["network"]
-    return Pointwise(layout, net["width"], net["temporal"])
+    return Pointwise(layout, spec["network"])
 
 
-def _graph_settings(network, grid, auxiliary):
+def _graph_settings(network, grid):
     net = fields(network, ("kind", "width", "layers"))
     positive(layers=net["layers"])
-    return dict(net, auxiliary=auxiliary)
+    return net
 
 
 def _graph(spec):
     from networks import GraphNetwork
-    net = spec["network"]
-    return GraphNetwork(spec["layout"], net["width"], net["layers"], net["auxiliary"], net["temporal"])
+    return GraphNetwork(spec["layout"], spec["network"])
 
 
-def _cnn_settings(network, grid, auxiliary):
+def _cnn_settings(network, grid):
     width = network["width"]
     layers = network.get("layers", max(grid["sideLens"]))
     positive(width=width, layers=layers)
@@ -72,7 +69,7 @@ def _cnn_settings(network, grid, auxiliary):
     positive(kernelSize=net["kernelSize"])
     if net["kernelSize"] < 3 or net["kernelSize"] % 2 == 0:
         raise ValueError("Expected an odd kernelSize of at least 3")
-    return dict(net, auxiliary=auxiliary)
+    return net
 
 
 def _cnn(spec):
@@ -94,18 +91,40 @@ def architecture(network):
     return ARCHITECTURES[kind]
 
 
-def resolve(network, grid, *, ownership, temporal):
+def resolve(network, grid, *, ownership, heads, future_colors, score_board_size=None):
     """Resolve architecture parameters against the requested input and output heads."""
     network = network.copy()
     network.setdefault("width", 128)
     arch = architecture(network)
     if arch.uses_grid != (grid is not None):
         raise ValueError("Network and input layout disagree")
-    auxiliary = network.pop("auxiliary", ownership)
-    if type(auxiliary) is not bool or (ownership and not auxiliary):
-        raise ValueError("Enable network.auxiliary for positive ownership loss")
-    settings = arch.settings(network, grid, auxiliary)
-    settings["temporal"] = temporal
+    # One point per bin plus KataGo's 60 points of headroom on either side.
+    # Only games with point totals provide a bound.
+    radius = None
+    if score_board_size is not None:
+        radius = network.pop("scoreRadius", score_board_size + 60)
+        positive(scoreRadius=radius)
+    scales = network.pop("headScales", {})
+    if not isinstance(scales, dict):
+        raise ValueError("network.headScales must be an object")
+    scales = fields(scales, (), temporalScore=20., scoreStdev=20., shortScoreError=150.,
+                    varianceTime=40., shortValueError=0.25)
+    for name, scale in scales.items():
+        if type(scale) not in (float, int) or not isfinite(scale) or scale <= 0:
+            raise ValueError(f"network.headScales.{name} must be finite and positive")
+    ownership_head = network.pop("ownershipHead", ownership)
+    if type(ownership_head) is not bool or (ownership and not ownership_head):
+        raise ValueError("Enable network.ownershipHead for positive ownership loss")
+    settings = arch.settings(network, grid)
+    settings.update(ownershipHead=ownership_head, heads=heads,
+                    headScales={name: scale for name, scale in scales.items() if heads[name]})
+    if heads["futurePlies"]:
+        positive(futureColors=future_colors)
+        settings["futureColors"] = future_colors
+    if heads["scoreDistribution"]:
+        if radius is None:
+            raise ValueError("The game does not provide score targets")
+        settings["scoreRadius"] = radius
     positive(width=settings["width"])
     return settings
 
@@ -114,6 +133,6 @@ def create_model(spec):
     arch = architecture(spec["network"])
     if arch.uses_grid != ("grid" in spec):
         raise ValueError("Network and input layout disagree")
-    if spec["network"].get("auxiliary") and not spec["layout"]["outputs"]["ownership"]:
+    if spec["network"]["ownershipHead"] and not spec["layout"]["outputs"]["ownership"]:
         raise ValueError("The encoder does not provide ownership targets")
     return arch.build(spec)

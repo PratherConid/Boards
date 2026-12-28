@@ -119,7 +119,9 @@ fn sampled_copies_share_a_decision_and_keep_their_absolute_offsets() {
     let record = run_builtin(&driver::Round::new(options).unwrap());
     let game = replay::Replay {
         record: &record,
-        features: true,
+        features: Some(&crate::ai::targets::AuxiliaryHeads::requested(
+            &Default::default(),
+        )),
         learner: None,
         teacher: None,
         encoder: &encoding::EncoderArgs::default(),

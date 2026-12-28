@@ -78,11 +78,7 @@ class GridNetwork(nn.Module):
         self.policy = nn.Linear(width, 1)
         self.attention = nn.Linear(width, 1)
         self.extras = nn.Linear(width, len(outputs["extras"]))
-        self.heads = BoardHeads(width, outputs, cfg["temporal"])
-        self.board_features = None
-        if self.heads.needs_features:
-            self.board_features = nn.Sequential(nn.Linear(2 * width, width), nn.ReLU())
-        self.ownership = nn.Linear(width, len(outputs["ownership"])) if cfg["auxiliary"] else None
+        self.heads = BoardHeads(cfg, outputs, pooled_width=2 * width)
 
     def project_inputs(self, nodes, context, slots, geometry):
         """Return the initial feature grid and the mask of real vertices."""
@@ -98,7 +94,7 @@ class GridNetwork(nn.Module):
             h = h + mask.broadcast(self.linear_global(context), h)
         return h.relu(), mask
 
-    def forward(self, nodes, context, slots, geometry, *, ownership=True, temporal=True):
+    def forward(self, nodes, context, slots, geometry, *, ownership=True, supervised=True):
         h, mask = self.project_inputs(nodes, context, slots, geometry)
         for block in self.blocks:
             h = block(h, mask)
@@ -109,8 +105,6 @@ class GridNetwork(nn.Module):
         # vertices contribute to attention, pooling and supervision.
         weights = self.attention(h).masked_fill(mask.holes, -torch.inf).softmax(dim=1)
         extras = self.extras((weights * h).sum(dim=1))
-        board = None
-        if self.board_features is not None:
-            board = self.board_features(torch.cat(mask.mean_max(h), dim=1))
-        labels = self.ownership(vertices) if ownership and self.ownership is not None else None
-        return self.heads(board, self.policy(vertices).flatten(), extras, mask.count, temporal=temporal, ownership=labels)
+        board = torch.cat(mask.mean_max(h), dim=1) if self.heads.board_features is not None else None
+        return self.heads(board, vertices, self.policy(vertices).flatten(), extras, mask.count,
+                          supervised=supervised, ownership=ownership)

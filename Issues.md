@@ -1,6 +1,6 @@
 # Boards open issues
 
-[Games and controls](#games-and-controls) · [AI search and training](#ai-search-and-training) · [Go network playing strength](#go-network-playing-strength) · [AI implementation review](#ai-implementation-review) · [Architecture review](#architecture-review)
+[Games and controls](#games-and-controls) · [AI search and training](#ai-search-and-training) · [Go network playing strength](#go-network-playing-strength) · [AI implementation review](#ai-implementation-review) · [Architecture review](#architecture-review) · [Go network heads compared with KataGo](#go-network-heads-compared-with-katago)
 
 ## Games and controls
 
@@ -132,3 +132,27 @@ Use [one source of truth](Readme.md#boards) across [modules](Architecture.md#rep
 - [ ] **37 · Let the board and AI panel read the same analysis.** [AI progress](src/web/ai-controller.ts#L168) triggers a [full playroom render](src/web/playroom.ts#L332-L339). The board reads the [panel’s last displayed report](src/web/ai-panel.ts#L74), so the panel must render first. Take one controller snapshot before rendering either view. Give it to both and update only the regions whose inputs changed. Leave unrelated controls, focus and drafts intact.
 
 - [ ] **38 · Make `--past-action` available to all games.** Generalize [Go’s action history](training/Readme.md#go-action-history) so every game’s neural encoder can use `--past-action N` or `encoderOptions.pastAction`. Read the latest N [serialized actions](Architecture.md#serialized-actions) from the active branch and current draft, including every forced Finish. Encode vertex selections in vertex channels and each game’s extra actions in global channels.
+
+## Go network heads compared with KataGo
+
+These experiments expand issues 10 and 27, in suggested priority order. Their impact on playing strength is unmeasured. Use the [same training cost and search budget](#go-network-playing-strength) for each comparison.
+
+- [ ] **39 · Give the policy head global context.** The [Boards CNN](training/convolution.py#L60) applies a linear projection at each vertex and uses attention pooling for extra actions. Test [KataGo’s policy head](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/model_pytorch.py#L2703-L2824), which combines local features with a pooled board summary before a nonlinear activation and the final projection.
+
+- [ ] **40 · Test additional policy targets.** Boards predicts one distribution over the current legal actions. Test softened targets and the next player’s reply separately, then a softened reply. [KataGo also trains long- and short-term optimistic policies](AI_Review.md#six-policy-predictions-from-two-stored-targets). Define which decision supplies the reply when a move has multiple selections or a seat moves twice.
+
+- [ ] **41 · Predict action values.** Some KataGo models predict [win/loss and score for each move](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L90-L118). Determine which child search statistics Boards would need to retain and how to represent these values for multiple seats.
+
+- [ ] **42 · Share parameters across score bins.** [Boards](training/outputs.py#L72) projects directly to one histogram per seat. Test [KataGo’s learned mixture of distributions](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/model_pytorch.py#L2962-L2978) with explicit bin offsets. Check when score parity is meaningful under generalized scoring.
+
+- [ ] **43 · Evaluate uncertainty in search.** [Boards exports](training/outputs.py#L30) policy, pairwise outcomes, utilities and scores. [KataGo also exports](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/export_model_pytorch.py#L727-L823) an optimistic policy, optional action values, ownership, score deviation, lead, variance timing and short-term errors. Test search weighting separately from training. Per-seat score deviations alone cannot determine the deviation of a score difference.
+
+### Other design differences
+
+| Head | Boards Go | KataGo |
+| --- | --- | --- |
+| Outcome | Ahead, tied or behind for each seat pair | Win, loss or no result for the player to move. Draws split credit between win and loss. |
+| Search utility | [Predicts each seat’s combined utility](src/games/go/utility.rs#L69) | [Combines predicted outcomes and score statistics during search](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/search/searchhelpers.cpp#L257-L307) |
+| Score and lead | Final and temporal point totals per seat | Score difference and a separate [lead estimate based on the komi that would make play even](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/program/playutils.cpp#L616-L636) |
+| Spatial predictions | Neutral, stone or territory by color, plus future occupancy | Signed ownership, future occupancy, per-point scoring and four seki and neutrality channels |
+| Value features | CNN pools the trunk by mean and maximum | [Dedicated value projection](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/model_pytorch.py#L2827-L2850) with mean and two size-scaled means. Some models also train intermediate heads. |

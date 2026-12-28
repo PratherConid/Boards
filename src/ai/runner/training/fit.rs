@@ -8,7 +8,7 @@ use super::{
     logging::Log,
     metrics,
     run::Run,
-    runner::learner::{Learner, Step},
+    runner::learner::Learner,
     sampling::{self, Draws},
     settings::Settings,
     store::Store,
@@ -93,14 +93,7 @@ impl State {
             if batch.rows.is_empty() {
                 break;
             }
-            learner.train_step(
-                &batch,
-                Step {
-                    lr,
-                    ownership: cfg.ownership,
-                    value_targets: cfg.value_targets,
-                },
-            )?;
+            learner.train_step(&batch, lr)?;
             steps += 1;
             self.steps += 1;
             if display.due(steps, &draws) {

@@ -120,6 +120,7 @@ impl super::Play<'_> {
                 utility: cfg.utility.clone(),
                 max_events: cfg.search.max_events,
                 output: Some(Output::Open(file)),
+                record_scores: records.heads.temporal_score,
                 grid: contract.grid.clone(),
                 encoder: EncoderArgs::new(
                     contract.encoder.clone(),

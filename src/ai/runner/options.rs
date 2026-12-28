@@ -84,6 +84,8 @@ pub struct Options {
     pub model: PlayerSpec,
     pub against: Option<PlayerSpec>,
     pub output: Option<Output>,
+    /// Preserve per-search point estimates for temporal score training.
+    pub record_scores: bool,
     pub encoder: EncoderArgs,
     pub grid: Option<GridSpec>,
 }

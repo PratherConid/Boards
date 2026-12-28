@@ -127,10 +127,22 @@ struct TrainingArgs {
 #[serde(rename_all = "camelCase")]
 #[command(next_help_heading = "Training targets")]
 struct TargetArgs {
-    /// Value supervision for the learner.
+    /// Value supervision for the learner (default separate).
     #[arg(long, value_enum)]
     #[serde(skip_serializing_if = "Option::is_none")]
     value_targets: Option<ValueTargets>,
+    /// Separate outcome loss weights (default 0.25 each). The weighted terms are summed.
+    #[arg(long, value_names = ["FINAL", "LONG", "MEDIUM", "SHORT"], num_args = 4)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    separate_value_weights: Vec<f64>,
+    /// Coefficients for outcome and score targets, from long to short.
+    #[arg(long, value_names = ["LONG", "MEDIUM", "SHORT"], num_args = 3)]
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    temporal_horizons: Vec<f64>,
+    /// Replace training.auxiliaryTargets with a JSON object, or null to disable the extra targets.
+    #[arg(long, value_name = "JSON", value_parser = super::runner::cli::parse_json::<Value>)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auxiliary_targets: Option<Value>,
 }
 
 #[derive(clap::Args, serde::Serialize)]

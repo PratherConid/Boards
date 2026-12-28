@@ -29,7 +29,7 @@ class Session:
 
     def read(self, counts, *, supervised, grid_transforms=()):
         inputs = self.ports["inputs"]
-        ports = inputs + self.ports["supervision"] if supervised else inputs
+        ports = inputs + self.supervision if supervised else inputs
         arrays = read_batch(self.source, ports, counts)
         if not supervised:
             return tuple(torch.from_numpy(a) for a in arrays)
@@ -46,7 +46,9 @@ class Session:
         if op == "create":
             if self.learner is not None:
                 raise ValueError("Learner already created")
-            self.ports = resolve(args["spec"], training=True)
+            self.ports = resolve(args["spec"])
+            # The native runner owns label selection and wire order.
+            self.supervision = args.pop("supervision")
             self.learner = Learner(device=self.device, **args)
             return self.ports
         learner = self.learner

@@ -30,6 +30,10 @@
     "batch": 32,
     "samplesPerFresh": 4,
     "ownership": 0,
+    "valueTargets": "separate",
+    "separateValueWeights": [0.25, 0.25, 0.25, 0.25],
+    "temporalHorizons": [0.176, 0.056, 0.016],
+    "auxiliaryTargets": {},
     "averageDecay": 0.98
   },
   "evaluation": null

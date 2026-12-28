@@ -30,6 +30,8 @@ mod scorer;
 mod search;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 mod selfplay;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+mod targets;
 mod task;
 mod tensors;
 #[cfg(test)]
@@ -46,6 +48,8 @@ pub(crate) use encoder::{BoundEncoder, Encoder, Encoding};
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 pub(crate) use evaluation::TerminalData;
 pub(crate) use evaluation::{Evaluate, Evaluation, Evaluator, MoveSampler};
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) use model::TrainingLayout;
 pub(crate) use model::{Contract, InputLayout, ModelSpec, ModelTarget, OutputLayout};
 pub(crate) use puct::Puct;
 pub(crate) use registry::{Descriptor, Registration, Registry};

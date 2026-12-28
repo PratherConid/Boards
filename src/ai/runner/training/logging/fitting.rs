@@ -37,7 +37,7 @@ impl Log {
     pub fn validation(self, report: &Value, ownership: bool) {
         if let Some(held) = report.get("overall") {
             let mut extra = String::new();
-            for key in ["pairwiseAhead", "utility", "score"] {
+            for key in ["pairwiseAhead", "utility", "score", "auxiliaryLoss"] {
                 if let Some(value) = held.get(key) {
                     let _ = write!(extra, "   {key}={}", number(value, 5));
                 }
@@ -89,6 +89,7 @@ impl FitLog<'_> {
             "utility",
             "score",
             "ownership",
+            "auxiliaryLoss",
         ] {
             if name == "ownership" && self.cfg.ownership == 0. {
                 continue;

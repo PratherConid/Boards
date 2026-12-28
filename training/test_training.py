@@ -13,7 +13,8 @@ bootstrap()
 import torch
 
 from architectures import create_model, resolve
-from batches import Batch
+from auxiliary import score_distribution
+from batches import Batch, LossConfig
 from convolution import Residual, VertexMask, pooling_indices
 from grid_transform import transform_grid
 from networks import GraphNetwork
@@ -22,7 +23,20 @@ from portable import probe, sample
 from ports import input_names
 
 
+def heads(**enabled):
+    return dict(temporal=False, futurePlies=[], scoreDistribution=False, scoreStdev=False, temporalScore=False,
+                shortScoreError=False, shortValueError=False, varianceTime=False) | enabled
+
+
 class Training(RunnerCase):
+    def test_score_distribution_preserves_seat_totals_and_interpolates_half_points(self):
+        scores = torch.tensor([[-10., -1., .25, .5, 20.], [1., 1., 1.25, 1.5, 21.]])
+        centers, pdf, cdf = score_distribution(scores, 6)
+        torch.testing.assert_close(pdf.sum(-1), torch.ones_like(scores))
+        torch.testing.assert_close(pdf.cumsum(-1), cdf)
+        torch.testing.assert_close((centers * pdf).sum(-1), scores.clamp(-2.5, 2.5))
+        torch.testing.assert_close(pdf[0, 2], torch.tensor([0., 0., .25, .75, 0., 0.]))
+
     def test_adamw_separates_weights_and_biases(self):
         model = torch.nn.Sequential(torch.nn.Conv2d(1, 2, 3), torch.nn.LayerNorm(2), torch.nn.Linear(2, 1))
         optimizer = create_optimizer(model, "adamw", learning_rate=0.5, weight_decay=0.25, bias_decay=0.125)
@@ -51,7 +65,7 @@ class Training(RunnerCase):
         layout = {"inputs": {"vertex": ["x", "y"], "global": ["turn"]},
                   "outputs": {"extras": ["finish"], "pairwiseAhead": ["pair.0.1"], "utilities": [], "scores": [], "ownership": []}}
         torch.manual_seed(27)
-        network = GraphNetwork(layout, 16, 2, False).eval()
+        network = GraphNetwork(layout, dict(width=16, layers=2, ownershipHead=False, headScales={}, heads=heads())).eval()
         inputs = sample(layout["inputs"], (1, 4, 2))
         x, context, sources, targets, degree, graph, sizes = inputs
         sites, extras, values = network(*inputs)[:3]
@@ -74,7 +88,7 @@ class Training(RunnerCase):
         cfg = small_go(cnn=True)
         cfg["grid"].update(sideLens=[4, 1])
         cfg["network"] = resolve(dict(cfg["network"], width=1, kernelSize=5), cfg["grid"],
-                                 ownership=False, temporal=False)
+                                 ownership=False, future_colors=2, heads=heads())
         cfg["layout"] = {"inputs": {"vertex": ["x"], "global": ["turn"]},
                          "outputs": {"extras": ["finish"], "pairwiseAhead": ["pair.0.1"], "utilities": [], "scores": [], "ownership": []}}
         model = create_model(cfg)
@@ -98,7 +112,8 @@ class Training(RunnerCase):
     def test_cnn_pooling_settings(self):
         def settings(**overrides):
             network = dict(kind="residual-cnn-v2", **overrides)
-            return resolve(network, {"sideLens": [9, 9]}, ownership=False, temporal=False)
+            return resolve(network, {"sideLens": [9, 9]}, ownership=False, future_colors=2,
+                           heads=heads())
 
         net = settings()
         self.assertEqual((net["width"], net["layers"], net["globalPoolingBlocks"], net["globalPoolingChannels"]),
@@ -137,19 +152,22 @@ class Training(RunnerCase):
         for sides in ([5, 3], [2, 3, 6]):
             with self.subTest(sides=sides):
                 grid = dict(sideLens=sides, embedScale=1, connPx=2)
-                network = resolve(dict(kind="residual-cnn-v2", width=8), grid, ownership=True, temporal=True)
+                network = resolve(dict(kind="residual-cnn-v2", width=8), grid, ownership=True,
+                                  future_colors=2, heads=heads(temporal=True, futurePlies=[2, 5]))
                 spec = {"grid": grid, "network": network, "layout": layout}
                 model = create_model(spec)
                 self.assertEqual(len(model.blocks), max(sides))
                 self.assertEqual(sum(b.projection is not None for b in model.blocks), 2)
                 x, context, slots, geometry = probe(spec, (1, 4))
-                sites, extras, values, owners = model(x, context, slots, geometry)[:4]
+                full = model(x, context, slots, geometry)
                 # Reverse the vertex IDs of just the second board.
                 part = model(x[1:].flip(0), context[1:], slots[1:].flip(0) - model.cells, geometry[1:])
-                expected = sites[1:].flip(0), extras[1:], values[1:], owners[1:].flip(0)
-                for actual, alone in zip(part[:4], expected, strict=True):
+                expected = full.sites[1:].flip(0), full.extras[1:], full.pairwise_ahead[1:]
+                for actual, alone in zip(part[:3], expected, strict=True):
                     torch.testing.assert_close(actual, alone)
-                self.assertEqual(tuple(owners.shape), (5, 3))
+                self.assertEqual(tuple(full.auxiliary.ownership.shape), (5, 3))
+                for name in ("ownership", "future"):
+                    torch.testing.assert_close(getattr(part.auxiliary, name), getattr(full.auxiliary, name)[1:].flip(0))
 
     def test_grid_orientations_move_sites_and_edge_pixels_per_sample(self):
         geometry = torch.zeros(2, 8, 9)
@@ -191,7 +209,10 @@ class Training(RunnerCase):
 
     def test_cnn_replays_real_3d_geometry_and_exports(self):
         cfg = small_go(cnn=True)
-        cfg["network"].update(globalPoolingBlocks=1, globalPoolingChannels=3)
+        cfg["network"].update(globalPoolingBlocks=1, globalPoolingChannels=3,
+                              scoreRadius=20, headScales={"scoreStdev": 12})
+        cfg["training"]["auxiliaryTargets"] = dict(futurePosition=[dict(plies=1, weight=0.2)], varianceTime=0,
+                                                   temporalScore=0, scoreCDF=0)
         generator = cfg["sources"][0]["gameConfigGenerator"]
         generator["board"]["source"] = "cublatB(3, 2, 2);"
         cfg["gameConfigMatcher"]["board"]["cleg"] = ["cublatB(3, 2, 2);"]
@@ -221,7 +242,7 @@ class Training(RunnerCase):
         source = self.base / "cube-generator.json"
         save(source, generator)
         cfg["sources"][0]["gameConfigGenerator"] = source.name
-        run = self.train("cube", cfg, "--past-occu", 8, "--past-action", 4)
+        run = self.train("cube", cfg, "--past-occu", 8, "--past-action", 4, "--temporal-horizons", 0.2, 0.1, 0)
         manifest = load(run / "run.json")
         self.assertEqual(manifest["settings"]["training"]["gridAugmentation"],
                          dict(orientation=True, translation=True))
@@ -231,13 +252,23 @@ class Training(RunnerCase):
         for field in ("komi", "koRule", "scoring", "allowSuicide"):
             self.assertEqual(spec["gameConfigMatcher"]["rules"][field], cfg["gameConfigMatcher"]["rules"][field])
         self.assertEqual(spec["network"]["globalPoolingChannels"], 3)
+        self.assertEqual(spec["network"]["headScales"]["scoreStdev"], 12)
+        self.assertEqual(spec["network"]["scoreRadius"], 20)
+        self.assertEqual(spec["network"]["heads"]["horizons"], [0.2, 0.1, 0])
+        sums = metrics(run, 1)["training"]["headSums"]
+        self.assertTrue({"futurePosition", "scorePDF", "scoreStdev"} <= sums.keys())
+        self.assertFalse({"temporalScore", "shortScoreError", "varianceTime", "scoreCDF"} & sums.keys())
         self.assertEqual(spec["encoderOptions"], {**cfg["encoderOptions"], "nBound": 45, "pastOccu": 8,
                                                   "pastAction": 4})
         raw = trajectory(run, 1)
         replay = self.invoke("replay", "--input", raw, "--audit", run / "run.json",
                              "--features", "--learner", run / "run.json")
         rules = lines(raw)[0]["config"]["rules"]
-        obs = replay_inputs(json.loads(replay.splitlines()[0]))
+        decoded = json.loads(replay.splitlines()[0])
+        self.assertEqual(list(decoded["futureOccupancy"]), ["1"])
+        self.assertNotIn("temporalScores", decoded)
+        self.assertNotIn("varianceTime", decoded)
+        obs = replay_inputs(decoded)
         nodes, context, slots, geometry = obs
         self.assertEqual(nodes.shape, (12, 6 + 6 + 8 * 3 + 4))
         self.assertEqual(context.shape, (1, 11 + 2 + 4 + 4 * 3))
@@ -264,7 +295,15 @@ class Training(RunnerCase):
                   "outputs": {"extras": ["finish"], "pairwiseAhead": ["ab", "ac", "bc"],
                               "utilities": ["a", "b", "c"], "scores": ["a", "b", "c"],
                               "ownership": ["empty", "stone.a", "stone.b", "territory.a", "territory.b"]}}
-        spec = dict(layout=layout, network=dict(cfg["network"], auxiliary=True, temporal=True))
+        enabled = heads(temporal=True, futurePlies=[2, 5], varianceTime=True, shortValueError=True, temporalScore=True,
+                        shortScoreError=True, scoreDistribution=True, scoreStdev=True)
+        targets = dict(futurePosition=[dict(plies=2, weight=0.125), dict(plies=5, weight=0.25)],
+                       temporalScore=0.2, shortScoreError=0.01, scorePDF=0.5, scoreCDF=0.1,
+                       scoreStdev=0.3, varianceTime=0.01, shortValueError=0.03,
+                       huber=dict(temporalScore=1., shortScoreError=2., scoreStdev=3., varianceTime=4.,
+                                  shortValueError=1.))
+        spec = dict(layout=layout, network=resolve(cfg["network"], None, ownership=True,
+                                                   future_colors=2, score_board_size=4, heads=enabled))
         model = create_model(spec)
         inputs = dict(zip(input_names(spec), probe(spec, (3, 4)), strict=True))
         batch = Batch(inputs, dict(legal=torch.tensor([0, 7, 4, 5, 6]), sample=torch.tensor([0, 0, 1, 1, 1]),
@@ -273,16 +312,27 @@ class Training(RunnerCase):
                                    utilities=torch.tensor([[0.9, -0.2, -0.7], [-0.3, 0.7, -0.4]]),
                                    scores=torch.tensor([[3.5, -1., 0.], [0., 0., 0.]]),
                                    scoreScale=torch.tensor([2/3, 0.]),
+                                   temporalScores=torch.tensor([[[1., 3., 0.]] * 3, [[0., 0., 0.]] * 3]),
+                                   hasTemporalScores=torch.tensor([[0., 1., 1.], [0., 0., 0.]]),
+                                   varianceTime=torch.ones(2, 3),
+                                   futureOccupancy=torch.zeros(7, 2, dtype=torch.long),
                                    owner=torch.zeros(7, dtype=torch.long)))
         output = model(*batch.inputs)
         divisor = log(8)
+        loss_cfg = LossConfig(policy_log_factor=8, ownership=0.2, value_targets="separate",
+                              separate_value_weights=[0.1, 0.2, 0.3, 0.6], auxiliary_targets=targets)
         # Count every legal action, including the zero-target site and the extra action.
-        uniform = output._replace(sites=torch.zeros_like(output.sites), extras=torch.zeros_like(output.extras))
-        validation = batch.losses(uniform, divisor, validation=True)
+        uniform = output._replace(sites=torch.zeros_like(output.sites), extras=torch.zeros_like(output.extras),
+                                  auxiliary=output.auxiliary._replace(temporal=torch.zeros_like(batch.temporal)))
+        validation = batch.losses(uniform, loss_cfg, validation=True)
         expected = torch.tensor([log(2) / divisor, log(3) / divisor])
         torch.testing.assert_close(validation["policy"], expected)
         torch.testing.assert_close(validation["uniformPolicy"], expected)
-        losses = batch.losses(output, divisor)
+        # A uniform prediction matches the uniform temporal targets exactly.
+        # Cross-entropy against the one-hot final result is still log(3).
+        torch.testing.assert_close(validation["valueShort"], torch.zeros(2))
+        torch.testing.assert_close(validation["valueShortFinal"], torch.full((2,), log(3)))
+        losses = batch.losses(output, loss_cfg)
         probabilities = output.inference()[2]
         torch.testing.assert_close(probabilities.sum(-1), torch.ones(2, 3))
         expected = -probabilities.diagonal(dim1=1, dim2=2).log().mean(1)
@@ -296,29 +346,47 @@ class Training(RunnerCase):
         torch.testing.assert_close(losses["score"][0], error.square().sum())
         self.assertEqual(losses["score"][1].item(), 0)
         for classes in (3, 5):
-            uniform = output._replace(ownership=torch.zeros(batch.owner.numel(), classes))
-            torch.testing.assert_close(batch.losses(uniform, divisor)["ownership"], torch.ones(2))
+            uniform = output._replace(auxiliary=output.auxiliary._replace(ownership=torch.zeros(batch.owner.numel(), classes)))
+            torch.testing.assert_close(batch.losses(uniform, loss_cfg)["ownership"], torch.ones(2))
         output.scores.retain_grad()
         output.sites.retain_grad()
         output.extras.retain_grad()
         output.utilities.retain_grad()
-        output.temporal.retain_grad()
-        batch.objective(output, "separate", 0.2, divisor).loss.backward()
+        output.pairwise_ahead.retain_grad()
+        aux = output.auxiliary
+        for key, parent in (("shortValueError", aux), ("shortScoreError", aux.scores)):
+            direct, through_target = torch.autograd.grad(losses[key].sum(), (parent.short_error, parent.temporal),
+                                                         allow_unused=True, retain_graph=True)
+            self.assertTrue(direct.abs().sum() > 0)
+            self.assertIsNone(through_target)
+        aux.temporal.retain_grad()
+        for prediction in aux.scores:
+            prediction.retain_grad()
+        batch.objective(output, loss_cfg).loss.backward()
         expected = (batch.log_probs(output).exp() - batch.target) / (batch.count * divisor)
         gradient = torch.cat((output.sites.grad, output.extras.grad.flatten()))
         torch.testing.assert_close(gradient[batch.legal], expected)
         torch.testing.assert_close(output.scores.grad[0], error * (2 / 3))
         torch.testing.assert_close(output.scores.grad[1], torch.zeros(3))
         torch.testing.assert_close(output.utilities.grad, (output.utilities - batch.utilities) / 3)
-        self.assertTrue((output.temporal.grad.abs().sum(dim=(0, 2, 3)) > 0).all())
-        serving = model(*batch.inputs, ownership=False, temporal=False)
-        self.assertIsNone(serving.ownership)
-        self.assertIsNone(serving.temporal)
+        # Subtracting entropy changes the reported loss but keeps CE's gradient.
+        weights = torch.tensor(loss_cfg.separate_value_weights)
+        rows_and_pairs = batch.count * batch.pairwise_ahead.shape[1]
+        expected = (probabilities - batch.pairwise_ahead) * weights[0] / rows_and_pairs
+        torch.testing.assert_close(output.pairwise_ahead.grad, expected)
+        expected = (aux.temporal.softmax(-1) - batch.temporal) * weights[1:, None, None] / rows_and_pairs
+        torch.testing.assert_close(aux.temporal.grad, expected)
+        self.assertEqual(aux.scores.temporal.grad[0, 0].abs().sum().item(), 0)
+        for prediction in aux.scores:
+            self.assertGreater(prediction.grad[0].abs().sum().item(), 0)
+            self.assertEqual(prediction.grad[1].abs().sum().item(), 0)
+        serving = model(*batch.inputs, supervised=False)
+        self.assertIsNone(serving.auxiliary)
         torch.testing.assert_close(serving.pairwise_ahead, output.pairwise_ahead)
         torch.testing.assert_close(serving.utilities, output.utilities)
         torch.testing.assert_close(serving.scores, output.scores)
         with self.assertRaisesRegex(ValueError, "pairwiseAhead"):
-            batch.losses(output._replace(pairwise_ahead=output.pairwise_ahead[:, :1]), divisor)
+            batch.losses(output._replace(pairwise_ahead=output.pairwise_ahead[:, :1]), loss_cfg)
         mask = torch.ones(output[0].numel() + output[1].numel(), dtype=torch.bool)
         mask[batch.legal] = False
         self.assertTrue(mask.any())
@@ -417,8 +485,10 @@ class Training(RunnerCase):
         cfg["training"]["minRows"] = 1
         cfg["search"].update(games=2, visits=2)
         run = self.train("solo", cfg, "--iterations", 2)
-        self.assertFalse(load(run / "run.json")["spec"]["network"]["temporal"])
-        self.assertEqual(set(metrics(run, 2)["training"]["headSums"]), {"policy", "score", "ownership"})
+        self.assertFalse(load(run / "run.json")["spec"]["network"]["heads"]["temporal"])
+        self.assertEqual(set(metrics(run, 2)["training"]["headSums"]),
+                         {"policy", "score", "ownership", "futurePosition", "auxiliaryLoss",
+                          "temporalScore", "shortScoreError", "scorePDF", "scoreCDF", "scoreStdev"})
         summary = self.invoke("replay", "--input", trajectory(run, 2), "--features", "--learner", run / "run.json")
         replay = json.loads(summary.splitlines()[0])
         heads = replay["contract"]["layout"]["outputs"]

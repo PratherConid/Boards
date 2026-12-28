@@ -2,12 +2,12 @@
 //! number generator nor the board compiler is involved.
 use super::{
     encoding::EncoderArgs,
-    game_record::{GameRecord, Row},
+    game_record::{GameRecord, Observations, Row},
     record::{self, Record, Teacher},
     streams,
     verify::Audit,
 };
-use crate::ai::tensors::StaticInputs;
+use crate::ai::{targets::AuxiliaryHeads, tensors::StaticInputs};
 use crate::{
     ai::{BoundEncoder, Contract, Evaluate, ModelSpec, Registry, Utility},
     GameOperation, Result,
@@ -21,8 +21,8 @@ pub(super) struct Decoded {
 
 pub(super) struct Replay<'a> {
     pub record: &'a Record,
-    /// Inspect the trajectory without collecting observations when false.
-    pub features: bool,
+    /// None verifies the trajectory without collecting observations.
+    pub features: Option<&'a AuxiliaryHeads>,
     pub encoder: &'a EncoderArgs,
     pub learner: Option<&'a ModelSpec>,
     pub teacher: Option<&'a super::lineup::Selection>,
@@ -44,14 +44,14 @@ impl Replay<'_> {
                 .training_encoder(Some(&spec.contract.encoder))?
                 .ok_or("No encoder for this learner.")?;
             let bound = encoder.bind(game, spec)?;
-            if !self.features {
+            if self.features.is_none() {
                 if let Some(grid) = &bound.contract.grid {
                     grid.check(&game.info().board)?;
                 }
             }
             return Ok(Some(bound));
         }
-        if !self.features && !self.encoder.specified() {
+        if self.features.is_none() && !self.encoder.specified() {
             return Ok(None);
         }
         let saved = self
@@ -71,11 +71,12 @@ impl Replay<'_> {
 pub(super) fn decode(
     record: &Record,
     learner: &ModelSpec,
+    heads: &AuxiliaryHeads,
     teacher: Option<&super::lineup::Selection>,
 ) -> Result<Decoded> {
     Replay {
         record,
-        features: true,
+        features: Some(heads),
         encoder: &EncoderArgs::default(),
         learner: Some(learner),
         teacher,
@@ -88,7 +89,7 @@ pub(super) fn decode(
 pub fn validate(record: &Record) -> Result<()> {
     Replay {
         record,
-        features: false,
+        features: None,
         encoder: &EncoderArgs::default(),
         learner: None,
         teacher: None,
@@ -109,21 +110,20 @@ impl GameOperation for Replay<'_> {
                 return Err("Unexpected teacher for scheduled game.".into());
             }
         }
-        let encoding = self
-            .bound_encoder(&game, &registry)?
-            .filter(|_| self.features);
+        let encoding = self.bound_encoder(&game, &registry)?.zip(self.features);
         let utility = G::Utility::read(&r.utility)?;
         if r.utility != utility.settings() {
             return Err("Incomplete game utility settings.".into());
         }
         let mut audit = Audit::<G>::new(r, &utility)?;
-        let mut groups = vec![];
+        let mut observations =
+            Observations::new(self.features.map_or(&[], |h| h.future_plies.as_slice()));
         let mut p = game.initial()?;
         for (node, event) in r.events.iter().enumerate() {
             let mut rows = vec![];
             let next = audit
                 .advance(&game, &p, node, event, |draft, legal, policy| {
-                    if let Some(bound) = &encoding {
+                    if let Some((bound, _)) = &encoding {
                         rows.push(Row {
                             features: bound.features(&game, &p, draft)?,
                             prefix: draft.len(),
@@ -134,7 +134,10 @@ impl GameOperation for Replay<'_> {
                 })
                 .map_err(|e| format!("Event {node}: {e}"))?;
             if !rows.is_empty() {
-                groups.push((node, rows));
+                observations.push(node, p.ply, rows);
+            }
+            if encoding.is_some() {
+                observations.observe::<G>(&next, game.info().board.len())?;
             }
             p = next;
         }
@@ -149,7 +152,7 @@ impl GameOperation for Replay<'_> {
         {
             return Err("Terminal result, utility or labels do not match the replay.".into());
         }
-        let Some(bound) = encoding else {
+        let Some((bound, heads)) = encoding else {
             return Ok(None);
         };
         if labels.score_scale > 0.
@@ -165,7 +168,8 @@ impl GameOperation for Replay<'_> {
                 terminal,
                 labels.score_scale,
                 StaticInputs::new(board, bound.contract.grid.as_ref())?,
-                groups,
+                observations,
+                heads,
             ),
             contract: bound.contract,
         }))

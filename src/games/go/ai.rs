@@ -85,6 +85,11 @@ impl Evaluate for Go {
         data
     }
 
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    fn occupancy(state: &State) -> Option<&[u64]> {
+        Some(state.world.cells())
+    }
+
     fn ownership(&self, p: &Position<State>) -> Option<Vec<u64>> {
         Some(self.core.control(p.state.world.cells()))
     }

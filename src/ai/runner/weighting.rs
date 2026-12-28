@@ -60,8 +60,10 @@ impl Sampling {
     }
 }
 
-#[derive(Default)]
-pub(super) struct Candidates(Vec<Candidate>);
+pub(super) struct Candidates {
+    decisions: Vec<Candidate>,
+    pub record_scores: bool,
+}
 
 struct Candidate {
     node: usize,
@@ -73,8 +75,15 @@ struct Candidate {
 }
 
 impl Candidates {
+    pub fn new(record_scores: bool) -> Self {
+        Self {
+            decisions: vec![],
+            record_scores,
+        }
+    }
+
     pub fn push(&mut self, node: usize, base: f64, play: Play) -> Choice {
-        self.0.push(Candidate {
+        self.decisions.push(Candidate {
             node,
             prediction: play.prediction,
             weight: if play.policies.is_empty() { 0. } else { base },
@@ -108,7 +117,7 @@ impl Candidates {
                     .expect("short TD horizon")
             };
             let mut target = Horizon::new(sites, coefficient, terminal);
-            for candidate in self.0.iter_mut().rev() {
+            for candidate in self.decisions.iter_mut().rev() {
                 let Some(Decision::Search { pairwise_ahead, .. }) =
                     record.events[candidate.node].decision()
                 else {
@@ -120,8 +129,8 @@ impl Candidates {
                 }
             }
         }
-        redistribute(&mut self.0, settings);
-        for candidate in self.0 {
+        redistribute(&mut self.decisions, settings);
+        for candidate in self.decisions {
             let Some(Decision::Search {
                 copies, policies, ..
             }) = record.events[candidate.node].decision_mut()

@@ -57,7 +57,7 @@ impl Records<'_> {
         teacher: Option<&Selection>,
         rows: Option<usize>,
     ) -> Result<Game> {
-        let game = replay::decode(&r, self.model, teacher)?.game;
+        let game = replay::decode(&r, self.model, &self.heads, teacher)?.game;
         let retained = Retained::tail(&game, rows.unwrap_or_else(|| r.samples()));
         let size = game.topology.vertices();
         // A pending draw may need a game with no rows left in the window.

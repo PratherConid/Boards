@@ -1,13 +1,13 @@
 """Stateful PyTorch operations. The caller supplies one batch and one update at a time."""
 
 from copy import deepcopy
-from math import log
 from pathlib import Path
 
 import torch
 from torch.optim.swa_utils import AveragedModel, get_ema_multi_avg_fn
 
 from architectures import create_model
+from batches import LossConfig
 from metrics import FitMetrics
 from runtime import inside
 
@@ -45,10 +45,10 @@ def save(path, state):
 
 class Learner:
     def __init__(self, *, spec, device, seed, optimizer, learning_rate, weight_decay, bias_decay,
-                 average_decay, policy_log_factor):
+                 average_decay, loss):
         self.spec = spec
         self.device = device
-        self.policy_divisor = log(policy_log_factor)
+        self.loss = LossConfig(**loss)
         torch.manual_seed(seed)
         self.model = create_model(spec).to(device)
         self.optimizer = create_optimizer(self.model, optimizer, learning_rate, weight_decay, bias_decay)
@@ -95,14 +95,14 @@ class Learner:
         else:
             self.model.load_state_dict(weights)
 
-    def train_step(self, batch, lr, ownership, value_targets):
+    def train_step(self, batch, lr):
         self.model.train()
         for group in self.optimizer.param_groups:
             group["lr"] = lr
         self.optimizer.zero_grad(set_to_none=True)
         # An inactive ownership head must receive neither gradients nor decay.
-        output = self.model(*batch.inputs, ownership=ownership > 0)
-        objective = batch.objective(output, value_targets, ownership, self.policy_divisor)
+        output = self.model(*batch.inputs, ownership=self.loss.ownership > 0)
+        objective = batch.objective(output, self.loss)
         objective.loss.backward()
         norm = torch.nn.utils.clip_grad_norm_(self.model.parameters(), CLIP_NORM, error_if_nonfinite=True)
         self.optimizer.step()
@@ -120,7 +120,7 @@ class Learner:
     @torch.inference_mode()
     def evaluate(self, batch):
         output = self.inference_model.eval()(*batch.inputs)
-        losses = batch.losses(output, self.policy_divisor, validation=True)
+        losses = batch.losses(output, self.loss, validation=True)
         # Transfer all per-row validation losses together.
         rows = torch.stack(tuple(losses.values())).cpu().tolist()
         return dict(zip(losses, rows, strict=True))

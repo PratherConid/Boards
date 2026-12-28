@@ -79,6 +79,11 @@ impl Evaluate for Othello {
     type Utility = crate::ai::WinLoss;
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    fn occupancy(state: &Discs) -> Option<&[u64]> {
+        Some(&state.cells)
+    }
+
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     fn terminal_data(&self, p: &Position<Discs>) -> crate::ai::TerminalData {
         crate::ai::TerminalData {
             counts: vec![("counts", p.state.scores.to_vec())],

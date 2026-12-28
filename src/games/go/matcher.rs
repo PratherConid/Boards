@@ -148,9 +148,13 @@ impl ModelMatcher {
         let mut m: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
         m.board.validate()?;
         m.rules.validate("rules", RuleMatcher::validate)?;
-        let rules = m.rules.alternatives().unwrap_or_default();
-        Counts::common(rules.iter().map(|r| r.counts))?;
+        m.counts()?;
         Ok(m)
+    }
+
+    pub(super) fn counts(&self) -> Result<Counts> {
+        let rules = self.rules.alternatives().unwrap_or_default();
+        Counts::common(rules.iter().map(|r| r.counts))
     }
 
     /// A network needs to mark a pending site if any accepted turn can

@@ -99,6 +99,13 @@ pub trait Evaluate: Game + Sized + 'static {
         TerminalData::default()
     }
 
+    /// Actual occupants for future-position targets, in stable vertex order.
+    /// Zero denotes empty. Territory and the current action prefix are excluded.
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    fn occupancy(_state: &Self::State) -> Option<&[u64]> {
+        None
+    }
+
     /// Optional one-based stone color on each vertex, zero for neutral.
     fn ownership(&self, _position: &Position<Self::State>) -> Option<Vec<u64>> {
         None

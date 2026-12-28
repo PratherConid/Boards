@@ -92,6 +92,7 @@ impl super::Play<'_> {
                     model: candidate.clone(),
                     against: Some(opponent.player.clone()),
                     output: Some(Output::New(path.clone())),
+                    record_scores: false,
                     encoder: Default::default(),
                     grid: None,
                 })?;

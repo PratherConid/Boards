@@ -192,6 +192,7 @@ impl Games {
         output: Option<PathBuf>,
         against: Option<PlayerSpec>,
         inputs: Inputs,
+        record_scores: bool,
         indices: Option<Vec<usize>>,
     ) -> Result<Options> {
         let tasks = match indices {
@@ -218,6 +219,7 @@ impl Games {
             model: PlayerSpec::parse(&self.model),
             against,
             output: output.map(super::super::options::Output::New),
+            record_scores,
             encoder: inputs.encoder,
             grid: inputs.grid,
         })
@@ -230,6 +232,9 @@ pub struct Selfplay {
     /// New JSONL file for completed games.
     #[arg(long, value_name = "FILE")]
     output: PathBuf,
+    /// Include available search scores for later temporal score training.
+    #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
+    record_scores: bool,
     /// Sorted, unique task indices, e.g. 0,2,4.
     #[arg(long, value_delimiter = ',', conflicts_with_all = ["games", "start_index"], action = clap::ArgAction::Set)]
     indices: Option<Vec<usize>>,
@@ -267,8 +272,14 @@ impl Selfplay {
             puct: with_overrides(Puct::SELF_PLAY, &self.common.puct)?,
             exploration: with_overrides(Exploration::default(), &self.exploration)?,
         });
-        self.common
-            .options(plan, Some(self.output), None, self.inputs, self.indices)
+        self.common.options(
+            plan,
+            Some(self.output),
+            None,
+            self.inputs,
+            self.record_scores,
+            self.indices,
+        )
     }
 }
 
@@ -328,7 +339,13 @@ impl Match {
                 .map(Limit::TimeMs)
                 .unwrap_or(Limit::Visits(self.common.visits)),
         };
-        self.common
-            .options(plan, self.output, Some(opponent), Inputs::default(), None)
+        self.common.options(
+            plan,
+            self.output,
+            Some(opponent),
+            Inputs::default(),
+            false,
+            None,
+        )
     }
 }

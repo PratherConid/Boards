@@ -16,6 +16,14 @@ pub struct Layout {
     pub outputs: OutputLayout,
 }
 
+/// Additional dimensions needed only to construct a learner. They never
+/// participate in discovery or change the inference tensor contract.
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub struct TrainingLayout {
+    pub occupancy_colors: usize,
+    pub score_board_size: Option<u64>,
+}
+
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct InputLayout {

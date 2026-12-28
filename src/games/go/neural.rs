@@ -53,6 +53,18 @@ fn clamp_scale(value: u64, width: usize) -> impl Iterator<Item = f32> {
 
 const ENCODER: &str = "go-graph-v12";
 
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+impl super::ModelMatcher {
+    pub fn training_layout(&self, contract: &Contract) -> Result<crate::ai::TrainingLayout> {
+        // Use the model's declared bound, never a draw from its generator.
+        let descriptor = Descriptor::read(&contract.encoder_options)?;
+        Ok(crate::ai::TrainingLayout {
+            occupancy_colors: self.counts()?.colors,
+            score_board_size: Some(descriptor.n_bound),
+        })
+    }
+}
+
 impl Go {
     pub(super) fn encoder(&self) -> Encoder<Self> {
         let program = Rc::clone(&self.program);

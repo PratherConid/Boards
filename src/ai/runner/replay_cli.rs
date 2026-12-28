@@ -5,7 +5,10 @@ use super::{
     record::Record,
     replay::{Decoded, Replay},
 };
-use crate::{ai::ports::horizons, Result};
+use crate::{
+    ai::{ports::horizons, targets::AuxiliaryHeads},
+    Result,
+};
 use serde::{ser::SerializeMap, Serializer};
 use serde_json::Value;
 use std::{
@@ -48,12 +51,14 @@ pub fn run(args: Args) -> Result<()> {
         )),
         _ => None,
     };
-    let learner = if let Some(path) = &args.learner {
+    let (learner, heads) = if let Some(path) = &args.learner {
         let data = std::fs::read(path).map_err(|e| format!("Cannot open {path}: {e}"))?;
         let mut run: Value = serde_json::from_slice(&data).map_err(|e| e.to_string())?;
-        Some(crate::ai::ModelSpec::read(run["spec"].take())?)
+        let heads = serde_json::from_value(run["spec"]["network"]["heads"].take())
+            .map_err(|e| format!("Invalid learner heads: {e}"))?;
+        (Some(crate::ai::ModelSpec::read(run["spec"].take())?), heads)
     } else {
-        None
+        (None, AuxiliaryHeads::requested(&Default::default()))
     };
     let pool = args
         .audit
@@ -91,7 +96,7 @@ pub fn run(args: Args) -> Result<()> {
         }
         let decoded = Replay {
             record: &game,
-            features: args.features,
+            features: args.features.then_some(&heads),
             learner: learner.as_ref(),
             teacher: args.teacher.as_ref(),
             encoder: &args.encoder,
@@ -100,7 +105,7 @@ pub fn run(args: Args) -> Result<()> {
         if extract.is_some() {
             snapshot = Some(super::branch::snapshot(&game));
         } else {
-            write_summary(&mut writer, &game, decoded).map_err(|e| e.to_string())?;
+            write_summary(&mut writer, &game, decoded, &heads).map_err(|e| e.to_string())?;
             writeln!(writer).map_err(|e| e.to_string())?;
         }
     }
@@ -122,6 +127,7 @@ fn write_summary(
     writer: &mut impl Write,
     r: &Record,
     decoded: Option<Decoded>,
+    heads: &AuxiliaryHeads,
 ) -> serde_json::Result<()> {
     let mut serializer = serde_json::Serializer::new(writer);
     let mut summary = serializer.serialize_map(None)?;
@@ -141,13 +147,33 @@ fn write_summary(
         }
         let mut features = vec![];
         let mut temporal = vec![vec![]; horizons().len()];
+        let mut scores = vec![];
+        let mut variance = vec![];
+        let mut future = vec![vec![]; heads.future_plies.len()];
         for sample in decoded.game.samples() {
             let decision = sample.decision;
+            let targets = &decision.temporal;
             for row in &decision.rows {
                 features.push(&row.features);
                 policies.push(&row.policy);
                 for (i, rows) in temporal.iter_mut().enumerate() {
-                    rows.push(&decision.temporal[i * pairs.len()..(i + 1) * pairs.len()]);
+                    rows.push(&targets.outcomes[i * pairs.len()..(i + 1) * pairs.len()]);
+                }
+                if heads.variance_time {
+                    variance.push(&targets.variance_time);
+                }
+                if heads.temporal_score {
+                    scores.push((!targets.scores.is_empty()).then(|| {
+                        targets
+                            .scores
+                            .chunks_exact(decoded.game.terminal.scores.len())
+                            .zip(targets.score_valid)
+                            .map(|(points, valid)| valid.then_some(points))
+                            .collect::<Vec<_>>()
+                    }));
+                }
+                for (rows, board) in future.iter_mut().zip(&decision.future) {
+                    rows.push(board.as_ref());
                 }
             }
         }
@@ -158,6 +184,20 @@ fn write_summary(
             .collect::<std::collections::BTreeMap<_, _>>();
         summary.serialize_entry("policyTargets", &policies)?;
         summary.serialize_entry("temporalTargets", &temporal)?;
+        if heads.temporal_score && !decoded.game.terminal.scores.is_empty() {
+            summary.serialize_entry("temporalScores", &scores)?;
+        }
+        if heads.variance_time && !pairs.is_empty() {
+            summary.serialize_entry("varianceTime", &variance)?;
+        }
+        if !future.is_empty() {
+            let future = heads
+                .future_plies
+                .iter()
+                .zip(future)
+                .collect::<std::collections::BTreeMap<_, _>>();
+            summary.serialize_entry("futureOccupancy", &future)?;
+        }
         summary.serialize_entry("features", &features)?;
     }
     summary.end()

@@ -19,17 +19,18 @@ def vertex_inputs(nodes, context, graph):
 class Pointwise(nn.Module):
     """Othello's site scorer pools hidden features with square-root size scaling."""
 
-    def __init__(self, layout: dict, width: int, temporal: bool = False):
+    def __init__(self, layout: dict, cfg: dict):
         super().__init__()
         inputs = layout["inputs"]
+        width = cfg["width"]
         self.hidden = nn.Linear(len(inputs["vertex"]) + len(inputs["global"]), width)
         self.policy = nn.Linear(width, 1, bias=False)
-        self.heads = BoardHeads(width, layout["outputs"], temporal)
+        self.heads = BoardHeads(cfg, layout["outputs"])
 
-    def forward(self, nodes, context, sources, targets, degree, graph, sizes, *, ownership=True, temporal=True):
+    def forward(self, nodes, context, sources, targets, degree, graph, sizes, *, ownership=True, supervised=True):
         h = self.hidden(vertex_inputs(nodes, context, graph)).relu()
         board = sum_rows(h, graph, sizes) / sizes.sqrt()
-        return self.heads(board, self.policy(h).flatten(), sizes * 0, sizes, temporal=temporal)
+        return self.heads(board, h, self.policy(h).flatten(), sizes * 0, sizes, supervised=supervised, ownership=ownership)
 
 
 def pool(rows, graph, sizes):
@@ -55,25 +56,23 @@ class MessageBlock(nn.Module):
 
 
 class GraphNetwork(nn.Module):
-    """Ownership and temporal projections only participate in training."""
-
-    def __init__(self, layout: dict, width: int, layers: int, auxiliary: bool, temporal: bool = False):
+    def __init__(self, layout: dict, cfg: dict):
         super().__init__()
         inputs, outputs = layout["inputs"], layout["outputs"]
+        width = cfg["width"]
         self.input = nn.Linear(len(inputs["vertex"]) + len(inputs["global"]), width)
-        self.blocks = nn.ModuleList(MessageBlock(width) for _ in range(layers))
+        self.blocks = nn.ModuleList(MessageBlock(width) for _ in range(cfg["layers"]))
         self.policy = nn.Linear(width, 1)
         self.extras = nn.Linear(width, len(outputs["extras"]))
-        self.heads = BoardHeads(width, outputs, temporal)
-        self.ownership = nn.Linear(width, len(outputs["ownership"])) if auxiliary else None
+        self.heads = BoardHeads(cfg, outputs)
 
-    def forward(self, nodes, context, sources, targets, degree, graph, sizes, *, ownership=True, temporal=True):
+    def forward(self, nodes, context, sources, targets, degree, graph, sizes, *, ownership=True, supervised=True):
         h = self.input(vertex_inputs(nodes, context, graph)).relu()
         for block in self.blocks:
             h = block(h, sources, targets, degree, graph, sizes)
         board = pool(h, graph, sizes)
-        labels = self.ownership(h) if ownership and self.ownership is not None else None
-        return self.heads(board, self.policy(h).flatten(), self.extras(board), sizes, temporal=temporal, ownership=labels)
+        return self.heads(board, h, self.policy(h).flatten(), self.extras(board), sizes,
+                          supervised=supervised, ownership=ownership)
 
 
 class Inference(nn.Module):
@@ -82,4 +81,4 @@ class Inference(nn.Module):
         self.model = model
 
     def forward(self, *inputs):
-        return self.model(*inputs, ownership=False, temporal=False).inference()
+        return self.model(*inputs, supervised=False).inference()

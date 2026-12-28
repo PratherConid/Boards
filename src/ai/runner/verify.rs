@@ -150,6 +150,7 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                     Decision::Search {
                         inherited,
                         pairwise_ahead,
+                        scores,
                         copies,
                         policies,
                         ..
@@ -167,7 +168,11 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                     let estimate = self.objectives[k].project(
                         game,
                         p,
-                        Forecast::pairs(pairwise_ahead.clone()),
+                        Forecast {
+                            pairwise_ahead: pairwise_ahead.clone(),
+                            scores: scores.iter().copied().map(f64::from).collect(),
+                            ..Forecast::default()
+                        },
                     )?;
                     if &estimate.pairwise_ahead != pairwise_ahead {
                         return Err("Pairwise predictions contradict the recorded position.".into());

@@ -1,21 +1,39 @@
-"""Shared board predictions for graph, grid and pointwise networks."""
+"""Shared supervised heads and the smaller set served to search."""
 
 from math import prod
 from typing import NamedTuple
 
+import torch
 from torch import Tensor, nn
+import torch.nn.functional as F
 
 from ports import HORIZONS
+
+
+class ScorePredictions(NamedTuple):
+    """One set of predictions per scoring seat in game order."""
+    temporal: Tensor | None
+    distribution: Tensor | None
+    stdev: Tensor | None
+    short_error: Tensor | None
+
+
+class Auxiliary(NamedTuple):
+    future: Tensor | None
+    ownership: Tensor | None
+    temporal: Tensor | None
+    variance_time: Tensor | None
+    short_error: Tensor | None
+    scores: ScorePredictions | None
 
 
 class Predictions(NamedTuple):
     sites: Tensor
     extras: Tensor
     pairwise_ahead: Tensor | None
-    ownership: Tensor | None = None
-    temporal: Tensor | None = None
-    utilities: Tensor | None = None
-    scores: Tensor | None = None
+    utilities: Tensor | None
+    scores: Tensor | None
+    auxiliary: Auxiliary | None
 
     def inference(self):
         """The same order as the output ports. Only training uses raw logits."""
@@ -29,29 +47,102 @@ class Predictions(NamedTuple):
         return outputs
 
 
+def projection(width, *shape):
+    return nn.Sequential(nn.Linear(width, prod(shape)), nn.Unflatten(1, shape))
+
+
+class Positive(torch.autograd.Function):
+    """KataGo's positive outputs keep a gradient even far below zero."""
+
+    @staticmethod
+    def forward(ctx, x, squared):
+        ctx.save_for_backward(x)
+        return F.softplus(x * 0.5).square() if squared else F.softplus(x)
+
+    @staticmethod
+    def backward(ctx, grad):
+        x, = ctx.saved_tensors
+        return grad * (0.05 + 0.95 * x.sigmoid()), None
+
+
+def scaled_positive(layer, board, scales, name, *, squared=False):
+    return None if layer is None else Positive.apply(layer(board), squared) * scales[name]
+
+
+class ScoreHeads(nn.Module):
+    def __init__(self, cfg, seats):
+        super().__init__()
+        width, heads = cfg["width"], cfg["heads"]
+        self.scales = cfg["headScales"]
+        self.temporal = projection(width, len(HORIZONS), seats) if heads["temporalScore"] else None
+        self.distribution = projection(width, seats, 2 * cfg["scoreRadius"]) if heads["scoreDistribution"] else None
+        self.stdev = nn.Linear(width, seats) if heads["scoreStdev"] else None
+        self.short_error = nn.Linear(width, seats) if heads["shortScoreError"] else None
+
+    def forward(self, board):
+        return ScorePredictions(
+            self.temporal(board) * self.scales["temporalScore"] if self.temporal is not None else None,
+            self.distribution(board) if self.distribution is not None else None,
+            scaled_positive(self.stdev, board, self.scales, "scoreStdev"),
+            scaled_positive(self.short_error, board, self.scales, "shortScoreError", squared=True),
+        )
+
+
+class TrainingHeads(nn.Module):
+    """Compute spatial labels in vertex order, independent of grid augmentation."""
+
+    def __init__(self, cfg, outputs):
+        super().__init__()
+        width, heads = cfg["width"], cfg["heads"]
+        self.scales = cfg["headScales"]
+        pairs = len(outputs["pairwiseAhead"])
+        self.ownership = nn.Linear(width, len(outputs["ownership"])) if cfg["ownershipHead"] else None
+        self.future = None
+        if heads["futurePlies"]:
+            colors = cfg["futureColors"]
+            # With two colors the second signed plane is the negative of the first.
+            self.future = projection(width, len(heads["futurePlies"]), 1 if colors == 2 else colors)
+        self.variance_time = nn.Linear(width, pairs) if heads["varianceTime"] else None
+        self.short_error = nn.Linear(width, pairs) if heads["shortValueError"] else None
+        self.scores = (ScoreHeads(cfg, len(outputs["scores"]))
+                       if heads["temporalScore"] or heads["scoreDistribution"] else None)
+
+    def forward(self, board, vertices, ownership, temporal):
+        return Auxiliary(
+            self.future(vertices).tanh() if self.future is not None else None,
+            self.ownership(vertices) if ownership and self.ownership is not None else None,
+            temporal,
+            scaled_positive(self.variance_time, board, self.scales, "varianceTime"),
+            scaled_positive(self.short_error, board, self.scales, "shortValueError", squared=True),
+            self.scores(board) if self.scores is not None else None,
+        )
+
+
 class BoardHeads(nn.Module):
     """Pair outcomes, bounded utilities and unbounded final points in seat order."""
 
-    def __init__(self, width: int, outputs: dict, temporal: bool):
+    def __init__(self, cfg, outputs, *, pooled_width=None):
         super().__init__()
+        width = cfg["width"]
         pairs = len(outputs["pairwiseAhead"])
         seats = len(outputs["utilities"])
         scores = len(outputs["scores"])
-        self.needs_features = bool(pairs or seats or scores)
-        self.pairwise_ahead = pairwise_head(width, pairs) if pairs else None
-        self.temporal = pairwise_head(width, pairs, temporal=True) if temporal and pairs else None
+        self.pairwise_ahead = projection(width, pairs, 3) if pairs else None
+        self.temporal = projection(width, len(HORIZONS), pairs, 3) if cfg["heads"]["temporal"] else None
         self.utilities = nn.Sequential(nn.Linear(width, seats), nn.Tanh()) if seats else None
         self.scores = nn.Linear(width, scores) if scores else None
+        self.board_features = None
+        if pooled_width and (pairs or seats or scores):
+            self.board_features = nn.Sequential(nn.Linear(pooled_width, width), nn.ReLU())
+        self.auxiliary = TrainingHeads(cfg, outputs)
 
-    def forward(self, board, sites, extras, sizes, *, temporal, ownership=None):
+    def forward(self, board, vertices, sites, extras, sizes, *, supervised, ownership):
+        if self.board_features is not None:
+            board = self.board_features(board)
         ranks = self.pairwise_ahead(board) if self.pairwise_ahead is not None else None
-        horizons = self.temporal(board) if temporal and self.temporal is not None else None
+        temporal = self.temporal(board) if supervised and self.temporal is not None else None
         utilities = self.utilities(board) if self.utilities is not None else None
         # Learn points per real vertex, then expose totals in the game's units.
         scores = self.scores(board) * sizes if self.scores is not None else None
-        return Predictions(sites, extras, ranks, ownership, horizons, utilities, scores)
-
-
-def pairwise_head(width: int, pairs: int, *, temporal=False):
-    shape = (len(HORIZONS), pairs, 3) if temporal else (pairs, 3)
-    return nn.Sequential(nn.Linear(width, prod(shape)), nn.Unflatten(1, shape))
+        aux = self.auxiliary(board, vertices, ownership, temporal) if supervised else None
+        return Predictions(sites, extras, ranks, utilities, scores, aux)

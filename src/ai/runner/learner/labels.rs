@@ -2,7 +2,7 @@
 //! every board precede all extra logits in the flattened policy.
 use crate::{
     ai::{
-        ports::Ports,
+        ports::Tensor,
         python::pack::{floats, indices, Packed},
         runner::game_record::Pick,
     },
@@ -11,13 +11,13 @@ use crate::{
 
 pub(super) fn append(
     buffer: &mut Vec<u8>,
-    ports: &Ports,
+    supervision: &[Tensor],
     batch: &Packed,
     picks: &[Pick],
     extras: usize,
 ) -> Result<()> {
     let counts = &batch.counts;
-    for port in &ports.supervision {
+    for port in supervision {
         let start = buffer.len();
         let mut base = 0;
         for (i, pick) in picks.iter().enumerate() {
@@ -54,8 +54,29 @@ pub(super) fn append(
                         .iter()
                         .flat_map(|&x| (x as f32).to_le_bytes()),
                 ),
-                "temporal" => floats(buffer, &decision.temporal),
+                "temporal" => floats(buffer, &decision.temporal.outcomes),
+                "varianceTime" => floats(buffer, &decision.temporal.variance_time),
+                "hasTemporalScores" => {
+                    floats(
+                        buffer,
+                        &decision
+                            .temporal
+                            .score_valid
+                            .map(|valid| f32::from(u8::from(valid))),
+                    );
+                }
+                "temporalScores" if decision.temporal.scores.is_empty() => {
+                    buffer.resize(buffer.len() + 4 * port.dims.iter().product::<usize>(), 0)
+                }
+                "temporalScores" => floats(buffer, &decision.temporal.scores),
                 "owner" => indices(buffer, &pick.game.owner),
+                "futureOccupancy" => {
+                    for i in 0..n {
+                        for board in &decision.future {
+                            buffer.extend((board[i] as i64).to_le_bytes());
+                        }
+                    }
+                }
                 "graph" => {
                     buffer.extend(std::iter::repeat_n((i as i64).to_le_bytes(), n).flatten())
                 }

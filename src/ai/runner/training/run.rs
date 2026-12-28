@@ -6,7 +6,7 @@ use super::{
     identity::compare,
     runner::{
         self,
-        learner::{Init, Learner, Session},
+        learner::{Init, Learner, LossConfig, Session},
         schedule::Pool,
     },
     settings::Settings,
@@ -94,6 +94,7 @@ impl Run {
 fn create(session: Session, spec: &Value, contract: &Contract, cfg: &Settings) -> Result<Learner> {
     Ok(session.create(
         contract,
+        &cfg.training.heads(contract),
         Init {
             spec,
             seed: cfg.model_seed,
@@ -102,7 +103,13 @@ fn create(session: Session, spec: &Value, contract: &Contract, cfg: &Settings) -
             weight_decay: cfg.training.weight_decay,
             bias_decay: cfg.training.bias_decay,
             average_decay: cfg.training.average_decay,
-            policy_log_factor: cfg.training.policy_log_factor,
+            loss: LossConfig {
+                policy_log_factor: cfg.training.policy_log_factor,
+                ownership: cfg.training.ownership,
+                value_targets: cfg.training.value_targets,
+                separate_value_weights: cfg.training.separate_value_weights,
+                auxiliary_targets: cfg.training.auxiliary_targets.as_ref(),
+            },
         },
     )?)
 }
@@ -162,9 +169,9 @@ fn initialize<'a>(store: &'a Store, args: &Args, mut session: Session) -> Result
     cfg.utility = model.utility.clone();
     cfg.network = session.resolve(
         &cfg.network,
-        &model.contract,
+        &model,
         cfg.training.ownership > 0.,
-        cfg.training.value_targets,
+        &cfg.training.heads(&model.contract),
     )?;
     let mut spec = json!(model);
     spec["network"] = cfg.network.clone();

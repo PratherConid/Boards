@@ -108,7 +108,7 @@ impl GameOperation for Start<'_> {
             registry,
             position,
             utility,
-            candidates: Candidates::default(),
+            candidates: Candidates::new(o.record_scores),
             open_rng: streams.shared("opening"),
             chance_rng: streams.shared("chance"),
             streams,

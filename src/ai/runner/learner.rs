@@ -4,9 +4,10 @@ mod labels;
 use super::game_record::Pick;
 use crate::{
     ai::{
-        ports::Ports,
+        ports::{self, Ports, Tensor},
         python::{pack::Packed, Pipe},
-        Contract,
+        targets::{AuxiliaryHeads, AuxiliaryTargets},
+        Contract, ModelSpec,
     },
     Result,
 };
@@ -81,19 +82,23 @@ pub struct Init<'a> {
     pub weight_decay: f64,
     pub bias_decay: f64,
     pub average_decay: f64,
-    pub policy_log_factor: f64,
+    pub loss: LossConfig<'a>,
 }
 
+/// Fixed for a learner session and shared by fitting and validation.
 #[derive(Serialize)]
-pub struct Step {
-    pub lr: f64,
+pub struct LossConfig<'a> {
+    pub policy_log_factor: f64,
     pub ownership: f64,
     pub value_targets: ValueTargets,
+    pub separate_value_weights: [f64; 4],
+    pub auxiliary_targets: Option<&'a AuxiliaryTargets>,
 }
 
 pub struct Learner {
     session: Session,
     ports: Ports,
+    supervision: Vec<Tensor>,
     extras: usize,
 }
 
@@ -145,19 +150,33 @@ impl Session {
     pub fn resolve(
         &mut self,
         network: &Value,
-        contract: &Contract,
+        model: &ModelSpec,
         ownership: bool,
-        targets: ValueTargets,
+        heads: &AuxiliaryHeads,
     ) -> Result<Value> {
-        let temporal =
-            targets == ValueTargets::Separate && !contract.layout.outputs.pairwise_ahead.is_empty();
-        self.call(json!({"op":"resolve","network":network,"grid":contract.grid,"ownership":ownership,"temporal":temporal}))
+        let contract = &model.contract;
+        let layout = model.training_layout()?;
+        self.call(json!({
+            "op":"resolve", "network":network, "grid":contract.grid, "ownership":ownership,
+            "future_colors":layout.occupancy_colors,
+            "score_board_size":layout.score_board_size, "heads":heads,
+        }))
     }
 
-    pub fn create(mut self, contract: &Contract, init: Init<'_>) -> Result<Learner> {
-        let ports = Ports::learner(contract)?;
+    pub fn create(
+        mut self,
+        contract: &Contract,
+        heads: &AuxiliaryHeads,
+        init: Init<'_>,
+    ) -> Result<Learner> {
+        if init.spec["network"]["heads"] != json!(heads) {
+            return Err("Training targets disagree with the network's heads. Start a new run to change the heads.".into());
+        }
+        let ports = Ports::new(contract)?;
+        let supervision = ports::supervision(contract, heads)?;
         let mut command = json!(init);
         command["op"] = json!("create");
+        command["supervision"] = json!(supervision);
         let reply: Value = self.call(command)?;
         if reply != json!(ports) {
             return Err("Learner and runner disagree on tensor layout.".into());
@@ -165,6 +184,7 @@ impl Session {
         Ok(Learner {
             session: self,
             ports,
+            supervision,
             extras: contract.layout.outputs.extras.len(),
         })
     }
@@ -211,15 +231,13 @@ impl Learner {
         let buf = &mut self.session.pipe.buffer;
         batch.inputs(buf, &self.ports)?;
         if supervised {
-            labels::append(buf, &self.ports, &batch, rows, self.extras)?;
+            labels::append(buf, &self.supervision, &batch, rows, self.extras)?;
         }
         self.session.receive()
     }
 
-    pub fn train_step(&mut self, batch: &TrainingBatch, step: Step) -> Result<()> {
-        let mut command = json!(step);
-        command["op"] = json!("train_step");
-        command["grid_transforms"] = json!(batch.grid_transforms);
+    pub fn train_step(&mut self, batch: &TrainingBatch, lr: f64) -> Result<()> {
+        let command = json!({"op":"train_step","lr":lr,"grid_transforms":batch.grid_transforms});
         self.batch(command, &batch.rows, true)
     }
 

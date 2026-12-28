@@ -1,6 +1,6 @@
 //! Ordered wire tensors, also used to inspect named ONNX ports.
 //! Optional means the exporter may prune an unused input, never a pipe field.
-use super::Contract;
+use super::{grid::Shape, model::Layout, Contract};
 use crate::Result;
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
@@ -31,16 +31,15 @@ struct Schema {
     grid: Vec<Tensor<Width>>,
     policy: Vec<Tensor<Width>>,
     board_heads: Vec<Tensor<Width>>,
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     supervision: Vec<Tensor<Width>>,
-    horizons: Vec<(String, f64)>,
+    horizons: [(String, f64); 3],
 }
 
 #[derive(Serialize)]
 pub struct Ports {
     pub inputs: Vec<Tensor>,
     pub outputs: Vec<Tensor>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub supervision: Vec<Tensor>,
 }
 
 static SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
@@ -48,85 +47,108 @@ static SCHEMA: LazyLock<Schema> = LazyLock::new(|| {
 });
 
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub(super) fn horizons() -> &'static [(String, f64)] {
+pub(super) fn horizons() -> &'static [(String, f64); 3] {
     &SCHEMA.horizons
 }
 
 impl Ports {
     pub fn new(model: &Contract) -> Result<Self> {
-        Self::resolve(model, false)
-    }
-
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    pub fn learner(model: &Contract) -> Result<Self> {
-        Self::resolve(model, true)
-    }
-
-    fn resolve(model: &Contract, training: bool) -> Result<Self> {
         let schema = &*SCHEMA;
-        let layout = &model.layout;
-        let grid = model.grid.as_ref().map(|g| g.shape()).transpose()?;
-        let resolve = |port: &Tensor<Width>| {
-            let mut dims = vec![];
-            for width in &port.dims {
-                dims.push(match width {
-                    Width::Fixed(n) => *n,
-                    Width::Field(field) => match field.as_str() {
-                        "inputs.vertex" => layout.inputs.vertex.len(),
-                        "inputs.global" => layout.inputs.global.len(),
-                        "outputs.extras" => layout.outputs.extras.len(),
-                        "outputs.pairwiseAhead" => layout.outputs.pairwise_ahead.len(),
-                        "outputs.utilities" => layout.outputs.utilities.len(),
-                        "outputs.scores" => layout.outputs.scores.len(),
-                        "horizons" => schema.horizons.len(),
-                        "cells" => grid.as_ref().ok_or("Missing grid")?.cells,
-                        "channels" => grid.as_ref().ok_or("Missing grid")?.channels,
-                        _ => return Err(format!("Unknown dimension {field}")),
-                    },
-                });
-            }
-            Ok(Tensor {
-                name: port.name.clone(),
-                dtype: port.dtype.clone(),
-                axis: port.axis.clone(),
-                dims,
-                optional: port.optional,
-            })
-        };
-        // The same board heads are predictions in inference and labels in training.
-        // A zero-width head has neither a tensor nor a target. Inputs keep their axes.
-        let with_heads = |base: &[Tensor<Width>]| -> Result<Vec<Tensor>> {
-            let mut ports = base
-                .iter()
-                .chain(&schema.board_heads)
-                .map(resolve)
-                .collect::<Result<Vec<_>>>()?;
-            ports.retain(|p| !p.dims.contains(&0));
-            Ok(ports)
+        let dimensions = Dimensions {
+            layout: &model.layout,
+            grid: model.grid.as_ref().map(|g| g.shape()).transpose()?,
+            lookaheads: 0,
         };
         let mut inputs: Vec<_> = schema.common.iter().collect();
-        let mut supervision = if training {
-            with_heads(&schema.supervision)?
-        } else {
-            vec![]
-        };
-        if grid.is_some() {
+        if model.grid.is_some() {
             inputs.extend(&schema.grid);
-            // Ownership loss needs the vertex-to-board mapping even when the
-            // CNN's forward pass gets its batch dimension from the grid.
-            if training {
-                for port in &schema.membership {
-                    supervision.push(resolve(port)?);
-                }
-            }
         } else {
             inputs.extend(&schema.graph);
             inputs.extend(&schema.membership);
         }
         Ok(Self {
-            inputs: inputs.into_iter().map(resolve).collect::<Result<_>>()?,
-            supervision,
-            outputs: with_heads(&schema.policy)?,
+            inputs: inputs
+                .into_iter()
+                .map(|p| dimensions.resolve(p))
+                .collect::<Result<_>>()?,
+            outputs: dimensions.with_heads(&schema.policy)?,
         })
+    }
+}
+
+/// The runner chooses labels once per learner. They are outside the
+/// inference contract shared by interactive engines, self-play and ONNX.
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(super) fn supervision(
+    model: &Contract,
+    heads: &super::targets::AuxiliaryHeads,
+) -> Result<Vec<Tensor>> {
+    let dimensions = Dimensions {
+        layout: &model.layout,
+        grid: None,
+        lookaheads: heads.future_plies.len(),
+    };
+    let mut labels = dimensions.with_heads(&SCHEMA.supervision)?;
+    labels.retain(|p| match p.name.as_str() {
+        "varianceTime" => heads.variance_time,
+        "temporalScores" | "hasTemporalScores" => heads.temporal_score,
+        _ => true,
+    });
+    if model.grid.is_some() {
+        // CNNs need the vertex-to-board map only for spatial supervision.
+        for port in &SCHEMA.membership {
+            labels.push(dimensions.resolve(port)?);
+        }
+    }
+    Ok(labels)
+}
+
+struct Dimensions<'a> {
+    layout: &'a Layout,
+    grid: Option<Shape>,
+    lookaheads: usize,
+}
+
+impl Dimensions<'_> {
+    fn resolve(&self, port: &Tensor<Width>) -> Result<Tensor> {
+        let layout = self.layout;
+        let mut dims = vec![];
+        for width in &port.dims {
+            dims.push(match width {
+                Width::Fixed(n) => *n,
+                Width::Field(field) => match field.as_str() {
+                    "inputs.vertex" => layout.inputs.vertex.len(),
+                    "inputs.global" => layout.inputs.global.len(),
+                    "outputs.extras" => layout.outputs.extras.len(),
+                    "outputs.pairwiseAhead" => layout.outputs.pairwise_ahead.len(),
+                    "outputs.utilities" => layout.outputs.utilities.len(),
+                    "outputs.scores" => layout.outputs.scores.len(),
+                    "horizons" => SCHEMA.horizons.len(),
+                    "lookaheads" => self.lookaheads,
+                    "cells" => self.grid.ok_or("Missing grid")?.cells,
+                    "channels" => self.grid.ok_or("Missing grid")?.channels,
+                    _ => return Err(format!("Unknown dimension {field}")),
+                },
+            });
+        }
+        Ok(Tensor {
+            name: port.name.clone(),
+            dtype: port.dtype.clone(),
+            axis: port.axis.clone(),
+            dims,
+            optional: port.optional,
+        })
+    }
+
+    // Board heads are both inference outputs and training labels.
+    // A zero-width head has neither a tensor nor a target. Inputs keep their axes.
+    fn with_heads(&self, base: &[Tensor<Width>]) -> Result<Vec<Tensor>> {
+        let mut ports = base
+            .iter()
+            .chain(&SCHEMA.board_heads)
+            .map(|p| self.resolve(p))
+            .collect::<Result<Vec<_>>>()?;
+        ports.retain(|p| !p.dims.contains(&0));
+        Ok(ports)
     }
 }

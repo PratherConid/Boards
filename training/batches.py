@@ -6,8 +6,18 @@ from math import log
 import torch
 import torch.nn.functional as F
 
+from auxiliary import auxiliary_losses
 from outputs import Predictions
 from ports import HORIZONS
+
+
+@dataclass(frozen=True)
+class LossConfig:
+    policy_log_factor: float
+    ownership: float
+    value_targets: str
+    separate_value_weights: list[float]
+    auxiliary_targets: dict | None
 
 
 @dataclass(frozen=True)
@@ -17,11 +27,13 @@ class Objective:
     weights: torch.Tensor
 
 
-def pairwise_loss(prediction, target):
-    """Cross-entropy per board and horizon, averaged over unordered pairs."""
+def pairwise_loss(prediction, target, *, relative=False):
+    """Average over unordered pairs. Temporal targets use KL divergence."""
     if prediction.shape != target.shape:
         raise ValueError(f"pairwiseAhead head {prediction.shape} and targets {target.shape} disagree")
-    return -(target * prediction.log_softmax(dim=-1)).sum(dim=-1).mean(dim=-1)
+    log_probs = prediction.log_softmax(dim=-1)
+    terms = F.kl_div(log_probs, target, reduction="none") if relative else -target * log_probs
+    return terms.sum(dim=-1).mean(dim=-1)
 
 
 class Batch:
@@ -40,6 +52,10 @@ class Batch:
         self.scores = labels.get("scores")
         self.score_scale = labels.get("scoreScale")
         self.temporal = labels.get("temporal")
+        self.temporal_scores = labels.get("temporalScores")
+        self.has_temporal_scores = labels.get("hasTemporalScores")
+        self.variance_time = labels.get("varianceTime")
+        self.future = labels.get("futureOccupancy")
         self.owner = labels["owner"]
 
     def reduce(self, values, ids):
@@ -54,13 +70,17 @@ class Batch:
         normalizer = self.reduce(centered.exp(), self.sample).log()
         return centered - normalizer[self.sample]
 
-    def losses(self, output: Predictions, policy_divisor, *, validation=False):
+    def losses(self, output: Predictions, cfg: LossConfig, *, validation=False):
+        aux = output.auxiliary
+        if aux is None:
+            raise ValueError("Supervised forward pass required for training losses")
+        policy_divisor = log(cfg.policy_log_factor)
         policy = self.reduce(-self.target * self.log_probs(output), self.sample) / policy_divisor
         ownership = torch.zeros_like(policy)
-        if output.ownership is not None:
-            loss = F.cross_entropy(output.ownership, self.owner, reduction="none", ignore_index=-1)
+        if aux.ownership is not None:
+            loss = F.cross_entropy(aux.ownership, self.owner, reduction="none", ignore_index=-1)
             # Normalize by the cross-entropy of a uniform ownership prediction.
-            ownership = self.reduce(loss, self.graph) / (self.sizes * log(output.ownership.shape[-1]))
+            ownership = self.reduce(loss, self.graph) / (self.sizes * log(aux.ownership.shape[-1]))
         losses = dict(policy=policy, ownership=ownership)
         if validation:
             legal_count = self.reduce(torch.ones_like(self.target), self.sample)
@@ -83,32 +103,35 @@ class Batch:
             raise ValueError("pairwiseAhead head and targets disagree")
         if output.pairwise_ahead is not None:
             losses["pairwiseAhead"] = pairwise_loss(output.pairwise_ahead, self.pairwise_ahead)
-        if output.temporal is not None:
-            errors = pairwise_loss(output.temporal, self.temporal)
+        if aux.temporal is not None:
+            errors = pairwise_loss(aux.temporal, self.temporal, relative=True)
             losses.update(zip(HORIZONS, errors.unbind(1), strict=True))
             if validation:
-                targets = self.pairwise_ahead.unsqueeze(1).expand_as(output.temporal)
-                final = pairwise_loss(output.temporal, targets)
+                targets = self.pairwise_ahead.unsqueeze(1).expand_as(aux.temporal)
+                final = pairwise_loss(aux.temporal, targets)
                 losses.update((name + "Final", err) for name, err in zip(HORIZONS, final.unbind(1), strict=True))
+        losses.update(auxiliary_losses(self, aux, cfg.auxiliary_targets))
         return losses
 
-    def pairwise_objective(self, output, losses, mode):
-        if (mode == "separate") != (output.temporal is not None):
+    def pairwise_objective(self, output, losses, cfg):
+        mode = cfg.value_targets
+        if (mode == "separate") != (output.auxiliary.temporal is not None):
             raise ValueError("Value training mode and network heads disagree")
         if mode == "separate":
-            return (losses["pairwiseAhead"] + sum(losses[h] for h in HORIZONS)) / (len(HORIZONS) + 1)
+            names = ("pairwiseAhead", *HORIZONS)
+            return sum(w * losses[h] for w, h in zip(cfg.separate_value_weights, names, strict=True))
         if mode == "blend":
             target = (self.pairwise_ahead + self.temporal.sum(dim=1)) / (len(HORIZONS) + 1)
             return pairwise_loss(output.pairwise_ahead, target)
         return losses["pairwiseAhead"]
 
-    def objective(self, output: Predictions, value_targets, ownership, policy_divisor):
-        losses = self.losses(output, policy_divisor)
-        combined = losses["policy"] + ownership * losses["ownership"]
+    def objective(self, output: Predictions, cfg: LossConfig):
+        losses = self.losses(output, cfg)
+        combined = losses["policy"] + cfg.ownership * losses["ownership"]
         if output.pairwise_ahead is not None:
-            losses["pairwiseAheadLoss"] = self.pairwise_objective(output, losses, value_targets)
+            losses["pairwiseAheadLoss"] = self.pairwise_objective(output, losses, cfg)
             combined = combined + losses["pairwiseAheadLoss"]
-        for head in ("utility", "score"):
+        for head in ("utility", "score", "auxiliaryLoss"):
             if head in losses:
                 combined = combined + losses[head]
         weights = self.weight

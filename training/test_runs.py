@@ -48,7 +48,7 @@ class Runs(RunnerCase):
         # A progress read after step one must leave the complete fit intact.
         self.assertIn("Training progress", self.training_output)
         self.assertEqual(metrics["steps"], 2)
-        for key in ("policy", "pairwiseAheadLoss", "utility", "score", "ownership"):
+        for key in ("policy", "pairwiseAheadLoss", "utility", "score", "ownership", "auxiliaryLoss"):
             mean = metrics["headSums"][key] / metrics["effectiveWeight"]
             self.assertIn(f"{key}={mean:.5f}", self.training_output)
         self.assertEqual(second["collection"]["schedule"]["teacher"]["id"], "uniform")
@@ -219,7 +219,8 @@ class Runs(RunnerCase):
         cfg["search"]["games"] = 1
         cfg["training"].update(validation=0, minRows=2, expandWindowPerRow=0,
                                samplesPerFresh=0.75, sampleBy="game", averageDecay=0)
-        run = self.train("deferred", cfg)
+        weights = [0.7, 0.1, 0.2, 0.3]
+        run = self.train("deferred", cfg, "--separate-value-weights", *weights)
         first = report_at(run, 1)
         dataset = first["dataset"]
         # The cutoff bisects a two-prefix decision. Both prefixes must remain available.
@@ -238,10 +239,12 @@ class Runs(RunnerCase):
         metrics = second["training"]
         self.assertEqual((metrics["steps"], metrics["samples"], metrics["effectiveWeight"]), (1, 3, 2))
         heads = metrics["headSums"]
-        value = sum(heads[h] for h in ("pairwiseAhead", "valueLong", "valueMedium", "valueShort")) / 4
+        self.assertEqual(load(run / "run.json")["settings"]["training"]["separateValueWeights"], weights)
+        names = ("pairwiseAhead", "valueLong", "valueMedium", "valueShort")
+        value = sum(w * heads[h] for w, h in zip(weights, names, strict=True))
         self.assertAlmostEqual(heads["pairwiseAheadLoss"], value, places=5)
         weighted = (heads["policy"] + value + heads["utility"] + heads["score"]
-                    + cfg["training"]["ownership"] * heads["ownership"])
+                    + cfg["training"]["ownership"] * heads["ownership"] + heads["auxiliaryLoss"])
         self.assertAlmostEqual(weighted / metrics["effectiveWeight"], metrics["loss"], places=5)
         self.assertEqual(metrics["batches"], [dict(decisions=2, rows=3, count=1)])
         self.assertEqual(metrics["uniqueDecisions"], 2)
@@ -285,9 +288,9 @@ class Runs(RunnerCase):
         self.assertEqual(sum(s["rows"] for s in phases), valid["overall"]["rows"])
         self.assertTrue(all("valueShort" in s and "valueShortFinal" in s for s in phases))
         cfg["training"]["ownership"] = 0
-        cfg["network"]["auxiliary"] = False
-        self.train("changed-head", cfg, "--warm-start", first, error="network.auxiliary")
-        cfg["network"]["auxiliary"] = True
+        cfg["network"]["ownershipHead"] = False
+        self.train("changed-head", cfg, "--warm-start", first, error="network.ownershipHead")
+        cfg["network"]["ownershipHead"] = True
         detached = self.base / "weights.pt"
         detached.write_bytes(first.read_bytes())
         child = self.train("zero", cfg, "--warm-start", detached)
@@ -295,13 +298,13 @@ class Runs(RunnerCase):
 
         def head(path):
             weights = torch.load(path, weights_only=True)["weights"]
-            return {name: w for name, w in weights.items() if name.startswith("ownership.")}
+            return {name: w for name, w in weights.items() if name.startswith("heads.auxiliary.ownership.")}
 
         original = head(first)
         self.assertTrue(original)
         torch.testing.assert_close(head(child / "models/000001.pt"), original, rtol=0, atol=0)
         checkpoint = torch.load(child / "trainer/optimizer.pt", weights_only=True)
-        live = {k: v for k, v in checkpoint["live"].items() if k.startswith("ownership.")}
+        live = {k: v for k, v in checkpoint["live"].items() if k.startswith("heads.auxiliary.ownership.")}
         torch.testing.assert_close(live, original, rtol=0, atol=0)
         self.assertEqual(set(checkpoint), {"live", "optimizer", "averagedSteps"})
 

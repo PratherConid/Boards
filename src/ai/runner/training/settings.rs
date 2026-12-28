@@ -14,7 +14,13 @@ use super::{
     },
     Result,
 };
-use crate::ai::{grid::GridSpec, model::EncoderOptions, selfplay::Exploration, Puct};
+use crate::ai::{
+    grid::GridSpec,
+    model::EncoderOptions,
+    selfplay::Exploration,
+    targets::{default_horizons, AuxiliaryHeads, AuxiliaryTargets},
+    Contract, Puct,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::Path;
@@ -99,7 +105,23 @@ pub struct Training {
     pub validation: f64,
     pub sample_by: SampleBy,
     pub value_targets: ValueTargets,
+    /// Final, long, medium and short coefficients for separate outcome heads.
+    pub separate_value_weights: [f64; 4],
+    #[serde(default = "default_horizons")]
+    pub temporal_horizons: [f64; 3],
+    pub auxiliary_targets: Option<AuxiliaryTargets>,
     pub grid_augmentation: GridAugmentation,
+}
+
+impl Training {
+    pub fn heads(&self, contract: &Contract) -> AuxiliaryHeads {
+        AuxiliaryHeads::resolve(
+            self.auxiliary_targets.as_ref(),
+            &contract.layout.outputs,
+            self.value_targets == ValueTargets::Separate,
+            self.temporal_horizons,
+        )
+    }
 }
 
 fn defaults(section: &mut Value, defaults: Value) -> Result<()> {
@@ -158,7 +180,8 @@ impl Settings {
                 "decay":1., "averageDecay":0.98,
                 "policyLogFactor":8., "ownership":1.,
                 "validation":0.15, "sampleBy":"decision",
-                "valueTargets":"blend", "gridAugmentation":{}
+                "valueTargets":"separate", "separateValueWeights":[0.25, 0.25, 0.25, 0.25],
+                "auxiliaryTargets":{}, "gridAugmentation":{}
             }),
         )?;
         defaults(
@@ -212,6 +235,19 @@ impl Settings {
         }
         if !t.policy_log_factor.is_finite() || t.policy_log_factor <= 1. {
             return Err("training.policyLogFactor must be finite and greater than 1.".into());
+        }
+        if t.separate_value_weights
+            .iter()
+            .any(|w| !w.is_finite() || *w < 0.)
+        {
+            return Err("training.separateValueWeights requires finite nonnegative weights in final, long, medium, short order.".into());
+        }
+        if let Some(targets) = &t.auxiliary_targets {
+            targets.validate()?;
+        }
+        let [long, medium, short] = t.temporal_horizons;
+        if !(long.is_finite() && long >= medium && medium >= short && short >= 0.) {
+            return Err("training.temporalHorizons requires nonnegative coefficients in long, medium, short order.".into());
         }
         for (name, value) in [("weightDecay", t.weight_decay), ("biasDecay", t.bias_decay)] {
             if !value.is_finite() || value < 0. {
@@ -297,11 +333,16 @@ fn training_defaults_do_not_depend_on_iteration_size() {
         (50000., 0.65, 0.4)
     );
     assert_eq!(t.policy_log_factor, 8.);
+    assert_eq!(t.separate_value_weights, [0.25; 4]);
+    assert_eq!(t.temporal_horizons, [0.176, 0.056, 0.016]);
+    let heads = AuxiliaryHeads::requested(t.auxiliary_targets.as_ref().unwrap());
+    assert_eq!(heads.future_plies, [8, 32]);
+    assert!(heads.temporal_score && heads.score_distribution && heads.variance_time);
     assert!(!t.grid_augmentation.enabled());
     assert!(t.optimizer == Optimizer::Sgd);
     assert_eq!((t.weight_decay, t.bias_decay), (0.00003, 0.));
     assert_eq!((t.learning_rate, t.decay, t.ownership), (0.001, 1., 1.));
-    assert!(t.sample_by == SampleBy::Decision && t.value_targets == ValueTargets::Blend);
+    assert!(t.sample_by == SampleBy::Decision && t.value_targets == ValueTargets::Separate);
     data["training"]["optimizer"] = json!("adamw");
     let adam = Settings::from_config(data).unwrap().training;
     assert!(adam.optimizer == Optimizer::AdamW);

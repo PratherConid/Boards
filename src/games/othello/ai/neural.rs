@@ -32,6 +32,12 @@ channels! {
 impl Othello {
     const ENCODER: &'static str = "othello-v2";
 
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    pub(crate) const TRAINING_LAYOUT: crate::ai::TrainingLayout = crate::ai::TrainingLayout {
+        occupancy_colors: 2,
+        score_board_size: None,
+    };
+
     /// The channel layout is the same for every width and height.
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     pub(in crate::othello) fn describe(

@@ -26,6 +26,20 @@ pub(super) struct Descriptor {
 }
 
 impl Descriptor {
+    pub fn read(options: &serde_json::Map<String, Value>) -> Result<Self> {
+        // Serde also decodes structs from positional arrays. Scoring terms
+        // must be named so their meaning never depends on Rust field order.
+        if let Some(colors) = options.get("scoring").and_then(Value::as_array) {
+            if let Some(i) = colors.iter().position(|v| !v.is_null() && !v.is_object()) {
+                return Err(format!(
+                    "Go encoderOptions.scoring[{i}] must be an object or null."
+                ));
+            }
+        }
+        serde_json::from_value(Value::Object(options.clone()))
+            .map_err(|e| format!("Invalid Go input descriptor: {e}"))
+    }
+
     pub fn resolve(selection: bool, encoding: &mut Encoding<'_>) -> Result<Self> {
         let selection = match encoding.matcher {
             Some(GameConfigMatcher::Go(m)) => m.needs_selection(),
@@ -44,17 +58,7 @@ impl Descriptor {
             };
             options.insert("nBound".into(), n.into());
         }
-        // Serde also decodes structs from positional arrays. Scoring terms
-        // must be named so their meaning never depends on Rust field order.
-        if let Some(colors) = options.get("scoring").and_then(Value::as_array) {
-            if let Some(i) = colors.iter().position(|v| !v.is_null() && !v.is_object()) {
-                return Err(format!(
-                    "Go encoderOptions.scoring[{i}] must be an object or null."
-                ));
-            }
-        }
-        let input: Self = serde_json::from_value(Value::Object(options.clone()))
-            .map_err(|e| format!("Invalid Go input descriptor: {e}"))?;
+        let input = Self::read(options)?;
         if input.n_bound == 0 || input.past_occu == Some(0) || input.past_action == Some(0) {
             return Err("Go nBound, pastOccu and pastAction must be positive integers.".into());
         }

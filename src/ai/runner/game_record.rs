@@ -1,8 +1,13 @@
 //! Finalized supervision. Each game owns its static inputs and final labels,
 //! each trained decision owns its temporal targets, and each non-forced prefix
 //! owns just its observation and sparse policy.
+mod positions;
+mod temporal;
 use super::record::{Decision as SearchDecision, Record};
-use crate::ai::{tensors::StaticInputs, Estimate, Features};
+use crate::ai::{targets::AuxiliaryHeads, tensors::StaticInputs, Estimate, Features};
+pub(super) use positions::Observations;
+use std::sync::Arc;
+pub(super) use temporal::Horizon;
 
 pub struct GameRecord {
     pub topology: StaticInputs,
@@ -20,7 +25,8 @@ pub struct Decision {
     /// Identifies the move within this game, including games with several moves per ply.
     pub event: usize,
     pub rows: Box<[Row]>,
-    pub temporal: Box<[f32]>,
+    pub future: Vec<Arc<[u64]>>,
+    pub temporal: temporal::Targets,
     pub phase: usize,
 }
 
@@ -36,29 +42,6 @@ pub struct Row {
     pub policy: Box<[(usize, f32)]>,
 }
 
-pub(super) struct Horizon {
-    now: f64,
-    future: Vec<f64>,
-}
-
-impl Horizon {
-    pub(super) fn new(sites: usize, coefficient: f64, terminal: &[f32]) -> Self {
-        Self {
-            now: 1. / (1. + sites as f64 * coefficient),
-            future: terminal.iter().copied().map(f64::from).collect(),
-        }
-    }
-
-    /// Walk backward from the final result, one completed search at a time.
-    pub(super) fn observe(&mut self, values: &[f32]) -> &[f64] {
-        debug_assert_eq!(self.future.len(), values.len());
-        for (target, &value) in self.future.iter_mut().zip(values) {
-            *target += self.now * (f64::from(value) - *target);
-        }
-        &self.future
-    }
-}
-
 impl GameRecord {
     /// One reverse pass over searched decisions, including cheap searches.
     /// A rule event or a second action in a move never advances a horizon.
@@ -67,13 +50,12 @@ impl GameRecord {
         terminal: Estimate,
         score_scale: f32,
         topology: StaticInputs,
-        groups: Vec<(usize, Vec<Row>)>,
+        observations: Observations,
+        heads: &AuxiliaryHeads,
     ) -> Self {
         let sites = topology.vertices();
-        let mut horizons: Vec<_> = crate::ai::ports::horizons()
-            .iter()
-            .map(|(_, k)| Horizon::new(sites, *k, &terminal.pairwise_ahead))
-            .collect();
+        let mut timeline = temporal::Timeline::new(sites, &terminal, heads);
+        let groups = observations.moves;
         let mut decisions = Vec::with_capacity(groups.len());
         let mut sample_indices = Vec::with_capacity(groups.len());
         let mut groups = groups.into_iter().enumerate().rev().peekable();
@@ -85,25 +67,25 @@ impl GameRecord {
             if groups.peek().is_none() {
                 break;
             }
-            let Some(decision @ SearchDecision::Search { pairwise_ahead, .. }) = event.decision()
+            let Some(
+                decision @ SearchDecision::Search {
+                    pairwise_ahead,
+                    scores,
+                    ..
+                },
+            ) = event.decision()
             else {
                 continue;
             };
             turn -= 1;
-            for h in &mut horizons {
-                h.observe(pairwise_ahead);
-            }
-            if let Some((index, (_, rows))) = groups.next_if(|(_, (event, _))| *event == node) {
+            timeline.observe(pairwise_ahead, scores);
+            if let Some((index, sample)) = groups.next_if(|(_, sample)| sample.event == node) {
                 sample_indices.extend(std::iter::repeat_n(index, decision.copies()));
-                let temporal = horizons
-                    .iter()
-                    .flat_map(|h| &h.future)
-                    .map(|&v| v as f32)
-                    .collect();
                 decisions.push(Decision {
                     event: node,
-                    rows: rows.into_boxed_slice(),
-                    temporal,
+                    rows: sample.rows.into_boxed_slice(),
+                    future: sample.future,
+                    temporal: timeline.targets(),
                     // Center each decision in its third of the searched continuation.
                     phase: (2 * turn + 1) * 3 / (2 * total),
                 });

@@ -30,10 +30,9 @@ def grid_shape(grid):
     return prod(sides), 1 + grid["connPx"] ** len(sides)
 
 
-def resolve(spec, *, training=False):
+def resolve(spec):
     widths = {f"{side}.{name}": len(channels)
               for side, fields in spec["layout"].items() for name, channels in fields.items()}
-    widths["horizons"] = len(HORIZONS)
     if "grid" in spec:
         widths["cells"], widths["channels"] = grid_shape(spec["grid"])
 
@@ -41,13 +40,6 @@ def resolve(spec, *, training=False):
         dims = [widths[d] if isinstance(d, str) else d for d in p["dims"]]
         return {"optional": False, **p, "dims": dims}
 
-    def with_heads(group):
-        tensors = map(port, _SCHEMA[group] + _SCHEMA["boardHeads"])
-        return [p for p in tensors if 0 not in p["dims"]]
-
-    ports = {"inputs": list(map(port, inputs("grid" in spec))), "outputs": with_heads("policy")}
-    if training:
-        ports["supervision"] = with_heads("supervision")
-        if "grid" in spec:
-            ports["supervision"].extend(map(port, _SCHEMA["membership"]))
-    return ports
+    predictions = map(port, _SCHEMA["policy"] + _SCHEMA["boardHeads"])
+    return {"inputs": list(map(port, inputs("grid" in spec))),
+            "outputs": [p for p in predictions if 0 not in p["dims"]]}

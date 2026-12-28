@@ -22,6 +22,16 @@ impl GameConfigMatcher {
 }
 
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+impl crate::ai::ModelSpec {
+    pub fn training_layout(&self) -> Result<crate::ai::TrainingLayout> {
+        match &self.game_config_matcher {
+            GameConfigMatcher::Go(m) => m.training_layout(&self.contract),
+            GameConfigMatcher::Othello(_) => Ok(othello::Othello::TRAINING_LAYOUT),
+        }
+    }
+}
+
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 impl crate::game_generator::GameConfigGenerator {
     /// Only games with neural encoders need to prove model coverage over a generator.
     pub fn describe(&self, request: crate::ai::ModelRequest<'_>) -> Result<crate::ai::Contract> {

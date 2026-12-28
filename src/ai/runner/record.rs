@@ -33,6 +33,10 @@ pub enum Decision {
         /// Mean outcome predictions in game order, including cheap decisions.
         #[serde(rename = "pairwiseAhead")]
         pairwise_ahead: Vec<f32>,
+        /// Search means in seat order. A uniform evaluator or an unscored
+        /// outcome can leave the entire search without a score estimate.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        scores: Vec<f32>,
         /// Number of training copies of this decision. Zero for unselected
         /// searches and paired matches, regardless of the visit budget.
         copies: u32,
