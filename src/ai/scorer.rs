@@ -2,27 +2,14 @@ use super::{
     encoder::BoundEncoder,
     model::OutputLayout,
     task::Port,
-    tensors::{Input, Prediction, Topology},
-    Evaluate, Evaluation, Evaluator, Forecast,
+    tensors::{Input, Topology},
+    Evaluate, Evaluation, Evaluator,
 };
 use crate::{
     game::{Game, Position},
     Result,
 };
 use std::{rc::Rc, sync::Arc};
-
-impl Prediction {
-    fn decode(&self, actions: &[usize]) -> Result<Evaluation> {
-        Ok(Evaluation {
-            forecast: Forecast {
-                pairwise_ahead: self.pairwise_ahead.clone(),
-                utilities: self.utilities.clone(),
-                scores: self.scores.iter().copied().map(f64::from).collect(),
-            },
-            logits: self.masked(actions)?,
-        })
-    }
-}
 
 pub(super) type Build<G> = dyn Fn(&G) -> Box<dyn Evaluator<G>>;
 
@@ -110,7 +97,10 @@ impl<G: Evaluate> Scorer<G> {
                     features: encoder.features(game, position, prefix)?,
                 };
                 let raw = port.predict(input).await?;
-                raw.decode(actions)?
+                Evaluation {
+                    forecast: encoder.forecast(&raw)?,
+                    logits: raw.masked(actions)?,
+                }
             }
         };
         output.normalize(actions.len())?;

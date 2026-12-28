@@ -137,6 +137,14 @@ struct TargetArgs {
     #[arg(long, value_names = ["FINAL", "LONG", "MEDIUM", "SHORT"], num_args = 4)]
     #[serde(skip_serializing_if = "Vec::is_empty")]
     separate_value_weights: Vec<f64>,
+    /// Go pairwise score margin cross-entropy weight (default 0.02).
+    #[arg(long)]
+    #[serde(rename = "scoreMarginPDF", skip_serializing_if = "Option::is_none")]
+    score_margin_pdf: Option<f64>,
+    /// Go pairwise score margin cumulative loss weight (default 0.02).
+    #[arg(long)]
+    #[serde(rename = "scoreMarginCDF", skip_serializing_if = "Option::is_none")]
+    score_margin_cdf: Option<f64>,
     /// Coefficients for outcome and score targets, from long to short.
     #[arg(long, value_names = ["LONG", "MEDIUM", "SHORT"], num_args = 3)]
     #[serde(skip_serializing_if = "Vec::is_empty")]

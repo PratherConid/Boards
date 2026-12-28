@@ -51,19 +51,7 @@ fn clamp_scale(value: u64, width: usize) -> impl Iterator<Item = f32> {
     })
 }
 
-const ENCODER: &str = "go-graph-v12";
-
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-impl super::ModelMatcher {
-    pub fn training_layout(&self, contract: &Contract) -> Result<crate::ai::TrainingLayout> {
-        // Use the model's declared bound, never a draw from its generator.
-        let descriptor = Descriptor::read(&contract.encoder_options)?;
-        Ok(crate::ai::TrainingLayout {
-            occupancy_colors: self.counts()?.colors,
-            score_board_size: Some(descriptor.n_bound),
-        })
-    }
-}
+const ENCODER: &str = "go-graph-v13";
 
 impl Go {
     pub(super) fn encoder(&self) -> Encoder<Self> {
@@ -117,6 +105,8 @@ fn layout(
         ownership,
         pairwise_ahead: crate::ai::pairwise::channels(c.seats),
         utilities: if c.seats == 1 { vec![] } else { seats.clone() },
+        score_bins: input.score_bins()?,
+        occupancy_colors: c.colors,
         scores: seats,
     };
     Ok((encoding.contract(inputs, outputs), sites, context))
@@ -127,7 +117,8 @@ impl Rules {
         let selection = self.turns.iter().any(|t| t.stones.len() > 1);
         let (contract, sites, mut context) = layout(self.counts, selection, encoding)?;
         context.bind(self)?;
-        Ok(BoundEncoder::new(contract, move |game: &Go, p, draft| {
+        let decode = super::utility::neural_forecast(contract.layout.outputs.margin_bins());
+        let encode = move |game: &Go, p: &crate::game::Position<State>, draft: &[usize]| {
             let turns = &game.rules().turns;
             let turn = &turns[p.ply % turns.len()];
             let mut features = crate::ai::Features {
@@ -154,6 +145,7 @@ impl Rules {
                 }
             }
             Ok(features)
-        }))
+        };
+        Ok(BoundEncoder::new(contract, encode, decode))
     }
 }

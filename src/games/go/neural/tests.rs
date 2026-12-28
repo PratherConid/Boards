@@ -218,7 +218,7 @@ fn longer_observations_distinguish_superko_branches_without_changing_legality() 
 }
 
 #[test]
-fn neural_search_uses_the_utility_head_and_the_models_terminal_objective() {
+fn neural_search_integrates_margins_and_uses_the_models_terminal_objective() {
     use crate::ai::{Analysis, Prediction};
     use std::rc::Rc;
     for limit in [1, 2] {
@@ -228,6 +228,7 @@ fn neural_search_uses_the_utility_head_and_the_models_terminal_objective() {
         let game = Rc::new(Go::new(rules).unwrap());
         let mut search = Analysis::new(game.as_ref()).unwrap();
         let bound = game.encoder().configure(&game, &options(0), None).unwrap();
+        let bins = bound.contract.layout.outputs.score_bins;
         let mut model = json!(ModelSpec::new(bound.contract, single_color_matcher()).unwrap());
         model["network"] = json!({"kind": "residual-graph-v1"});
         assert_eq!(model["utility"]["staticUtilityMultiplier"], 1.);
@@ -240,6 +241,9 @@ fn neural_search_uses_the_utility_head_and_the_models_terminal_objective() {
         let mut no_scores = model.clone();
         no_scores["layout"]["outputs"]["scores"] = json!([]);
         assert!(search.select(&game, "neural", Some(no_scores)).is_err());
+        let mut no_margins = model.clone();
+        no_margins["layout"]["outputs"]["scoreBins"] = json!(0);
+        assert!(search.select(&game, "neural", Some(no_margins)).is_err());
         search.select(&game, "neural", Some(model)).unwrap();
         let start = |search: &mut Analysis<Go>, utility| {
             let settings =
@@ -254,13 +258,16 @@ fn neural_search_uses_the_utility_head_and_the_models_terminal_objective() {
         };
         assert!(start(&mut search, json!({"staticUtilityMultiplier":1})).is_err());
         start(&mut search, json!({})).unwrap();
+        let mut margins = vec![0.; bins];
+        margins[bins / 2 - 2] = 0.25; // -1.5 points
+        margins[bins / 2 + 9] = 0.75; // +9.5 points
         let prediction = || Prediction {
             sites: vec![10., 0., 0., 0., 0., 0., 0., 0., 0.],
             extras: vec![0.; 3],
-            // The rank head disagrees with the directly predicted utility.
-            pairwise_ahead: vec![0., 0., 1.],
-            utilities: vec![0.25, -0.25],
-            scores: vec![-2.5, 14.],
+            pairwise_ahead: Some(vec![0.75, 0., 0.25]),
+            score_margin_distribution: Some(margins.clone()),
+            // Deliberately contradictory point estimates must only affect analysis.
+            scores: Some(vec![-2.5, 14.]),
         };
         let mut reply = search
             .resume(1usize.into(), prediction(), 2usize.into())
@@ -275,7 +282,11 @@ fn neural_search_uses_the_utility_head_and_the_models_terminal_objective() {
             reply = search
                 .resume(2usize.into(), prediction(), 3usize.into())
                 .unwrap();
-            assert_eq!(reply["values"], json!([0.25, -0.25]));
+            let f = |d: f64| std::f64::consts::FRAC_2_PI * (d / 6.).atan();
+            let expected = 0.25 * f(-1.5) + 0.75 * f(9.5);
+            assert!((expected - f(6.75)).abs() > 0.05);
+            let value = ((0.5 + 0.25 * expected) / 1.25) as f32;
+            assert_eq!(reply["values"], json!([value, -value]));
             assert_eq!(reply["scores"], json!([-2.5, 14.]));
         }
         assert_eq!(reply["candidates"][0]["scores"], reply["scores"]);
@@ -295,6 +306,7 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
         let mut opts = options(depth);
         opts.insert("pastAction".into(), json!(4));
         let bound = game.encoder().configure(&game, &opts, None).unwrap();
+        let bins = bound.contract.layout.outputs.score_bins;
         let channels = &bound.contract.layout.inputs.vertex;
         let stride = channels.len();
         let past = channel(channels, "pastOccupancy.1.1");
@@ -330,9 +342,9 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
         let prediction = Prediction {
             sites,
             extras: vec![0.; 3],
-            pairwise_ahead: vec![0., 1., 0.],
-            utilities: vec![0.25, -0.25],
-            scores: vec![-2.5, 14.],
+            pairwise_ahead: Some(vec![0., 1., 0.]),
+            score_margin_distribution: Some(vec![1. / bins as f32; bins]),
+            scores: Some(vec![-2.5, 14.]),
         };
         let leaf = analysis
             .resume(2usize.into(), prediction, 3usize.into())

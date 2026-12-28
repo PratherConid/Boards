@@ -4,7 +4,7 @@ use crate::{
     ai::{
         ports::Tensor,
         python::pack::{floats, indices, Packed},
-        runner::game_record::Pick,
+        runner::game_record::{score_margins, Pick},
     },
     Result,
 };
@@ -56,16 +56,23 @@ pub(super) fn append(
                 "pairwiseAhead" => floats(buffer, &pick.game.terminal.pairwise_ahead),
                 "utilities" => floats(buffer, &pick.game.terminal.utilities),
                 "scoreScale" => buffer.extend(pick.game.score_scale.to_le_bytes()),
-                "scores" if pick.game.score_scale == 0. => {
+                "scores" | "scoreMargins" if pick.game.score_scale == 0. => {
                     buffer.resize(buffer.len() + 4 * port.dims[0], 0)
                 }
-                "scores" => buffer.extend(
-                    pick.game
+                "scores" | "scoreMargins" => {
+                    let scores = pick
+                        .game
                         .terminal
                         .scores
-                        .iter()
-                        .flat_map(|&x| (x as f32).to_le_bytes()),
-                ),
+                        .as_deref()
+                        .ok_or("Missing terminal scores.")?;
+                    let bytes = |x: f64| (x as f32).to_le_bytes();
+                    if port.name == "scores" {
+                        buffer.extend(scores.iter().copied().flat_map(bytes));
+                    } else {
+                        buffer.extend(score_margins(scores).flat_map(bytes));
+                    }
+                }
                 "temporal" => floats(buffer, &decision.temporal.outcomes),
                 "varianceTime" => floats(buffer, &decision.temporal.variance_time),
                 "hasTemporalScores" => {

@@ -218,6 +218,13 @@ export type PositionStatus = {
     readonly "kind": "terminal";
     readonly result: GameResult;
 };
+export type Prediction = {
+    readonly sites: ReadonlyArray<number>;
+    readonly extras: ReadonlyArray<number>;
+    readonly pairwiseAhead?: ReadonlyArray<number>;
+    readonly scoreMarginDistribution?: ReadonlyArray<number>;
+    readonly scores?: ReadonlyArray<number>;
+};
 export type Puct = {
     readonly coefficient: number;
     readonly logGrowthCoeff: number;

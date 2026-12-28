@@ -13,14 +13,15 @@ from score_distribution import ScoreMixture
 
 
 class ScorePredictions(NamedTuple):
-    """One set of predictions per scoring seat in game order."""
+    """Training-only predictions of individual seat scores."""
     temporal: Tensor | None
-    log_probs: Tensor | None
+    total_log_probs: Tensor | None
     stdev: Tensor | None
     short_error: Tensor | None
 
 
 class Auxiliary(NamedTuple):
+    utilities: Tensor | None
     future_actions: Tensor | None
     future: Tensor | None
     ownership: Tensor | None
@@ -34,17 +35,17 @@ class Predictions(NamedTuple):
     sites: Tensor
     extras: Tensor
     pairwise_ahead: Tensor | None
-    utilities: Tensor | None
+    margin_log_probs: Tensor | None
     scores: Tensor | None
     auxiliary: Auxiliary | None
 
     def inference(self):
         """The same order as the output ports. Only training uses raw logits."""
         outputs = (self.sites, self.extras)
+        if self.margin_log_probs is not None:
+            outputs += (self.margin_log_probs.exp(),)
         if self.pairwise_ahead is not None:
             outputs += (self.pairwise_ahead.softmax(dim=-1),)
-        if self.utilities is not None:
-            outputs += (self.utilities,)
         if self.scores is not None:
             outputs += (self.scores,)
         return outputs
@@ -74,17 +75,13 @@ class ScoreHeads(nn.Module):
         width, heads = cfg["width"], cfg["heads"]
         self.scales = cfg["headScales"]
         self.temporal = projection(width, len(HORIZONS), seats) if heads["temporalScore"] else None
-        self.distribution = None
-        if heads["scoreDistribution"]:
-            self.distribution = ScoreMixture(width, seats, radius=cfg["scoreRadius"],
-                                             channels=cfg["scoreChannels"], components=cfg["scoreComponents"])
         self.stdev = nn.Linear(width, seats) if heads["scoreStdev"] else None
         self.short_error = nn.Linear(width, seats) if heads["shortScoreError"] else None
 
-    def forward(self, board):
+    def forward(self, board, totals):
         return ScorePredictions(
             self.temporal(board) * self.scales["temporalScore"] if self.temporal is not None else None,
-            self.distribution(board) if self.distribution is not None else None,
+            totals,
             scaled_positive(self.stdev, board, self.scales, "scoreStdev"),
             scaled_positive(self.short_error, board, self.scales, "shortScoreError", squared=True),
         )
@@ -98,44 +95,51 @@ class TrainingHeads(nn.Module):
         width, heads = cfg["width"], cfg["heads"]
         self.scales = cfg["headScales"]
         pairs = len(outputs["pairwiseAhead"])
+        self.utilities = (nn.Sequential(nn.Linear(width, len(outputs["utilities"])), nn.Tanh())
+                          if heads["utility"] else None)
         self.ownership = nn.Linear(width, len(outputs["ownership"])) if cfg["ownershipHead"] else None
         self.future = None
         if heads["futurePlies"]:
-            colors = cfg["futureColors"]
+            colors = outputs["occupancyColors"]
             # With two colors the second signed plane is the negative of the first.
             self.future = projection(width, len(heads["futurePlies"]), 1 if colors == 2 else colors)
         self.variance_time = nn.Linear(width, pairs) if heads["varianceTime"] else None
         self.short_error = nn.Linear(width, pairs) if heads["shortValueError"] else None
-        self.scores = (ScoreHeads(cfg, len(outputs["scores"]))
-                       if heads["temporalScore"] or heads["scoreDistribution"] else None)
+        use_scores = heads["temporalScore"] or heads["scoreDistribution"]
+        self.scores = ScoreHeads(cfg, len(outputs["scores"])) if use_scores else None
 
-    def forward(self, board, vertices, ownership, temporal, future_actions):
+    def forward(self, board, vertices, ownership, temporal, future_actions, totals):
         return Auxiliary(
+            self.utilities(board) if self.utilities is not None else None,
             future_actions,
             self.future(vertices).tanh() if self.future is not None else None,
             self.ownership(vertices) if ownership and self.ownership is not None else None,
             temporal,
             scaled_positive(self.variance_time, board, self.scales, "varianceTime"),
             scaled_positive(self.short_error, board, self.scales, "shortValueError", squared=True),
-            self.scores(board) if self.scores is not None else None,
+            self.scores(board, totals) if self.scores is not None else None,
         )
 
 
 class BoardHeads(nn.Module):
-    """Pair outcomes, bounded utilities and unbounded final points in seat order."""
+    """Search uses pair outcomes and margins. Point totals support analysis."""
 
     def __init__(self, cfg, outputs, *, pooled_width=None):
         super().__init__()
         width = cfg["width"]
         pairs = len(outputs["pairwiseAhead"])
-        seats = len(outputs["utilities"])
         scores = len(outputs["scores"])
         self.pairwise_ahead = projection(width, pairs, 3) if pairs else None
         self.temporal = projection(width, len(HORIZONS), pairs, 3) if cfg["heads"]["temporal"] else None
-        self.utilities = nn.Sequential(nn.Linear(width, seats), nn.Tanh()) if seats else None
+        self.margins = pairs if outputs["scoreBins"] else 0
+        self.totals = scores if cfg["heads"]["scoreDistribution"] else 0
+        self.distribution = None
+        if self.totals or self.margins:
+            self.distribution = ScoreMixture(width, self.margins + self.totals, bins=outputs["scoreBins"],
+                                             channels=cfg["scoreChannels"], components=cfg["scoreComponents"])
         self.scores = nn.Linear(width, scores) if scores else None
         self.board_features = None
-        if pooled_width and (pairs or seats or scores):
+        if pooled_width and (pairs or scores):
             self.board_features = nn.Sequential(nn.Linear(pooled_width, width), nn.ReLU())
         self.auxiliary = TrainingHeads(cfg, outputs)
 
@@ -144,8 +148,14 @@ class BoardHeads(nn.Module):
             board = self.board_features(board)
         ranks = self.pairwise_ahead(board) if self.pairwise_ahead is not None else None
         temporal = self.temporal(board) if supervised and self.temporal is not None else None
-        utilities = self.utilities(board) if self.utilities is not None else None
+        margins = totals = None
+        if self.margins or (supervised and self.totals):
+            histograms = self.distribution(board, targets=None if supervised else self.margins)
+            if self.margins:
+                margins = histograms[:, :self.margins]
+            if supervised and self.totals:
+                totals = histograms[:, self.margins:]
         # Learn points per real vertex, then expose totals in the game's units.
         scores = self.scores(board) * sizes if self.scores is not None else None
-        aux = self.auxiliary(board, vertices, ownership, temporal, policy.future) if supervised else None
-        return Predictions(policy.sites, policy.extras, ranks, utilities, scores, aux)
+        aux = self.auxiliary(board, vertices, ownership, temporal, policy.future, totals) if supervised else None
+        return Predictions(policy.sites, policy.extras, ranks, margins, scores, aux)

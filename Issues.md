@@ -34,7 +34,7 @@ See the [AI implementation review](#ai-implementation-review) for code structure
 
 - [ ] **09 · Compare time allocation strategies for live play.** Compare alternatives with the current share of remaining time and increment. Track playing strength and losses on time. [Live move budget](src/match/engine.ts)
 
-- [ ] **10 · Compare value targets and search corrections.** Test whether an explicit score margin loss adds anything to [Go’s pairwise ranks, per-seat utilities and final point predictions](training/Readme.md#how-training-examples-are-formed). Test additional auxiliary heads, uncertainty weighting and correction of systematic errors in subtree values separately. [Existing losses](training/batches.py)
+- [ ] **10 · Compare value targets and search corrections.** Measure how [bin interpolation and clipping](training/Readme.md#utility-error-from-margin-bins) affect Go’s projected utility on held-out margins. Test additional auxiliary heads, uncertainty weighting and correction of systematic errors in subtree values separately. [Existing losses](training/batches.py)
 
 - [ ] **11 · Extend neural training beyond Go and Othello.** Reuse the [training loop](training/Readme.md) and [neural interface](Architecture.md#neural-evaluation). Give each game its own observation, action mapping, utility decoding and configuration match. Verify a replay, batched evaluation and exported model on the cases below.
 
@@ -99,7 +99,7 @@ These Go experiments expand the work on [self-play strategies](#training-experim
 
 - [ ] **26 · Diversify self-play openings.** Compare uniformly random placements with openings sampled from the network policy. Separately test playing alternative branches to completion, using each branch’s own result and ownership labels. Keep related branches together when splitting training and validation data. [Openings](AI_Review.md#starting-partway-through-play) · [Forks](AI_Review.md#forks-side-searches-and-reanalysis)
 
-- [ ] **27 · Test additional auxiliary predictions.** Alongside the existing utility, final score, ownership and temporal predictions, test score margin and the opponent’s next move distribution one at a time. Keep the search objective fixed so the comparison measures how these extra training signals affect play. [Prediction targets](AI_Review.md#whose-result-and-which-objective) · [Policy targets](AI_Review.md#six-policy-predictions-from-two-stored-targets)
+- [ ] **27 · Test additional auxiliary predictions.** Test the direct per-seat utility loss and the opponent’s next move distribution one at a time. Set `training.auxiliaryTargets.utility` to zero for a baseline without direct utility regression. Keep the search objective fixed so the comparison measures how these extra training signals affect play. [Prediction targets](AI_Review.md#whose-result-and-which-objective) · [Policy targets](AI_Review.md#six-policy-predictions-from-two-stored-targets)
 
 ## AI implementation review
 
@@ -143,16 +143,16 @@ These experiments expand issues 10 and 27, in suggested priority order. Their im
 
 - [ ] **41 · Predict action values.** Some KataGo models predict [win/loss and score for each move](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/metrics_pytorch.py#L90-L118). Determine which child search statistics Boards would need to retain and how to represent these values for multiple seats.
 
-- [x] **42 · Share parameters across score bins.** The [mixture head](training/score_distribution.py) shares weights across bin coordinates and learns a separate distribution per seat. See [settings and the reason for omitting margin parity](training/Readme.md#score-distribution).
+- [x] **42 · Share parameters across score bins.** The [mixture head](training/score_distribution.py) shares weights across bin coordinates and learns a separate distribution for each seat and each seat pair. See [settings and the reason for omitting margin parity](training/Readme.md#score-distribution).
 
-- [ ] **43 · Evaluate uncertainty in search.** [Boards exports](training/outputs.py#L30) policy, pairwise outcomes, utilities and scores. [KataGo also exports](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/export_model_pytorch.py#L727-L823) an optimistic policy, optional action values, ownership, score deviation, lead, variance timing and short-term errors. Test search weighting separately from training. Per-seat score deviations alone cannot determine the deviation of a score difference.
+- [ ] **43 · Evaluate uncertainty in search.** [Boards exports](training/outputs.py) policy, pairwise outcomes, margin distributions and per-seat scores. [KataGo also exports](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/export_model_pytorch.py#L727-L823) an optimistic policy, optional action values, ownership, score deviation, lead, variance timing and short-term errors. Test search weighting separately from training. Per-seat score deviations alone cannot determine the deviation of a score difference.
 
 ### Other design differences
 
 | Head | Boards Go | KataGo |
 | --- | --- | --- |
 | Outcome | Ahead, tied or behind for each seat pair | Win, loss or no result for the player to move. Draws split credit between win and loss. |
-| Search utility | [Predicts each seat’s combined utility](src/games/go/utility.rs#L69) | [Combines predicted outcomes and score statistics during search](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/search/searchhelpers.cpp#L257-L307) |
+| Search utility | [Combines pairwise outcomes with the expected static score term at center zero](src/games/go/utility.rs) | [Combines predicted outcomes and score statistics during search](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/search/searchhelpers.cpp#L257-L307) |
 | Score and lead | Final and temporal point totals per seat | Score difference and a separate [lead estimate based on the komi that would make play even](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/program/playutils.cpp#L616-L636) |
 | Spatial predictions | Neutral, stone or territory by color, plus future occupancy | Signed ownership, future occupancy, per-point scoring and four seki and neutrality channels |
 | Value features | CNN pools the trunk by mean and maximum | [Dedicated value projection](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/model_pytorch.py#L2827-L2850) with mean and two size-scaled means. Some models also train intermediate heads. |

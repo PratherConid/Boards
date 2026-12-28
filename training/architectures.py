@@ -101,7 +101,7 @@ def architecture(network):
     return ARCHITECTURES[kind]
 
 
-def resolve(network, grid, *, ownership, heads, future_colors, score_board_size=None):
+def resolve(network, grid, *, ownership, heads, outputs):
     """Resolve architecture parameters against the requested input and output heads."""
     network = network.copy()
     network.setdefault("width", 128)
@@ -109,12 +109,11 @@ def resolve(network, grid, *, ownership, heads, future_colors, score_board_size=
     arch = architecture(network)
     if arch.uses_grid != (grid is not None):
         raise ValueError("Network and input layout disagree")
-    # Only games with point totals provide a bound. At width 128 the
-    # defaults match KataGo b10c128's 64 channels and six components.
+    # The game owns the bin range. At width 128 the defaults match
+    # KataGo b10c128's 64 channels and six components.
     histogram = {}
-    if score_board_size is not None:
-        histogram = dict(scoreRadius=network.pop("scoreRadius", score_board_size + 60),
-                         scoreChannels=network.pop("scoreChannels", (network["width"] + 1) // 2),
+    if outputs["scoreBins"]:
+        histogram = dict(scoreChannels=network.pop("scoreChannels", (network["width"] + 1) // 2),
                          scoreComponents=network.pop("scoreComponents", 6))
         positive(**histogram)
     scales = network.pop("headScales", {})
@@ -132,11 +131,8 @@ def resolve(network, grid, *, ownership, heads, future_colors, score_board_size=
     settings.update(ownershipHead=ownership_head, heads=heads,
                     headScales={name: scale for name, scale in scales.items() if heads[name]})
     if heads["futurePlies"]:
-        positive(futureColors=future_colors)
-        settings["futureColors"] = future_colors
-    if heads["scoreDistribution"]:
-        if not histogram:
-            raise ValueError("The game does not provide score targets")
+        positive(occupancyColors=outputs["occupancyColors"])
+    if heads["scoreDistribution"] or outputs["pairwiseAhead"]:
         settings.update(histogram)
     return settings
 

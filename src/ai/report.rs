@@ -61,8 +61,8 @@ pub struct Candidate {
     pub wins_now: bool,
     pub visits: u32,
     pub values: Vec<f32>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub scores: Vec<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scores: Option<Vec<f64>>,
 }
 
 #[derive(Serialize)]
@@ -91,8 +91,8 @@ pub struct Analysis {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub recovery: Option<Choice>,
     pub values: Vec<f32>,
-    #[serde(skip_serializing_if = "Vec::is_empty")]
-    pub scores: Vec<f64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scores: Option<Vec<f64>>,
     pub candidates: Vec<Candidate>,
     pub policy: Vec<ActionStat>,
     pub line: Vec<Step>,
@@ -152,7 +152,7 @@ impl Search {
                     wins_now: matches!(next.branch, Branch::Terminal { winner: Some(seat) } if seat == actor),
                     visits: 0,
                     values: vec![0.; next.estimate.utilities.len()],
-                    scores: vec![],
+                    scores: None,
                 });
             if candidate.visits == 0 || next.visits > self.nodes[candidate.path].visits {
                 candidate.path = child;

@@ -48,7 +48,7 @@ class Runs(RunnerCase):
         # A progress read after step one must leave the complete fit intact.
         self.assertIn("Training progress", self.training_output)
         self.assertEqual(metrics["steps"], 2)
-        for key in ("policy", "pairwiseAheadLoss", "utility", "score", "ownership", "auxiliaryLoss"):
+        for key in ("policy", "pairwiseAheadLoss", "scoreMarginPDF", "scoreMarginCDF", "score", "ownership", "auxiliaryLoss"):
             mean = metrics["headSums"][key] / metrics["effectiveWeight"]
             self.assertIn(f"{key}={mean:.5f}", self.training_output)
         self.assertEqual(second["collection"]["schedule"]["teacher"]["id"], "uniform")
@@ -243,7 +243,7 @@ class Runs(RunnerCase):
         names = ("pairwiseAhead", "valueLong", "valueMedium", "valueShort")
         value = sum(w * heads[h] for w, h in zip(weights, names, strict=True))
         self.assertAlmostEqual(heads["pairwiseAheadLoss"], value, places=5)
-        weighted = (heads["policy"] + value + heads["utility"] + heads["score"]
+        weighted = (heads["policy"] + value + heads["scoreMarginPDF"] + heads["scoreMarginCDF"] + heads["score"]
                     + cfg["training"]["ownership"] * heads["ownership"] + heads["auxiliaryLoss"])
         self.assertAlmostEqual(weighted / metrics["effectiveWeight"], metrics["loss"], places=5)
         self.assertEqual(metrics["batches"], [dict(decisions=2, rows=3, count=1)])

@@ -211,7 +211,7 @@ fn scoring_combines_color_counts_with_the_capturing_seats_row() {
     let result = end.result.as_ref().unwrap();
     assert_eq!(result.winners, [Id::from(1usize)]);
     let target = GoUtility::default().terminal(&go, &end, result);
-    assert_eq!(target.scores, [5.25, 6.]);
+    assert_eq!(target.scores, Some(vec![5.25, 6.]));
 
     config["scoring"][1]["captures"][0] = json!([1]);
     assert!(Go::new(config).is_err());

@@ -9,6 +9,7 @@ import torch.nn.functional as F
 from auxiliary import auxiliary_losses
 from outputs import Predictions
 from ports import HORIZONS
+from score_distribution import histogram_losses
 
 
 @dataclass(frozen=True)
@@ -18,6 +19,8 @@ class LossConfig:
     value_targets: str
     separate_value_weights: list[float]
     auxiliary_targets: dict | None
+    score_margin_pdf: float
+    score_margin_cdf: float
 
 
 @dataclass(frozen=True)
@@ -60,6 +63,7 @@ class Batch:
         self.pairwise_ahead = labels.get("pairwiseAhead")
         self.utilities = labels.get("utilities")
         self.scores = labels.get("scores")
+        self.score_margins = labels.get("scoreMargins")
         self.score_scale = labels.get("scoreScale")
         self.temporal = labels.get("temporal")
         self.temporal_scores = labels.get("temporalScores")
@@ -102,12 +106,11 @@ class Batch:
         if validation:
             legal_count = self.reduce(torch.ones_like(self.target), self.sample)
             losses["uniformPolicy"] = legal_count.log() / policy_divisor
-        if (output.utilities is None) != (self.utilities is None):
-            raise ValueError("Utility head and targets disagree")
-        if output.utilities is not None:
-            if output.utilities.shape != self.utilities.shape:
-                raise ValueError("Utility head and targets have different shapes")
-            losses["utility"] = (output.utilities - self.utilities).square().mean(dim=-1)
+        if (output.margin_log_probs is None) != (self.score_margins is None):
+            raise ValueError("Score margin head and targets disagree")
+        if output.margin_log_probs is not None:
+            losses.update(histogram_losses(output.margin_log_probs, self.score_margins, self.score_scale > 0,
+                                           "scoreMargin", cfg.score_margin_pdf, cfg.score_margin_cdf))
         if (output.scores is None) != (self.scores is None):
             raise ValueError("Score head and targets disagree")
         if output.scores is not None:
@@ -148,7 +151,7 @@ class Batch:
         if output.pairwise_ahead is not None:
             losses["pairwiseAheadLoss"] = self.pairwise_objective(output, losses, cfg)
             combined = combined + losses["pairwiseAheadLoss"]
-        for head in ("utility", "score", "auxiliaryLoss"):
+        for head in ("scoreMarginPDF", "scoreMarginCDF", "score", "auxiliaryLoss"):
             if head in losses:
                 combined = combined + losses[head]
         weights = self.weight

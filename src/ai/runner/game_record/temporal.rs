@@ -57,22 +57,22 @@ pub(super) struct Timeline {
 impl Timeline {
     pub fn new(sites: usize, terminal: &Estimate, heads: &AuxiliaryHeads) -> Self {
         let pairs = &terminal.pairwise_ahead;
-        let scored = heads.temporal_score && !terminal.scores.is_empty();
+        let scores = terminal.scores.as_deref().filter(|_| heads.temporal_score);
         Self {
             outcomes: heads
                 .horizons
                 .into_iter()
                 .map(|k| Horizon::new(sites, k, pairs))
                 .collect(),
-            score_valid: [scored; 3],
-            scores: if !scored {
-                vec![]
-            } else {
+            score_valid: [scores.is_some(); 3],
+            scores: if let Some(points) = scores {
                 heads
                     .horizons
                     .into_iter()
-                    .map(|k| Horizon::new(sites, k, &terminal.scores))
+                    .map(|k| Horizon::new(sites, k, points))
                     .collect()
+            } else {
+                vec![]
             },
             variance: if heads.variance_time {
                 pairs
@@ -91,19 +91,21 @@ impl Timeline {
         }
     }
 
-    pub fn observe(&mut self, pairs: &[f32], scores: &[f32]) {
+    pub fn observe(&mut self, pairs: &[f32], scores: Option<&[f32]>) {
         for h in &mut self.outcomes {
             h.observe(pairs);
         }
         // A missing forecast masks this and earlier searches, except that
         // a zero-coefficient horizon only needs the current search.
         for (h, valid) in self.scores.iter_mut().zip(&mut self.score_valid) {
-            if scores.is_empty() && *valid {
+            if let Some(points) = scores {
+                *valid |= h.now == 1.;
+                if *valid {
+                    h.observe(points);
+                }
+            } else if *valid {
+                *valid = false;
                 h.future.fill(0.);
-            }
-            *valid = !scores.is_empty() && (*valid || h.now == 1.);
-            if *valid {
-                h.observe(scores);
             }
         }
         for (v, p) in self.variance.iter_mut().zip(pairs.as_chunks::<3>().0) {
@@ -144,18 +146,18 @@ fn direct_score_targets_need_only_this_search_and_a_scored_end() {
         temporal_score: true,
         ..Default::default()
     };
-    let final_points = Estimate::default().with_scores(vec![10., 7.5]);
+    let final_points = Estimate::default().with_scores(Some(vec![10., 7.5]));
     let mut timeline = Timeline::new(9, &final_points, &heads);
-    timeline.observe(&[], &[4., 12.]);
+    timeline.observe(&[], Some(&[4., 12.]));
     assert_eq!(timeline.targets().score_valid, [true; 3]);
-    timeline.observe(&[], &[]);
+    timeline.observe(&[], None);
     assert!(timeline.targets().scores.is_empty());
-    timeline.observe(&[], &[6., 9.]);
+    timeline.observe(&[], Some(&[6., 9.]));
     let targets = timeline.targets();
     assert_eq!(targets.score_valid, [false, false, true]);
     assert_eq!(&targets.scores[4..], &[6., 9.]);
 
     let mut unscored = Timeline::new(9, &Estimate::default(), &heads);
-    unscored.observe(&[], &[6., 9.]);
+    unscored.observe(&[], Some(&[6., 9.]));
     assert!(unscored.targets().scores.is_empty());
 }

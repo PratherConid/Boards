@@ -1,6 +1,7 @@
 //! Streaming JSON Lines interface for verification, feature extraction and review.
 use super::{
     encoding::EncoderArgs,
+    game_record::score_margins,
     lineup::Selection,
     record::Record,
     replay::{ActionRows, Collect, Decoded, Replay},
@@ -154,9 +155,13 @@ fn write_summary(
         summary.serialize_entry("contract", &decoded.contract)?;
         let pairs = &decoded.game.terminal.pairwise_ahead;
         summary.serialize_entry("pairwiseAhead", pairs)?;
-        if !decoded.game.terminal.scores.is_empty() {
-            summary.serialize_entry("scores", &decoded.game.terminal.scores)?;
+        if let Some(points) = &decoded.game.terminal.scores {
+            summary.serialize_entry("scores", points)?;
             summary.serialize_entry("scoreScale", &decoded.game.score_scale)?;
+            if decoded.contract.layout.outputs.margin_bins() > 0 {
+                summary
+                    .serialize_entry("scoreMargins", &score_margins(points).collect::<Vec<_>>())?;
+            }
         }
         let mut features = vec![];
         let mut temporal = vec![vec![]; horizons().len()];
@@ -183,7 +188,7 @@ fn write_summary(
                     scores.push((!targets.scores.is_empty()).then(|| {
                         targets
                             .scores
-                            .chunks_exact(decoded.game.terminal.scores.len())
+                            .chunks_exact(decoded.contract.layout.outputs.scores.len())
                             .zip(targets.score_valid)
                             .map(|(points, valid)| valid.then_some(points))
                             .collect::<Vec<_>>()
@@ -201,7 +206,7 @@ fn write_summary(
             .collect::<std::collections::BTreeMap<_, _>>();
         summary.serialize_entry("policyTargets", &policies)?;
         summary.serialize_entry("temporalTargets", &temporal)?;
-        if heads.temporal_score && !decoded.game.terminal.scores.is_empty() {
+        if heads.temporal_score && decoded.game.terminal.scores.is_some() {
             summary.serialize_entry("temporalScores", &scores)?;
         }
         if heads.variance_time && !pairs.is_empty() {

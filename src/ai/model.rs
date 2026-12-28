@@ -5,7 +5,7 @@ use crate::Result;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub(super) const FORMAT: &str = "boards-model-v6";
+pub(super) const FORMAT: &str = "boards-model-v7";
 
 pub type EncoderOptions = serde_json::Map<String, Value>;
 
@@ -16,14 +16,6 @@ pub struct Layout {
     pub outputs: OutputLayout,
 }
 
-/// Additional dimensions needed only to construct a learner. They never
-/// participate in discovery or change the inference tensor contract.
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub struct TrainingLayout {
-    pub occupancy_colors: usize,
-    pub score_board_size: Option<u64>,
-}
-
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct InputLayout {
@@ -31,20 +23,39 @@ pub struct InputLayout {
     pub global: Vec<String>,
 }
 
-/// Sites always have one policy logit each. Other heads list their ordered
-/// channels explicitly. An empty list omits that tensor from the network.
+/// Sites always have one policy logit each. Other heads declare their
+/// ordered channels or dimensions. A zero-width axis omits that tensor.
 #[derive(Serialize, Deserialize, Clone, Debug, PartialEq)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct OutputLayout {
     pub extras: Vec<String>,
     /// One [ahead, tied, behind] distribution per unordered pair in seat order.
     pub pairwise_ahead: Vec<String>,
-    /// A separate scalar per seat when outcome probabilities alone do not
-    /// determine the utility. The model fixes the objective for these values.
+    /// Per-seat combined utility labels for the training-only regression.
     pub utilities: Vec<String>,
+    /// Shared bin coordinates for point totals and signed pairwise margins.
+    pub score_bins: usize,
     /// Final point totals in seat order. Independent of the search objective.
     pub scores: Vec<String>,
+    /// Colors in future occupancy targets, independent of ownership classes.
+    pub occupancy_colors: usize,
     pub ownership: Vec<String>,
+}
+
+impl OutputLayout {
+    pub fn margin_bins(&self) -> usize {
+        if self.pairwise_ahead.is_empty() {
+            0
+        } else {
+            self.score_bins
+        }
+    }
+
+    pub fn margin_width(&self) -> Result<usize> {
+        self.score_bins
+            .checked_mul(self.pairwise_ahead.len())
+            .ok_or_else(|| "Score margin tensor is too large.".into())
+    }
 }
 
 /// An encoder can describe the tensors for a game without claiming that a
@@ -147,8 +158,7 @@ impl ModelSpec {
         })
     }
 
-    /// A caller may repeat the model's settings but cannot change the
-    /// meaning of a trained utility head by overriding them at search time.
+    /// A model and its terminal descendants must use the same objective.
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     pub fn check_utility(&self, options: &utility::Options) -> Result<()> {
         if !options.is_empty() {

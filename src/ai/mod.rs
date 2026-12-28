@@ -48,11 +48,9 @@ pub(crate) use encoder::{BoundEncoder, Encoder, Encoding};
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 pub(crate) use evaluation::TerminalData;
 pub(crate) use evaluation::{Evaluate, Evaluation, Evaluator, MoveSampler};
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub(crate) use model::TrainingLayout;
 pub(crate) use model::{Contract, InputLayout, ModelSpec, ModelTarget, OutputLayout};
 pub(crate) use puct::Puct;
 pub(crate) use registry::{Descriptor, Registration, Registry};
 pub(crate) use search::Search;
 pub(crate) use tensors::{Features, Prediction};
-pub(crate) use utility::{Estimate, Forecast, Utility, WinLoss};
+pub(crate) use utility::{Estimate, Forecast, ScoreForecast, Utility, WinLoss};

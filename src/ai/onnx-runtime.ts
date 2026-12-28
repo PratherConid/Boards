@@ -77,7 +77,7 @@ export class Network implements Predictor {
     return {
       sites: read("sites"), extras: read("extras"),
       ...(result.pairwiseAhead && { pairwiseAhead: read("pairwiseAhead") }),
-      ...(result.utilities && { utilities: read("utilities") }),
+      ...(result.scoreMarginDistribution && { scoreMarginDistribution: read("scoreMarginDistribution") }),
       ...(result.scores && { scores: read("scores") }),
     };
   }

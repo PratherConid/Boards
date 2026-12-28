@@ -48,6 +48,7 @@ pub fn view_types() -> String {
     declarations.visit::<BoardView<'static>>();
     declarations.visit::<ActionView<'static>>();
     declarations.visit::<crate::ai::ModelTarget>();
+    declarations.visit::<crate::ai::Prediction>();
     declarations.visit::<crate::ai::Puct>();
     let play_puct = serde_json::to_string(&crate::ai::Puct::PLAY).unwrap();
     let go_profiles = crate::go::protocol_profiles();

@@ -6,7 +6,7 @@ use super::{
     weighting::CopyBudget,
 };
 use crate::{
-    ai::{Evaluate, Forecast, Utility},
+    ai::{Evaluate, Utility},
     event::RuleEvent,
     game::Position,
     moves::Choice,
@@ -170,18 +170,12 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                     if (*copies == 0) != policies.is_empty() {
                         return Err("Training sample count and policy targets disagree.".into());
                     }
-                    let estimate = self.objectives[k].project(
+                    self.objectives[k].validate_search(
                         game,
                         p,
-                        Forecast {
-                            pairwise_ahead: pairwise_ahead.clone(),
-                            scores: scores.iter().copied().map(f64::from).collect(),
-                            ..Forecast::default()
-                        },
+                        pairwise_ahead,
+                        scores.as_deref(),
                     )?;
-                    if &estimate.pairwise_ahead != pairwise_ahead {
-                        return Err("Pairwise predictions contradict the recorded position.".into());
-                    }
                 }
                 _ => return Err("Decision does not match the recorded player.".into()),
             }

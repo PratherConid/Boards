@@ -32,12 +32,6 @@ channels! {
 impl Othello {
     const ENCODER: &'static str = "othello-v2";
 
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    pub(crate) const TRAINING_LAYOUT: crate::ai::TrainingLayout = crate::ai::TrainingLayout {
-        occupancy_colors: 2,
-        score_board_size: None,
-    };
-
     /// The channel layout is the same for every width and height.
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     pub(in crate::othello) fn describe(
@@ -71,12 +65,22 @@ impl Othello {
             extras: vec!["finish".into()],
             pairwise_ahead: crate::ai::pairwise::channels(2),
             utilities: vec![],
+            score_bins: 0,
             scores: vec![],
+            occupancy_colors: 2,
             ownership: vec![],
         };
         Ok(BoundEncoder::new(
             encoding.contract(inputs, outputs),
             Self::encode,
+            |prediction| {
+                Ok(crate::ai::Forecast::pairs(
+                    prediction
+                        .pairwise_ahead
+                        .clone()
+                        .ok_or("Othello requires pairwiseAhead.")?,
+                ))
+            },
         ))
     }
 

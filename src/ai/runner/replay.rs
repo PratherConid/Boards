@@ -189,11 +189,16 @@ impl GameOperation for Replay<'_> {
             }
             return Ok(None);
         };
-        if labels.score_scale > 0.
-            && (terminal.scores.len() != bound.contract.layout.outputs.scores.len()
-                || terminal.scores.iter().any(|&x| !(x as f32).is_finite()))
-        {
-            return Err("Invalid terminal scores for the learner.".into());
+        if labels.score_scale > 0. {
+            let scores = terminal
+                .scores
+                .as_ref()
+                .ok_or("Missing terminal scores for the learner.")?;
+            if scores.len() != bound.contract.layout.outputs.scores.len()
+                || scores.iter().any(|&x| !(x as f32).is_finite())
+            {
+                return Err("Invalid terminal scores for the learner.".into());
+            }
         }
         let board = &game.info().board;
         Ok(Some(Decoded {

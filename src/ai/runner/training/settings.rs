@@ -107,6 +107,10 @@ pub struct Training {
     pub value_targets: ValueTargets,
     /// Final, long, medium and short coefficients for separate outcome heads.
     pub separate_value_weights: [f64; 4],
+    #[serde(rename = "scoreMarginPDF")]
+    pub score_margin_pdf: f64,
+    #[serde(rename = "scoreMarginCDF")]
+    pub score_margin_cdf: f64,
     #[serde(default = "default_horizons")]
     pub temporal_horizons: [f64; 3],
     pub auxiliary_targets: Option<AuxiliaryTargets>,
@@ -181,6 +185,7 @@ impl Settings {
                 "policyLogFactor":8., "ownership":1.,
                 "validation":0.15, "sampleBy":"decision",
                 "valueTargets":"separate", "separateValueWeights":[0.25, 0.25, 0.25, 0.25],
+                "scoreMarginPDF":0.02, "scoreMarginCDF":0.02,
                 "auxiliaryTargets":{}, "gridAugmentation":{}
             }),
         )?;
@@ -244,6 +249,12 @@ impl Settings {
         }
         if let Some(targets) = &t.auxiliary_targets {
             targets.validate()?;
+        }
+        if [t.score_margin_pdf, t.score_margin_cdf]
+            .iter()
+            .any(|w| !w.is_finite() || *w < 0.)
+        {
+            return Err("Score margin weights must be finite and nonnegative.".into());
         }
         let [long, medium, short] = t.temporal_horizons;
         if !(long.is_finite() && long >= medium && medium >= short && short >= 0.) {
@@ -339,6 +350,7 @@ fn training_defaults_do_not_depend_on_iteration_size() {
     assert_eq!(heads.future_actions, 0);
     assert_eq!(heads.future_plies, [8, 32]);
     assert!(heads.temporal_score && heads.score_distribution && heads.variance_time);
+    assert!(!heads.utility);
     assert!(!t.grid_augmentation.enabled());
     assert!(t.optimizer == Optimizer::Sgd);
     assert_eq!((t.weight_decay, t.bias_decay), (0.00003, 0.));

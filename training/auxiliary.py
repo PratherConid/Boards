@@ -1,10 +1,10 @@
-"""Per-row training losses. Score targets always use fixed seat order."""
+"""Per-row training losses in fixed seat and pair order."""
 
 import torch
 import torch.nn.functional as F
 
 from ports import HORIZONS
-from score_distribution import bin_centers
+from score_distribution import bin_centers, histogram_losses
 
 SHORT = HORIZONS.index("valueShort")
 
@@ -26,6 +26,12 @@ def future_position(pred, cells, graph, sizes, lookaheads):
 def auxiliary_losses(batch, output, cfg, policy_divisor):
     aux = output.auxiliary
     losses = {}
+    if (aux.utilities is None) != (batch.utilities is None):
+        raise ValueError("Utility head and targets disagree")
+    if aux.utilities is not None:
+        if aux.utilities.shape != batch.utilities.shape:
+            raise ValueError("Utility head and targets have different shapes")
+        losses["utility"] = cfg["utility"] * (aux.utilities - batch.utilities).square().mean(-1)
     if aux.future_actions is not None:
         losses["futureActions"] = batch.future_action_loss(
             aux.future_actions, output.extras.shape[1], cfg["futureActions"]
@@ -43,41 +49,30 @@ def auxiliary_losses(batch, output, cfg, policy_divisor):
         target = (residual[..., 0] - residual[..., 2]).square() + 1e-8
         losses["shortValueError"] = huber(cfg, "shortValueError", aux.short_error, target).mean(-1)
     if aux.scores is not None:
-        losses.update(score_losses(aux.scores, batch.scores, batch.score_scale > 0,
-                                   batch.temporal_scores, batch.has_temporal_scores, cfg))
+        losses.update(score_losses(aux.scores, batch, cfg))
     if losses:
         losses["auxiliaryLoss"] = sum(losses.values())
     return losses
 
 
-def score_distribution(scores, bins):
-    """Interpolate between half-point centers. The two end bins include the tails."""
-    centers = bin_centers(bins, device=scores.device, dtype=scores.dtype)
-    distance = centers - scores.unsqueeze(-1).clamp(centers[0], centers[-1])
-    return centers, (1 - distance.abs()).relu(), (1 + distance).clamp(0, 1)
-
-
-def score_losses(pred, scores, scored, temporal, has_temporal, cfg):
+def score_losses(pred, batch, cfg):
     losses = {}
+    scored = batch.score_scale > 0
     if pred.temporal is not None:
-        valid = scored[:, None] * has_temporal
+        temporal = batch.temporal_scores
+        valid = scored[:, None] * batch.has_temporal_scores
         errors = huber(cfg, "temporalScore", pred.temporal, temporal)
         losses["temporalScore"] = (valid[:, :, None] * errors).sum(1).mean(-1)
         if pred.short_error is not None:
             residual = pred.temporal[:, SHORT].detach() - temporal[:, SHORT]
             squared = residual.square() + 1e-4
             losses["shortScoreError"] = valid[:, SHORT] * huber(cfg, "shortScoreError", pred.short_error, squared).mean(-1)
-    log_probs = pred.log_probs
-    if log_probs is None:
-        return losses
-
-    centers, pdf, cdf = score_distribution(scores, log_probs.shape[-1])
-    probs = log_probs.exp()
-    if cfg["scorePDF"]:
-        losses["scorePDF"] = cfg["scorePDF"] * scored * -(pdf * log_probs).sum(-1).mean(-1)
-    if cfg["scoreCDF"]:
-        losses["scoreCDF"] = cfg["scoreCDF"] * scored * (probs.cumsum(-1) - cdf).square().sum(-1).mean(-1)
+    if pred.total_log_probs is not None:
+        losses.update(histogram_losses(pred.total_log_probs, batch.scores, scored, "score",
+                                       cfg["scorePDF"], cfg["scoreCDF"]))
     if pred.stdev is not None:
+        probs = pred.total_log_probs.exp()
+        centers = bin_centers(probs.shape[-1], device=probs.device, dtype=probs.dtype)
         mean = (probs * centers).sum(-1, keepdim=True)
         deviation = ((probs * (centers - mean).square()).sum(-1) + 0.001).sqrt()
         losses["scoreStdev"] = scored * huber(cfg, "scoreStdev", pred.stdev, deviation).mean(-1)

@@ -30,7 +30,7 @@ The [CNN](training/convolution.py) has a different limitation. With `connPx = 0`
 
 Fresh [uniform self-play](training/Readme.md#choose-the-self-play-teacher) bypasses the initial network. Its output scale still affects the learner’s first gradients.
 
-- **Go.** The historical graph model at seed 2301 predicted about **+0.87** for the second seat on three openings despite a nearly uniform policy. On the synthetic 9×9 input above, the newer graph starter gave **−0.55** at that seed and ranged from **−0.85 to +0.98** across seeds 0–15. Both checks used earlier scalar heads. Repeat the calibration check on the current pair probabilities and directly predicted seat utilities.
+- **Go.** The historical graph model at seed 2301 predicted about **+0.87** for the second seat on three openings despite a nearly uniform policy. On the synthetic 9×9 input above, the newer graph starter gave **−0.55** at that seed and ranged from **−0.85 to +0.98** across seeds 0–15. Both checks used earlier scalar heads. Repeat the calibration check on the pair probabilities, predicted margin distributions and resulting search utilities.
 - **Othello.** At seed 404801 the historical [pointwise model](training/networks.py) predicted −0.954, −0.990 and −0.995 for the actor on boards of 36, 64 and 80 sites. That model used a scalar tanh head. The current model pools hidden activations with the same √N divisor and predicts one ahead/tied/behind distribution. Repeat the scale check on all three probabilities for both actors.
 
 Compare smaller final weights and zero biases on fixed inputs. Measure gradients reaching the shared layers and calibration after the first updates. A zero weight matrix would block that head’s first gradient to those layers.
@@ -71,7 +71,7 @@ Validation games use the [same sampling rules](training/Readme.md#visit-reductio
 
 ### Whose result and which objective?
 
-[Boards’ Go utility](src/games/go/utility.rs) combines the rank and static components of [Goes’ pairwise utility](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/mcts/utility.cpp#L19-L61). The network predicts pairwise ranks, each seat’s utility and [each seat’s final points](training/Readme.md#how-training-examples-are-formed). Subtracting two point predictions gives an estimated margin. A separate loss on margins would ignore errors common to all seats. Test whether that objective improves rank predictions while keeping search utility fixed.
+[Boards’ Go utility](src/games/go/utility.rs) combines the rank and static components of [Goes’ pairwise utility](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/mcts/utility.cpp#L19-L61). Search uses the predicted pairwise results and the expectation of the bounded score term over [pairwise margin distributions](training/Readme.md#score-distribution). The scalar [final points](training/Readme.md#how-training-examples-are-formed) serve analysis. Test the effect of the optional per-seat utility loss with the same search objective and the same margin targets.
 
 ### Six policy predictions from two stored targets
 

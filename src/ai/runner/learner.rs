@@ -7,7 +7,7 @@ use crate::{
         ports::{self, Ports, Tensor},
         python::{pack::Packed, Pipe},
         targets::{AuxiliaryHeads, AuxiliaryTargets},
-        Contract, ModelSpec,
+        Contract,
     },
     Result,
 };
@@ -92,6 +92,8 @@ pub struct LossConfig<'a> {
     pub ownership: f64,
     pub value_targets: ValueTargets,
     pub separate_value_weights: [f64; 4],
+    pub score_margin_pdf: f64,
+    pub score_margin_cdf: f64,
     pub auxiliary_targets: Option<&'a AuxiliaryTargets>,
 }
 
@@ -150,16 +152,13 @@ impl Session {
     pub fn resolve(
         &mut self,
         network: &Value,
-        model: &ModelSpec,
+        contract: &Contract,
         ownership: bool,
         heads: &AuxiliaryHeads,
     ) -> Result<Value> {
-        let contract = &model.contract;
-        let layout = model.training_layout()?;
         self.call(json!({
             "op":"resolve", "network":network, "grid":contract.grid, "ownership":ownership,
-            "future_colors":layout.occupancy_colors,
-            "score_board_size":layout.score_board_size, "heads":heads,
+            "outputs":contract.layout.outputs, "heads":heads,
         }))
     }
 

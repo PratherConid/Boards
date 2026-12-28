@@ -293,38 +293,67 @@ impl Batch {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+/// The policy is mandatory. A model omits exactly the heads for which its
+/// output layout declares no channels, including pairwiseAhead in solo Go.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS), ts(optional_fields))]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Prediction {
     pub sites: Vec<f32>,
     pub extras: Vec<f32>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub pairwise_ahead: Vec<f32>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub utilities: Vec<f32>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub scores: Vec<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pairwise_ahead: Option<Vec<f32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub score_margin_distribution: Option<Vec<f32>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scores: Option<Vec<f32>>,
 }
 
 impl Prediction {
-    pub fn checked(mut self, outputs: &OutputLayout, vertices: usize) -> Result<Self> {
+    pub fn checked(self, outputs: &OutputLayout, vertices: usize) -> Result<Self> {
+        for (name, head, width) in [
+            (
+                "pairwiseAhead",
+                &self.pairwise_ahead,
+                3 * outputs.pairwise_ahead.len(),
+            ),
+            (
+                "scoreMarginDistribution",
+                &self.score_margin_distribution,
+                outputs.margin_width()?,
+            ),
+            ("scores", &self.scores, outputs.scores.len()),
+        ] {
+            match (head, width) {
+                (None, 0) => (),
+                (None, _) => return Err(format!("Missing neural output '{name}'.")),
+                (Some(_), 0) => return Err(format!("Unexpected neural output '{name}'.")),
+                (Some(values), _) if values.len() != width => {
+                    return Err(format!(
+                        "Expected {width} values for neural output '{name}'."
+                    ));
+                }
+                _ => (),
+            }
+        }
         if self.sites.len() != vertices
             || self.extras.len() != outputs.extras.len()
-            || self.utilities.len() != outputs.utilities.len()
-            || self.scores.len() != outputs.scores.len()
-            || !self.scores.iter().all(|x| x.is_finite())
+            || !self.scores.iter().flatten().all(|x| x.is_finite())
             || !self.sites.iter().chain(&self.extras).all(|x| x.is_finite())
         {
             return Err("Invalid neural policy, scores or output shape.".into());
         }
-        super::pairwise::validate(&self.pairwise_ahead, outputs.pairwise_ahead.len())?;
-        // ONNX Runtime's float32 tanh can overshoot ±1 by two ULPs.
-        // Enforce the exact utility range before caching or backing up.
-        for value in &mut self.utilities {
-            if !value.is_finite() || value.abs() > 1. + 2. * f32::EPSILON {
-                return Err("Invalid neural seat value.".into());
+        if let Some(ranks) = &self.pairwise_ahead {
+            super::pairwise::validate(ranks, outputs.pairwise_ahead.len())?;
+        }
+        if let Some(margins) = &self.score_margin_distribution {
+            for row in margins.chunks_exact(outputs.score_bins) {
+                if row.iter().any(|&p| !(0.0..=1.0).contains(&p))
+                    || (row.iter().copied().map(f64::from).sum::<f64>() - 1.).abs() > 1e-4
+                {
+                    return Err("Invalid scoreMarginDistribution probabilities.".into());
+                }
             }
-            *value = value.clamp(-1., 1.);
         }
         Ok(self)
     }

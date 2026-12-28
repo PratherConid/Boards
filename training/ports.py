@@ -31,7 +31,7 @@ def grid_shape(grid):
 
 
 def resolve(spec):
-    widths = {f"{side}.{name}": len(channels)
+    widths = {f"{side}.{name}": channels if isinstance(channels, int) else len(channels)
               for side, fields in spec["layout"].items() for name, channels in fields.items()}
     if "grid" in spec:
         widths["cells"], widths["channels"] = grid_shape(spec["grid"])
@@ -40,6 +40,6 @@ def resolve(spec):
         dims = [widths[d] if isinstance(d, str) else d for d in p["dims"]]
         return {"optional": False, **p, "dims": dims}
 
-    predictions = map(port, _SCHEMA["policy"] + _SCHEMA["boardHeads"])
+    predictions = map(port, _SCHEMA["inference"] + _SCHEMA["boardHeads"])
     return {"inputs": list(map(port, inputs("grid" in spec))),
             "outputs": [p for p in predictions if 0 not in p["dims"]]}

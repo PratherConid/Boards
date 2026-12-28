@@ -152,7 +152,7 @@ impl ModelMatcher {
         Ok(m)
     }
 
-    pub(super) fn counts(&self) -> Result<Counts> {
+    fn counts(&self) -> Result<Counts> {
         let rules = self.rules.alternatives().unwrap_or_default();
         Counts::common(rules.iter().map(|r| r.counts))
     }

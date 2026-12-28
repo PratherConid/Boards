@@ -15,6 +15,7 @@ use serde_json::Value;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub(super) struct Descriptor {
     pub n_bound: u64,
+    score_radius: Option<std::num::NonZeroUsize>,
     pub past_occu: Option<u64>,
     pub past_action: Option<u64>,
     #[serde(default)]
@@ -26,6 +27,17 @@ pub(super) struct Descriptor {
 }
 
 impl Descriptor {
+    /// Match the model's range on every board drawn from the generator.
+    pub fn score_bins(&self) -> Result<usize> {
+        let radius = self
+            .score_radius
+            .map(|r| r.get())
+            .or_else(|| usize::try_from(self.n_bound).ok()?.checked_add(60));
+        radius
+            .and_then(|r| r.checked_mul(2))
+            .ok_or_else(|| "Go score histogram exceeds the supported tensor size.".into())
+    }
+
     pub fn read(options: &serde_json::Map<String, Value>) -> Result<Self> {
         // Serde also decodes structs from positional arrays. Scoring terms
         // must be named so their meaning never depends on Rust field order.

@@ -4,7 +4,7 @@
 mod positions;
 mod temporal;
 use super::record::{Decision as SearchDecision, Record};
-use crate::ai::{targets::AuxiliaryHeads, tensors::StaticInputs, Estimate, Features};
+use crate::ai::{pairwise, targets::AuxiliaryHeads, tensors::StaticInputs, Estimate, Features};
 pub(super) use positions::Observations;
 use std::sync::Arc;
 pub(super) use temporal::Horizon;
@@ -67,6 +67,12 @@ impl Choices {
     }
 }
 
+/// Use the pairwiseAhead order. Subtract final points before the learner
+/// rounds to f32, so even a small lead between large totals is preserved.
+pub(super) fn score_margins(scores: &[f64]) -> impl Iterator<Item = f64> + '_ {
+    pairwise::pairs(scores.len()).map(move |(a, b)| scores[a] - scores[b])
+}
+
 impl GameRecord {
     /// One reverse pass over searched decisions, including cheap searches.
     /// Multiple choices within a move share its temporal value targets.
@@ -103,7 +109,7 @@ impl GameRecord {
                 continue;
             };
             turn -= 1;
-            timeline.observe(pairwise_ahead, scores);
+            timeline.observe(pairwise_ahead, scores.as_deref());
             if let Some((index, sample)) = groups.next_if(|(_, sample)| sample.event == node) {
                 sample_indices.extend(std::iter::repeat_n(index, decision.copies()));
                 decisions.push(Decision {

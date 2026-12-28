@@ -69,6 +69,8 @@ class Targets(RunnerCase):
 
     def test_search_settings_are_saved_and_checked(self):
         config = small_go()
+        self.train("no-margins", config, "--score-margin-pdf", 0, "--score-margin-cdf", 0,
+                   error="Search requires a trained score margin distribution")
         config["search"]["sampling"] = dict(reducedVisitsMin=3, reduceVisitsThresholdLookback=1)
         run = self.train("settings", config, "--root-noise-weight", 0, "--full-visits", 21,
                          "--min-rows", 1, "--policy-surprise-data-weight", 0.6, "--use-search-value-surprise",
@@ -84,11 +86,14 @@ class Targets(RunnerCase):
         self.assertFalse(cfg["network"]["heads"]["temporal"])
         self.assertIsNone(cfg["training"]["auxiliaryTargets"])
         self.assertNotIn("auxiliaryLoss", metrics(run, 1)["training"]["headSums"])
-        self.assertNotIn("futureColors", cfg["network"])
-        self.assertNotIn("scoreRadius", cfg["network"])
+        self.assertEqual(cfg["network"]["heads"]["futurePlies"], [])
+        self.assertFalse(cfg["network"]["heads"]["utility"])
+        self.assertIn("scoreMarginPDF", metrics(run, 1)["training"]["headSums"])
         decoded = json.loads(self.invoke("replay", "--input", trajectory(run, 1), "--features",
                                          "--learner", run / "run.json").splitlines()[0])
-        self.assertFalse({"futureActions", "temporalScores", "futureOccupancy", "varianceTime"} & decoded.keys())
+        self.assertIn("scoreMargins", decoded)
+        self.assertFalse({"futureActions", "temporalScores", "futureOccupancy",
+                          "varianceTime"} & decoded.keys())
         games = lines(trajectory(run, 1))
         record = games[0]
         data = metrics(run, 1)["dataset"]
@@ -126,7 +131,7 @@ class Targets(RunnerCase):
         # No stone scores, so even random play must leave the active seats tied.
         generator = small_go()["sources"][0]["gameConfigGenerator"]
         neutral = dict(territory=[0] * 4, stones=[0] * 4, captures=[[0] * 4] * 4)
-        generator["rules"].update(seatCount=4, scoring=[neutral, neutral], komi=[0, 0, 2, 1])
+        generator["rules"].update(seatCount=4, scoring=[neutral, neutral], komi=[0, 0, 2.25, 1])
         source = self.base / "go.json"
         save(source, generator)
         args = ("--config", source, "--games", 1, "--visits", 4, "--cheap-probability", 0)
@@ -146,7 +151,8 @@ class Targets(RunnerCase):
                              ["seat.0", "seat.1", "seat.2", "seat.3"])
             # The board was scored after two resignations. Points include komi
             # for all four seats. Normalization uses the two stone colors.
-            self.assertEqual(decoded["scores"], [0, 0, 2, 1])
+            self.assertEqual(decoded["scores"], [0, 0, 2.25, 1])
+            self.assertEqual(decoded["scoreMargins"], [0, -2.25, -1, -2.25, -1, 1.25])
             self.assertEqual(decoded["scoreScale"], 2 / 16)
             # A resigned seat has zero static payoff, regardless of its komi.
             self.assertEqual(decoded["utilities"], [0.5, 0.5, -0.75, -0.25] if ordered else [0.5, 0.5, -0.5, -0.5])

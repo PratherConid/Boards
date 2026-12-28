@@ -10,25 +10,38 @@ use serde_json::{Map, Value};
 
 pub type Options = Map<String, Value>;
 
-/// Heads are independent. A direct utility already includes the game's
-/// objective, even when the evaluator also predicts scores for analysis.
-#[derive(Default)]
+/// A point assessment and a forecast of final points have different semantics.
+/// A neutral teacher makes no score claim, even for a scored game.
+pub enum ScoreForecast {
+    Unscored,
+    Neutral,
+    Position(Vec<f64>),
+    Predicted {
+        points: Vec<f64>,
+        /// Expected score contribution for each pair, before weighting.
+        pairwise_values: Vec<f64>,
+    },
+}
+
 pub struct Forecast {
+    /// One triple per pair. A solo game has zero pairs.
     pub pairwise_ahead: Vec<f32>,
-    pub utilities: Vec<f32>,
-    pub scores: Vec<f64>,
+    pub scores: ScoreForecast,
 }
 
 impl Forecast {
     pub fn pairs(pairwise_ahead: Vec<f32>) -> Self {
         Self {
             pairwise_ahead,
-            ..Self::default()
+            scores: ScoreForecast::Unscored,
         }
     }
 
     pub fn uniform(seats: usize) -> Self {
-        Self::pairs(vec![1. / 3.; 3 * pairwise::count(seats)])
+        Self {
+            pairwise_ahead: vec![1. / 3.; 3 * pairwise::count(seats)],
+            scores: ScoreForecast::Neutral,
+        }
     }
 }
 
@@ -47,6 +60,17 @@ pub trait Utility<G: Game>: Clone + Default + PartialEq + Serialize + Deserializ
 
     fn project(&self, game: &G, p: &Position<G::State>, forecast: Forecast) -> Result<Estimate>;
 
+    /// A replay stores search means, not the distribution at each leaf.
+    /// Validate the recorded fields without trying to reconstruct a leaf.
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    fn validate_search(
+        &self,
+        game: &G,
+        p: &Position<G::State>,
+        ranks: &[f32],
+        scores: Option<&[f32]>,
+    ) -> Result<()>;
+
     fn terminal(&self, game: &G, p: &Position<G::State>, result: &Outcome) -> Estimate;
 }
 
@@ -64,9 +88,10 @@ pub fn resolve(game: &str, options: &Options) -> Result<Options> {
 
 #[derive(Default)]
 pub struct Estimate {
+    /// Every seat has a utility after projection, even without a utility head.
     pub utilities: Vec<f32>,
-    /// Final points in seat order, empty when this outcome has no score.
-    pub scores: Vec<f64>,
+    /// Final points in seat order when every contributing visit has a score.
+    pub scores: Option<Vec<f64>>,
     // Only the trainer needs the search mean for each pair.
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     pub pairwise_ahead: Vec<f32>,
@@ -78,13 +103,13 @@ impl Estimate {
         drop(pairwise_ahead);
         Self {
             utilities,
-            scores: vec![],
+            scores: None,
             #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
             pairwise_ahead,
         }
     }
 
-    pub fn with_scores(mut self, scores: Vec<f64>) -> Self {
+    pub fn with_scores(mut self, scores: Option<Vec<f64>>) -> Self {
         self.scores = scores;
         self
     }
@@ -105,16 +130,20 @@ impl Estimate {
 
 /// Use the same visits as the reported utility. A forced node has no initial
 /// prediction. An unscored outcome leaves the aggregate unavailable.
-pub(super) fn merge_scores(mean: &mut Vec<f64>, points: &[f64], weight: u32, total: u32) {
+pub(super) fn merge_scores(
+    mean: &mut Option<Vec<f64>>,
+    points: &Option<Vec<f64>>,
+    weight: u32,
+    total: u32,
+) {
     if total == weight {
-        mean.clear();
-        mean.extend_from_slice(points);
-    } else if points.is_empty() {
-        mean.clear();
-    } else {
-        for (m, x) in mean.iter_mut().zip(points) {
+        mean.clone_from(points);
+    } else if let (Some(values), Some(points)) = (mean.as_mut(), points) {
+        for (m, x) in values.iter_mut().zip(points) {
             *m += (x - *m) * f64::from(weight) / f64::from(total);
         }
+    } else {
+        *mean = None;
     }
 }
 
@@ -125,7 +154,10 @@ pub struct WinLoss {}
 
 impl<G: Game> Utility<G> for WinLoss {
     fn project(&self, game: &G, _: &Position<G::State>, forecast: Forecast) -> Result<Estimate> {
-        if !forecast.utilities.is_empty() || !forecast.scores.is_empty() {
+        if !matches!(
+            forecast.scores,
+            ScoreForecast::Unscored | ScoreForecast::Neutral
+        ) {
             return Err("Win/loss evaluation requires only pairwise predictions.".into());
         }
         let seats = game.info().seats.len();
@@ -133,6 +165,20 @@ impl<G: Game> Utility<G> for WinLoss {
         pairwise::validate(&ranks, pairwise::count(seats))?;
         let utilities = pairwise::advantages(seats, &ranks);
         Ok(Estimate::projected(utilities, ranks))
+    }
+
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    fn validate_search(
+        &self,
+        game: &G,
+        _: &Position<G::State>,
+        ranks: &[f32],
+        scores: Option<&[f32]>,
+    ) -> Result<()> {
+        if scores.is_some() {
+            return Err("Win/loss evaluation requires only pairwise predictions.".into());
+        }
+        pairwise::validate(ranks, pairwise::count(game.info().seats.len()))
     }
 
     fn terminal(&self, game: &G, _: &Position<G::State>, result: &Outcome) -> Estimate {

@@ -8,8 +8,7 @@ from test_support import heads
 import torch
 
 from architectures import resolve
-from auxiliary import score_distribution
-from score_distribution import ScoreMixture
+from score_distribution import ScoreMixture, score_distribution
 
 
 class ScoreDistributions(unittest.TestCase):
@@ -22,7 +21,7 @@ class ScoreDistributions(unittest.TestCase):
         torch.testing.assert_close(pdf[0, 2], torch.tensor([0., 0., .25, .75, 0., 0.]))
 
     def test_same_parameters_for_every_bin_and_separate_mixtures_per_seat(self):
-        head = ScoreMixture(1, 2, radius=2, channels=1, components=2)
+        head = ScoreMixture(1, 2, bins=4, channels=1, components=2)
         with torch.no_grad():
             head.context.weight.fill_(1)
             head.context.bias.zero_()
@@ -32,6 +31,7 @@ class ScoreDistributions(unittest.TestCase):
             head.mix.bias.zero_()
         board = torch.tensor([[0.], [1.]])
         log_probs = head(board)
+        torch.testing.assert_close(head(board, targets=1), log_probs[:, :1])
         # Each component is normalized over bins before mixing. Changing
         # the board shifts the curves and favors opposite components.
         x = torch.tensor([[0., 0., .5, 1.5], [0., .5, 1.5, 2.5]])
@@ -42,22 +42,22 @@ class ScoreDistributions(unittest.TestCase):
         (-log_probs[:, :, 0].sum()).backward()
         for name, p in head.named_parameters():
             self.assertTrue(torch.isfinite(p.grad).all() and p.grad.abs().sum() > 0, name)
-        wider = ScoreMixture(1, 2, radius=5, channels=1, components=2)
+        wider = ScoreMixture(1, 2, bins=10, channels=1, components=2)
         wider.load_state_dict(head.state_dict())
         torch.testing.assert_close(wider(board).logsumexp(-1), torch.zeros(2, 2))
 
     def test_histogram_settings_only_apply_when_enabled(self):
-        def settings(enabled=True, **network):
+        def settings(enabled=True, margins=False, **network):
             return resolve(dict(kind="residual-graph-v1", layers=1, **network), None,
-                           ownership=False, heads=heads(scoreDistribution=enabled), future_colors=2,
-                           score_board_size=169)
+                           ownership=False, heads=heads(scoreDistribution=enabled),
+                           outputs=dict(scoreBins=458, pairwiseAhead=["a.b"] if margins else []))
 
         defaults = settings()
-        self.assertEqual((defaults["scoreRadius"], defaults["scoreChannels"], defaults["scoreComponents"]),
-                         (229, 64, 6))
+        self.assertEqual((defaults["scoreChannels"], defaults["scoreComponents"]), (64, 6))
         self.assertEqual(settings(width=5)["scoreChannels"], 3)
-        self.assertFalse({"scoreRadius", "scoreChannels", "scoreComponents"} & settings(False).keys())
-        for key in ("scoreChannels", "scoreComponents", "scoreRadius"):
+        self.assertFalse({"scoreChannels", "scoreComponents"} & settings(False).keys())
+        self.assertEqual(settings(False, margins=True, width=8)["scoreChannels"], 4)
+        for key in ("scoreChannels", "scoreComponents"):
             for value in (0, -1, True, 1.5):
                 with self.subTest(key=key, value=value), self.assertRaisesRegex(ValueError, key):
                     settings(**{key: value})

@@ -136,7 +136,7 @@ struct Reply<'a> {
     layout: &'a OutputLayout,
     extras: Head,
     ranks: Head,
-    utilities: Head,
+    margins: Head,
     scores: Head,
     bytes: usize,
 }
@@ -160,8 +160,8 @@ impl Model {
         Ok(Reply {
             layout,
             extras: head(layout.extras.len()),
+            margins: head(layout.margin_width()?),
             ranks: head(3 * layout.pairwise_ahead.len()),
-            utilities: head(layout.utilities.len()),
             scores: head(layout.scores.len()),
             bytes: offset * 4,
         })
@@ -190,12 +190,13 @@ impl Reply<'_> {
             .enumerate()
             .map(|(i, vertices)| {
                 let row = |head: Head| slice(head.offset + i * head.width, head.width);
+                let optional = |head: Head| (head.width > 0).then(|| row(head));
                 let prediction = Prediction {
                     sites: slice(offset, vertices),
                     extras: row(self.extras),
-                    pairwise_ahead: row(self.ranks),
-                    utilities: row(self.utilities),
-                    scores: row(self.scores),
+                    pairwise_ahead: optional(self.ranks),
+                    score_margin_distribution: optional(self.margins),
+                    scores: optional(self.scores),
                 };
                 offset += vertices;
                 prediction.checked(self.layout, vertices).map(T::from)

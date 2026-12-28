@@ -82,6 +82,7 @@ pub struct AuxiliaryTargets {
     score_pdf: f64,
     #[serde(rename = "scoreCDF")]
     score_cdf: f64,
+    utility: f64,
     score_stdev: f64,
     variance_time: f64,
     short_value_error: f64,
@@ -106,6 +107,7 @@ impl Default for AuxiliaryTargets {
             short_score_error: 0.00002,
             score_pdf: 0.02,
             score_cdf: 0.02,
+            utility: 0.,
             score_stdev: 0.001,
             variance_time: 0.0003,
             short_value_error: 2.,
@@ -131,6 +133,7 @@ impl AuxiliaryTargets {
             ("shortValueError", self.short_value_error),
             ("scorePDF", self.score_pdf),
             ("scoreCDF", self.score_cdf),
+            ("utility", self.utility),
         ] {
             if !weight.is_finite() || weight < 0. {
                 return Err(format!(
@@ -170,6 +173,7 @@ pub struct AuxiliaryHeads {
     pub temporal_score: bool,
     pub short_score_error: bool,
     pub score_distribution: bool,
+    pub utility: bool,
     pub score_stdev: bool,
     pub variance_time: bool,
     pub short_value_error: bool,
@@ -187,6 +191,7 @@ impl AuxiliaryHeads {
             temporal_score,
             short_score_error: temporal_score && w.short_score_error > 0.,
             score_distribution,
+            utility: w.utility > 0.,
             score_stdev: score_distribution && w.score_stdev > 0.,
             variance_time: w.variance_time > 0.,
             short_value_error: w.short_value_error > 0.,
@@ -208,6 +213,7 @@ impl AuxiliaryHeads {
             heads.score_distribution = false;
             heads.score_stdev = false;
         }
+        heads.utility &= !outputs.utilities.is_empty();
         heads.variance_time &= !outputs.pairwise_ahead.is_empty();
         heads.short_value_error &= heads.temporal;
         heads

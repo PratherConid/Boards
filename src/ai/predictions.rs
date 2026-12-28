@@ -19,9 +19,9 @@ fn entry_bytes(input: &Input, value: &Prediction) -> usize {
             + input.features.context.len()
             + value.sites.len()
             + value.extras.len()
-            + value.pairwise_ahead.len()
-            + value.utilities.len()
-            + value.scores.len())
+            + value.pairwise_ahead.as_ref().map_or(0, Vec::len)
+            + value.score_margin_distribution.as_ref().map_or(0, Vec::len)
+            + value.scores.as_ref().map_or(0, Vec::len))
 }
 
 // Each retained input keeps its allocation alive. Count each allocation once,
@@ -103,9 +103,9 @@ mod tests {
         let answer = Arc::new(Prediction {
             sites: vec![0.],
             extras: vec![],
-            pairwise_ahead: vec![0., 1., 0.],
-            utilities: vec![],
-            scores: vec![],
+            pairwise_ahead: Some(vec![0., 1., 0.]),
+            score_margin_distribution: None,
+            scores: None,
         });
         let a = input(grid(0.), 1.);
         let b = input(Arc::clone(&a.topology), 2.);

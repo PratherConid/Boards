@@ -1,4 +1,6 @@
+import type { Prediction } from "../core/views.generated.js";
 import type { Checkpoint } from "./types.js";
+export type { Prediction };
 
 interface GraphData {
   sources: number[];
@@ -15,13 +17,6 @@ interface GridData {
 }
 
 export type Observation = { nodes: number[]; context: number[] } & (GraphData | GridData);
-export interface Prediction {
-  sites: number[];
-  extras: number[];
-  pairwiseAhead?: number[];
-  utilities?: number[];
-  scores?: number[];
-}
 
 /** The host owns the weights. Search needs only their identity, the
  * specification for the rules engine and one forward pass at a time. */

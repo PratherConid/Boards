@@ -13,7 +13,7 @@ use serde_json::json;
 
 #[test]
 fn go_compares_every_pair_and_preserves_known_resignations() {
-    use super::{Forecast, Utility};
+    use super::{Forecast, ScoreForecast, Utility};
     use crate::{
         go::{Go, GoUtility},
         quantum::Quantum,
@@ -34,7 +34,7 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
     let margin = |gap: f64| std::f64::consts::FRAC_2_PI * (gap / 6.).atan();
     let expected = ((2. + (margin(1.) + margin(2.)) / 2.) / 3.) as f32;
     assert_eq!(result.utilities, [0., -expected, expected]);
-    assert_eq!(result.scores, [1., 0., 2.]);
+    assert_eq!(result.scores, Some(vec![1., 0., 2.]));
     let doubled = GoUtility {
         static_utility_multiplier: 2.,
         ..Default::default()
@@ -65,17 +65,26 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
             &p,
             Forecast {
                 pairwise_ahead: values,
-                utilities: vec![0.6, 0.2, 1.],
-                scores: vec![1., 99., 50.],
+                scores: ScoreForecast::Predicted {
+                    points: vec![1., 99., 50.],
+                    // Symmetric for seats 0 and 1. Resignation settles the other pairs.
+                    pairwise_values: vec![0., -1., -1.],
+                },
             },
         )
         .unwrap();
-    assert_eq!(estimate.utilities, [0.6, 0.2, -2. / 3.]);
-    assert_eq!(estimate.scores, [1., 99., 50.]);
+    for (u, expected) in estimate
+        .utilities
+        .iter()
+        .zip([1.4 / 3., 0.6 / 3., -2. / 3.])
+    {
+        assert!((u - expected).abs() < 1e-6);
+    }
+    assert_eq!(estimate.scores, Some(vec![1., 99., 50.]));
     let p = q.timeout(&p, 0).unwrap();
     let end = p.result.as_ref().unwrap();
     let result = objective.terminal(&q, &p, end);
-    assert!(result.scores.is_empty());
+    assert!(result.scores.is_none());
     assert_eq!(result.utilities, [-1. / 3., 2. / 3., -1. / 3.]);
     let ordered = GoUtility {
         punish_early_resign: true,
@@ -274,40 +283,95 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
 }
 
 #[test]
-fn saturated_onnx_utilities_allow_only_roundoff() {
-    let outputs = super::OutputLayout {
-        extras: vec![],
+fn an_unscored_visit_keeps_the_search_score_unavailable() {
+    let mut mean = None;
+    for (i, points) in [Some(2.), Some(-2.), None, Some(4.)]
+        .into_iter()
+        .enumerate()
+    {
+        super::utility::merge_scores(&mut mean, &points.map(|p| vec![p]), 1, i as u32 + 1);
+        assert_eq!(
+            mean.as_ref().map(|v| v[0]),
+            [Some(2.), Some(0.), None, None][i]
+        );
+    }
+}
+
+#[test]
+fn prediction_heads_must_match_the_model() {
+    let mut layout = super::OutputLayout {
+        extras: vec!["finish".into()],
         pairwise_ahead: super::pairwise::channels(2),
-        utilities: vec!["seat.0".into(), "seat.1".into()],
-        scores: vec!["seat.0".into(), "seat.1".into()],
+        utilities: vec![],
+        score_bins: 0,
+        occupancy_colors: 2,
+        scores: vec![],
         ownership: vec![],
     };
-    let check = |pairwise_ahead, utilities| {
-        super::Prediction {
-            sites: vec![0.],
-            extras: vec![],
-            pairwise_ahead,
-            utilities,
-            scores: vec![5.5, -2.],
-        }
-        .checked(&outputs, 1)
+    let mut data = json!({"sites":[0.0], "extras":[0.0], "pairwiseAhead":[0.0,1.0,0.0]});
+    let decode = |data: &serde_json::Value| {
+        serde_json::from_value::<super::Prediction>(data.clone()).unwrap()
     };
-    let x = 1. + 2. * f32::EPSILON;
-    let prediction = check(vec![0., 1., 0.], vec![x, -x]).unwrap();
-    assert_eq!(prediction.utilities, [1., -1.]);
-    assert_eq!(prediction.scores, [5.5, -2.]);
-    for scores in [vec![], vec![0.], vec![f32::INFINITY, 1.]] {
-        let bad = super::Prediction {
-            scores,
-            ..check(vec![0., 1., 0.], vec![0., 0.]).unwrap()
-        };
-        assert!(bad.checked(&outputs, 1).is_err());
+    let othello = decode(&data).checked(&layout, 1).unwrap();
+    assert_eq!(json!(othello), data);
+    for name in ["scoreMarginDistribution", "scores"] {
+        let mut unexpected = data.clone();
+        unexpected[name] = json!([]);
+        assert!(decode(&unexpected).checked(&layout, 1).is_err());
     }
-    assert!(check(vec![0., 1., 0.], vec![]).is_err());
-    for invalid in [vec![], vec![0.5], vec![0.5, 0.5, 0.5]] {
-        assert!(check(invalid, vec![0., 0.]).is_err());
-    }
-    for x in [1. + 3. * f32::EPSILON, f32::NAN, f32::INFINITY] {
-        assert!(check(vec![0., 1., 0.], vec![x, -x]).is_err());
+    layout.utilities = vec!["seat.0".into(), "seat.1".into()];
+    layout.scores = layout.utilities.clone();
+    layout.score_bins = 2;
+    assert!(decode(&data).checked(&layout, 1).is_err());
+    data["scores"] = json!([0.0, 0.0]);
+    assert!(decode(&data).checked(&layout, 1).is_err());
+    data["scoreMarginDistribution"] = json!([0.5, 0.5]);
+    assert!(decode(&data).checked(&layout, 1).is_ok());
+    data["utilities"] = json!([0., 0.]);
+    assert!(serde_json::from_value::<super::Prediction>(data).is_err());
+}
+
+#[test]
+fn prediction_validates_each_pair_distribution_independently() {
+    let outputs = super::OutputLayout {
+        extras: vec![],
+        pairwise_ahead: super::pairwise::channels(3),
+        utilities: vec![],
+        score_bins: 2,
+        occupancy_colors: 3,
+        scores: vec!["seat.0".into(), "seat.1".into(), "seat.2".into()],
+        ownership: vec![],
+    };
+    let valid = super::Prediction {
+        sites: vec![0.],
+        extras: vec![],
+        pairwise_ahead: Some([0., 1., 0.].repeat(3)),
+        score_margin_distribution: Some([0.5, 0.5].repeat(3)),
+        scores: Some(vec![5.5, -2., 0.]),
+    };
+    assert!(valid.clone().checked(&outputs, 1).is_ok());
+    for invalid in [
+        super::Prediction {
+            scores: Some(vec![f32::INFINITY, 0., 0.]),
+            ..valid.clone()
+        },
+        super::Prediction {
+            pairwise_ahead: Some(vec![0.5; 9]),
+            ..valid.clone()
+        },
+        super::Prediction {
+            score_margin_distribution: Some(vec![1., 1., 0., 0., 0., 1.]),
+            ..valid.clone()
+        },
+        super::Prediction {
+            score_margin_distribution: Some(vec![0.5; 5]),
+            ..valid.clone()
+        },
+        super::Prediction {
+            score_margin_distribution: Some(vec![f32::NAN; 6]),
+            ..valid
+        },
+    ] {
+        assert!(invalid.checked(&outputs, 1).is_err());
     }
 }

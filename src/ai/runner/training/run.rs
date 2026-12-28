@@ -92,6 +92,12 @@ impl Run {
 }
 
 fn create(session: Session, spec: &Value, contract: &Contract, cfg: &Settings) -> Result<Learner> {
+    if contract.layout.outputs.margin_bins() > 0
+        && cfg.training.score_margin_pdf == 0.
+        && cfg.training.score_margin_cdf == 0.
+    {
+        return Err("Search requires a trained score margin distribution. Set training.scoreMarginPDF or training.scoreMarginCDF above zero.".into());
+    }
     Ok(session.create(
         contract,
         &cfg.training.heads(contract),
@@ -108,6 +114,8 @@ fn create(session: Session, spec: &Value, contract: &Contract, cfg: &Settings) -
                 ownership: cfg.training.ownership,
                 value_targets: cfg.training.value_targets,
                 separate_value_weights: cfg.training.separate_value_weights,
+                score_margin_pdf: cfg.training.score_margin_pdf,
+                score_margin_cdf: cfg.training.score_margin_cdf,
                 auxiliary_targets: cfg.training.auxiliary_targets.as_ref(),
             },
         },
@@ -169,7 +177,7 @@ fn initialize<'a>(store: &'a Store, args: &Args, mut session: Session) -> Result
     cfg.utility = model.utility.clone();
     cfg.network = session.resolve(
         &cfg.network,
-        &model,
+        &model.contract,
         cfg.training.ownership > 0.,
         &cfg.training.heads(&model.contract),
     )?;

@@ -29,7 +29,7 @@ struct Schema {
     graph: Vec<Tensor<Width>>,
     membership: Vec<Tensor<Width>>,
     grid: Vec<Tensor<Width>>,
-    policy: Vec<Tensor<Width>>,
+    inference: Vec<Tensor<Width>>,
     board_heads: Vec<Tensor<Width>>,
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     supervision: Vec<Tensor<Width>>,
@@ -72,7 +72,7 @@ impl Ports {
                 .into_iter()
                 .map(|p| dimensions.resolve(p))
                 .collect::<Result<_>>()?,
-            outputs: dimensions.with_heads(&schema.policy)?,
+            outputs: dimensions.with_heads(&schema.inference)?,
         })
     }
 }
@@ -92,6 +92,8 @@ pub(super) fn supervision(
     };
     let mut labels = dimensions.with_heads(&SCHEMA.supervision)?;
     labels.retain(|p| match p.name.as_str() {
+        "scoreMargins" => model.layout.outputs.margin_bins() > 0,
+        "utilities" => heads.utility,
         "varianceTime" => heads.variance_time,
         "temporalScores" | "hasTemporalScores" => heads.temporal_score,
         _ => true,
@@ -125,6 +127,7 @@ impl Dimensions<'_> {
                     "outputs.extras" => layout.outputs.extras.len(),
                     "outputs.pairwiseAhead" => layout.outputs.pairwise_ahead.len(),
                     "outputs.utilities" => layout.outputs.utilities.len(),
+                    "outputs.scoreBins" => layout.outputs.score_bins,
                     "outputs.scores" => layout.outputs.scores.len(),
                     "horizons" => SCHEMA.horizons.len(),
                     "lookaheads" => self.lookaheads,
