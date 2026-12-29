@@ -27,7 +27,9 @@ Start with CPU. Pass `--device cuda` with a CUDA-enabled PyTorch installation to
 
 The command above targets two completed games in a smoke test on the [graph network](go-run.json) with an eight-row training threshold. For the full schedule, start a new run with a different directory and omit the four overrides after `--run $run`. Both Go starters target 500 completed games per iteration and hold out 5% of games that produce examples for [validation](#sampling-and-validation). They use uniform MCTS until a completed collection brings the total to at least 2,048 training rows, then train and switch to the latest candidate. Full searches use up to 600 visits. Cheap searches use 100 visits and occur with probability 0.75. Both starters skip promotion matches.
 
-Both starters train only on [random rectangles](go.json). Width and height are drawn independently from 7 through 13 for each game. Each game draws Black’s and White’s komi independently from a continuous uniform distribution between 0 and 10. The [matchers](#game-configuration-matchers) accept any komi from 0 to 10 inclusive for each seat and also accept fixed 7×7, 9×9 and 13×13 programs.
+Both starters train on [random rectangles](go.json). Each game draws width and height independently from 7 through 13. The [matchers](#game-configuration-matchers) list the random program and all 49 fixed `rectB` programs, including both `rectB(7, 13);` and `rectB(13, 7);`.
+
+Each game draws Black’s and White’s komi independently from a continuous uniform distribution between 0 and 10. The matchers accept any komi from 0 to 10 inclusive for each seat.
 
 Both Go starters use [SGD with momentum](#optimizer) and batches of 128 decisions from a [growing replay window](#sampling-and-validation). Each iteration can draw up to four times the smaller of the fresh training row count and the window size. Each fit takes at most 3,906 steps at a constant learning rate.
 
@@ -1145,7 +1147,7 @@ if ($LASTEXITCODE -ne 0) { throw 'KataGo download failed' }
 
 ### Run parallel matches against KataGo
 
-**Use square boards only when matching Boards against `kata1-b6c96`.** The [archived g170 self-play configurations](https://katagoarchive.org/g170/selfplay/index.html) for these networks sample side lengths from 7 through 19 with `allowRectangleProb = 0.00`. Choose a size both models support. The bundled Boards Go configurations explicitly list 7×7, 9×9 and 13×13.
+**Use square boards only when matching Boards against `kata1-b6c96`.** The [archived g170 self-play configurations](https://katagoarchive.org/g170/selfplay/index.html) for these networks sample side lengths from 7 through 19 with `allowRectangleProb = 0.00`. The bundled Boards Go configurations support every square from 7×7 through 13×13.
 
 Build `boards-ai` and install the [Python dependencies](#first-run). Use a KataGo executable with the [JSON analysis protocol](https://github.com/lightvector/KataGo/blob/master/docs/Analysis_Engine.md). Pass a Boards `.pt` or `.onnx` checkpoint to `--model` and one downloaded network to `--against-katago`. This option replaces `--against`. Use `--katago-bin PATH` if `katago` is outside `PATH`.
 
