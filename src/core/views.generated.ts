@@ -3,6 +3,7 @@ import type { BoardGraph } from "./board.js";
 import type { Id64 } from "./id.js";
 import type { Move } from "./move.js";
 export const playPuct: Puct = { "coefficient": 1, "logGrowthCoeff": 0.45, "logGrowthBase": 500, "fpuReduction": 0.2, "rootFpuReduction": 0.1, "fpuParentWeightPow": 2 };
+export const defaultGoSearchUtility: GoSearchUtility = { "dynamicScoreFraction": 0, "dynamicCenterZeroWeight": 0.2, "dynamicCenterScale": 0.75 };
 export const goProfiles = { "colors": ["B", "W"], "kataArea": { "positional": { "friendlyPassOk": false, "hasButton": false, "ko": "POSITIONAL", "scoring": "AREA", "suicide": false, "tax": "NONE", "whiteHandicapBonus": "0" }, "simple": { "friendlyPassOk": false, "hasButton": false, "ko": "SIMPLE", "scoring": "AREA", "suicide": false, "tax": "NONE", "whiteHandicapBonus": "0" }, "situational": { "friendlyPassOk": false, "hasButton": false, "ko": "SITUATIONAL", "scoring": "AREA", "suicide": false, "tax": "NONE", "whiteHandicapBonus": "0" } }, "scoring": { "area": [{ "captures": [[0, 0], [0, 0]], "stones": [1, 0], "territory": [1, 0] }, { "captures": [[0, 0], [0, 0]], "stones": [0, 1], "territory": [0, 1] }], "stone": [{ "captures": [[0, 0], [0, 0]], "stones": [1, 0], "territory": [0, 0] }, { "captures": [[0, 0], [0, 0]], "stones": [0, 1], "territory": [0, 0] }], "territory": [{ "captures": [[0, 1], [0, 1]], "stones": [0, 0], "territory": [1, 0] }, { "captures": [[1, 0], [1, 0]], "stones": [0, 0], "territory": [0, 1] }], "territoryonly": [{ "captures": [[0, 0], [0, 0]], "stones": [0, 0], "territory": [1, 0] }, { "captures": [[0, 0], [0, 0]], "stones": [0, 0], "territory": [0, 1] }] } } as const;
 export const chessPieceNames = ["pawn", "knight", "bishop", "rook", "queen", "king", "cannon", "elephant", "horse", "general", "advisor", "chariot", "soldier"] as const;
 export const chessProgramNames = ["base_definitions", ...chessPieceNames] as const;
@@ -135,6 +136,11 @@ export type GoScoringView = {
      */
     readonly territory: ReadonlyArray<number>;
 };
+export type GoSearchUtility = {
+    readonly dynamicScoreFraction: number;
+    readonly dynamicCenterZeroWeight: number;
+    readonly dynamicCenterScale: number;
+};
 export type GoView = {
     /**
      * Indexed by stone color, independently of the scoring weights.
@@ -164,6 +170,7 @@ export type Initialization<Resolved> = {
     readonly metadata: GameMetadata;
     readonly samplers: ReadonlyArray<string>;
     readonly evaluators: ReadonlyArray<EvaluatorInfo>;
+    readonly searchControl: SearchControl | null;
     readonly id: BoardView["game"];
     readonly title: string;
     readonly version: number;
@@ -233,6 +240,7 @@ export type Puct = {
     readonly rootFpuReduction: number;
     readonly fpuParentWeightPow: number;
 };
+export type SearchControl = "scoreCenter";
 export type Setting = {
     readonly label: string;
     readonly value: string;

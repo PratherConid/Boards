@@ -67,7 +67,7 @@ In **New game → Players**, choose **AI** for any seat. The default MCTS budget
 - **Play AI moves.** Set **Moves to play** under **AI → Position analysis** and press **Play AI move**. The count includes player decisions only. Automatic passes and chance events do not use it up. Starting in review keeps the entire run on a variation even if it reaches the live node. Multi-move runs pause assigned local AI seats. Stop with **Stop AI moves**, Escape or `cancel`. Navigating away also stops the run. A live online move is a real submission, and the run stops at another player's turn.
 - **Go and Quantum Go.** Enable **Show estimated ownership** after analyzing. A square on an empty site means one stone color occupied or surrounded it in a majority of the sampled positions. The square grows with agreement. Pending Quantum Go resolutions are excluded. This is a search estimate and has no effect on scoring.
 
-The browser command bar and terminal share these commands. MCTS and the random algorithms can continue a partial move. Finish or cancel the selection first for GTP and UCI. Only MCTS and GTP engines with a **Visits per move** setting accept a visit count. A reused search tree can contribute earlier visits to the displayed total.
+The browser command bar and terminal share these commands. MCTS and the random algorithms can continue a partial move. Finish or cancel the selection first for GTP and UCI. Only MCTS and GTP engines with a **Visits per move** setting accept a visit count. Repeated analysis of the same position and draft can add visits. Playing a move starts a new search.
 
 | Command | Example |
 | --- | --- |
@@ -97,6 +97,10 @@ MCTS defaults to the game's first built-in evaluator, regardless of how many mod
 | Quantum Go | Area and open space | `area-space` | Area score, open neighbors and failed placement retries. |
 
 In the terminal, use `algorithm list` to see the algorithms for the current game. Choose `algorithm random`, `algorithm random-no-eye-fill` (Go only), or `algorithm mcts`. Choosing an evaluator with `model` also selects MCTS. Use `analyze` to preview a move and `ai` to play one.
+
+### Go score center
+
+For Go and Quantum Go, open **Score center** in the MCTS settings and check **Use score center**. This makes part of the score preference sensitive to gains and losses around the lead estimated at the start of the search. Uncheck it to measure all margins from zero. Raw points, game scoring and winners stay the same. See [score center settings](training/Readme.md#score-center) for the three controls.
 
 ### Using a neural model
 

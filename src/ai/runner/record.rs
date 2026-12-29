@@ -13,7 +13,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v14";
+pub const FORMAT: &str = "boards-selfplay-v15";
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 #[serde(tag = "mode", rename_all = "camelCase", deny_unknown_fields)]
@@ -28,8 +28,7 @@ pub enum Decision {
     Recovery,
     Search {
         full: bool,
-        inherited: u32,
-        added: u32,
+        visits: u32,
         /// Mean outcome predictions in game order, including cheap decisions.
         #[serde(rename = "pairwiseAhead")]
         pairwise_ahead: Vec<f32>,
@@ -51,7 +50,7 @@ impl Decision {
     /// Whether the full-search branch was chosen, and the actual visits spent.
     pub fn budget(&self) -> Option<(bool, u32)> {
         match self {
-            Self::Search { full, added, .. } => Some((*full, *added)),
+            Self::Search { full, visits, .. } => Some((*full, *visits)),
             Self::External { visits } => Some((true, *visits)),
             _ => None,
         }
@@ -203,7 +202,7 @@ impl Record {
             encoder,
             encoder_options,
             teachers: Vec::new(),
-            plan: o.plan,
+            plan: o.plan.clone(),
             utility: Default::default(),
             events: vec![],
             plies: 0,

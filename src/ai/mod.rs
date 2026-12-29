@@ -51,6 +51,8 @@ pub(crate) use evaluation::{Evaluate, Evaluation, Evaluator, MoveSampler};
 pub(crate) use model::{Contract, InputLayout, ModelSpec, ModelTarget, OutputLayout};
 pub(crate) use puct::Puct;
 pub(crate) use registry::{Descriptor, Registration, Registry};
-pub(crate) use search::Search;
+pub(crate) use search::{Search, Tree};
 pub(crate) use tensors::{Features, Prediction};
-pub(crate) use utility::{Estimate, Forecast, ScoreForecast, Utility, WinLoss};
+pub(crate) use utility::{
+    Estimate, Forecast, Projection, ScoreForecast, SearchControl, Utility, WinLoss,
+};

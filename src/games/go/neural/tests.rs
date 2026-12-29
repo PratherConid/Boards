@@ -231,13 +231,13 @@ fn neural_search_integrates_margins_and_uses_the_models_terminal_objective() {
         let bins = bound.contract.layout.outputs.score_bins;
         let mut model = json!(ModelSpec::new(bound.contract, single_color_matcher()).unwrap());
         model["network"] = json!({"kind": "residual-graph-v1"});
-        assert_eq!(model["utility"]["staticUtilityMultiplier"], 1.);
+        assert_eq!(model["utility"]["scoreUtilityMultiplier"], 1.);
         model["utility"]
             .as_object_mut()
             .unwrap()
-            .remove("staticUtilityMultiplier");
+            .remove("scoreUtilityMultiplier");
         assert!(ModelSpec::read(model.clone()).is_err());
-        model["utility"]["staticUtilityMultiplier"] = json!(0.25);
+        model["utility"]["scoreUtilityMultiplier"] = json!(0.25);
         let mut no_scores = model.clone();
         no_scores["layout"]["outputs"]["scores"] = json!([]);
         assert!(search.select(&game, "neural", Some(no_scores)).is_err());
@@ -245,9 +245,11 @@ fn neural_search_integrates_margins_and_uses_the_models_terminal_objective() {
         no_margins["layout"]["outputs"]["scoreBins"] = json!(0);
         assert!(search.select(&game, "neural", Some(no_margins)).is_err());
         search.select(&game, "neural", Some(model)).unwrap();
-        let start = |search: &mut Analysis<Go>, utility| {
-            let settings =
-                serde_json::from_value(json!({"seed":1, "visits":1, "utility":utility})).unwrap();
+        let start = |search: &mut Analysis<Go>, utility, search_utility| {
+            let settings = serde_json::from_value(json!({
+                "seed":1, "visits":1, "utility":utility, "searchUtility":search_utility
+            }))
+            .unwrap();
             search.start(
                 Rc::clone(&game),
                 game.initial().unwrap(),
@@ -256,8 +258,8 @@ fn neural_search_integrates_margins_and_uses_the_models_terminal_objective() {
                 1usize.into(),
             )
         };
-        assert!(start(&mut search, json!({"staticUtilityMultiplier":1})).is_err());
-        start(&mut search, json!({})).unwrap();
+        assert!(start(&mut search, json!({"scoreUtilityMultiplier":1}), json!({})).is_err());
+        start(&mut search, json!({}), json!({})).unwrap();
         let mut margins = vec![0.; bins];
         margins[bins / 2 - 2] = 0.25; // -1.5 points
         margins[bins / 2 + 9] = 0.75; // +9.5 points
@@ -269,9 +271,13 @@ fn neural_search_integrates_margins_and_uses_the_models_terminal_objective() {
             // Deliberately contradictory point estimates must only affect analysis.
             scores: Some(vec![-2.5, 14.]),
         };
-        let mut reply = search
-            .resume(1usize.into(), prediction(), 2usize.into())
-            .unwrap();
+        // The root and leaf have different means. The root mean is 7.5.
+        let mut root = prediction();
+        let root_margins = root.score_margin_distribution.as_mut().unwrap();
+        root_margins.fill(0.);
+        root_margins[bins / 2 + 5] = 0.5;
+        root_margins[bins / 2 + 9] = 0.5;
+        let mut reply = search.resume(1usize.into(), root, 2usize.into()).unwrap();
         if limit == 1 {
             // A single black stone scores all nine points against zero.
             let margin = std::f64::consts::FRAC_2_PI * 1.5f64.atan();
@@ -290,6 +296,29 @@ fn neural_search_integrates_margins_and_uses_the_models_terminal_objective() {
             assert_eq!(reply["scores"], json!([-2.5, 14.]));
         }
         assert_eq!(reply["candidates"][0]["scores"], reply["scores"]);
+
+        // Reproject the cached forecasts without reusing any visits. The
+        // center can move at most 0.5 * sqrt(9) towards zero, so it is 6.
+        let centered = start(
+            &mut search,
+            json!({}),
+            json!({
+                "dynamicScoreFraction":0.75, "dynamicCenterZeroWeight":1, "dynamicCenterScale":0.5
+            }),
+        )
+        .unwrap();
+        let curve = |d: f64| {
+            std::f64::consts::FRAC_2_PI * (0.25 * (d / 6.).atan() + 0.75 * ((d - 6.) / 1.5).atan())
+        };
+        let (rank, score) = if limit == 1 {
+            (1., curve(9.))
+        } else {
+            (0.5, 0.25 * curve(-1.5) + 0.75 * curve(9.5))
+        };
+        let value = ((rank + 0.25 * score) / 1.25) as f32;
+        assert_eq!(centered["reusedVisits"], 0);
+        assert_eq!(centered["values"], json!([value, -value]));
+        assert_eq!(centered["scores"], reply["scores"]);
     }
 }
 

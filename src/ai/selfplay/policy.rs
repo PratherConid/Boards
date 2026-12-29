@@ -1,6 +1,6 @@
 //! Finalize the root policy while the search tree is available. The lower
 //! confidence bound changes the training label only, never the played move.
-use super::{Moments, Search, TrainingRoot};
+use super::{Moments, TrainingRoot, Tree};
 use crate::Result;
 
 struct Child {
@@ -45,7 +45,7 @@ pub(super) struct Weight {
 }
 
 impl TrainingRoot {
-    pub(super) fn weights(&self, tree: &Search) -> Result<Vec<Weight>> {
+    pub(super) fn weights(&self, tree: &Tree) -> Result<Vec<Weight>> {
         let root = &tree.nodes[0];
         let mut children = vec![];
         for (slot, (edge, stats)) in root.edges.iter().zip(&self.moments).enumerate() {

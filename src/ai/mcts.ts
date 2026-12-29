@@ -18,7 +18,7 @@ export class NativeMcts implements Algorithm<"mcts"> {
     // Worker startup and branch replay also consume the live clock.
     const timeMs = stopAt === undefined ? undefined : Math.max(0, stopAt - Date.now());
     let result = client.analyze({ seed, timeMs, visits: settings.visits, puct: settings.puct,
-      actions: root.prefix, ownership: includeOwnership });
+      searchUtility: settings.searchUtility, actions: root.prefix, ownership: includeOwnership });
     try {
       while ("evaluation" in result) {
         if (!network) throw new Error("Missing neural model for search.");

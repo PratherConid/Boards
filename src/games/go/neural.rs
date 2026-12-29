@@ -117,7 +117,16 @@ impl Rules {
         let selection = self.turns.iter().any(|t| t.stones.len() > 1);
         let (contract, sites, mut context) = layout(self.counts, selection, encoding)?;
         context.bind(self)?;
-        let decode = super::utility::neural_forecast(contract.layout.outputs.margin_bins());
+        let decode = |prediction: crate::ai::Prediction| {
+            let points = prediction.scores.ok_or("Go requires seat scores.")?;
+            Ok(crate::ai::Forecast {
+                pairwise_ahead: prediction.pairwise_ahead.unwrap_or_default(),
+                scores: crate::ai::ScoreForecast::Predicted {
+                    points: points.into_iter().map(f64::from).collect(),
+                    margins: prediction.score_margin_distribution.unwrap_or_default(),
+                },
+            })
+        };
         let encode = move |game: &Go, p: &crate::game::Position<State>, draft: &[usize]| {
             let turns = &game.rules().turns;
             let turn = &turns[p.ply % turns.len()];

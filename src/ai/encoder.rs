@@ -13,30 +13,30 @@ use crate::{
 use std::sync::Arc;
 
 type Encode<G> = dyn Fn(&G, &Position<<G as Game>::State>, &[usize]) -> Result<Features>;
-type Decode = dyn Fn(&Prediction) -> Result<Forecast>;
+type Decode = fn(Prediction) -> Result<Forecast>;
 
 /// Both directions of the tensor contract for a concrete game and model.
 /// Search and replay use the same encoder for every action prefix.
 pub struct BoundEncoder<G: Game> {
     pub contract: Contract,
     encode: Box<Encode<G>>,
-    decode: Box<Decode>,
+    decode: Decode,
 }
 
 impl<G: Game> BoundEncoder<G> {
     pub fn new(
         contract: Contract,
         encode: impl Fn(&G, &Position<G::State>, &[usize]) -> Result<Features> + 'static,
-        decode: impl Fn(&Prediction) -> Result<Forecast> + 'static,
+        decode: Decode,
     ) -> Self {
         Self {
             contract,
             encode: Box::new(encode),
-            decode: Box::new(decode),
+            decode,
         }
     }
 
-    pub fn forecast(&self, prediction: &Prediction) -> Result<Forecast> {
+    pub fn forecast(&self, prediction: Prediction) -> Result<Forecast> {
         (self.decode)(prediction)
     }
 

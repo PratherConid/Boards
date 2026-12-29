@@ -40,6 +40,7 @@ interface Queries {
     seed: number; visits: number; timeMs?: number; ownership?: boolean; puct?: Puct;
     /** Built-in evaluators accept game-specific settings. Neural models supply their own. */
     utility?: Readonly<Record<string, unknown>>;
+    searchUtility?: Readonly<Record<string, unknown>>;
   }, SearchReply];
   resume: [{ ticket: Id64; prediction: Prediction }, SearchReply];
   cancel: [object, null];

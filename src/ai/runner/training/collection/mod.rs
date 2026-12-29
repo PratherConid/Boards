@@ -73,7 +73,7 @@ impl super::Play<'_> {
             &teacher,
             &self.generator.parked,
         )?;
-        let plan = SearchPlan::SelfPlay(schedule.plan);
+        let plan = SearchPlan::SelfPlay(schedule.plan.clone());
         let mut intake = Intake::new(&schedule, cfg.seed, previous.games);
         let path = work.partial();
         // A crash between publishing the trajectory and committing the weights
@@ -100,7 +100,7 @@ impl super::Play<'_> {
             .model
             .as_deref()
             .unwrap_or(runner::lineup::UNIFORM);
-        let play = log.self_play(schedule.games, intake.games.len(), model, plan);
+        let play = log.self_play(schedule.games, intake.games.len(), model, &plan);
         if intake.games.len() < schedule.games {
             let options = Options {
                 pool: self.pool.clone(),

@@ -154,16 +154,12 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                 (
                     Teacher::Mcts { .. },
                     Decision::Search {
-                        inherited,
                         pairwise_ahead,
                         scores,
                         copies,
                         ..
                     },
                 ) => {
-                    if training && *inherited != 0 {
-                        return Err("Incorrect search budget.".into());
-                    }
                     if !training && *copies != 0 {
                         return Err("A match cannot supply training samples.".into());
                     }
@@ -181,12 +177,12 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                 }
                 _ => return Err("Decision does not match the recorded player.".into()),
             }
-            let (full, added) = decision.budget().ok_or("Missing search details.")?;
+            let (full, visits) = decision.budget().ok_or("Missing search details.")?;
             let turn = r.turn(node, full)?;
-            turn.limit.check_visits(added)?;
+            turn.limit.check_visits(visits)?;
             self.searches[k] += 1;
-            self.visits[k] += u64::from(added);
-            if let SearchPlan::SelfPlay(plan) = r.plan {
+            self.visits[k] += u64::from(visits);
+            if let SearchPlan::SelfPlay(plan) = &r.plan {
                 if has_choice {
                     plan.sampling
                         .check_copies(turn.weight, decision.copies(), &mut self.copies)?;

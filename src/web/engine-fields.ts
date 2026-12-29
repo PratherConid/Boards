@@ -28,7 +28,7 @@ export interface AlgorithmEditor<Id extends AlgorithmId = AlgorithmId> {
   selection(): EngineSettings<Id>;
 }
 
-const editors: Record<AlgorithmId, ((field: Field, initial?: EngineChoice) => AlgorithmEditor) | null> = {
+const editors: Record<AlgorithmId, ((field: Field, initial: EngineChoice | undefined, game: OpenGame) => AlgorithmEditor) | null> = {
   mcts: mctsFields,
   gtp: gtpFields,
   uci: uciFields,
@@ -110,7 +110,7 @@ export function engineFields(prefix: string, game: OpenGame, serverOnly = false,
     const build = editors[id];
     if (build && !forms.has(id)) {
       const container = document.createElement("div");
-      const editor = build(fieldsIn(container), initial);
+      const editor = build(fieldsIn(container), initial, game);
       if (editor.note) container.append(editor.note);
       forms.set(id, { rows: Array.from(container.children), editor });
     }

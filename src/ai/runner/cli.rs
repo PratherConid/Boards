@@ -14,7 +14,7 @@ use clap::{error::ErrorKind, Parser};
 use serde_json::{json, Map, Value};
 use std::path::PathBuf;
 
-pub(super) use play::{ExplorationArgs, PuctArgs, UtilityArgs};
+pub(super) use play::{ExplorationArgs, PuctArgs, SearchUtilityArgs, UtilityArgs};
 pub(super) use sampling::SamplingArgs;
 
 pub(super) fn parse_json<T: serde::de::DeserializeOwned>(text: &str) -> serde_json::Result<T> {

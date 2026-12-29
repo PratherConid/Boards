@@ -75,7 +75,7 @@ See the [AI implementation review](#ai-implementation-review) for code structure
 
 **Future game types.** Hidden information and simultaneous decisions need explicit player observation and decision interfaces. Never expose hidden state to the acting player's evaluator.
 
-**Graph search.** Keep statistics separate for each path. Reconsider sharing nodes only if measurements show substantial repeated work after prediction caching and subtree reuse. [Search tree](Architecture.md#search-tree)
+**Graph search.** Keep statistics separate for each path. Reconsider sharing nodes only if measurements show substantial repeated work after prediction caching. [Search tree](Architecture.md#search-tree)
 
 ## Go network playing strength
 
@@ -152,7 +152,7 @@ These experiments expand issues 10 and 27, in suggested priority order. Their im
 | Head | Boards Go | KataGo |
 | --- | --- | --- |
 | Outcome | Ahead, tied or behind for each seat pair | Win, loss or no result for the player to move. Draws split credit between win and loss. |
-| Search utility | [Combines pairwise outcomes with the expected static score term at center zero](src/games/go/utility.rs) | [Combines predicted outcomes and score statistics during search](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/search/searchhelpers.cpp#L257-L307) |
+| Search utility | [Combines pairwise outcomes with expected score utility, optionally centered on each pair’s root forecast](src/games/go/utility.rs) | [Combines predicted outcomes and score statistics during search](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/search/searchhelpers.cpp#L257-L307) |
 | Score and lead | Final and temporal point totals per seat | Score difference and a separate [lead estimate based on the komi that would make play even](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/program/playutils.cpp#L616-L636) |
 | Spatial predictions | Neutral, stone or territory by color, plus future occupancy | Signed ownership, future occupancy, per-point scoring and four seki and neutrality channels |
 | Value features | CNN pools the trunk by mean and maximum | [Dedicated value projection](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/katago/train/model_pytorch.py#L2827-L2850) with mean and two size-scaled means. Some models also train intermediate heads. |

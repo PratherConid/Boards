@@ -1,5 +1,5 @@
 import type { EvaluatorInfo, ModelTarget } from "../core/rules.js";
-import type { Puct } from "../core/views.generated.js";
+import type { GoSearchUtility, Puct, SearchControl } from "../core/views.generated.js";
 import type { ExternalOptions, ExternalSettings } from "./external.js";
 export type { ExternalEngines } from "./external.js";
 
@@ -30,6 +30,7 @@ export interface AvailableEvaluator extends EvaluatorInfo {
 }
 
 export interface EngineOptions extends ExternalOptions {
+  readonly searchControl: SearchControl | null;
   readonly evaluators: readonly AvailableEvaluator[];
 }
 
@@ -43,6 +44,7 @@ export interface AlgorithmOptions extends ExternalSettings {
     readonly visits: number;
     readonly temperature: number;
     readonly puct?: Puct;
+    readonly searchUtility?: GoSearchUtility;
   };
 }
 

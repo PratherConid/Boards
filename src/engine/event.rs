@@ -30,6 +30,7 @@ pub enum RuleEvent {
 
 pub struct Applied<S> {
     pub position: Position<S>,
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     pub choice: Option<Choice>,
     pub label: String,
 }
@@ -95,6 +96,7 @@ impl RuleEvent {
                 return Ok(Applied {
                     position,
                     label,
+                    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
                     choice: Some(choice),
                 });
             }
@@ -115,6 +117,7 @@ impl RuleEvent {
         Ok(Applied {
             position,
             label,
+            #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
             choice: None,
         })
     }

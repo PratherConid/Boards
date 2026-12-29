@@ -94,7 +94,7 @@ impl Candidates {
         terminal: &[f32],
         rng: &mut Sampler,
     ) {
-        let SearchPlan::SelfPlay(plan) = record.plan else {
+        let SearchPlan::SelfPlay(plan) = &record.plan else {
             return;
         };
         let settings = plan.sampling;

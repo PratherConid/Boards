@@ -79,11 +79,14 @@ class Targets(RunnerCase):
         run = self.train("settings", config, "--root-noise-weight", 0, "--full-visits", 21,
                          "--min-rows", 1, "--policy-surprise-data-weight", 0.6, "--use-search-value-surprise",
                          "--forced-playouts", 1.5, "--value-targets", "blend", "--policy-log-factor", 4.5,
-                         "--policy-weight", 1.25, "--punish-early-resign", "--static-utility-multiplier", 0.25,
+                         "--policy-weight", 1.25, "--punish-early-resign", "--score-utility-multiplier", 0.25,
+                         "--dynamic-score-fraction", 0.75, "--dynamic-center-scale", 0.5,
                          "--auxiliary-targets", "null")
         cfg = load(run / "run.json")["settings"]
         search = cfg["search"]
         self.assertEqual(search["visits"], 21)
+        self.assertEqual(search["utility"], dict(dynamicScoreFraction=0.75,
+                                                  dynamicCenterZeroWeight=0.2, dynamicCenterScale=0.5))
         self.assertEqual(search["exploration"]["rootNoiseWeight"], 0)
         self.assertEqual(search["exploration"]["forcedPlayouts"], 1.5)
         self.assertEqual(cfg["training"]["policyLogFactor"], 4.5)
@@ -111,7 +114,7 @@ class Targets(RunnerCase):
                        if (d := e.get("trace", {}).get("decision", {})).get("mode") == "search") for game in games]
         self.assertEqual(data["rows"], samples)
         self.assertEqual(sum(samples), data["summary"]["rows"])
-        self.assertEqual(record["utility"], {"punishEarlyResign": True, "staticUtilityMultiplier": 0.25})
+        self.assertEqual(record["utility"], {"punishEarlyResign": True, "scoreUtilityMultiplier": 0.25})
         self.assertEqual(cfg["utility"], record["utility"])
         self.assertEqual(load(run / "run.json")["spec"]["utility"], record["utility"])
         # A standalone neural teacher carries its objective, even without the run settings.
@@ -119,14 +122,17 @@ class Targets(RunnerCase):
         source = self.base / "source.json"
         save(source, cfg["sources"][0]["gameConfigGenerator"])
         args = ("--config", source, "--model", run / "models/000001.onnx", "--games", 1, "--visits", 2)
-        self.invoke("selfplay", *args, "--output", game, "--record-scores", "false")
+        self.invoke("selfplay", *args, "--output", game, "--record-scores", "false",
+                    "--dynamic-score-fraction", 1)
         standalone = load(game)
+        self.assertEqual(standalone["plan"]["utility"]["dynamicScoreFraction"], 1)
         self.assertEqual(standalone["utility"], record["utility"])
         self.assertFalse(any("scores" in e["trace"]["decision"] for e in standalone["events"]))
         self.invoke("selfplay", *args, "--output", self.base / "conflict.jsonl",
-                    "--static-utility-multiplier", 1, error="conflict")
+                    "--score-utility-multiplier", 1, error="conflict")
         plan = record["plan"]
         self.assertEqual(plan["kind"], "selfPlay")
+        self.assertEqual(plan["utility"], search["utility"])
         self.assertEqual(plan["exploration"], search["exploration"])
         self.assertEqual(plan["sampling"], search["sampling"])
         self.assertEqual(plan["sampling"]["reducedVisitsMin"], 3)
@@ -192,7 +198,7 @@ class Targets(RunnerCase):
         self.assertTrue(cheap)
         self.assertTrue(any(searched[i]["copies"] > 1 for i in cheap))
         self.assertTrue(any(d["copies"] == 0 for d in searched.values()))
-        self.assertTrue(all(d["inherited"] == 0 for d in searched.values()))
+        self.assertTrue(all(d["visits"] > 0 for d in searched.values()))
         self.assertTrue(any("policies" in d and d["copies"] == 0 for d in searched.values()))
         rows = [(node, policy) for node, decision in searched.items()
                 for _ in range(decision["copies"])

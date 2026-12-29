@@ -33,8 +33,8 @@ export class GameTree<Position extends RulePosition, Definition = unknown> {
   readonly info;
 
   constructor(private readonly rules: Rules<Position, Definition>, record?: TreeRecord, private readonly random: RandomIndex = uniformIndex) {
-    const { id, version, title, board, seats, colors, markers, metadata, settings, samplers, evaluators, allowAgreedDraw } = rules;
-    this.info = { id, version, title, board, seats, colors, markers, metadata, settings, samplers, evaluators, allowAgreedDraw } as const;
+    const { id, version, title, board, seats, colors, markers, metadata, settings, samplers, evaluators, searchControl, allowAgreedDraw } = rules;
+    this.info = { id, version, title, board, seats, colors, markers, metadata, settings, samplers, evaluators, searchControl, allowAgreedDraw } as const;
     this.nodes = [{ position: rules.initial, parent: null, children: [], label: "Start" }];
     if (record) {
       this.atomic(() => {

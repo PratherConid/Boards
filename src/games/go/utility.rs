@@ -1,14 +1,17 @@
 //! Pair order is shared by the neural layout, heuristic estimates and results.
 //! Each triple is [first ahead, tied, second ahead].
+mod score;
 use super::{Go, State};
 use crate::{
     ai::{
         pairwise::{self, exact, pairs},
-        Estimate, Forecast, Prediction, ScoreForecast, Utility, WinLoss,
+        Estimate, Forecast, Projection, ScoreForecast, SearchControl, Utility, WinLoss,
     },
     game::{Game, Outcome, Position, Termination},
     Id, Result,
 };
+pub use score::GoSearchUtility;
+use score::ScoreCurve;
 use serde::{Deserialize, Serialize};
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
@@ -16,14 +19,14 @@ use serde::{Deserialize, Serialize};
 pub struct GoUtility {
     pub punish_early_resign: bool,
     #[serde(deserialize_with = "multiplier")]
-    pub static_utility_multiplier: f64,
+    pub score_utility_multiplier: f64,
 }
 
 impl Default for GoUtility {
     fn default() -> Self {
         Self {
             punish_early_resign: false,
-            static_utility_multiplier: 1.,
+            score_utility_multiplier: 1.,
         }
     }
 }
@@ -32,7 +35,7 @@ fn multiplier<'de, D: serde::Deserializer<'de>>(d: D) -> std::result::Result<f64
     let value = f64::deserialize(d)?;
     if !value.is_finite() || value < 0. {
         return Err(serde::de::Error::custom(
-            "staticUtilityMultiplier must be finite and nonnegative.",
+            "scoreUtilityMultiplier must be finite and nonnegative.",
         ));
     }
     Ok(value)
@@ -63,54 +66,9 @@ pub(super) fn forecast(scores: Vec<f64>, lead: impl Fn(f64) -> f32) -> Forecast 
     }
 }
 
-/// The center is zero for every pair. Terminal scores and heuristic assessments
-/// are point values. Neural evaluation integrates this function over margins.
-fn static_value(margin: f64, vertices: usize) -> f64 {
-    std::f64::consts::FRAC_2_PI * libm::atan(margin / (2. * (vertices as f64).sqrt()))
-}
-
-/// One bound encoder serves one concrete board and model. Prepare the bin
-/// values on its first validated prediction, so replay pays no inference cost.
-pub(super) fn neural_forecast(bins: usize) -> impl Fn(&Prediction) -> Result<Forecast> {
-    let values = std::cell::OnceCell::<Vec<f64>>::new();
-    move |prediction| {
-        let points = prediction
-            .scores
-            .as_deref()
-            .ok_or("Go requires seat scores.")?;
-        let pairwise_values = if bins == 0 {
-            vec![]
-        } else {
-            let probabilities = prediction
-                .score_margin_distribution
-                .as_deref()
-                .ok_or("Go requires scoreMarginDistribution.")?;
-            let values = values.get_or_init(|| {
-                let zero = (bins - 1) as f64 / 2.;
-                (0..bins)
-                    .map(|i| static_value(i as f64 - zero, prediction.sites.len()))
-                    .collect()
-            });
-            // E[f(D)] for each predicted margin D. The point totals below
-            // serve analysis only and never stand in for this distribution.
-            probabilities
-                .chunks_exact(bins)
-                .map(|row| {
-                    row.iter()
-                        .zip(values)
-                        .map(|(&p, &v)| f64::from(p) * v)
-                        .sum()
-                })
-                .collect()
-        };
-        Ok(Forecast {
-            pairwise_ahead: prediction.pairwise_ahead.clone().unwrap_or_default(),
-            scores: ScoreForecast::Predicted {
-                points: points.iter().copied().map(f64::from).collect(),
-                pairwise_values,
-            },
-        })
-    }
+pub struct GoProjection {
+    objective: GoUtility,
+    curve: ScoreCurve,
 }
 
 impl GoUtility {
@@ -126,21 +84,21 @@ impl GoUtility {
     }
 
     /// With k opponents the smallest strict rank gap is 2/k. Weight the
-    /// bounded static term by multiplier/k, then normalize to [-1, 1].
+    /// bounded score term by multiplier/k, then normalize to [-1, 1].
     fn combine(
         &self,
         seats: usize,
         resigned: &[Id],
         mut ranks: Vec<f32>,
-        static_term: impl Fn(usize, usize, usize) -> f64,
+        score_term: impl Fn(usize, usize, usize) -> f64,
     ) -> Estimate {
         if seats == 1 {
             return Estimate::projected(vec![0.], vec![]);
         }
         let k = (seats - 1) as f64;
-        let weight = self.static_utility_multiplier;
+        let weight = self.score_utility_multiplier;
         let rank_weight = 1. / (k + weight);
-        let static_weight = (weight / (k + weight)) / k;
+        let score_weight = (weight / (k + weight)) / k;
         let order = self.resignation_order(seats, resigned);
         let mut sums = vec![0.; seats];
         for (i, ((a, b), rank)) in pairs(seats).zip(ranks.as_chunks_mut::<3>().0).enumerate() {
@@ -150,10 +108,10 @@ impl GoUtility {
             } else if weight == 0. {
                 0.
             } else {
-                static_term(i, a, b)
+                score_term(i, a, b)
             };
             let advantage =
-                rank_weight * (f64::from(rank[0]) - f64::from(rank[2])) + static_weight * value;
+                rank_weight * (f64::from(rank[0]) - f64::from(rank[2])) + score_weight * value;
             sums[a] += advantage;
             sums[b] -= advantage;
         }
@@ -167,45 +125,42 @@ fn settled(order: &[usize], a: usize, b: usize) -> Option<[f32; 3]> {
 }
 
 impl<G: GoScores> Utility<G> for GoUtility {
-    fn project(&self, game: &G, p: &Position<G::State>, forecast: Forecast) -> Result<Estimate> {
-        let seats = game.info().seats.len();
-        let vertices = game.info().board.len();
-        let count = pairwise::count(seats);
-        let Forecast {
-            pairwise_ahead: ranks,
-            scores,
-        } = forecast;
-        pairwise::validate(&ranks, count)?;
-        let resigned = game.resigned(p);
-        match &scores {
-            ScoreForecast::Position(points) | ScoreForecast::Predicted { points, .. }
-                if points.len() != seats || !points.iter().all(|x| x.is_finite()) =>
-            {
-                return Err("Invalid Go score estimates.".into());
-            }
-            ScoreForecast::Predicted {
-                pairwise_values, ..
-            } if pairwise_values.len() != count => {
-                return Err("Go needs a score margin prediction for each pair.".into())
-            }
-            ScoreForecast::Unscored if count > 0 && self.static_utility_multiplier > 0. => {
-                return Err("Go static utility requires a score forecast.".into())
-            }
-            _ => {}
+    type SearchSettings = GoSearchUtility;
+    type Projection = GoProjection;
+
+    fn validate_settings(settings: &GoSearchUtility) -> Result<()> {
+        settings.validate()
+    }
+
+    fn base(&self, game: &G) -> GoProjection {
+        GoProjection {
+            objective: self.clone(),
+            curve: ScoreCurve::uncentered(game.info().board.len()),
         }
-        let result = self.combine(seats, resigned, ranks, |i, a, b| match &scores {
-            ScoreForecast::Position(points) => static_value(points[a] - points[b], vertices),
-            ScoreForecast::Predicted {
-                pairwise_values, ..
-            } => pairwise_values[i],
-            ScoreForecast::Neutral | ScoreForecast::Unscored => 0.,
-        });
-        Ok(result.with_scores(match scores {
-            ScoreForecast::Position(points) | ScoreForecast::Predicted { points, .. } => {
-                Some(points)
-            }
-            _ => None,
-        }))
+    }
+
+    fn search_control(game: &G) -> Option<SearchControl> {
+        (game.info().seats.len() > 1).then_some(SearchControl::ScoreCenter)
+    }
+
+    fn needs_root_forecast(&self, game: &G, settings: &GoSearchUtility) -> bool {
+        Self::search_control(game).is_some()
+            && self.score_utility_multiplier > 0.
+            && settings.dynamic_score_fraction > 0.
+    }
+
+    fn prepare(
+        &self,
+        game: &G,
+        settings: &GoSearchUtility,
+        root: &Forecast,
+    ) -> Result<GoProjection> {
+        let mut projection = self.base(game);
+        let seats = game.info().seats.len();
+        if self.needs_root_forecast(game, settings) {
+            projection.curve = projection.curve.centered(seats, settings, &root.scores)?;
+        }
+        Ok(projection)
     }
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
@@ -229,6 +184,46 @@ impl<G: GoScores> Utility<G> for GoUtility {
         }
         Ok(())
     }
+}
+
+impl<G: GoScores> Projection<G> for GoProjection {
+    fn project(&self, game: &G, p: &Position<G::State>, forecast: Forecast) -> Result<Estimate> {
+        let seats = game.info().seats.len();
+        let count = pairwise::count(seats);
+        let Forecast {
+            pairwise_ahead: ranks,
+            scores,
+        } = forecast;
+        pairwise::validate(&ranks, count)?;
+        let resigned = game.resigned(p);
+        let bins = match &scores {
+            ScoreForecast::Position(points) | ScoreForecast::Predicted { points, .. }
+                if points.len() != seats || !points.iter().all(|x| x.is_finite()) =>
+            {
+                return Err("Invalid Go score estimates.".into());
+            }
+            ScoreForecast::Predicted { margins, .. } => score::margin_bins(margins, count)?,
+            ScoreForecast::Unscored
+                if count > 0 && self.objective.score_utility_multiplier > 0. =>
+            {
+                return Err("Go score utility requires a score forecast.".into())
+            }
+            _ => 0,
+        };
+        let result = self
+            .objective
+            .combine(seats, resigned, ranks, |i, a, b| match &scores {
+                ScoreForecast::Position(points) => self.curve.value(i, points[a] - points[b]),
+                ScoreForecast::Predicted { margins, .. } => self.curve.expected(i, margins, bins),
+                ScoreForecast::Neutral | ScoreForecast::Unscored => 0.,
+            });
+        Ok(result.with_scores(match scores {
+            ScoreForecast::Position(points) | ScoreForecast::Predicted { points, .. } => {
+                Some(points)
+            }
+            _ => None,
+        }))
+    }
 
     fn terminal(&self, game: &G, p: &Position<G::State>, result: &Outcome) -> Estimate {
         let seats = game.info().seats.len();
@@ -243,11 +238,12 @@ impl<G: GoScores> Utility<G> for GoUtility {
                 }))
             })
             .collect();
-        self.combine(seats, game.resigned(p), ranks, |_, a, b| {
-            scores
-                .as_ref()
-                .map_or(0., |s| static_value(s[a] - s[b], game.info().board.len()))
-        })
-        .with_scores(scores)
+        self.objective
+            .combine(seats, game.resigned(p), ranks, |i, a, b| {
+                scores
+                    .as_ref()
+                    .map_or(0., |s| self.curve.value(i, s[a] - s[b]))
+            })
+            .with_scores(scores)
     }
 }

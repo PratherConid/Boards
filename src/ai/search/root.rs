@@ -1,5 +1,5 @@
 //! A search can specialize the root and observe each backed-up result.
-//! Both hooks live for one visit budget. Promoting a subtree retains neither.
+//! Both hooks live for one visit budget.
 use crate::ai::{tree::Node, Budget, Puct};
 use crate::game::Sampler;
 

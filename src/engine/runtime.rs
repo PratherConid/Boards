@@ -1,5 +1,5 @@
 use crate::{
-    ai::{Analysis, Descriptor, Evaluate, Prediction, Settings},
+    ai::{Analysis, Descriptor, Evaluate, Prediction, SearchControl, Settings, Utility},
     event::RuleEvent,
     game::*,
     moves::*,
@@ -89,6 +89,8 @@ pub struct Initialization<'a, Resolved> {
     metadata: GameMetadata<'a>,
     samplers: Vec<&'static str>,
     evaluators: Vec<Descriptor>,
+    #[serde(rename = "searchControl")]
+    search_control: Option<SearchControl>,
 }
 
 struct Store<G: Evaluate> {
@@ -131,6 +133,7 @@ impl<G: Evaluate> Runtime for Store<G> {
             metadata: self.game.metadata(),
             samplers: self.game.samplers().iter().map(|s| s.id).collect(),
             evaluators: self.analysis.registry.descriptors(),
+            search_control: G::Utility::search_control(&self.game),
         })
     }
     fn request(&mut self, id: Option<Id>, request: Request, sequence: Id) -> Result<Value> {
@@ -165,7 +168,7 @@ impl<G: Evaluate> Runtime for Store<G> {
                     .ok_or("Invalid rollback point.")?;
                 self.validated = None;
                 if length < self.positions.len() {
-                    self.analysis.tree.clear();
+                    self.analysis.clear();
                     self.positions.truncate(length);
                     game.after_rollback(&self.positions);
                 }
@@ -265,13 +268,7 @@ impl<G: Evaluate> Runtime for Store<G> {
                     .and_then(|(parent, choice)| (parent == id).then_some(choice));
                 let applied = event.apply(game, p, checked)?;
                 let next = Id::from(self.positions.len());
-                if let Some(choice) = applied.choice {
-                    self.analysis
-                        .tree
-                        .played(id, next, &choice, game.info().finish());
-                } else if let RuleEvent::Chance { outcome } = &event {
-                    self.analysis.tree.resolved(id, next, outcome);
-                }
+                self.analysis.clear();
                 self.positions.push(applied.position);
                 Ok(json!({"position":self.point(next), "label":applied.label, "event":event}))
             }

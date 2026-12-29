@@ -453,16 +453,18 @@ class Runs(RunnerCase):
 
     def test_resume_loads_reference_from_configured_path(self):
         cfg = small_go()
-        ref = self.train("reference", cfg, "--static-utility-multiplier", 0) / "models/000001.pt"
+        ref = self.train("reference", cfg, "--score-utility-multiplier", 0) / "models/000001.pt"
         cfg["search"]["teacherPolicy"] = "promoted"
-        cfg["evaluation"] = dict(pairs=1, visits=2, opening=0, opponents={str(ref): 0}, incumbent=0)
+        cfg["evaluation"] = dict(pairs=1, visits=2, opening=0, opponents={str(ref): 0}, incumbent=0,
+                                 utility=dict(dynamicScoreFraction=0.5))
         run = self.train("against", cfg, "--iterations", 2)
         match = run / "matches" / report_at(run, 1)["matches"][0]["path"]
         self.invoke("replay", "--input", match)
         for game in lines(match):
-            self.assertEqual(game["utility"]["staticUtilityMultiplier"], 1)
+            self.assertEqual(game["plan"]["utility"]["dynamicScoreFraction"], 0.5)
+            self.assertEqual(game["utility"]["scoreUtilityMultiplier"], 1)
             self.assertNotIn("modelUtility", game["teachers"][0])
-            self.assertEqual(game["teachers"][1]["modelUtility"]["staticUtilityMultiplier"], 0)
+            self.assertEqual(game["teachers"][1]["modelUtility"]["scoreUtilityMultiplier"], 0)
         # An unarchived promotion is both the next teacher and an ONNX opponent.
         self.assertFalse(list((run / "models").glob("000001.*")))
         self.assertIs(report_at(run, 1)["promoted"], True)
@@ -470,8 +472,10 @@ class Runs(RunnerCase):
         self.assertEqual(report_at(run, 2)["matches"][1]["opponent"], "incumbent")
         self.assertTrue((run / "trainer/incumbent.onnx").exists())
         ref.write_bytes((run / "models/000002.pt").read_bytes())
-        self.train("against", None, "--iterations", 3)
+        self.train("against", None, "--iterations", 3, "--dynamic-score-fraction", 1)
+        self.assertEqual(lines(trajectory(run, 3))[-1]["plan"]["utility"]["dynamicScoreFraction"], 1)
         self.assertEqual(report_at(run, 3)["matches"][0]["opponent"], str(ref))
         match = run / "matches" / report_at(run, 3)["matches"][0]["path"]
+        self.assertEqual(lines(match)[0]["plan"]["utility"]["dynamicScoreFraction"], 0.5)
         self.assertNotIn("modelUtility", lines(match)[0]["teachers"][1])
         self.assertEqual(json.loads(self.invoke("archive", run))["exports"], 2)

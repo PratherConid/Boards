@@ -36,7 +36,7 @@ impl<'a> Intake<'a> {
         if r.run != self.assignment.run || r.split != "train" || r.seed.value() != self.seed {
             return Err(format!("Wrong scheduled task {}.", r.index).into());
         }
-        if self.assignment.plan_for(r.index) != Some(r.plan)
+        if !matches!(&r.plan, runner::plan::SearchPlan::SelfPlay(p) if self.assignment.plan_for(r.index) == Some(p))
             || r.encoder.as_deref() != Some(&contract.encoder)
             || r.encoder_options != contract.encoder_options
         {

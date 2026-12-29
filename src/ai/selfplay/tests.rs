@@ -21,7 +21,7 @@ fn root_temperatures_halve_the_gap_after_sqrt_area_and_cheap_roots_stay_clean() 
         movement,
         (settings.move_temperature + settings.move_temperature_early) / 2.
     );
-    let mut tree = Search::default();
+    let mut tree = Tree::default();
     tree.nodes.push(Node {
         branch: Branch::Decision {
             actor: 0,

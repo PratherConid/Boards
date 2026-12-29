@@ -86,7 +86,7 @@ impl super::Play<'_> {
                     branch: None,
                     tasks: Tasks::Range(0..gate.pairs * 2),
                     max_events: cfg.search.max_events,
-                    plan,
+                    plan: plan.clone(),
                     utility: cfg.utility.clone(),
                     seed,
                     model: candidate.clone(),

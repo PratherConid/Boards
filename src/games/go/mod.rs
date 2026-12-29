@@ -24,6 +24,8 @@ mod scoring;
 #[cfg(test)]
 pub(crate) use scoring::Scoring;
 mod utility;
+#[cfg(any(test, feature = "view-types"))]
+pub(crate) use utility::GoSearchUtility;
 pub(crate) use utility::{GoScores, GoUtility};
 #[cfg(test)]
 mod tests;

@@ -8,30 +8,26 @@ use super::{
     weighting::Candidates,
 };
 use crate::{
-    ai::{scorer::Scorer, search::Rollouts, selfplay::TrainingRoot, Evaluate, MoveSampler, Search},
+    ai::{
+        scorer::Scorer, search::Rollouts, selfplay::TrainingRoot, utility::SearchSettings,
+        Evaluate, MoveSampler, Search,
+    },
     game::Position,
     moves::Choice,
-    Id, Result,
+    Result,
 };
 use std::time::Instant;
 
 pub(super) enum Strategy<'a, G: Evaluate> {
     Mcts {
         evaluator: Scorer<G>,
-        tree: Box<Search>,
+        settings: SearchSettings<G>,
     },
     Sample(&'static MoveSampler<G>),
     External(Box<dyn external::Player + 'a>),
 }
 
 impl<G: Evaluate> Strategy<'_, G> {
-    pub fn tree(&mut self) -> Option<&mut Search> {
-        match self {
-            Self::Mcts { tree, .. } => Some(tree),
-            Self::Sample(_) | Self::External(_) => None,
-        }
-    }
-
     pub async fn choose(
         &mut self,
         game: &G,
@@ -51,9 +47,10 @@ impl<G: Evaluate> Strategy<'_, G> {
                 )?,
                 Decision::Sample,
             ),
-            Self::Mcts { evaluator, tree } => {
-                search(game, p, tree, evaluator, streams, record, candidates).await?
-            }
+            Self::Mcts {
+                evaluator,
+                settings,
+            } => search(game, p, settings, evaluator, streams, record, candidates).await?,
             Self::External(player) => {
                 let turn = external::Turn {
                     actor: p.actor,
@@ -86,15 +83,14 @@ impl<G: Evaluate> Strategy<'_, G> {
 async fn search<G: Evaluate>(
     game: &G,
     p: &Position<G::State>,
-    tree: &mut Search,
+    settings: &SearchSettings<G>,
     evaluator: &mut Scorer<G>,
     streams: &Streams,
     record: &Record,
     candidates: &mut Candidates,
 ) -> Result<(Choice, Decision)> {
     let node = record.events.len();
-    let id = Id::from(node);
-    let plan = record.plan;
+    let plan = &record.plan;
     let full = match plan {
         SearchPlan::SelfPlay(s) => streams.game("budget", node).fraction() >= s.cheap_probability,
         SearchPlan::PairedMatch { .. } => true,
@@ -104,11 +100,10 @@ async fn search<G: Evaluate>(
     let mut rng = streams.game("search", node);
     let finish = game.info().finish();
 
-    tree.start(game, id, p, &[], plan.puct(), evaluator).await?;
-    let inherited = tree.visits();
+    let mut search = Search::start(game, p, vec![], plan.puct(), settings, evaluator).await?;
     let (choice, policies) = if let SearchPlan::SelfPlay(s) = plan {
         let root = TrainingRoot::start(
-            tree,
+            &mut search.tree,
             &s.exploration,
             full || turn.weight > 0.,
             p.ply,
@@ -120,10 +115,11 @@ async fn search<G: Evaluate>(
             rng: &mut rng,
             root,
         };
-        tree.run(game, p, &mut rollouts, evaluator).await?;
-        let play = rollouts
-            .root
-            .finish(tree, game, p, &mut streams.game("sampling", node))?;
+        search.run(game, p, &mut rollouts, evaluator).await?;
+        let play =
+            rollouts
+                .root
+                .finish(&search.tree, game, p, &mut streams.game("sampling", node))?;
         let weight = if play.policies.is_empty() {
             0.
         } else {
@@ -132,14 +128,15 @@ async fn search<G: Evaluate>(
         candidates.push(node, weight, play.prediction, play.policy_surprise);
         (play.choice, play.policies)
     } else {
-        tree.run(game, p, &mut Rollouts::new(budget, &mut rng), evaluator)
+        search
+            .run(game, p, &mut Rollouts::new(budget, &mut rng), evaluator)
             .await?;
-        (tree.candidates(finish)?[0].choice.clone(), vec![])
+        (search.tree.candidates(finish)?[0].choice.clone(), vec![])
     };
 
-    let added = tree.visits() - inherited;
-    turn.limit.check_visits(added)?;
-    let estimate = &tree.nodes[0].estimate;
+    let visits = search.tree.visits();
+    turn.limit.check_visits(visits)?;
+    let estimate = &search.tree.nodes[0].estimate;
     let pairwise_ahead = estimate.pairwise_ahead.clone();
     let scores = estimate
         .scores
@@ -149,16 +146,11 @@ async fn search<G: Evaluate>(
     if scores.iter().flatten().any(|v| !v.is_finite()) {
         return Err("Search score exceeds the training tensor range.".into());
     }
-    if !plan.paired() {
-        // Only paired matches promote search statistics across moves.
-        tree.clear();
-    }
     Ok((
         choice,
         Decision::Search {
             full,
-            inherited,
-            added,
+            visits,
             pairwise_ahead,
             scores,
             copies: 0,

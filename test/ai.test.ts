@@ -76,12 +76,20 @@ test("search stays outside the recorded tree and returns complete legal moves in
       assert.equal(report.ownership.points.length, game.info.board.vertices.length);
     } else if (config.game !== "quantum-go") assert.equal(report.ownership, undefined);
     if (config.game === "go" || config.game === "quantum-go") {
+      assert.equal(game.info.searchControl, "scoreCenter");
+      const searchUtility = { dynamicScoreFraction: 0.75, dynamicCenterZeroWeight: 0.2, dynamicCenterScale: 0.75 };
+      const centered = await agent.search({ ...root, settings: { ...root.settings, searchUtility } });
+      assert.equal(centered.reusedVisits, 0);
+      assert.equal(centered.visits, root.settings.visits);
       assert.equal(report.scores?.length, game.info.seats.length);
       for (const [seat, points] of report.scores.entries()) {
         const sum = report.candidates.reduce((total, c) => total + c.visits * c.scores![seat], 0);
         assert.ok(Math.abs(points - sum / report.visits) < 1e-6);
       }
-    } else assert.equal(report.scores, undefined);
+    } else {
+      assert.equal(game.info.searchControl, null);
+      assert.equal(report.scores, undefined);
+    }
     assert.equal(game.size, 1, config.game);
     assert.deepEqual(game.info.samplers, config.game === "go" ? ["random", "random-no-eye-fill"] : ["random"]);
     assert.ok(game.info.evaluators.every(e => !game.info.samplers.includes(e.id)));
@@ -133,7 +141,7 @@ test("Random draws complete chess moves and honors a selected source", async () 
   assert.equal((await draw([source], 1))[0], source);
 });
 
-test("neural evaluation is repeatable, reuses the played subtree, and rebuilds after rewind", async () => {
+test("neural evaluation is repeatable and only reuses visits at the same root", async () => {
   const session = new MatchSession({ game: "othello" }, "Othello");
   const agent = mcts();
   const task = request(session, 64);
@@ -161,8 +169,8 @@ test("neural evaluation is repeatable, reuses the played subtree, and rebuilds a
   session.submit(0, best.move);
   const next = neural(16);
   const reply = await agent.search(next);
-  assert.equal(reply.reusedVisits, best.visits);
-  assert.equal(reply.visits, best.visits + 16);
+  assert.equal(reply.reusedVisits, 0);
+  assert.equal(reply.visits, 16);
   assert.equal(currentRoot(next.root, "test", session), true);
   session.rewind(1, 0);
   assert.equal(currentRoot(next.root, "test", session), false);
@@ -220,7 +228,7 @@ test("a Quantum Go draft can finish or continue, and sampled collapses replay on
   session.submit(1, [1, 3, 6, 9]);
   const settled = request(session, 16);
   assert.ok(settled.line.some(e => e.kind === "chance"));
-  assert.ok((await agent.search(settled)).reusedVisits > 0);
+  assert.equal((await agent.search(settled)).reusedVisits, 0);
   const other = session.variation(branch, [4, 9]);
   const alternative = request(session, 12, [], other);
   assert.equal(alternative.line.length, 2);

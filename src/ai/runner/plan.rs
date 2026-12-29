@@ -1,12 +1,12 @@
 //! A draw, its record and the replay audit all use the same search plan.
 //! Scheduling (how many games and which sources) is independent of search.
 use crate::{
-    ai::{selfplay::Exploration, Budget, Puct},
+    ai::{selfplay::Exploration, utility::Options, Budget, Puct},
     Result,
 };
 use serde::{Deserialize, Serialize};
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum SearchPlan {
     SelfPlay(SelfPlay),
@@ -14,10 +14,11 @@ pub enum SearchPlan {
         opening: usize,
         budget: Limit,
         puct: Puct,
+        utility: Options,
     },
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SelfPlay {
     pub visits: u32,
@@ -25,6 +26,7 @@ pub struct SelfPlay {
     pub cheap_probability: f64,
     pub opening: usize,
     pub puct: Puct,
+    pub utility: Options,
     pub exploration: Exploration,
     pub sampling: Sampling,
 }
@@ -34,6 +36,18 @@ impl SelfPlay {
 
     pub fn default_cheap_visits(visits: u32) -> u32 {
         visits.min(100)
+    }
+
+    pub fn validate(&self) -> Result<()> {
+        self.puct.validate()?;
+        if self.cheap_visits == 0
+            || self.cheap_visits > self.visits
+            || !(0.0..=1.0).contains(&self.cheap_probability)
+        {
+            return Err("Invalid cheap search visits or probability.".into());
+        }
+        self.sampling.validate(self.visits)?;
+        self.exploration.validate()
     }
 }
 
@@ -116,48 +130,45 @@ impl Limit {
 }
 
 impl SearchPlan {
-    pub fn puct(self) -> Puct {
+    pub fn utility(&self) -> &Options {
         match self {
-            Self::SelfPlay(s) => s.puct,
-            Self::PairedMatch { puct, .. } => puct,
+            Self::SelfPlay(s) => &s.utility,
+            Self::PairedMatch { utility, .. } => utility,
         }
     }
 
-    pub fn paired(self) -> bool {
+    pub fn puct(&self) -> Puct {
+        match self {
+            Self::SelfPlay(s) => s.puct,
+            Self::PairedMatch { puct, .. } => *puct,
+        }
+    }
+
+    pub fn paired(&self) -> bool {
         matches!(self, Self::PairedMatch { .. })
     }
 
-    pub fn opening(self) -> usize {
+    pub fn opening(&self) -> usize {
         match self {
             Self::SelfPlay(s) => s.opening,
-            Self::PairedMatch { opening, .. } => opening,
+            Self::PairedMatch { opening, .. } => *opening,
         }
     }
 
-    pub fn validate(self) -> Result<()> {
-        self.puct().validate()?;
+    pub fn validate(&self) -> Result<()> {
         match self {
-            Self::SelfPlay(s) => {
-                if s.cheap_visits == 0
-                    || s.cheap_visits > s.visits
-                    || !(0.0..=1.0).contains(&s.cheap_probability)
-                {
-                    return Err("Invalid cheap search visits or probability.".into());
-                }
-                s.sampling.validate(s.visits)?;
-                s.exploration.validate()
-            }
+            Self::SelfPlay(s) => s.validate(),
             Self::PairedMatch {
                 budget: Limit::Visits(0) | Limit::TimeMs(0),
                 ..
             } => Err("Match budgets must be positive.".into()),
-            Self::PairedMatch { .. } => Ok(()),
+            Self::PairedMatch { puct, .. } => puct.validate(),
         }
     }
 
-    pub fn match_limit(self) -> Result<Limit> {
+    pub fn match_limit(&self) -> Result<Limit> {
         match self {
-            Self::PairedMatch { budget, .. } => Ok(budget),
+            Self::PairedMatch { budget, .. } => Ok(*budget),
             Self::SelfPlay(_) => Err("Expected a paired match.".into()),
         }
     }

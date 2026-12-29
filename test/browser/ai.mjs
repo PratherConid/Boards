@@ -97,6 +97,13 @@ export async function ai(page) {
   await setupFields({ "setup-seat-1": "ai", "setup-seat-1-host": "server" });
   const goServer = { ...goMcts, choices: [...goMcts.choices, "GTP Engines"] };
   assert.deepEqual(await algorithm("setup-seat-1"), goServer);
+  const fraction = 'document.querySelector("#setup-seat-1-dynamicScoreFraction")';
+  assert.equal(await evaluate(`${fraction}.disabled`), true);
+  await setupFields({ "setup-seat-1-score-center": true });
+  assert.equal(await evaluate(`${fraction}.disabled`), false);
+  assert.equal(await evaluate(`${fraction}.valueAsNumber`), 0.75);
+  await setupFields({ "setup-seat-1-score-center": false });
+  assert.equal(await evaluate(`${fraction}.disabled`), true);
   await setupFields({ "setup-seat-1-algorithm": "gtp" });
   assert.deepEqual(await algorithm("setup-seat-1"), { ...goServer, selected: "gtp", evaluator: false });
   const engine = 'document.querySelector("#setup-seat-1-engine")';

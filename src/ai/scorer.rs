@@ -98,8 +98,8 @@ impl<G: Evaluate> Scorer<G> {
                 };
                 let raw = port.predict(input).await?;
                 Evaluation {
-                    forecast: encoder.forecast(&raw)?,
                     logits: raw.masked(actions)?,
+                    forecast: encoder.forecast(Arc::unwrap_or_clone(raw))?,
                 }
             }
         };

@@ -1,6 +1,6 @@
 //! A searched move contributes one probability vector per non-forced
 //! choice along its played path, in the rules' legal action order.
-use super::{policy::Weight, Branch, Search};
+use super::{policy::Weight, Branch, Tree};
 use crate::{
     ai::tree::restore_children,
     game::{Game, Position},
@@ -20,7 +20,7 @@ pub fn kl_term(target: f64, prediction: f32) -> f64 {
 }
 
 pub(super) fn finalize<G: Game>(
-    tree: &Search,
+    tree: &Tree,
     root: &[Weight],
     choice: &Choice,
     game: &G,

@@ -124,8 +124,9 @@ impl Service {
         game: &G,
         registry: &Registry<G>,
         utility: &G::Utility,
-        training: bool,
+        plan: &super::plan::SearchPlan,
     ) -> Result<(Strategy<'_, G>, Teacher)> {
+        let training = !plan.paired();
         let (selection, network) = match self {
             Self::External(engine) => {
                 return Ok((
@@ -163,7 +164,7 @@ impl Service {
         Ok((
             Strategy::Mcts {
                 evaluator,
-                tree: Box::default(),
+                settings: G::Utility::read_search(plan.utility())?,
             },
             identity,
         ))

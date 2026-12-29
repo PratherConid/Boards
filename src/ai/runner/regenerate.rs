@@ -15,7 +15,7 @@ pub fn check(pool: &Pool, record: &Record) -> Result<()> {
         record.seed.value(),
         &record.split,
         record.index,
-        record.plan,
+        &record.plan,
     );
     let Opening { config, setup } = pool.draw(&streams, record.origin.head)?;
     if setup.origin != record.origin || setup.branch.len() != record.branch_length {

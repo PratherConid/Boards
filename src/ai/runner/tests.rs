@@ -97,8 +97,8 @@ fn selfplay_replays_the_adjusted_budget_and_rejects_invalid_sampling_settings() 
         .filter_map(record::Event::decision_mut)
         .find_map(|d| match d {
             record::Decision::Search {
-                full: true, added, ..
-            } if *added < 32 => Some(added),
+                full: true, visits, ..
+            } if *visits < 32 => Some(visits),
             _ => None,
         })
         .unwrap();
@@ -197,7 +197,7 @@ fn resume_only_accepts_training_and_search_controls() {
         "--optimizer sgd",
         "--value-targets blend",
         "--punish-early-resign",
-        "--static-utility-multiplier 0",
+        "--score-utility-multiplier 0",
         "--min-rows 0",
         "--saves-every 0",
     ] {
@@ -237,11 +237,7 @@ fn resume_only_accepts_training_and_search_controls() {
 
 #[test]
 fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
-    use crate::{
-        ai::{task::Task, tree::Node},
-        game::Game,
-        go::Go,
-    };
+    use crate::{ai::task::Task, game::Game, go::Go};
 
     let game = Go::new(json!({
         "board":Grid::square(3).graph().unwrap(), "cleg":{"source":"rectB(3,3);","seed":0},
@@ -259,7 +255,16 @@ fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
         let position = game.initial()?;
         // Nine sites plus pass, then two color choices at the selected site.
         for (prefix, count) in [(&[][..], 10), (&[0][..], 2)] {
-            let node = Node::expand(&game, &position, prefix, &mut scorer).await?;
+            let search = crate::ai::Search::start(
+                &game,
+                &position,
+                prefix.to_vec(),
+                Default::default(),
+                &Default::default(),
+                &mut scorer,
+            )
+            .await?;
+            let node = &search.tree.nodes[0];
             assert_eq!(node.estimate.utilities, [0.; 3]);
             assert_eq!(node.estimate.pairwise_ahead, &[1. / 3.; 9]);
             assert_eq!(node.edges.len(), count);
@@ -286,12 +291,13 @@ fn othello_rejects_go_only_sampler() {
 fn utility_flags_are_validated_by_the_source_game() {
     for (flag, field) in [
         ("--punish-early-resign", "punishEarlyResign"),
-        ("--static-utility-multiplier 1", "staticUtilityMultiplier"),
+        ("--score-utility-multiplier 1", "scoreUtilityMultiplier"),
+        ("--dynamic-score-fraction 0.75", "dynamicScoreFraction"),
     ] {
         let args = format!("match --sizes 4 --games 2 --against random {flag}");
         assert!(game_options(&args).prepare().unwrap_err().contains(field));
     }
-    let mut options = game_options("selfplay --output unused --static-utility-multiplier=-0.1");
+    let mut options = game_options("selfplay --output unused --score-utility-multiplier=-0.1");
     options.pool = parse_pool(json!({"game":"quantum-go", "players":2})).unwrap();
     assert!(options.prepare().unwrap_err().contains("nonnegative"));
 }
@@ -299,7 +305,7 @@ fn utility_flags_are_validated_by_the_source_game() {
 #[test]
 fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     let mut options =
-        game_options("selfplay --output unused --visits 16 --seed 1072 --cheap-probability 0");
+        game_options("selfplay --output unused --visits 16 --seed 1072 --cheap-probability 0 --dynamic-score-fraction 0.75");
     assert_eq!(options.model, service::PlayerSpec::Named("uniform".into()));
     let config = json!({
         "game":"quantum-go", "players":2, "board":Grid::square(4).graph().unwrap(),

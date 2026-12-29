@@ -77,7 +77,6 @@ impl Othello {
                 Ok(crate::ai::Forecast::pairs(
                     prediction
                         .pairwise_ahead
-                        .clone()
                         .ok_or("Othello requires pairwiseAhead.")?,
                 ))
             },

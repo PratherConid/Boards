@@ -12,12 +12,12 @@ pub enum Program {
 }
 
 impl Program {
-    pub(super) fn validate(&self, game: &str, plan: SearchPlan) -> Result<()> {
+    pub(super) fn validate(&self, game: &str, plan: &SearchPlan) -> Result<()> {
         let SearchPlan::PairedMatch { budget, .. } = plan else {
             return Err("External players are only available in matches.".into());
         };
         match self {
-            Self::KataGo(_) => katago::validate(game, budget),
+            Self::KataGo(_) => katago::validate(game, *budget),
         }
     }
 

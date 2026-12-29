@@ -1,4 +1,6 @@
-use super::{scorer::Scorer, Estimate, Evaluate, Puct, Utility};
+use super::{
+    scorer::Scorer, utility::RootProjection, Estimate, Evaluate, Forecast, Projection, Puct,
+};
 use crate::{
     game::{Position, Sampler, Status},
     moves::Choice,
@@ -53,95 +55,124 @@ pub struct Node {
     pub estimate: Estimate,
 }
 
+/// A decision is decoded once. At the root its unprojected forecast also
+/// initializes the objective shared by the entire search.
+pub(super) struct Decision {
+    pub forecast: Forecast,
+    edges: Vec<Edge>,
+    complete: Option<Choice>,
+}
+
+impl Decision {
+    pub async fn evaluate<G: Evaluate>(
+        game: &G,
+        position: &Position<G::State>,
+        draft: &[usize],
+        evaluator: &mut Scorer<G>,
+        require_forecast: bool,
+    ) -> Result<Self> {
+        let (actions, complete) = game.inspect(position, draft).into_actions(game.info());
+        if actions.is_empty() {
+            return Err("No legal continuation of this draft.".into());
+        }
+        let (forecast, priors) = if actions.len() == 1 && !require_forecast {
+            (Forecast::uniform(game.info().seats.len()), vec![1.])
+        } else {
+            let evaluation = evaluator.predict(game, position, draft, &actions).await?;
+            (evaluation.forecast, evaluation.logits)
+        };
+        let edges = actions
+            .into_iter()
+            .zip(priors)
+            .map(|(action, prior)| Edge {
+                action,
+                prior,
+                child: None,
+            })
+            .collect();
+        Ok(Self {
+            forecast,
+            edges,
+            complete,
+        })
+    }
+
+    pub fn project<G: Evaluate>(
+        self,
+        game: &G,
+        position: &Position<G::State>,
+        actor: usize,
+        projection: &RootProjection<G>,
+    ) -> Result<Node> {
+        let estimate = projection.project(game, position, self.forecast)?;
+        Ok(Node {
+            branch: Branch::Decision {
+                sparse: false,
+                own_utility: estimate.utilities[actor],
+                actor,
+                complete: self.complete,
+            },
+            edges: self.edges,
+            visits: 0,
+            estimate,
+        })
+    }
+}
+
 impl Node {
     pub async fn expand<G: Evaluate>(
         game: &G,
         position: &Position<G::State>,
         draft: &[usize],
         evaluator: &mut Scorer<G>,
+        projection: &RootProjection<G>,
     ) -> Result<Self> {
-        let neutral = || {
-            evaluator.utility.project(
-                game,
-                position,
-                super::Forecast::uniform(game.info().seats.len()),
-            )
-        };
-        let mut node = Self {
-            branch: Branch::Terminal { winner: None },
-            edges: vec![],
-            visits: 0,
-            estimate: Estimate::default(),
-        };
-        let actor = match game.status(position) {
+        let neutral =
+            || projection.project(game, position, Forecast::uniform(game.info().seats.len()));
+        let (branch, estimate, edges) = match game.status(position) {
             Status::Terminal { result } => {
-                if let [winner] = result.winners.as_slice() {
-                    node.branch = Branch::Terminal {
-                        winner: Some(winner.index()),
-                    };
-                }
-                node.estimate = evaluator.utility.terminal(game, position, result);
-                return Ok(node);
+                let winner = match result.winners.as_slice() {
+                    [seat] => Some(seat.index()),
+                    _ => None,
+                };
+                (
+                    Branch::Terminal { winner },
+                    projection.terminal(game, position, result),
+                    vec![],
+                )
             }
-            Status::Forced { choice, .. } => {
-                node.estimate = neutral()?;
-                node.branch = Branch::Automatic(choice);
-                node.edges.push(Edge {
+            Status::Forced { choice, .. } => (
+                Branch::Automatic(choice),
+                neutral()?,
+                vec![Edge {
                     action: 0,
                     prior: 1.,
                     child: None,
-                });
-                return Ok(node);
-            }
+                }],
+            ),
             Status::Chance { outcomes } => {
-                node.estimate = neutral()?;
                 let table = ChanceTable::new(outcomes)?;
-                // Chance uses the rules' exact weights, never PUCT priors.
-                node.edges = (0..table.ids().len())
+                let edges = (0..table.ids().len())
                     .map(|action| Edge {
                         action,
                         prior: 0.,
                         child: None,
                     })
                     .collect();
-                node.branch = Branch::Chance(table);
-                return Ok(node);
+                (Branch::Chance(table), neutral()?, edges)
             }
-            Status::Decision { actor } => actor.index(),
+            Status::Decision { actor } => {
+                return Decision::evaluate(game, position, draft, evaluator, false)
+                    .await?
+                    .project(game, position, actor.index(), projection);
+            }
         };
-        let (actions, complete) = game.inspect(position, draft).into_actions(game.info());
-        if actions.is_empty() {
-            return Err("No legal continuation of this draft.".into());
-        }
-        if actions.len() == 1 {
-            node.estimate = neutral()?;
-            node.edges.push(Edge {
-                action: actions[0],
-                prior: 1.,
-                child: None,
-            });
-        } else {
-            let evaluation = evaluator.predict(game, position, draft, &actions).await?;
-            node.estimate = evaluator
-                .utility
-                .project(game, position, evaluation.forecast)?;
-            node.edges = actions
-                .into_iter()
-                .zip(evaluation.logits)
-                .map(|(action, prior)| Edge {
-                    action,
-                    prior,
-                    child: None,
-                })
-                .collect();
-        }
-        node.branch = Branch::Decision {
-            sparse: false,
-            own_utility: node.estimate.utilities[actor],
-            actor,
-            complete,
-        };
-        Ok(node)
+        Ok(Self {
+            branch,
+            edges,
+            visits: 0,
+            estimate,
+        })
     }
 
     /// Between batches retain every visited edge. Unvisited actions and
@@ -167,7 +198,7 @@ impl Node {
             if !*sparse {
                 return Ok(());
             }
-            let mut expanded = Self::expand(game, position, draft, evaluator).await?;
+            let mut expanded = Decision::evaluate(game, position, draft, evaluator, false).await?;
             restore_children(
                 &self.edges,
                 expanded.edges.iter_mut().map(|edge| (edge.action, edge)),

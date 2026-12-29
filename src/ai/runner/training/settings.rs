@@ -8,7 +8,7 @@ use super::{
     runner::{
         encoding::EncoderArgs,
         learner::{Optimizer, ValueTargets},
-        plan::{Sampling, SearchPlan, SelfPlay},
+        plan::{Sampling, SelfPlay},
         schedule::Pool,
         sources::{read_config, Declaration},
     },
@@ -169,7 +169,7 @@ impl Settings {
             search,
             json!({
                 "maxEvents":10000, "teacherPolicy":"latest",
-                "opening":0, "exploration":{}, "puct":{}, "sampling":{},
+                "opening":0, "exploration":{}, "puct":{}, "utility":{}, "sampling":{},
                 "cheapProbability":SelfPlay::DEFAULT_CHEAP_PROBABILITY,
                 "cheapVisits":SelfPlay::default_cheap_visits(visits)
             }),
@@ -218,7 +218,7 @@ impl Settings {
             let gate = &mut data["evaluation"];
             defaults(
                 gate,
-                json!({"opening":4, "confidencePenalty":0., "reuseOpenings":true, "puct":{}}),
+                json!({"opening":4, "confidencePenalty":0., "reuseOpenings":true, "puct":{}, "utility":{}}),
             )?;
             defaults(&mut gate["puct"], json!(Puct::PLAY))?;
             if gate["pairsBySource"].is_null() {
@@ -242,7 +242,7 @@ impl Settings {
     pub(super) fn validate(&mut self, offline: bool) -> Result<()> {
         let t = &self.training;
         let s = &self.search;
-        SearchPlan::SelfPlay(s.plan).validate()?;
+        s.plan.validate()?;
         if s.plan.cheap_probability == 1. && s.plan.sampling.cheap_search_target_weight == 0. {
             return Err("Training needs a nonzero probability of full searches or positive cheap search weight.".into());
         }
@@ -308,6 +308,16 @@ impl Settings {
             gate.validate(self.sources.len())?;
         } else if !offline && s.teacher_policy == TeacherPolicy::Promoted {
             return Err("The promoted teacher policy requires evaluation.".into());
+        }
+        Ok(())
+    }
+
+    pub(super) fn resolve_search_utility(&mut self, game: &str) -> Result<()> {
+        use crate::ai::utility::resolve_search;
+        let plan = &mut self.search.plan;
+        plan.utility = resolve_search(game, &plan.utility)?;
+        if let Some(evaluation) = &mut self.evaluation {
+            evaluation.utility = resolve_search(game, &evaluation.utility)?;
         }
         Ok(())
     }

@@ -9,5 +9,5 @@ export function engineOptions(game: OpenGame, files?: readonly CheckpointInfo[],
   external?: ExternalEngines): EngineOptions {
   const { config, info } = game;
   const evaluators = availableEvaluators(game, files);
-  return external ? { evaluators, ...externalOptions(config, info.metadata, external) } : { evaluators };
+  return { searchControl: info.searchControl, evaluators, ...(external && externalOptions(config, info.metadata, external)) };
 }

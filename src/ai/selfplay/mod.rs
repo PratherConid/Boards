@@ -1,5 +1,4 @@
-//! Training-time search is local to one decision. Interactive analysis and
-//! paired matches retain clean subtrees and use the ordinary root policy.
+//! Self-play specializes the ordinary root policy for one decision.
 mod noise;
 mod policy;
 mod sampling;
@@ -14,7 +13,7 @@ pub use targets::{kl_term, PolicyTargets};
 use super::{
     search::RootPolicy,
     tree::{Branch, Node},
-    Puct, Search,
+    Puct, Tree,
 };
 use crate::{
     game::{Game, Position, Sampler},
@@ -58,7 +57,7 @@ pub struct TrainingRoot {
 
 impl TrainingRoot {
     pub fn start(
-        tree: &mut Search,
+        tree: &mut Tree,
         settings: &Exploration,
         explore: bool,
         ply: usize,
@@ -90,7 +89,7 @@ impl TrainingRoot {
 
     pub fn finish<G: Game>(
         self,
-        tree: &Search,
+        tree: &Tree,
         game: &G,
         position: &Position<G::State>,
         rng: &mut Sampler,

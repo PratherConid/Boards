@@ -53,7 +53,8 @@ If you use [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453f
 | Soften the current policy | — | [`--soft-policy-weight W`](#softened-policies) or `training.auxiliaryTargets.softPolicy` |
 | Soften subsequent search policies | — | [`--soft-future-actions '[1.6,0.8]'`](#softened-policies) or `training.auxiliaryTargets.softFutureActions` |
 | Order resigned Go seats | — | [`--punish-early-resign`](#game-utility) or `utility.punishEarlyResign` |
-| Weight the Go score term | — | [`--static-utility-multiplier X`](#game-utility) or `utility.staticUtilityMultiplier` (default 1) |
+| Weight the Go score term | — | [`--score-utility-multiplier X`](#game-utility) or `utility.scoreUtilityMultiplier` (default 1) |
+| Center part of the Go score term on the root lead | — | [`--dynamic-score-fraction X`](#score-center) or `search.utility.dynamicScoreFraction` (0 disables it) |
 | Train direct score regression | — | [`--scalar-score-weight W`](#score-distribution) or `training.scalarScoreWeight` (default 0) |
 | Train per-seat score distributions | — | [`--score-pdf W` and `--score-cdf W`](#score-distribution) or `training.scorePDF` and `training.scoreCDF` (default 0.02 each) |
 | Go ply limit by board size | `--linear-move-bound MIN MAX` | [`--ply-bound-by-num-node MIN MAX`](#go-move-bounds) or `rules.moveBounds.plyBoundByNumNode` in the generator |
@@ -251,7 +252,7 @@ To reuse a historical replay window with another architecture, use `--retrain-wi
 
 ## Run files and recovery
 
-Each training run lives in its own directory under the repository root. The examples use `$run = ".\checkpoints\go\trial"`. As in [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L902-L923), each iteration produces **one trajectory file**. In Boards each line is a complete `boards-selfplay-v14` game, so the native replay command can read a whole iteration directly.
+Each training run lives in its own directory under the repository root. The examples use `$run = ".\checkpoints\go\trial"`. As in [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L902-L923), each iteration produces **one trajectory file**. In Boards each line is a complete `boards-selfplay-v15` game, so the native replay command can read a whole iteration directly.
 
 ```text
 run.json
@@ -339,7 +340,7 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json) or [ot
 | `encoderOptions` | Go accepts [`nBound`](#go-vertex-bound), [`scoreRadius`](#score-distribution), [`pastOccu`](#go-occupancy-history), [`pastAction`](#go-action-history), [scoring and capture inputs](#go-scoring-and-capture-inputs) and [placement budget inputs](#go-placement-budget-inputs). Othello takes no options. |
 | `network` | All architectures default to `width` 128. `residual-graph-v1` requires `layers`. `residual-cnn-v2` defaults to as many layers as the longest grid side. Its `kernelSize` applies only to residual blocks and defaults to 3 (odd and at least 3). See [policy head](#policy-head) for graph and CNN policy width and [global pooling blocks](#global-pooling-blocks) for CNN trunk settings. `pointwise-v1` requires Finish as its only extra action. Othello supplies 16 actor-relative vertex features and the actor’s seat index as global context. For Go, set `scoreChannels` and `scoreComponents` under [score distribution](#score-distribution). Graph and CNN models can keep `ownershipHead: true` when `training.ownership` is zero. This preserves the ownership head for transfer and leaves its weights unchanged during fitting. By default the head exists only for positive ownership loss. |
 | `grid` | Required for CNNs only. See [Size a grid](#size-a-grid) for `sideLens`, `embedScale` and `connPx`. |
-| `utility` | Optional [game-specific settings](#game-utility) for evaluating outcomes. Go and Quantum Go accept `punishEarlyResign` and `staticUtilityMultiplier`. Other games accept an empty object. |
+| `utility` | Optional [game-specific settings](#game-utility) for evaluating outcomes. Go and Quantum Go accept `punishEarlyResign` and `scoreUtilityMultiplier`. Other games accept an empty object. |
 | `search` | Set the completion target `games`, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. Choose [`teacherPolicy`](#choose-the-self-play-teacher) for self-play. See [PUCT settings](#puct-settings), [self-play exploration](#self-play-exploration) and [sampling](#visit-reduction-and-surprise-sampling). |
 | `training` | `steps` and `batch` count optimizer steps and sampled decisions per step. Set `savesEvery` for [model retention](#saving-models). Set the [replay window](#sampling-and-validation) with `minRows`, `expandWindowPerRow`, `taperWindowScale` and `taperWindowExponent`. `samplesPerFresh` controls the sample allowance for every iteration. Set [policy scaling and value targets](#how-training-examples-are-formed) with `policyWeight`, `policyLogFactor`, `valueTargets` and `separateValueWeights`. Adjust [auxiliary targets](#auxiliary-targets) with `auxiliaryTargets` and `temporalHorizons`. |
 | `evaluation` | Set `pairs`, `visits`, optional `ms` for a second comparison, `opening`, a map of `opponents` to thresholds and the `incumbent` threshold. Set the entire section to `null` for training without automatic promotion, including multiplayer Go. |
@@ -636,15 +637,45 @@ For example, this two-color, two-seat encoder tracks the first seat’s allowanc
 U = (k × R + m × S) / (k + m)
 ```
 
-Set `utility.staticUtilityMultiplier` or pass `--static-utility-multiplier` to `train`, `selfplay` or `match`. The default `m = 1` weights S by 1/k relative to R, then normalizes to [−1, 1]. For example, winning by six points on nine vertices gives R = 1 and S = 0.5. With two seats the winner gets +0.75 and the loser −0.75. Set `m = 0` for pure rank. Larger finite, nonnegative settings give score more influence. Game winners still come from the rules. Solo Go and the other games retain their win/draw/loss utility.
+Set `utility.scoreUtilityMultiplier` or pass `--score-utility-multiplier` to `train`, `selfplay` or `match`. The default `m = 1` weights S by 1/k relative to R, then normalizes to [−1, 1]. For example, winning by six points on nine vertices gives R = 1 and S = 0.5. With two seats the winner gets +0.75 and the loser −0.75. Set `m = 0` for pure rank. Larger finite, nonnegative settings give score more influence. Game winners still come from the rules. Solo Go and the other games retain their win/draw/loss utility.
 
-**MCTS training must estimate expected terminal utility.** Search averages leaf values. A leaf estimate should agree in expectation with playing out the same continuations and averaging their terminal utilities. For each pair, Go uses the predicted probabilities of finishing ahead and behind for the rank contribution. It computes the static contribution as `Σ p(d) × (2/π) atan(d / (2√N))` over that pair’s [predicted margin distribution](#score-distribution). The score center is zero. N counts real vertices on the current board.
+**MCTS must estimate expected terminal utility for the current search.** For each pair, Go uses the predicted probabilities of finishing ahead and behind for the rank contribution. It computes the score contribution as `Σ p(d) f(d)` over that pair’s [predicted margin distribution](#score-distribution). At the default zero center, `f(d) = (2/π) atan(d / (2√N))`. N counts real vertices on the current board.
 
 For example, with two seats, nine vertices and `m = 1`, a guaranteed six-point win gives +0.75. Equally likely wins by three or nine points give the same win probability and mean margin, but the expected utility is only `(0.6476 + 0.8128) / 2 ≈ 0.7302`. Applying the arctangent to the mean margin would hide that difference. [Built-in heuristics](../Architecture.md#game-utility) use the arctangent as part of a deterministic assessment of the current board.
 
 Comparisons involving a resignation or timeout contribute zero to S. An active player always ranks above a player who resigned or timed out. By default resigned players tie with one another. Set `"utility": { "punishEarlyResign": true }` at the top level of a training JSON or pass `--punish-early-resign` to `train`, `selfplay` or `match` to rank earlier resignations lower. Use `--punish-early-resign=false` to override a true JSON setting. This affects games with multiple resignations, including saved branches. Self-play does not automatically resign. Paired matches currently have only two seats.
 
 The runner stores the resolved objective in `run.json`, each game record and the model specification. Self-play with a neural model uses its saved settings. A conflicting flag is an error. In a match, each model keeps its own settings. Match flags control built-in opponents and the reported terminal utilities. A different model objective appears in that teacher’s `modelUtility` field. Replay uses the recorded settings. Resume, warm starts and retraining require the same objective. The [game configuration matcher](#game-configuration-matchers) independently specifies which games the network can play.
+
+### Score center
+
+Go and Quantum Go can use a separate score curve for each pair of seats during search. The two Go starter files enable this option. Set `search.utility.dynamicScoreFraction` to 0 or pass `--dynamic-score-fraction 0` to turn it off. The following settings reproduce the starters.
+
+```json
+"search": {
+  "utility": {
+    "dynamicScoreFraction": 0.75,
+    "dynamicCenterZeroWeight": 0.2,
+    "dynamicCenterScale": 0.75
+  }
+}
+```
+
+| Field in `search.utility` | Flag for `train`, `selfplay` and `match` | Meaning |
+| --- | --- | --- |
+| `dynamicScoreFraction` | `--dynamic-score-fraction` | Fraction α of the score weight assigned to the centered term, from 0 to 1. Defaults to 0. |
+| `dynamicCenterZeroWeight` | `--dynamic-center-zero-weight` | Fraction z of the expected lead to pull toward zero, from 0 to 1. Defaults to 0.2. |
+| `dynamicCenterScale` | `--dynamic-center-scale` | Positive scale s. Defaults to 0.75. |
+
+At the root, let μ be the mean of the signed pairwise margin distribution. A built-in heuristic uses its deterministic score difference. Set `w = s√N` and `c = clamp((1 − z)μ, μ − w, μ + w)`. For example, a root lead of 10 points on 9×9 gives a center of 8 with the starter settings. For every visit in that search, use
+
+```text
+f(d) = (2/π) [(1 − α) atan(d / (2√N)) + α atan((d − c) / w)]
+```
+
+Average this curve over each leaf’s margin bins. At scored endings apply it to the exact margin, including points outside the bins. A new decision computes new centers. The uniform opening teacher has no lead estimate and uses the ordinary zero-centered objective. The model’s total score weight, reported points, winners and terminal training labels stay independent of the search root.
+
+For in-training matches, set the same fields under `evaluation.utility`. Either section can be omitted to use the defaults. A saved trajectory records the search settings in `plan.utility`. The top-level `utility` controls the game objective shared with the model.
 
 ### Choose the self-play teacher
 
@@ -695,7 +726,7 @@ For example, add `"puct": { "logGrowthCoeff": 0.2, "logGrowthBase": 250 }` insid
 
 ### Self-play exploration
 
-The [runner](../src/ai/runner/decision.rs) starts every self-play search with zero visits. It evaluates every neural request, including repeated observations. By default a cheap search uses the original priors and ordinary first-play urgency. A full search, including one with reduced visits, uses the configured root FPU reduction, applies the early-to-late policy temperature, mixes in one [Dirichlet draw](../src/ai/selfplay/noise.rs) over legal actions and can force additional visits. Interactive play and paired matches keep their own move selection and subtree reuse.
+The [runner](../src/ai/runner/decision.rs) starts every self-play search with zero visits. It evaluates every neural request, including repeated observations. By default a cheap search uses the original priors and ordinary first-play urgency. A full search, including one with reduced visits, uses the configured root FPU reduction, applies the early-to-late policy temperature, mixes in one [Dirichlet draw](../src/ai/selfplay/noise.rs) over legal actions and can force additional visits. Interactive play and paired matches use their own move selection and also start a new tree after each move. Only repeated analysis of the same root and settings can accumulate visits.
 
 The trainer and native `selfplay` accept the same flags below. The last column gives [shared defaults](../src/ai/selfplay/defaults.json). An omitted field in `search.exploration` takes its default.
 
@@ -901,9 +932,9 @@ The PDF loss uses cross-entropy. The CDF loss sums squared cumulative probabilit
 
 #### Utility error from margin bins
 
-Boards subtracts the full point totals before binning. Search averages the [static score term](#game-utility) over the predicted margin bins. That sum is exact for the discrete distribution. Encoding a real margin introduces two approximations, even if the network predicts the target perfectly.
+Boards subtracts the full point totals before binning. Search averages the [score curve](#score-center) over the predicted margin bins. That sum is exact for the discrete distribution. Encoding a real margin introduces two approximations, even if the network predicts the target perfectly.
 
-The examples below use two seats, 13×13, the default utility weights and a model with `nBound = 169`. The default radius of 229 gives 458 bins.
+The examples below use two seats, 13×13, the default utility weights, disabled score centering and a model with `nBound = 169`. The default radius of 229 gives 458 bins.
 
 - **Interpolation in points.** A margin of +7.25 puts 25% of the target on +6.5 and 75% on +7.5. This preserves the mean margin. Averaging the two bins’ arctangents gives a utility about 0.000021 lower than using +7.25 directly. A tie splits evenly between −0.5 and +0.5, so the two terms cancel exactly.
 - **Clipping at the endpoints.** Margins outside [−228.5, +228.5] go entirely into the nearest end bin. A +300 win receives the same target as +228.5, reducing the winner’s projected utility by about 0.00855. The clipping error alone is at most 0.0361 per seat in this example, even for arbitrarily large margins.
@@ -1139,7 +1170,7 @@ CUDA_VISIBLE_DEVICES=0,1 "$runner" match \
 
 The [benchmark configuration](go-benchmark.json) fixes a 9×9 board, area scoring, zero komi, situational superko and no suicide. For another size, copy the file, change `board.source` to a supported square such as `rectB(13, 13);`, and use that file for both `--config` and `--audit`. The runner requires ordinary two-player Go with voluntary passes, no placement or ply limits and a komi difference from −400 to 400 in half-point increments. It rejects incompatible rules and KataGo warnings about substitutions.
 
-Boards draws 32 four-ply openings and plays each twice with colors reversed. Boards enforces legality and scores both games. Each side gets the same visit budget per searched move. KataGo needs at least two visits to rank a move. Boards can reuse its search tree. KataGo analyzes the whole played line and returns its first-ranked move. Equal visit counts need not take equal time.
+Boards draws 32 four-ply openings and plays each twice with colors reversed. Boards enforces legality and scores both games. Each side gets the same visit budget per searched move. KataGo needs at least two visits to rank a move. Boards starts a fresh search for each move. KataGo analyzes the whole played line and returns its first-ranked move. Equal visit counts need not take equal time.
 
 Up to 64 games can advance concurrently. Boards batches its own predictions on GPU 0. A single [KataGo process](katago-analysis.cfg) on GPU 1 handles one search per active game, with one search thread per position. `--batch-size` caps both engines’ neural batches. For a timed match, replace `--visits 256` with `--ms` and a millisecond budget. Timed matches use one game per worker. `--inference-timeout-ms` limits a single model load, Boards inference batch or KataGo query.
 

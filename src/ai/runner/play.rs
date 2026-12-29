@@ -2,7 +2,6 @@
 //! boundary it can give up its current model and resume on the same thread.
 use super::{
     branch,
-    decision::Strategy,
     driver::Round,
     record::{Decision, Event, MoveTrace, Record},
     sources::{Opening, Setup},
@@ -10,11 +9,11 @@ use super::{
     weighting::Candidates,
 };
 use crate::{
-    ai::{Evaluate, Registry, Utility},
+    ai::{Evaluate, Projection, Registry, Utility},
     event::RuleEvent,
     game::{Position, Sampler, Status},
     sampling::ChanceTable,
-    GameOperation, Id, Result,
+    GameOperation, Result,
 };
 
 /// The worker retains only unfinished games between collections.
@@ -143,7 +142,10 @@ impl<G: Evaluate> State<G> {
     fn finish(self, record: &mut Record) -> Result<()> {
         let p = &self.position;
         let result = p.result.as_ref().ok_or("Incomplete game.")?;
-        let estimate = self.utility.terminal(&self.game, p, result);
+        let estimate = self
+            .utility
+            .base(&self.game)
+            .terminal(&self.game, p, result);
         let terminal = self.game.terminal_data(p);
         record.result = Some(result.clone());
         record.utility = self.utility.settings();
@@ -164,19 +166,16 @@ impl<G: Evaluate> State<G> {
         let game = &self.game;
         let position = &mut self.position;
         let streams = &self.streams;
-        let training = !record.plan.paired();
         let (mut strategies, teachers) = round
             .players
             .iter()
-            .map(|player| player.bind(game, &self.registry, &self.utility, training))
+            .map(|player| player.bind(game, &self.registry, &self.utility, &record.plan))
             .collect::<Result<(Vec<_>, Vec<_>)>>()?;
         // As in Goes, a saved game names the model that finished it.
         record.teachers = teachers;
         let finish = game.info().finish();
         loop {
             let node = record.events.len();
-            let id = Id::from(node);
-            let next_id = Id::from(node + 1);
             let (choice, decision) = match game.status(position) {
                 Status::Terminal { .. } => return Ok(true),
                 Status::Decision { .. } if round.stopping() => return Ok(false),
@@ -187,9 +186,6 @@ impl<G: Evaluate> State<G> {
                     let table = ChanceTable::new(outcomes)?;
                     let outcome = table.ids()[table.draw(&mut self.chance_rng)].clone();
                     *position = game.resolve(position, &outcome)?;
-                    for tree in strategies.iter_mut().filter_map(Strategy::tree) {
-                        tree.resolved(id, next_id, &outcome);
-                    }
                     record.events.push(Event {
                         rule: RuleEvent::Chance { outcome },
                         trace: None,
@@ -223,9 +219,6 @@ impl<G: Evaluate> State<G> {
                 &choice
             };
             let next = game.play(position, played)?;
-            for tree in strategies.iter_mut().filter_map(Strategy::tree) {
-                tree.played(id, next_id, played, finish);
-            }
             record.events.push(Event {
                 rule: RuleEvent::Move {
                     actor: position.actor,

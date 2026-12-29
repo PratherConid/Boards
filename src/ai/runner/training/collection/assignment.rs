@@ -48,22 +48,22 @@ impl Assignment {
                     "Interrupted collection does not match the next tasks and teacher.".into(),
                 );
             }
-            SearchPlan::SelfPlay(record.plan).validate()?;
+            record.plan.validate()?;
             return Ok(record);
         }
         let search = &run.settings.search;
         let mut continuing: Vec<Continuing> = Vec::new();
         // Normally every game has the same plan. An interrupted round may
         // still be finishing its saved plan after a CLI budget override.
-        for (&index, &plan) in parked {
+        for (&index, plan) in parked {
             let SearchPlan::SelfPlay(plan) = plan else {
                 return Err("A paired match cannot span training rounds.".into());
             };
-            if let Some(group) = continuing.iter_mut().find(|g| g.plan == plan) {
+            if let Some(group) = continuing.iter_mut().find(|g| &g.plan == plan) {
                 group.indices.insert(index);
             } else {
                 continuing.push(Continuing {
-                    plan,
+                    plan: plan.clone(),
                     indices: [index].into(),
                 });
             }
@@ -73,7 +73,7 @@ impl Assignment {
             iteration: work.number,
             start_index: start,
             games: search.games,
-            plan: search.plan,
+            plan: search.plan.clone(),
             teacher: teacher.binding.clone(),
             teacher_policy: search.teacher_policy,
             teacher_iteration: teacher.iteration,
@@ -84,15 +84,14 @@ impl Assignment {
         Ok(assignment)
     }
 
-    pub fn plan_for(&self, index: usize) -> Option<SearchPlan> {
-        let plan = if index >= self.start_index {
-            self.plan
+    pub fn plan_for(&self, index: usize) -> Option<&SelfPlay> {
+        if index >= self.start_index {
+            Some(&self.plan)
         } else {
             self.continuing
                 .iter()
-                .find(|g| g.indices.contains(&index))?
-                .plan
-        };
-        Some(SearchPlan::SelfPlay(plan))
+                .find(|g| g.indices.contains(&index))
+                .map(|g| &g.plan)
+        }
     }
 }

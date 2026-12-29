@@ -115,9 +115,10 @@ impl Options {
         for source in self.pool.sources() {
             let game = source.game()?;
             crate::ai::utility::resolve(game, &self.utility)?;
+            crate::ai::utility::resolve_search(game, self.plan.utility())?;
             for player in self.players() {
                 if let PlayerSpec::External(program) = player {
-                    program.validate(game, self.plan)?;
+                    program.validate(game, &self.plan)?;
                 }
             }
         }

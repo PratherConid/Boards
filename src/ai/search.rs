@@ -1,13 +1,13 @@
 mod root;
 use super::{
     scorer::Scorer,
-    tree::{Branch, Node},
-    Evaluate, Puct,
+    tree::{Branch, Decision, Node},
+    utility::{RootProjection, SearchSettings},
+    Evaluate, Puct, Utility,
 };
 use crate::{
     game::{Position, Status},
-    moves::Choice,
-    Id, Result,
+    Result,
 };
 pub(super) use root::{Rollouts, RootPolicy};
 use std::rc::Rc;
@@ -16,59 +16,56 @@ use std::rc::Rc;
 /// Each batch owns its simulated positions, including any resources the
 /// game attaches to them. Only search statistics survive across batches.
 #[derive(Default)]
-pub struct Search {
+pub struct Tree {
     pub(super) puct: Puct,
     pub(super) nodes: Vec<Node>,
     pub(super) ownership: Option<super::report::Ownership>,
     pub(super) prefix: Vec<usize>,
-    position: Id,
 }
 
-impl Search {
-    pub fn observe_ownership(&mut self, enabled: bool) {
-        self.ownership = enabled.then(Default::default);
-    }
-
-    pub fn clear(&mut self) {
-        self.nodes.clear();
-        self.prefix.clear();
-        self.ownership = None;
-    }
-
+impl Tree {
     pub fn visits(&self) -> u32 {
-        self.nodes.first().map_or(0, |root| root.visits)
+        self.nodes[0].visits
     }
+}
 
-    pub async fn start<G: Evaluate>(
-        &mut self,
+/// One immutable projection for every backup at this root. Only interactive
+/// analysis may extend the same search with another visit budget.
+pub struct Search<G: Evaluate> {
+    pub tree: Tree,
+    projection: RootProjection<G>,
+}
+
+impl<G: Evaluate> Search<G> {
+    pub async fn start(
         game: &G,
-        id: Id,
         root: &Position<G::State>,
-        prefix: &[usize],
+        prefix: Vec<usize>,
         puct: Puct,
+        settings: &SearchSettings<G>,
         evaluator: &mut Scorer<G>,
-    ) -> Result<()> {
-        if self.position != id || self.prefix != prefix || self.puct != puct {
-            self.clear();
-        }
-        if self.nodes.is_empty() {
-            if !matches!(game.status(root), Status::Decision { .. }) {
-                return Err("Select a playable position for analysis.".into());
-            }
-            self.position = id;
-            self.puct = puct;
-            self.prefix = prefix.to_vec();
-            self.nodes
-                .push(Node::expand(game, root, prefix, evaluator).await?);
-        }
-        self.nodes[0]
-            .materialize(game, root, prefix, evaluator)
-            .await
+    ) -> Result<Self> {
+        let Status::Decision { actor } = game.status(root) else {
+            return Err("Select a playable position for analysis.".into());
+        };
+        let need = evaluator.utility.needs_root_forecast(game, settings);
+        let decision = Decision::evaluate(game, root, &prefix, evaluator, need).await?;
+        let projection = evaluator
+            .utility
+            .prepare(game, settings, &decision.forecast)?;
+        let node = decision.project(game, root, actor.index(), &projection)?;
+        let tree = Tree {
+            puct,
+            nodes: vec![node],
+            ownership: None,
+            prefix,
+        };
+        Ok(Self { tree, projection })
     }
 
     /// Bound the number of simulated boards held at once. Large
     /// budgets still get all requested visits. Only the scratch data changes.
-    pub async fn run<G: Evaluate>(
+    pub async fn run(
         &mut self,
         game: &G,
         root: &Position<G::State>,
@@ -76,21 +73,21 @@ impl Search {
         evaluator: &mut Scorer<G>,
     ) -> Result<()> {
         let window = (262_144 / game.info().board.len().max(1)).max(1) as u32;
-        let initial = self.visits();
-        if self.nodes.is_empty() || rollouts.budget.visits == 0 || initial == u32::MAX {
+        let initial = self.tree.visits();
+        if rollouts.budget.visits == 0 || initial == u32::MAX {
             return Err("Invalid visit budget.".into());
         }
         loop {
-            let previous = self.visits() - initial;
+            let previous = self.tree.visits() - initial;
             let done = self
                 .run_batch(game, root, rollouts, evaluator, previous, window)
                 .await?;
-            if self.nodes.len() > window as usize {
-                for node in self.nodes.iter_mut().skip(1) {
+            if self.tree.nodes.len() > window as usize {
+                for node in self.tree.nodes.iter_mut().skip(1) {
                     node.compact();
                 }
             }
-            if done || self.visits() == u32::MAX {
+            if done || self.tree.visits() == u32::MAX {
                 return Ok(());
             }
         }
@@ -98,7 +95,7 @@ impl Search {
 
     /// One simulation always reaches at least one complete decision. Prefix
     /// nodes borrow their base board. Only Finish or a rule event advances it.
-    async fn run_batch<G: Evaluate>(
+    async fn run_batch(
         &mut self,
         game: &G,
         root: &Position<G::State>,
@@ -107,20 +104,21 @@ impl Search {
         previous: u32,
         window: u32,
     ) -> Result<bool> {
-        let mut positions = vec![None; self.nodes.len()];
+        let tree = &mut self.tree;
+        let mut positions = vec![None; tree.nodes.len()];
         positions[0] = Some(Rc::new(game.simulation_root(root)));
         let mut path = vec![];
         let mut prefix = vec![];
-        for completed in 1..=(u32::MAX - self.visits()) {
+        for completed in 1..=(u32::MAX - tree.visits()) {
             path.clear();
-            prefix.clone_from(&self.prefix);
+            prefix.clone_from(&tree.prefix);
             let mut i = 0;
-            let first = rollouts.root.select(&self.nodes, rollouts.rng, &self.puct);
+            let first = rollouts.root.select(&tree.nodes, rollouts.rng, &tree.puct);
             let mut advances = 0;
-            let mut need_prediction = self.visits() == 0;
+            let mut need_prediction = tree.visits() == 0;
             loop {
                 path.push(i);
-                let node = &self.nodes[i];
+                let node = &tree.nodes[i];
                 if need_prediction && advances == 0 && node.edges.len() > 1 {
                     rollouts.root.initial_prediction(node);
                     need_prediction = false;
@@ -128,7 +126,7 @@ impl Search {
                 let slot = if i == 0 {
                     first
                 } else {
-                    node.select(&self.nodes, rollouts.rng, &self.puct, false)
+                    node.select(&tree.nodes, rollouts.rng, &tree.puct, false)
                 };
                 let edge = &node.edges[slot];
                 let play = match &node.branch {
@@ -152,7 +150,7 @@ impl Search {
                     prefix.clear();
                 }
 
-                let child = edge.child.unwrap_or(self.nodes.len());
+                let child = edge.child.unwrap_or(tree.nodes.len());
                 if child == positions.len() || positions[child].is_none() {
                     let parent = positions[i].as_ref().unwrap();
                     let next = if let Some(choice) = play {
@@ -163,19 +161,20 @@ impl Search {
                         Rc::clone(parent)
                     };
                     if child == positions.len() {
-                        let new = Node::expand(game, &next, &prefix, evaluator).await?;
-                        self.nodes.push(new);
-                        self.nodes[i].edges[slot].child = Some(child);
+                        let new =
+                            Node::expand(game, &next, &prefix, evaluator, &self.projection).await?;
+                        tree.nodes.push(new);
+                        tree.nodes[i].edges[slot].child = Some(child);
                         positions.push(Some(next));
                     } else {
                         positions[child] = Some(next);
                     }
                 }
                 i = child;
-                self.nodes[i]
+                tree.nodes[i]
                     .materialize(game, positions[i].as_ref().unwrap(), &prefix, evaluator)
                     .await?;
-                let next = &self.nodes[i];
+                let next = &tree.nodes[i];
                 // A forced continuation costs no policy evaluation. Bound the
                 // length of forced runs in variants that can retry forever.
                 if matches!(next.branch, Branch::Terminal { .. })
@@ -187,14 +186,14 @@ impl Search {
                     break;
                 }
             }
-            if let Some(stats) = &mut self.ownership {
+            if let Some(stats) = &mut tree.ownership {
                 if let Some(colors) = game.ownership(positions[i].as_ref().unwrap()) {
                     stats.record(colors);
                 }
             }
-            // Expansion and promotion both place each parent before its
+            // Expansion places each parent before its
             // children. Borrow the leaf's predictions throughout backup.
-            let (ancestors, leaves) = self.nodes.split_at_mut(i);
+            let (ancestors, leaves) = tree.nodes.split_at_mut(i);
             let leaf = &mut leaves[0];
             leaf.visits += 1;
             rollouts.root.observe(first, &leaf.estimate.utilities);
@@ -209,67 +208,5 @@ impl Search {
             }
         }
         Ok(true)
-    }
-
-    pub fn played(&mut self, from: Id, to: Id, choice: &Choice, finish: usize) {
-        if self.nodes.is_empty() {
-            return;
-        }
-        let mut target = None;
-        if from == self.position {
-            if let Branch::Automatic(forced) = &self.nodes[0].branch {
-                if forced.r#move == choice.r#move {
-                    target = self.nodes[0].edges[0].child;
-                }
-            } else {
-                self.paths(0, finish, |candidate, child, _| {
-                    if candidate.r#move == choice.r#move
-                        && target.is_none_or(|i| self.nodes[child].visits > self.nodes[i].visits)
-                    {
-                        target = Some(child);
-                    }
-                });
-            }
-        }
-        match target {
-            Some(index) => self.promote(index, to),
-            None => self.clear(),
-        }
-    }
-
-    pub fn resolved(&mut self, from: Id, to: Id, outcome: &str) {
-        let target = self.nodes.first().and_then(|node| {
-            let Branch::Chance(table) = &node.branch else {
-                return None;
-            };
-            node.edges[table.ids().iter().position(|id| id == outcome)?].child
-        });
-        if let Some(child) = target.filter(|_| self.position == from) {
-            self.promote(child, to);
-        } else {
-            self.clear();
-        }
-    }
-
-    /// Compact the reachable subtree. Each node has exactly one parent.
-    fn promote(&mut self, root: usize, to: Id) {
-        let mut old = std::mem::take(&mut self.nodes)
-            .into_iter()
-            .map(Some)
-            .collect::<Vec<_>>();
-        self.nodes.push(old[root].take().unwrap());
-        self.position = to;
-        self.prefix.clear();
-        self.ownership = None;
-        let mut i = 0;
-        while i < self.nodes.len() {
-            for j in 0..self.nodes[i].edges.len() {
-                if let Some(child) = self.nodes[i].edges[j].child {
-                    self.nodes[i].edges[j].child = Some(self.nodes.len());
-                    self.nodes.push(old[child].take().unwrap());
-                }
-            }
-            i += 1;
-        }
     }
 }

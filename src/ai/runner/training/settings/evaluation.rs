@@ -13,6 +13,7 @@ pub struct Evaluation {
     pub reuse_openings: bool,
     pub visits: u32,
     pub puct: Puct,
+    pub utility: crate::ai::utility::Options,
     pub ms: Option<u64>,
     pub opponents: BTreeMap<String, f64>,
     pub incumbent: f64,
@@ -28,6 +29,7 @@ impl Evaluation {
                 opening: self.opening,
                 budget,
                 puct: self.puct,
+                utility: self.utility.clone(),
             })
     }
 

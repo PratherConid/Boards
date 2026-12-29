@@ -51,13 +51,13 @@ pub fn event_counts(game: &Record) -> BTreeMap<String, usize> {
         match event.decision() {
             Some(Decision::Search {
                 full,
-                added,
+                visits,
                 copies,
                 ..
             }) => {
                 if *full {
                     add("full");
-                    if matches!(game.plan, SearchPlan::SelfPlay(plan) if *added < plan.visits) {
+                    if matches!(&game.plan, SearchPlan::SelfPlay(plan) if *visits < plan.visits) {
                         add("reduced");
                     }
                     if *copies == 0 {

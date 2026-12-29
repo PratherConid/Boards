@@ -13,7 +13,7 @@ use serde_json::json;
 
 #[test]
 fn go_compares_every_pair_and_preserves_known_resignations() {
-    use super::{Forecast, ScoreForecast, Utility};
+    use super::{Forecast, Projection, ScoreForecast, Utility};
     use crate::{
         go::{Go, GoUtility},
         quantum::Quantum,
@@ -30,16 +30,35 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
     let p = go
         .play(&go.initial().unwrap(), &crate::moves::Choice::pass())
         .unwrap();
-    let result = objective.terminal(&go, &p, p.result.as_ref().unwrap());
+    let result = objective
+        .base(&go)
+        .terminal(&go, &p, p.result.as_ref().unwrap());
     let margin = |gap: f64| std::f64::consts::FRAC_2_PI * (gap / 6.).atan();
     let expected = ((2. + (margin(1.) + margin(2.)) / 2.) / 3.) as f32;
     assert_eq!(result.utilities, [0., -expected, expected]);
     assert_eq!(result.scores, Some(vec![1., 0., 2.]));
+    // Freeze a separate center per pair. All three terminal margins
+    // coincide with their centers, leaving only the rank contribution.
+    let root = Forecast {
+        pairwise_ahead: vec![],
+        scores: ScoreForecast::Position(vec![2., 0., 4.]),
+    };
+    let settings = crate::go::GoSearchUtility {
+        dynamic_score_fraction: 1.,
+        dynamic_center_zero_weight: 0.5,
+        dynamic_center_scale: 1.,
+    };
+    let centered = objective.prepare(&go, &settings, &root).unwrap();
+    let centered = centered.terminal(&go, &p, p.result.as_ref().unwrap());
+    assert_eq!(centered.utilities, [0., -2. / 3., 2. / 3.]);
+    assert_eq!(centered.scores, result.scores);
     let doubled = GoUtility {
-        static_utility_multiplier: 2.,
+        score_utility_multiplier: 2.,
         ..Default::default()
     };
-    let strong = doubled.terminal(&go, &p, p.result.as_ref().unwrap());
+    let strong = doubled
+        .base(&go)
+        .terminal(&go, &p, p.result.as_ref().unwrap());
     let expected = ((2. + margin(1.) + margin(2.)) / 4.) as f32;
     assert_eq!(strong.utilities, [0., -expected, expected]);
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
@@ -50,16 +69,18 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
     // Seat 2 is out despite the evaluator predicting it wins both pairs.
     let values = vec![0.6, 0.2, 0.2, 0., 0., 1., 0., 0., 1.];
     let rank_only = GoUtility {
-        static_utility_multiplier: 0.,
+        score_utility_multiplier: 0.,
         ..Default::default()
     };
     let estimate = rank_only
+        .base(&q)
         .project(&q, &p, Forecast::pairs(values.clone()))
         .unwrap();
     for (u, expected) in estimate.utilities.iter().zip([0.7, 0.3, -1.]) {
         assert!((u - expected).abs() < 1e-6);
     }
     let estimate = objective
+        .base(&q)
         .project(
             &q,
             &p,
@@ -68,7 +89,7 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
                 scores: ScoreForecast::Predicted {
                     points: vec![1., 99., 50.],
                     // Symmetric for seats 0 and 1. Resignation settles the other pairs.
-                    pairwise_values: vec![0., -1., -1.],
+                    margins: vec![0.5, 0.5, 1., 0., 1., 0.],
                 },
             },
         )
@@ -83,14 +104,17 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
     assert_eq!(estimate.scores, Some(vec![1., 99., 50.]));
     let p = q.timeout(&p, 0).unwrap();
     let end = p.result.as_ref().unwrap();
-    let result = objective.terminal(&q, &p, end);
+    let result = objective.base(&q).terminal(&q, &p, end);
     assert!(result.scores.is_none());
     assert_eq!(result.utilities, [-1. / 3., 2. / 3., -1. / 3.]);
     let ordered = GoUtility {
         punish_early_resign: true,
         ..rank_only
     };
-    assert_eq!(ordered.terminal(&q, &p, end).utilities, [0., 1., -1.]);
+    assert_eq!(
+        ordered.base(&q).terminal(&q, &p, end).utilities,
+        [0., 1., -1.]
+    );
 }
 
 #[test]
@@ -98,11 +122,26 @@ fn analysis_reuses_only_the_same_resolved_utility() {
     let mut session = crate::Session::default();
     let mut send = |x: serde_json::Value| session.execute(&x.to_string());
     let info = send(json!({"op":"init","config":{"game":"quantum-go","players":3}})).unwrap();
+    assert_eq!(info["searchControl"], "scoreCenter");
     let mut start = json!({"op":"analyze","position":info["root"]["handle"],"seed":7,"visits":3});
     assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 0);
     start["utility"] = json!({"punishEarlyResign":false});
     assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 3);
     start["utility"] = json!({"punishEarlyResign":true});
+    assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 0);
+    start["searchUtility"] = json!({"dynamicScoreFraction":0.75});
+    assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 0);
+    start["searchUtility"]["dynamicCenterScale"] = json!(0.75);
+    assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 3);
+    for bad in [
+        json!({"dynamicScoreFraction":1.1}),
+        json!({"dynamicCenterZeroWeight":-0.1}),
+        json!({"dynamicCenterScale":0}),
+    ] {
+        start["searchUtility"] = bad;
+        assert!(send(start.clone()).is_err());
+    }
+    start["searchUtility"] = json!({});
     assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 0);
     start["utility"] = json!({"unknown":true});
     assert!(send(start).is_err());
@@ -227,7 +266,6 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
         Task::new(|port| async move {
             let game = Hex::new(&json!({"size": 11, "swap": true})).unwrap();
             let position = game.initial().unwrap();
-            let mut tree = Search::default();
             let registry = Registry::new(&game).unwrap();
 
             let mut evaluator = registry
@@ -236,45 +274,43 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
                 .prepare(&game, None)?
                 .scorer(&game, Some(port), Default::default())?;
             let mut rng = Sampler(1350);
-            tree.start(
+            let mut search = Search::start(
                 &game,
-                0usize.into(),
                 &position,
-                &[],
+                vec![],
                 super::Puct::PLAY,
+                &Default::default(),
                 &mut evaluator,
             )
             .await?;
             if compact {
-                tree.run(
-                    &game,
-                    &position,
-                    &mut Rollouts::new(Budget::new(120, None), &mut rng),
-                    &mut evaluator,
-                )
-                .await?;
-                for node in &mut tree.nodes {
+                search
+                    .run(
+                        &game,
+                        &position,
+                        &mut Rollouts::new(Budget::new(120, None), &mut rng),
+                        &mut evaluator,
+                    )
+                    .await?;
+                for node in search.tree.nodes.iter_mut().skip(1) {
                     node.compact();
                 }
-                assert!(tree.nodes[0].edges.len() < 121);
-                tree.start(
+                assert!(search.tree.nodes[1..]
+                    .iter()
+                    .any(|n| matches!(n.branch, Branch::Decision { sparse: true, .. })));
+            }
+            search
+                .run(
                     &game,
-                    0usize.into(),
                     &position,
-                    &[],
-                    super::Puct::PLAY,
+                    &mut Rollouts::new(
+                        Budget::new(if compact { 120 } else { 240 }, None),
+                        &mut rng,
+                    ),
                     &mut evaluator,
                 )
                 .await?;
-            }
-            tree.run(
-                &game,
-                &position,
-                &mut Rollouts::new(Budget::new(if compact { 120 } else { 240 }, None), &mut rng),
-                &mut evaluator,
-            )
-            .await?;
-            Ok(json!(tree.report(&game, &position, 0)?))
+            Ok(json!(search.tree.report(&game, &position, 0)?))
         })
         .without_inference()
         .unwrap()

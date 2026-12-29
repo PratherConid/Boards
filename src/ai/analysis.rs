@@ -32,23 +32,31 @@ pub struct Settings {
     ownership: bool,
     #[serde(default)]
     utility: super::utility::Options,
+    #[serde(default)]
+    search_utility: super::utility::Options,
 }
 
-type Job = Task<'static, (Search, Value)>;
+struct Active<G: Evaluate> {
+    position: Id,
+    objective: G::Utility,
+    settings: super::utility::SearchSettings<G>,
+    search: Search<G>,
+}
 
-struct Pending {
-    task: Job,
+type Job<G> = Task<'static, (Active<G>, Value)>;
+
+struct Pending<G: Evaluate> {
+    task: Job<G>,
     request: Request,
     ticket: Id,
 }
 
 pub struct Analysis<G: Evaluate> {
-    pub tree: Search,
+    active: Option<Active<G>>,
     pub registry: Registry<G>,
     binding: Binding<G>,
-    builtin_utility: G::Utility,
     cache: Cache,
-    pending: Option<Pending>,
+    pending: Option<Pending<G>>,
 }
 
 impl<G: Evaluate> Analysis<G> {
@@ -56,9 +64,8 @@ impl<G: Evaluate> Analysis<G> {
         let registry = Registry::new(game)?;
         Ok(Self {
             binding: registry.get(registry.default_id())?.prepare(game, None)?,
-            builtin_utility: G::Utility::default(),
             registry,
-            tree: Search::default(),
+            active: None,
             cache: Cache::new(0),
             pending: None,
         })
@@ -69,8 +76,14 @@ impl<G: Evaluate> Analysis<G> {
         let model = spec.map(ModelSpec::read).transpose()?;
         self.binding = entry.prepare(game, model.as_ref())?;
         self.cache = Cache::new(16 << 20);
-        self.tree.clear();
+        self.clear();
         Ok(())
+    }
+
+    /// A different root invalidates the tree and its projection together.
+    /// Raw network predictions remain valid for the selected model.
+    pub fn clear(&mut self) {
+        self.active = None;
     }
 
     pub fn waiting(&self) -> bool {
@@ -92,46 +105,60 @@ impl<G: Evaluate> Analysis<G> {
         let prefix = Id::checked_offsets(&settings.actions, game.info().finish() + 1)
             .ok_or("Invalid action ID.")?;
         settings.puct.validate()?;
-        let mut reset = settings.reset;
-        match &self.binding {
-            Binding::Builtin { .. } => {
-                let utility = G::Utility::read(&settings.utility)?;
-                reset |= utility != self.builtin_utility;
-                self.builtin_utility = utility;
-            }
-            Binding::Neural { .. } if !settings.utility.is_empty() => {
-                return Err("Neural search uses the utility settings saved in the model.".into());
-            }
-            Binding::Neural { .. } => {}
+        if matches!(self.binding, Binding::Neural { .. }) && !settings.utility.is_empty() {
+            return Err("Neural search uses the utility settings saved in the model.".into());
         }
-        let mut tree = std::mem::take(&mut self.tree);
-        if reset {
-            tree.clear();
-        }
+        let builtin = G::Utility::read(&settings.utility)?;
+        let utility = G::Utility::read_search(&settings.search_utility)?;
+        let previous = self.active.take();
         // Binding owns the prepared evaluator. No references to the registry
         // or the host session can escape into the suspended future.
         let job = Job::new(|port| {
-            let evaluator = self
-                .binding
-                .scorer(&game, Some(port), self.builtin_utility.clone());
+            let evaluator = self.binding.scorer(&game, Some(port), builtin);
             async move {
                 let mut evaluator = evaluator?;
+                let previous = previous.filter(|active| {
+                    let tree = &active.search.tree;
+                    !settings.reset
+                        && active.position == id
+                        && tree.prefix == prefix
+                        && active.objective == evaluator.utility
+                        && tree.puct == settings.puct
+                        && active.settings == utility
+                });
                 let p = &position;
                 let mut rng = Sampler(settings.seed.into());
                 let budget = Budget::new(settings.visits, settings.time_ms);
-                tree.start(&*game, id, p, &prefix, settings.puct, &mut evaluator)
+                let mut active = match previous {
+                    Some(active) => active,
+                    None => Active {
+                        position: id,
+                        objective: evaluator.utility.clone(),
+                        search: Search::start(
+                            &*game,
+                            p,
+                            prefix,
+                            settings.puct,
+                            &utility,
+                            &mut evaluator,
+                        )
+                        .await?,
+                        settings: utility,
+                    },
+                };
+                active.search.tree.ownership = settings.ownership.then(Default::default);
+                let reused = active.search.tree.visits();
+                active
+                    .search
+                    .run(
+                        &*game,
+                        p,
+                        &mut Rollouts::new(budget, &mut rng),
+                        &mut evaluator,
+                    )
                     .await?;
-                tree.observe_ownership(settings.ownership);
-                let reused = tree.visits();
-                tree.run(
-                    &*game,
-                    p,
-                    &mut Rollouts::new(budget, &mut rng),
-                    &mut evaluator,
-                )
-                .await?;
-                let report = json!(tree.report(&*game, p, reused)?);
-                Ok((tree, report))
+                let report = json!(active.search.tree.report(&*game, p, reused)?);
+                Ok((active, report))
             }
         });
         self.drive(job, ticket)
@@ -151,11 +178,11 @@ impl<G: Evaluate> Analysis<G> {
         self.drive(task, next)
     }
 
-    fn drive(&mut self, mut task: Job, ticket: Id) -> Result<Value> {
+    fn drive(&mut self, mut task: Job<G>, ticket: Id) -> Result<Value> {
         loop {
             match task.advance()? {
-                Step::Done((tree, result)) => {
-                    self.tree = tree;
+                Step::Done((active, result)) => {
+                    self.active = Some(active);
                     return Ok(result);
                 }
                 Step::Evaluate(request) => {

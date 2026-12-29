@@ -3,6 +3,7 @@ import type { EvaluatorInfo } from "../core/rules.js";
 import type { AlgorithmCapabilities } from "./capabilities.js";
 import type { ExternalId } from "./external.js";
 import { describeExternal, externalAlgorithm, externalIssue, isExternalEngine } from "./external-settings.js";
+import { readSearchUtility } from "../games/go/search-utility.js";
 import { readPuct } from "./puct.js";
 import type {
   AlgorithmId, AvailableEvaluator, EngineHost, EngineOptions, EngineSettings, EngineStatus, ExternalEngines, SamplingId, Selection,
@@ -84,7 +85,9 @@ function readMcts(settings: Input, host: EngineHost, available?: EngineOptions):
     throw new Error("Temperature must be a finite nonnegative number.");
   }
   const puct = readPuct(settings.puct);
-  return { algorithm: "mcts", visits, evaluator, ...(checkpointId && { checkpointId }), temperature, ...(puct && { puct }) };
+  const searchUtility = readSearchUtility(settings.searchUtility, available?.searchControl);
+  return { algorithm: "mcts", visits, evaluator, ...(checkpointId && { checkpointId }), temperature, ...(puct && { puct }),
+    ...(searchUtility && { searchUtility }) };
 }
 
 /** Only algorithms that use Boards models participate in checkpoint transfer. */
@@ -117,7 +120,8 @@ export function externalFallback(evaluators: readonly EvaluatorInfo[], engine: E
 export function effectiveEngine(engine: EngineSettings, available: EngineOptions): EngineSettings {
   if (isExternalEngine(engine) && externalIssue(engine, available)) return externalFallback(available.evaluators, engine);
   if (engine.algorithm === "mcts" && !supports(available.evaluators, engine)) {
-    return { ...builtInSearch(available.evaluators, engine.visits, engine.temperature), ...(engine.puct && { puct: engine.puct }) };
+    return { ...builtInSearch(available.evaluators, engine.visits, engine.temperature), ...(engine.puct && { puct: engine.puct }),
+      ...(engine.searchUtility && { searchUtility: engine.searchUtility }) };
   }
   return engine;
 }

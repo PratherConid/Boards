@@ -2,7 +2,10 @@
 //! the run's settings, including during a resume without the original config.
 use super::{
     runner::{
-        cli::{fields, ExplorationArgs, GeneratorArgs, PuctArgs, SamplingArgs, UtilityArgs},
+        cli::{
+            fields, ExplorationArgs, GeneratorArgs, PuctArgs, SamplingArgs, SearchUtilityArgs,
+            UtilityArgs,
+        },
         encoding::GoInputs,
         learner::{Optimizer, ValueTargets},
         runtime::Runtime,
@@ -57,6 +60,8 @@ pub struct Args {
     search: Option<SearchArgs>,
     #[command(flatten)]
     puct: Option<PuctArgs>,
+    #[command(flatten)]
+    search_utility: Option<SearchUtilityArgs>,
     #[command(flatten)]
     exploration: Option<ExplorationArgs>,
     #[command(flatten)]
@@ -229,6 +234,7 @@ impl Args {
             && (self.iterations.get() != 1
                 || self.search.is_some()
                 || self.puct.is_some()
+                || self.search_utility.is_some()
                 || self.exploration.is_some()
                 || self.sampling.is_some()
                 || self.replay.is_some())
@@ -264,6 +270,7 @@ impl Args {
         apply_group(settings, "encoderOptions", &self.inputs)?;
         apply_group(settings, "utility", &self.utility)?;
         apply_group(settings, "search", &self.search)?;
+        apply_group(&mut settings["search"], "utility", &self.search_utility)?;
         apply_group(&mut settings["search"], "puct", &self.puct)?;
         apply_group(&mut settings["search"], "exploration", &self.exploration)?;
         apply_group(&mut settings["search"], "sampling", &self.sampling)?;

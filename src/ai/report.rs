@@ -1,4 +1,4 @@
-use super::{tree::Branch, utility::merge_scores, Evaluate, Search};
+use super::{tree::Branch, utility::merge_scores, Evaluate, Tree};
 use crate::{game::Position, moves::Choice, Id, Result};
 use serde::Serialize;
 use std::collections::BTreeMap;
@@ -98,7 +98,7 @@ pub struct Analysis {
     pub line: Vec<Step>,
 }
 
-impl Search {
+impl Tree {
     /// Preserve selection order even when the structured move describes
     /// an unordered group of sites. Siblings reuse a single path buffer.
     pub(super) fn paths<'a>(
@@ -186,7 +186,7 @@ impl Search {
         };
         let candidates = self.ranked(0, finish, actor);
         if candidates.is_empty() {
-            return Err("Search did not complete a decision.".into());
+            return Err("Tree did not complete a decision.".into());
         }
         Ok(candidates)
     }

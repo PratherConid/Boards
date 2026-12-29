@@ -13,7 +13,7 @@ pub(super) struct Turn {
 
 impl Record {
     pub(super) fn turn(&self, node: usize, full: bool) -> Result<Turn> {
-        let SearchPlan::SelfPlay(plan) = self.plan else {
+        let SearchPlan::SelfPlay(plan) = &self.plan else {
             if !full {
                 return Err("A match cannot use a cheap search.".into());
             }

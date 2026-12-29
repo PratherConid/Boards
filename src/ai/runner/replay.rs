@@ -9,7 +9,7 @@ use super::{
 };
 use crate::ai::{targets::NetworkHeads, tensors::StaticInputs};
 use crate::{
-    ai::{BoundEncoder, Contract, Evaluate, ModelSpec, Registry, Utility},
+    ai::{BoundEncoder, Contract, Evaluate, ModelSpec, Projection, Registry, Utility},
     GameOperation, Result,
 };
 use serde_json::json;
@@ -130,6 +130,7 @@ impl GameOperation for Replay<'_> {
         };
         let encoding = self.bound_encoder(&game, &registry)?.zip(heads);
         let utility = G::Utility::read(&r.utility)?;
+        G::Utility::read_search(r.plan.utility())?;
         if r.utility != utility.settings() {
             return Err("Incomplete game utility settings.".into());
         }
@@ -172,7 +173,7 @@ impl GameOperation for Replay<'_> {
         }
         audit.finish()?;
         let result = p.result.as_ref().ok_or("Unfinished record.")?;
-        let terminal = utility.terminal(&game, &p, result);
+        let terminal = utility.base(&game).terminal(&game, &p, result);
         let labels = game.terminal_data(&p);
         if r.plies != p.ply
             || r.result.as_ref() != Some(result)

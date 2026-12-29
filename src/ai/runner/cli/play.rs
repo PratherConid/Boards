@@ -133,6 +133,24 @@ pub struct ExplorationArgs {
 }
 
 #[derive(Args, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+#[command(next_help_heading = "Search utility (Go and Quantum Go)")]
+pub struct SearchUtilityArgs {
+    /// Fraction of the score term centered on the root margin (0 to 1, default 0).
+    #[arg(long, value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dynamic_score_fraction: Option<f64>,
+    /// Proportion of the root lead to move towards zero (0 to 1, default 0.2).
+    #[arg(long, value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dynamic_center_zero_weight: Option<f64>,
+    /// Positive scale in units of sqrt(board vertices), default 0.75.
+    #[arg(long, value_name = "X")]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    dynamic_center_scale: Option<f64>,
+}
+
+#[derive(Args, serde::Serialize)]
 #[command(next_help_heading = "Game utility")]
 #[serde(rename_all = "camelCase")]
 pub struct UtilityArgs {
@@ -140,10 +158,10 @@ pub struct UtilityArgs {
     #[arg(long, num_args = 0..=1, default_missing_value = "true", require_equals = true)]
     #[serde(skip_serializing_if = "Option::is_none")]
     punish_early_resign: Option<bool>,
-    /// Go and Quantum Go. Multiply the static term's default weight of 1/(players-1).
+    /// Go and Quantum Go. Multiply the score term's default weight of 1/(players-1).
     #[arg(long, value_name = "X")]
     #[serde(skip_serializing_if = "Option::is_none")]
-    static_utility_multiplier: Option<f64>,
+    score_utility_multiplier: Option<f64>,
 }
 
 #[derive(Args)]
@@ -183,6 +201,8 @@ struct Games {
     puct: Option<PuctArgs>,
     #[command(flatten)]
     utility: UtilityArgs,
+    #[command(flatten)]
+    search_utility: SearchUtilityArgs,
 }
 
 impl Games {
@@ -269,6 +289,7 @@ impl Selfplay {
             sampling: with_overrides(Sampling::new(cheap_visits), &self.sampling)?,
             cheap_probability: self.cheap_probability,
             opening: self.opening,
+            utility: super::fields(&self.common.search_utility),
             puct: with_overrides(Puct::SELF_PLAY, &self.common.puct)?,
             exploration: with_overrides(Exploration::default(), &self.exploration)?,
         });
@@ -333,6 +354,7 @@ impl Match {
         };
         let plan = SearchPlan::PairedMatch {
             opening: self.opening,
+            utility: super::fields(&self.common.search_utility),
             puct: with_overrides(Puct::PLAY, &self.common.puct)?,
             budget: self
                 .ms

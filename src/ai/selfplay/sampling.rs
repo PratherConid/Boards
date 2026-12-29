@@ -1,7 +1,7 @@
 //! Apply temperature to complete moves, combining equivalent permutations.
 //! Then sample the actual ordered path used for conditional policy labels.
 use super::policy::Weight;
-use crate::{ai::Search, game::Sampler, moves::Choice, Id, Result};
+use crate::{ai::Tree, game::Sampler, moves::Choice, Id, Result};
 use std::collections::BTreeMap;
 
 fn draw(weights: &[f64], temperature: f64, rng: &mut Sampler) -> Result<usize> {
@@ -37,7 +37,7 @@ struct Candidate<'a> {
 }
 
 pub(super) fn choose(
-    tree: &Search,
+    tree: &Tree,
     finish: usize,
     weights: &[Weight],
     temperature: f64,

@@ -73,7 +73,9 @@ impl Round {
     /// Each worker must report back, including a worker with no live games.
     pub fn return_worker<'a>(&self, games: impl Iterator<Item = &'a Record>) {
         let mut handoff = self.handoff.lock().unwrap();
-        handoff.games.extend(games.map(|r| (r.index, r.plan)));
+        handoff
+            .games
+            .extend(games.map(|r| (r.index, r.plan.clone())));
         handoff.workers += 1;
     }
 

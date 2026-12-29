@@ -52,7 +52,7 @@ impl OutputLayout {
     }
 
     pub fn margin_width(&self) -> Result<usize> {
-        self.score_bins
+        self.margin_bins()
             .checked_mul(self.pairwise_ahead.len())
             .ok_or_else(|| "Score margin tensor is too large.".into())
     }

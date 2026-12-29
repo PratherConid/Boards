@@ -51,6 +51,8 @@ pub fn view_types() -> String {
     declarations.visit::<crate::ai::Prediction>();
     declarations.visit::<crate::ai::Puct>();
     let play_puct = serde_json::to_string(&crate::ai::Puct::PLAY).unwrap();
+    declarations.visit::<crate::go::GoSearchUtility>();
+    let go_search = serde_json::to_string(&crate::go::GoSearchUtility::default()).unwrap();
     let go_profiles = crate::go::protocol_profiles();
     let names = serde_json::to_string(&crate::chess::NAMES[1..]).unwrap();
     let base = crate::chess::program::BASE_DEFINITIONS;
@@ -66,6 +68,7 @@ import type {{ Id64 }} from "./id.js";
 import type {{ Move }} from "./move.js";
 
 export const playPuct: Puct = {play_puct};
+export const defaultGoSearchUtility: GoSearchUtility = {go_search};
 export const goProfiles = {go_profiles} as const;
 export const chessPieceNames = {names} as const;
 export const chessProgramNames = ["{base}", ...chessPieceNames] as const;

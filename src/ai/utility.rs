@@ -18,8 +18,8 @@ pub enum ScoreForecast {
     Position(Vec<f64>),
     Predicted {
         points: Vec<f64>,
-        /// Expected score contribution for each pair, before weighting.
-        pairwise_values: Vec<f64>,
+        /// Signed point distributions in pair order, before any search objective.
+        margins: Vec<f32>,
     },
 }
 
@@ -45,20 +45,67 @@ impl Forecast {
     }
 }
 
+pub type SearchSettings<G> = <<G as super::Evaluate>::Utility as Utility<G>>::SearchSettings;
+pub type RootProjection<G> = <<G as super::Evaluate>::Utility as Utility<G>>::Projection;
+
+/// The game advertises the search control that applies to this configuration.
+#[derive(Serialize)]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+#[serde(rename_all = "camelCase")]
+pub enum SearchControl {
+    ScoreCenter,
+}
+
+/// A single root fixes the utility of every visit, including terminal visits.
+pub trait Projection<G: Game> {
+    fn project(&self, game: &G, p: &Position<G::State>, forecast: Forecast) -> Result<Estimate>;
+    fn terminal(&self, game: &G, p: &Position<G::State>, result: &Outcome) -> Estimate;
+}
+
 pub trait Utility<G: Game>: Clone + Default + PartialEq + Serialize + DeserializeOwned {
+    type SearchSettings: Default + PartialEq + Serialize + DeserializeOwned;
+    type Projection: Projection<G>;
+
     fn read(options: &Options) -> Result<Self> {
         serde_json::from_value(Value::Object(options.clone()))
             .map_err(|e| format!("Invalid utility settings: {e}"))
     }
 
     fn settings(&self) -> Options {
-        let Value::Object(fields) = serde_json::json!(self) else {
-            unreachable!("Utility settings are objects")
-        };
-        fields
+        fields(self)
     }
 
-    fn project(&self, game: &G, p: &Position<G::State>, forecast: Forecast) -> Result<Estimate>;
+    fn read_search(options: &Options) -> Result<Self::SearchSettings> {
+        let settings = serde_json::from_value(Value::Object(options.clone()))
+            .map_err(|e| format!("Invalid search utility settings: {e}"))?;
+        Self::validate_settings(&settings)?;
+        Ok(settings)
+    }
+
+    fn validate_settings(_: &Self::SearchSettings) -> Result<()> {
+        Ok(())
+    }
+
+    fn search_control(_game: &G) -> Option<SearchControl> {
+        None
+    }
+
+    /// A forced root normally needs no prediction.
+    fn needs_root_forecast(&self, _game: &G, _settings: &Self::SearchSettings) -> bool {
+        false
+    }
+
+    /// Root-independent projection for final game results and training labels.
+    fn base(&self, game: &G) -> Self::Projection;
+
+    fn prepare(
+        &self,
+        game: &G,
+        _settings: &Self::SearchSettings,
+        _root: &Forecast,
+    ) -> Result<Self::Projection> {
+        Ok(self.base(game))
+    }
 
     /// A replay stores search means, not the distribution at each leaf.
     /// Validate the recorded fields without trying to reconstruct a leaf.
@@ -70,20 +117,40 @@ pub trait Utility<G: Game>: Clone + Default + PartialEq + Serialize + Deserializ
         ranks: &[f32],
         scores: Option<&[f32]>,
     ) -> Result<()>;
+}
 
-    fn terminal(&self, game: &G, p: &Position<G::State>, result: &Outcome) -> Estimate;
+/// Resolve game and search options through the same game registration.
+enum Resolve<'a> {
+    Game(&'a Options),
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    Search(&'a Options),
+}
+
+impl crate::GameKindOperation for Resolve<'_> {
+    type Output = Options;
+    fn apply<G: super::Evaluate>(self, _: fn(Value) -> Result<G>) -> Result<Options> {
+        match self {
+            Self::Game(options) => Ok(G::Utility::read(options)?.settings()),
+            #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+            Self::Search(options) => Ok(fields(&G::Utility::read_search(options)?)),
+        }
+    }
+}
+
+fn fields(settings: &impl Serialize) -> Options {
+    let Value::Object(fields) = serde_json::json!(settings) else {
+        unreachable!("Utility settings are objects")
+    };
+    fields
 }
 
 pub fn resolve(game: &str, options: &Options) -> Result<Options> {
-    struct Resolve<'a>(&'a Options);
-    impl crate::GameKindOperation for Resolve<'_> {
-        type Output = Options;
+    crate::with_game_kind(game, Resolve::Game(options))
+}
 
-        fn apply<G: super::Evaluate>(self, _: fn(Value) -> Result<G>) -> Result<Options> {
-            Ok(G::Utility::read(self.0)?.settings())
-        }
-    }
-    crate::with_game_kind(game, Resolve(options))
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub fn resolve_search(game: &str, options: &Options) -> Result<Options> {
+    crate::with_game_kind(game, Resolve::Search(options))
 }
 
 #[derive(Default)]
@@ -153,18 +220,11 @@ pub(super) fn merge_scores(
 pub struct WinLoss {}
 
 impl<G: Game> Utility<G> for WinLoss {
-    fn project(&self, game: &G, _: &Position<G::State>, forecast: Forecast) -> Result<Estimate> {
-        if !matches!(
-            forecast.scores,
-            ScoreForecast::Unscored | ScoreForecast::Neutral
-        ) {
-            return Err("Win/loss evaluation requires only pairwise predictions.".into());
-        }
-        let seats = game.info().seats.len();
-        let ranks = forecast.pairwise_ahead;
-        pairwise::validate(&ranks, pairwise::count(seats))?;
-        let utilities = pairwise::advantages(seats, &ranks);
-        Ok(Estimate::projected(utilities, ranks))
+    type SearchSettings = WinLoss;
+    type Projection = WinLoss;
+
+    fn base(&self, _: &G) -> Self {
+        self.clone()
     }
 
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
@@ -179,6 +239,22 @@ impl<G: Game> Utility<G> for WinLoss {
             return Err("Win/loss evaluation requires only pairwise predictions.".into());
         }
         pairwise::validate(ranks, pairwise::count(game.info().seats.len()))
+    }
+}
+
+impl<G: Game> Projection<G> for WinLoss {
+    fn project(&self, game: &G, _: &Position<G::State>, forecast: Forecast) -> Result<Estimate> {
+        if !matches!(
+            forecast.scores,
+            ScoreForecast::Unscored | ScoreForecast::Neutral
+        ) {
+            return Err("Win/loss evaluation requires only pairwise predictions.".into());
+        }
+        let seats = game.info().seats.len();
+        let ranks = forecast.pairwise_ahead;
+        pairwise::validate(&ranks, pairwise::count(seats))?;
+        let utilities = pairwise::advantages(seats, &ranks);
+        Ok(Estimate::projected(utilities, ranks))
     }
 
     fn terminal(&self, game: &G, _: &Position<G::State>, result: &Outcome) -> Estimate {

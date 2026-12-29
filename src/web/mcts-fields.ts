@@ -2,6 +2,8 @@ import { defaultEvaluator, mctsVisitLimit } from "../ai/settings.js";
 import { puctKeys, puctLabels } from "../ai/puct.js";
 import type { AvailableEvaluator, EngineChoice, Selection } from "../ai/types.js";
 import { playPuct, type Puct } from "../core/views.generated.js";
+import type { OpenGame } from "../games/catalog.js";
+import { scoreCenterFields } from "../games/go/web/score-center.js";
 import type { AlgorithmEditor, Field } from "./engine-fields.js";
 import { modelChoices, visitsField } from "./engine-inputs.js";
 
@@ -30,7 +32,7 @@ function puctFields(field: Field, saved?: Puct) {
   };
 }
 
-export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEditor<"mcts"> {
+export function mctsFields(field: Field, initial: EngineChoice | undefined, game: OpenGame): AlgorithmEditor<"mcts"> {
   const mcts = initial?.algorithm === "mcts" ? initial : undefined;
   const evaluator = field("Evaluator", "evaluator", document.createElement("select"));
   const checkpoint = field("Checkpoint", "checkpoint", document.createElement("select"));
@@ -42,6 +44,8 @@ export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEdito
   temperature.value = String(mcts?.temperature ?? 0);
   temperature.required = true;
   temperature.title = "0 plays the top move. 1 samples in proportion to visits.";
+  const center = game.info.searchControl === "scoreCenter"
+    ? scoreCenterFields(field.section("Score center"), mcts?.searchUtility) : undefined;
   const puct = puctFields(field.section("PUCT settings"), mcts?.puct);
 
   let host: EngineChoice["host"];
@@ -55,6 +59,7 @@ export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEdito
     checkpoint.disabled = evaluator.disabled || checkpoint.parentElement!.hidden;
     visits.disabled = temperature.disabled = evaluator.disabled;
     puct.enable(!evaluator.disabled);
+    center?.enable(!evaluator.disabled);
   }
 
   function showModels(id?: string) {
@@ -91,6 +96,6 @@ export function mctsFields(field: Field, initial?: EngineChoice): AlgorithmEdito
         || Boolean(checkpoint.value && context.serverChanged);
     },
     selection: () => ({ algorithm: "mcts", ...selection(), visits: visits.valueAsNumber,
-      temperature: temperature.valueAsNumber, puct: puct.selection() }),
+      temperature: temperature.valueAsNumber, puct: puct.selection(), searchUtility: center?.selection() }),
   };
 }
