@@ -1,6 +1,6 @@
 import { wholeMoveIssue } from "../../../ai/capabilities.js";
 import type { ExternalPosition, ExternalRunner } from "../../../ai/external.js";
-import type { EngineReport, Evaluation, ReportProgress, SearchRequest } from "../../../ai/protocol.js";
+import type { EngineReport, MoveEvaluation, ReportProgress, SearchRequest } from "../../../ai/protocol.js";
 import type { MoveChoice } from "../../../core/move.js";
 import type { UciEvaluation } from "./analysis.js";
 import { uciChoice, uciMoves } from "./moves.js";
@@ -31,7 +31,7 @@ export async function uciMove({ config, board, line, input }: ExternalPosition,
     choices.set(move, validated);
     return validated;
   }
-  function translate({ lines, ...stats }: UciEvaluation): Evaluation {
+  function translate({ lines, ...stats }: UciEvaluation): MoveEvaluation {
     const candidates = lines.flatMap(({ pv, ...estimates }) =>
       pv?.length ? [{ ...choice(pv[0]), ...estimates, pv }] : []);
     return { ...stats, candidates };

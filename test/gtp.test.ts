@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 import { WorkerGame } from "../src/ai/native.js";
 import { AnalysisCache } from "../src/ai/cache.js";
-import { engineMove } from "../src/ai/decision.js";
+import { engineMove } from "../src/ai/protocol.js";
 import { engineOptions } from "../src/ai/options.js";
 import { availableAlgorithms, describeEngine, effectiveEngine, readEngine } from "../src/ai/settings.js";
 import { pass } from "../src/core/move.js";
@@ -154,7 +154,7 @@ test("GTP extensions replay the selected branch, setup and rules and must return
     "komi 5.5", "set_position W A1", "play B J1", "play W pass",
     "kata-set-param maxVisits 8", "kata-set-param maxTime 60", "genmove B",
   ]);
-  assert.deepEqual(engineMove(await gtpMove(position, request, async () => ({ move: "PASS" })), settings), pass);
+  assert.deepEqual(engineMove(await gtpMove(position, request, async () => ({ move: "PASS" }))), pass);
   for (const reply of ["J1", "A1", "I3", "resign", "C4\nplay W D3"]) {
     await assert.rejects(gtpMove(position, request, async () => ({ move: reply })));
   }
@@ -192,7 +192,7 @@ test("GTP evaluations use the acting seat, actual grid order and declared fields
   assert.deepEqual(commands.filter(command => command.startsWith("kata-")), [
     "kata-set-param maxTime 60", "kata-search_analyze W minmoves 1 maxmoves 10 rootInfo true ownership true",
   ]);
-  assert.deepEqual(engineMove(report, settings), pass);
+  assert.deepEqual(engineMove(report), pass);
   const review = report.evaluation!;
   assert.equal(review.visits, 8);
   assert.equal(review.scoreLead, -0.5);
@@ -207,7 +207,6 @@ test("GTP evaluations use the acting seat, actual grid order and declared fields
   const key = { game, node, settings, host: "server", prefix: [], serverVersion: "a" } as const;
   cache.put(key, report);
   assert.equal(cache.get(key), review);
-  assert.equal(cache.reusable(key), undefined);
   for (const changed of [{ node: session.variation(0, placeStone(2, 1)) }, { serverVersion: "b" },
     { settings: { ...settings, modelId: "other" } }, { settings: { ...settings, visits: 9 } },
     { settings: { ...settings, gnuGoLevel: 0 } }, { settings: { ...settings, gnuGoMonteCarlo: true } }]) {

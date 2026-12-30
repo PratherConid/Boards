@@ -143,12 +143,6 @@ impl<G: GoScores> Utility<G> for GoUtility {
         (game.info().seats.len() > 1).then_some(SearchControl::ScoreCenter)
     }
 
-    fn needs_root_forecast(&self, game: &G, settings: &GoSearchUtility) -> bool {
-        Self::search_control(game).is_some()
-            && self.score_utility_multiplier > 0.
-            && settings.dynamic_score_fraction > 0.
-    }
-
     fn prepare(
         &self,
         game: &G,
@@ -157,7 +151,10 @@ impl<G: GoScores> Utility<G> for GoUtility {
     ) -> Result<GoProjection> {
         let mut projection = self.base(game);
         let seats = game.info().seats.len();
-        if self.needs_root_forecast(game, settings) {
+        if Self::search_control(game).is_some()
+            && self.score_utility_multiplier > 0.
+            && settings.dynamic_score_fraction > 0.
+        {
             projection.curve = projection.curve.centered(seats, settings, &root.scores)?;
         }
         Ok(projection)

@@ -3,7 +3,7 @@
 use super::{
     branch,
     driver::Round,
-    record::{Decision, Event, MoveTrace, Record},
+    record::{Event, MoveTrace, Record},
     sources::{Opening, Setup},
     streams::Streams,
     weighting::Candidates,
@@ -173,10 +173,9 @@ impl<G: Evaluate> State<G> {
             .collect::<Result<(Vec<_>, Vec<_>)>>()?;
         // A saved game names the model that finished it.
         record.teachers = teachers;
-        let finish = game.info().finish();
         loop {
             let node = record.events.len();
-            let (choice, decision) = match game.status(position) {
+            let (choice, trace) = match game.status(position) {
                 Status::Terminal { .. } => return Ok(true),
                 Status::Decision { .. } if round.stopping() => return Ok(false),
                 _ if node >= round.options.max_events => {
@@ -192,15 +191,15 @@ impl<G: Evaluate> State<G> {
                     });
                     continue;
                 }
-                Status::Forced { choice, .. } => (choice, Decision::Forced),
+                Status::Forced { choice, .. } => (choice, MoveTrace::Forced),
                 Status::Decision { .. } if position.ply < record.plan.opening() => (
                     game.random_move(position, &[], &mut self.open_rng)?,
-                    Decision::Opening,
+                    MoveTrace::Opening,
                 ),
                 Status::Decision { actor } => {
                     let k = record.seat_players[actor.index()];
                     match game.recovery_move(position) {
-                        Some(recovery) => (recovery, Decision::Recovery),
+                        Some(recovery) => (recovery, MoveTrace::Recovery),
                         None => {
                             strategies[k]
                                 .choose(game, position, streams, record, &mut self.candidates)
@@ -209,28 +208,14 @@ impl<G: Evaluate> State<G> {
                     }
                 }
             };
-            // Search keeps the selected action order for training. Reconstruct
-            // the canonical choice when playing it (e.g. an undirected edge).
-            let canonical;
-            let played = if matches!(decision, Decision::Search { .. }) {
-                canonical = game.validate(position, &choice.r#move)?;
-                &canonical
-            } else {
-                &choice
-            };
-            let next = game.play(position, played)?;
+            let next = game.play(position, &choice)?;
             record.events.push(Event {
                 rule: RuleEvent::Move {
                     actor: position.actor,
                     r#move: choice.r#move,
-                    automatic: matches!(decision, Decision::Forced),
+                    automatic: matches!(trace, MoveTrace::Forced),
                 },
-                trace: Some(MoveTrace::new(
-                    position.ply,
-                    choice.selections,
-                    finish,
-                    decision,
-                )),
+                trace: Some(trace),
             });
             *position = next;
         }

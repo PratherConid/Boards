@@ -38,13 +38,7 @@ impl Settings {
 }
 
 impl Augmenter<'_> {
-    /// All prefix rows of this draw share one transform. Drawing the same
-    /// decision again makes a fresh choice, even within this batch.
-    pub(super) fn for_decision(
-        &mut self,
-        topology: &StaticInputs,
-        rows: usize,
-    ) -> Result<impl Iterator<Item = GridTransform>> {
+    pub(super) fn for_decision(&mut self, topology: &StaticInputs) -> Result<GridTransform> {
         let StaticInputs::Grid(input) = topology else {
             return Err("Grid augmentation requires grid inputs.".into());
         };
@@ -67,12 +61,11 @@ impl Augmenter<'_> {
                 offset = offset * side + rng.index(side - width + 1);
             }
         }
-        let transform = GridTransform {
+        Ok(GridTransform {
             order,
             flips,
             offset,
-        };
-        Ok(std::iter::repeat_n(transform, rows))
+        })
     }
 }
 
@@ -105,13 +98,11 @@ fn each_draw_gets_independent_orientation_and_placement() {
     let sample = |settings: &Settings| {
         let mut augmenter = settings.augmenter(7).unwrap().unwrap();
         (0..32)
-            .flat_map(|_| augmenter.for_decision(&input, 2).unwrap())
+            .map(|_| augmenter.for_decision(&input).unwrap())
             .collect::<Vec<_>>()
     };
     let both = sample(&settings);
     assert_eq!(sample(&settings), both);
-    assert_eq!(both.len(), 64);
-    assert!(both.as_chunks::<2>().0.iter().all(|[a, b]| a == b));
     assert!(both.iter().all(|t| t.order[1] == 1));
     assert!(both.iter().any(|t| t.order != both[0].order));
     assert!(both.iter().any(|t| t.flips != both[0].flips));

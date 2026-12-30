@@ -101,7 +101,7 @@ fn read(
         let store = Store { root: path.clone() };
         let history = History::read(&store, &store.state()?, iteration)?;
         let retained = history.latest().retained;
-        history.visit(usize::MAX, retained, None, |_, line, split, rows| {
+        history.visit(usize::MAX, retained, |_, line, split, rows| {
             add(line, Some(split), Some(rows))
         })?;
     } else {

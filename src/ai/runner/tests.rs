@@ -91,17 +91,11 @@ fn selfplay_replays_the_adjusted_budget_and_rejects_invalid_sampling_settings() 
     ));
     let mut game = run_builtin(&driver::Round::new(options).unwrap());
     replay::validate(&game).unwrap();
-    let reduced = game
-        .events
-        .iter_mut()
-        .filter_map(record::Event::decision_mut)
-        .find_map(|d| match d {
-            record::Decision::Search {
-                full: true, visits, ..
-            } if *visits < 32 => Some(visits),
-            _ => None,
-        })
-        .unwrap();
+    let reduced = &mut game
+        .roots_mut()
+        .find(|d| d.full && d.visits < 32)
+        .unwrap()
+        .visits;
     // Preserve the visit total so only checking the actual budget can catch it.
     *reduced += 1;
     game.visits[0] += 1;
@@ -128,16 +122,65 @@ fn sampled_copies_share_a_decision_and_keep_their_absolute_offsets() {
     .unwrap()
     .unwrap()
     .game;
-    let events: Vec<_> = game.samples().map(|s| s.decision.event).collect();
-    let offset = events
+    let rows: Vec<_> = game.samples().map(|s| s.row).collect();
+    assert_eq!(rows.len(), record.samples());
+    assert!(rows.windows(2).any(|p| std::ptr::eq(p[0], p[1])));
+    assert!(rows
         .windows(2)
-        .position(|pair| pair[0] == pair[1])
+        .all(|p| p[0].policy_index <= p[1].policy_index));
+}
+
+#[test]
+fn sabotago_searches_site_and_color_separately_and_skips_forced_steps() {
+    for (limit, lengths) in [(3, vec![9, 2]), (0, vec![9])] {
+        let mut options = game_options("selfplay --output unused --visits 11 --cheap-probability 0 --policy-surprise-data-weight 0 --value-surprise-data-weight 0");
+        options.pool = parse_pool(json!({
+            "game":"go", "board":{"kind":"cleg","sampling":"per-game","source":"rectB(3,3);"},
+            "rules": {
+                "seatCount":2, "colorCount":2, "turnCount":2, "forcedPassOnly":true,
+                "moveBounds":{"maxPlies":1}, "stones":["#000000","#ffffff"],
+                "turns":[{"player":0,"stones":[1,2]},{"player":1,"stones":[1,2]}],
+                "playerLimits":[[null,limit],[limit,null]], "komi":[0,0], "koRule":"situational",
+                "globalLimits":[null,null], "setup":[],
+                "scoring":{"type":"preset","method":"area","owners":[[true,false],[false,true]]}
+            }
+        }))
         .unwrap();
-    let first = game.sample(offset).unwrap();
-    let next = game.sample(offset + 1).unwrap();
-    assert!(std::ptr::eq(first.decision, next.decision));
-    assert_eq!(next.decision.event, events[offset]);
-    assert!(game.sample(events.len()).is_none());
+        let record = run_builtin(&driver::Round::new(options).unwrap());
+        replay::validate(&record).unwrap();
+        assert_eq!(record.plies, 1);
+        assert_eq!(record.events.len(), 1);
+        assert_eq!(record.searches, [lengths.len() as u64]);
+        assert_eq!(record.samples(), lengths.len());
+        assert!(record.roots().all(|r| r.visits == 11 && r.copies == 1));
+        assert_eq!(
+            record.roots().map(|r| r.policy.len()).collect::<Vec<_>>(),
+            lengths
+        );
+    }
+}
+
+#[test]
+fn forced_player_turns_need_no_search_or_policy() {
+    // After the opening, three colors capture in a cycle. Only the first
+    // turn gives the player a choice, even though all 64 moves are recorded.
+    let mut options = game_options("selfplay --output unused --visits 3 --cheap-probability 0");
+    options.pool = parse_pool(json!({
+        "game":"go", "board":{"kind":"cleg","sampling":"per-game","source":"rectB(2,1);"},
+        "rules":{
+            "seatCount":3, "colorCount":3, "turnCount":3, "forcedPassOnly":true,
+            "koRule":"simple", "moveBounds":{"maxPlies":64}, "komi":[0,0,0],
+            "stones":["#000000","#ffffff","#ff0000"],
+            "scoring":{"type":"preset","method":"area","owners":[[true,false,false],[false,true,false],[false,false,true]]},
+            "turns":[{"player":0,"stones":[1]},{"player":1,"stones":[2]},{"player":2,"stones":[3]}],
+            "playerLimits":vec![vec![None::<u64>;3];3], "globalLimits":[null,null,null], "setup":[]
+        }
+    }))
+    .unwrap();
+    let record = run_builtin(&driver::Round::new(options).unwrap());
+    replay::validate(&record).unwrap();
+    assert_eq!((record.plies, record.roots().count()), (64, 1));
+    assert_eq!(record.visits, [3]);
 }
 
 #[test]
@@ -255,10 +298,15 @@ fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
         let position = game.initial()?;
         // Nine sites plus pass, then two color choices at the selected site.
         for (prefix, count) in [(&[][..], 10), (&[0][..], 2)] {
+            let crate::moves::MoveInput::Select(point) =
+                game.next_action(&position, prefix.to_vec())?
+            else {
+                panic!()
+            };
             let search = crate::ai::Search::start(
                 &game,
                 &position,
-                prefix.to_vec(),
+                point,
                 Default::default(),
                 &Default::default(),
                 &mut scorer,
@@ -327,7 +375,7 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
         .unwrap()
         .iter()
         .position(|event| {
-            event["trace"]["decision"]["policies"]
+            event["trace"]["roots"]
                 .as_array()
                 .is_some_and(|p| p.len() > 1)
         })
@@ -339,9 +387,9 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
         .position(|event| event["rule"]["kind"] == "chance")
         .unwrap();
     // A valid full search still needs an explicit count and sampling plan.
-    let mut decision = data["events"][multi]["trace"]["decision"].clone();
+    let mut decision = data["events"][multi]["trace"]["roots"][0].clone();
     decision.as_object_mut().unwrap().remove("copies");
-    assert!(serde_json::from_value::<record::Decision>(decision).is_err());
+    assert!(serde_json::from_value::<record::Root>(decision).is_err());
     let mut plan = data["plan"].clone();
     plan.as_object_mut().unwrap().remove("sampling");
     assert!(serde_json::from_value::<plan::SearchPlan>(plan).is_err());
@@ -356,39 +404,34 @@ fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     corrupt(&|r| r["events"][0]["rule"]["automatic"] = json!(true));
     corrupt(&|r| r["events"][0]["trace"] = Value::Null);
     corrupt(&|r| r["events"][chance]["trace"] = r["events"][0]["trace"].clone());
-    corrupt(&|r| r["events"][multi]["trace"]["path"][0] = json!(999999));
+    corrupt(&|r| r["events"][multi]["trace"]["roots"][0]["action"] = json!(999999));
     corrupt(&|r| r["utilities"][0] = json!(0.25));
-    corrupt(&|r| r["events"][multi]["trace"]["decision"]["pairwiseAhead"][0] = json!(1.5));
-    // Zero copies still needs a policy for each non-forced prefix.
+    corrupt(&|r| r["events"][multi]["trace"]["roots"][1]["pairwiseAhead"][0] = json!(1.5));
     corrupt(&|r| {
-        let decision = &mut r["events"][multi]["trace"]["decision"];
-        decision["copies"] = json!(0);
-        decision.as_object_mut().unwrap().remove("policies");
+        let root = &mut r["events"][multi]["trace"]["roots"][1];
+        root["copies"] = json!(0);
+        root.as_object_mut().unwrap().remove("policy");
     });
-    corrupt(&|r| r["events"][multi]["trace"]["decision"]["copies"] = json!(u32::MAX));
+    corrupt(&|r| r["events"][multi]["trace"]["roots"][0]["copies"] = json!(u32::MAX));
     corrupt(&|r| {
-        r["events"][multi]["trace"]["decision"]["policies"]
+        r["events"][multi]["trace"]["roots"]
             .as_array_mut()
             .unwrap()
             .pop();
     });
     corrupt(&|r| {
-        r["events"][multi]["trace"]["decision"]["policies"][1]
+        r["events"][multi]["trace"]["roots"][1]["policy"]
             .as_array_mut()
             .unwrap()
             .pop();
     });
     corrupt(&|r| {
-        r["events"][multi]["trace"]["decision"]["policies"]
-            .as_array_mut()
-            .unwrap()
-            .push(json!([1.]));
+        let roots = r["events"][multi]["trace"]["roots"].as_array_mut().unwrap();
+        roots.push(roots[0].clone());
     });
     corrupt(&|r| {
-        let policy = &mut r["events"][multi]["trace"]["decision"]["policies"][0];
-        for p in policy.as_array_mut().unwrap() {
-            *p = json!(0.);
-        }
+        let policy = &mut r["events"][multi]["trace"]["roots"][0]["policy"];
+        policy.as_array_mut().unwrap().fill(json!(0.));
     });
 }
 
@@ -435,7 +478,9 @@ fn finalized_policies_replay_without_the_original_teacher() {
     replay::validate(&r).unwrap();
     let serialized = json!(r);
     assert!(serialized.get("examples").is_none());
-    let decision = &serialized["events"][0]["trace"]["decision"];
-    assert!(decision.get("sampled").is_none());
-    assert_eq!(decision["policies"].as_array().unwrap().len(), 1);
+    let roots = serialized["events"][0]["trace"]["roots"]
+        .as_array()
+        .unwrap();
+    assert_eq!(roots.len(), 1);
+    assert_eq!(roots[0]["policy"].as_array().unwrap().len(), 4);
 }

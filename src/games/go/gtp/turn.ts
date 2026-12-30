@@ -1,6 +1,6 @@
 import { wholeMoveIssue } from "../../../ai/capabilities.js";
 import type { ExternalPosition, ExternalRunner } from "../../../ai/external.js";
-import type { EngineReport, Evaluation, ReportProgress, SearchRequest } from "../../../ai/protocol.js";
+import type { EngineReport, MoveEvaluation, ReportProgress, SearchRequest } from "../../../ai/protocol.js";
 import { indexOfId } from "../../../core/id.js";
 import { goProfiles } from "../../../core/views.generated.js";
 import { pass } from "../../../core/move.js";
@@ -52,7 +52,7 @@ export async function gtpMove({ config, board, metadata, line, input }: External
     const index = site(point);
     return index === undefined ? "Pass" : board.vertices[index].label;
   }
-  function translate({ candidates, ownership, ...stats }: GtpEvaluation): Evaluation {
+  function translate({ candidates, ownership, ...stats }: GtpEvaluation): MoveEvaluation {
     const control = ownership?.length ? ownershipIndex.map(index => {
       const value = ownership[index];
       if (!value) return null;

@@ -2,7 +2,7 @@
 //! number generator nor the board compiler is involved.
 use super::{
     encoding::EncoderArgs,
-    game_record::{GameRecord, Observations, Policies, Row},
+    game_record::{GameRecord, Observations, Policies},
     record::{self, Record, Teacher},
     streams,
     verify::Audit,
@@ -137,35 +137,24 @@ impl GameOperation for Replay<'_> {
         let mut audit = Audit::<G>::new(r, &utility)?;
         let mut observations = Observations::new(heads.map_or(&[], |h| h.future_plies.as_slice()));
         let mut p = game.initial()?;
-        for (node, event) in r.events.iter().enumerate() {
-            let mut rows = vec![];
-            let copies = event.decision().map_or(0, |d| d.copies());
-            let encoder = encoding.as_ref().filter(|_| copies > 0);
-            let before = observations.policies.len();
+        for node in 0..r.events.len() {
             let next = audit
-                .advance(&game, &p, node, event, |draft, legal, policy| {
-                    let Some(count) = horizon else {
-                        return Ok(());
-                    };
-                    let policy_index = observations.choice(legal, policy, copies > 0, count);
-                    if let Some((bound, _)) = encoder {
-                        rows.push(Row {
-                            features: bound.features(&game, &p, draft)?,
-                            prefix: draft.len(),
-                            policy_index,
-                        });
+                .advance(&game, &p, node, |point, root| {
+                    let Some(count) = horizon else { return Ok(()) };
+                    let copies = root.copies as usize;
+                    let index = observations.choice(point.legal, &root.policy, copies > 0, count);
+                    if copies > 0 {
+                        if let Some((bound, _)) = &encoding {
+                            let features = bound.features(&game, &p, &point.prefix)?;
+                            observations.push(index, p.ply, point.prefix.len(), features);
+                        }
+                        if let Collect::Policies(_, out) = &mut self.collect {
+                            out.indices.extend(std::iter::repeat_n(index, copies));
+                        }
                     }
                     Ok(())
                 })
                 .map_err(|e| format!("Event {node}: {e}"))?;
-            if let Collect::Policies(_, out) = &mut self.collect {
-                for _ in 0..copies {
-                    out.indices.extend(before..observations.policies.len());
-                }
-            }
-            if !rows.is_empty() {
-                observations.push(node, p.ply, rows);
-            }
             if encoding.is_some() {
                 observations.observe::<G>(&next, game.info().board.len())?;
             }

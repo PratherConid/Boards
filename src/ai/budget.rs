@@ -10,6 +10,7 @@ extern "C" {
     fn now_ms() -> f64;
 }
 
+#[derive(Clone)]
 struct Timer {
     #[cfg(not(target_arch = "wasm32"))]
     start: Instant,
@@ -37,6 +38,7 @@ impl Timer {
     }
 }
 
+#[derive(Clone)]
 pub struct Budget {
     pub visits: u32,
     timer: Option<Timer>,

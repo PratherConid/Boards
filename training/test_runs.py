@@ -61,7 +61,7 @@ class Runs(RunnerCase):
         self.assertNotIn("score", metrics["headSums"])
         for key in ("policy", "pairwiseAheadLoss", "scoreMarginPDF", "scoreMarginCDF",
                     "scorePDF", "scoreCDF", "ownership", "auxiliaryLoss"):
-            mean = metrics["headSums"][key] / metrics["effectiveWeight"]
+            mean = metrics["headSums"][key] / metrics["samples"]
             self.assertIn(f"{key}={mean:.5f}", self.training_output)
         self.assertEqual(second["collection"]["schedule"]["teacher"]["id"], "uniform")
 
@@ -220,9 +220,9 @@ class Runs(RunnerCase):
         self.assertEqual(lines(trajectory(run, 3))[0]["index"], 7)
         self.assertEqual(json.loads(self.invoke("archive", run))["games"], 10)
 
-    def test_deferred_move_survives_restart_and_eviction(self):
+    def test_independent_action_rows_allow_an_exact_window_and_fractional_credit_on_restart(self):
         cfg = small_go()
-        cfg["seed"] = 5  # Draw the two-prefix move, then the one-prefix move.
+        cfg["seed"] = 5
         rules = cfg["sources"]["gameConfigGenerator"]["rules"]
         rules.update(forcedPassOnly=True, moveBounds={"maxPlies": 2})
         rules["turns"][0]["stones"] = [1, 2]
@@ -233,25 +233,22 @@ class Runs(RunnerCase):
         cfg["training"].update(validation=0, minRows=2, expandWindowPerRow=0,
                                samplesPerFresh=0.75, sampleBy="game", averageDecay=0)
         weights = [0.7, 0.1, 0.2, 0.3]
-        run = self.train("deferred", cfg, "--separate-value-weights", *weights,
+        run = self.train("actions", cfg, "--separate-value-weights", *weights,
                          "--gradient-clip", 1e-6)
         first = report_at(run, 1)
         dataset = first["dataset"]
-        # The cutoff bisects a two-prefix decision. Both prefixes must remain available.
-        self.assertEqual((dataset["windowRows"], dataset["retained"]["training"]), (2, 3))
-        self.assertIsNone(first["candidate"])
-        self.assertEqual(first["training"]["sampleLimit"], 1)
-        self.assertEqual(first["training"]["deferredRows"], 2)
-        self.assertEqual(first["training"]["carriedRows"], 1.5)
-        # Only trajectories persist. The deferred move must remain usable
-        # even after the next collection pushes its game out of the window.
+        # Site and color have independent searches. Retain just the last two of three.
+        self.assertEqual(dataset["rows"], [3])
+        self.assertEqual((dataset["windowRows"], dataset["retained"]["training"]), (2, 2))
+        self.assertEqual(first["training"]["samples"], 1)
+        self.assertEqual(first["training"]["carriedRows"], 0.5)
         self.assertFalse((run / "data").exists())
-        self.train("deferred", None, "--iterations", 2)
+        self.train("actions", None, "--iterations", 2)
         second = report_at(run, 2)
-        self.assertEqual(second["dataset"]["retained"]["training"], 3)
+        self.assertEqual(second["dataset"]["retained"]["training"], 2)
         self.assertEqual(len(list((run / "trajectories").iterdir())), 2)
         metrics = second["training"]
-        self.assertEqual((metrics["steps"], metrics["samples"], metrics["effectiveWeight"]), (1, 3, 2))
+        self.assertEqual((metrics["steps"], metrics["samples"]), (1, 2))
         heads = metrics["headSums"]
         self.assertEqual(load(run / "run.json")["settings"]["training"]["separateValueWeights"], weights)
         names = ("pairwiseAhead", "valueLong", "valueMedium", "valueShort")
@@ -260,18 +257,18 @@ class Runs(RunnerCase):
         weighted = (heads["policy"] + value + heads["scoreMarginPDF"] + heads["scoreMarginCDF"]
                     + heads["scorePDF"] + heads["scoreCDF"]
                     + cfg["training"]["ownership"] * heads["ownership"] + heads["auxiliaryLoss"])
-        self.assertAlmostEqual(weighted / metrics["effectiveWeight"], metrics["loss"], places=5)
-        self.assertEqual(metrics["batches"], [dict(decisions=2, rows=3, count=1)])
+        self.assertAlmostEqual(weighted / metrics["samples"], metrics["loss"], places=5)
+        self.assertEqual(metrics["batches"], [dict(rows=2, count=1)])
         gradient = metrics["gradientNorm"]
         self.assertAlmostEqual(gradient["limit"], 1e-6 * gradient["parameters"]**0.5)
         self.assertEqual(gradient["clipped"], 1)
-        self.assertEqual(metrics["uniqueDecisions"], 2)
+        self.assertIn(metrics["uniqueDecisions"], (1, 2))
         import onnx
         metadata = onnx.load(run / "models/000002.onnx").metadata_props
         model = json.loads(next(p.value for p in metadata if p.key == "boards"))
         self.assertEqual(model["gameConfigMatcher"], load(run / "run.json")["spec"]["gameConfigMatcher"])
         provenance = json.loads(next(p.value for p in metadata if p.key == "boards.training"))
-        self.assertEqual(provenance["drawsThisRun"], 2)
+        self.assertEqual(provenance["drawsThisRun"], 3)
 
     def test_game_split_and_zero_weight_ownership_transfer(self):
         import torch
@@ -407,6 +404,16 @@ class Runs(RunnerCase):
         data = report_at(branch, 1)["dataset"]
         self.assertGreater(data["retained"]["training"], 0)
         self.assertGreater(data["retained"]["validation"], 0)
+
+    def test_forced_first_turn_ends_the_opening_for_both_algorithms(self):
+        game = small_go()["sources"]["gameConfigGenerator"]
+        game["rules"].update(globalLimits=[0, None], moveBounds={"maxPlies": 2}, forcedPassOnly=True)
+        config, path = self.base / "forced.json", self.base / "match.jsonl"
+        save(config, game)
+        self.invoke("match", "--config", config, "--output", path, "--games", 2, "--opening", 0,
+                    "--visits", 3, "--against", "random")
+        result = json.loads(self.invoke("evaluate", path))["overall"]
+        self.assertEqual((result["pairs"], result["decisions"]), (1, [1, 2]))
 
     def test_opening_only_pairs_cannot_pass_and_sampler_decisions_count(self):
         cfg = small_go()

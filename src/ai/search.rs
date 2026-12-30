@@ -1,14 +1,13 @@
 mod root;
 use super::{
     scorer::Scorer,
-    tree::{Branch, Decision, Node},
+    tree::{Branch, Node},
     utility::{RootProjection, SearchSettings},
-    Evaluate, Puct, Utility,
+    Evaluate, Projection, Puct, Utility,
 };
-use crate::{
-    game::{Position, Status},
-    Result,
-};
+use crate::{game::Position, moves::ActionPoint, Result};
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(super) use root::draw;
 pub(super) use root::{Rollouts, RootPolicy};
 use std::rc::Rc;
 
@@ -20,7 +19,6 @@ pub struct Tree {
     pub(super) puct: Puct,
     pub(super) nodes: Vec<Node>,
     pub(super) ownership: Option<super::report::Ownership>,
-    pub(super) prefix: Vec<usize>,
 }
 
 impl Tree {
@@ -40,25 +38,24 @@ impl<G: Evaluate> Search<G> {
     pub async fn start(
         game: &G,
         root: &Position<G::State>,
-        prefix: Vec<usize>,
+        point: ActionPoint,
         puct: Puct,
         settings: &SearchSettings<G>,
         evaluator: &mut Scorer<G>,
     ) -> Result<Self> {
-        let Status::Decision { actor } = game.status(root) else {
-            return Err("Select a playable position for analysis.".into());
-        };
-        let need = evaluator.utility.needs_root_forecast(game, settings);
-        let decision = Decision::evaluate(game, root, &prefix, evaluator, need).await?;
+        debug_assert!(point.legal.len() > 1);
+        let prediction = evaluator
+            .predict(game, root, &point.prefix, &point.legal)
+            .await?;
         let projection = evaluator
             .utility
-            .prepare(game, settings, &decision.forecast)?;
-        let node = decision.project(game, root, actor.index(), &projection)?;
+            .prepare(game, settings, &prediction.forecast)?;
+        let estimate = projection.project(game, root, prediction.forecast)?;
+        let node = Node::decision(point, root.actor.index(), prediction.logits, estimate);
         let tree = Tree {
             puct,
             nodes: vec![node],
             ownership: None,
-            prefix,
         };
         Ok(Self { tree, projection })
     }
@@ -93,8 +90,8 @@ impl<G: Evaluate> Search<G> {
         }
     }
 
-    /// One simulation always reaches at least one complete decision. Prefix
-    /// nodes borrow their base board. Only Finish or a rule event advances it.
+    /// Expand one player node per simulation. A new pending selection is
+    /// already a valid leaf, even when no board transition has happened.
     async fn run_batch(
         &mut self,
         game: &G,
@@ -108,61 +105,26 @@ impl<G: Evaluate> Search<G> {
         let mut positions = vec![None; tree.nodes.len()];
         positions[0] = Some(Rc::new(game.simulation_root(root)));
         let mut path = vec![];
-        let mut prefix = vec![];
         for completed in 1..=(u32::MAX - tree.visits()) {
             path.clear();
-            prefix.clone_from(&tree.prefix);
             let mut i = 0;
             let first = rollouts.root.select(&tree.nodes, rollouts.rng, &tree.puct);
-            let mut advances = 0;
-            let mut need_prediction = tree.visits() == 0;
             loop {
                 path.push(i);
                 let node = &tree.nodes[i];
-                if need_prediction && advances == 0 && node.edges.len() > 1 {
-                    rollouts.root.initial_prediction(node);
-                    need_prediction = false;
-                }
                 let slot = if i == 0 {
                     first
                 } else {
                     node.select(&tree.nodes, rollouts.rng, &tree.puct, false)
                 };
                 let edge = &node.edges[slot];
-                let play = match &node.branch {
-                    Branch::Decision { complete, .. } if edge.action == game.info().finish() => {
-                        Some(complete.as_ref().ok_or("Invalid Finish action.")?)
-                    }
-                    Branch::Decision { .. } => {
-                        prefix.push(edge.action);
-                        None
-                    }
-                    Branch::Automatic(choice) => Some(choice),
-                    Branch::Chance(_) => None,
-                    Branch::Terminal { .. } => unreachable!(),
-                };
-                let chance = match &node.branch {
-                    Branch::Chance(table) => Some(&table.ids()[edge.action]),
-                    _ => None,
-                };
-                if play.is_some() || chance.is_some() {
-                    advances += 1;
-                    prefix.clear();
-                }
-
                 let child = edge.child.unwrap_or(tree.nodes.len());
                 if child == positions.len() || positions[child].is_none() {
-                    let parent = positions[i].as_ref().unwrap();
-                    let next = if let Some(choice) = play {
-                        Rc::new(game.play(parent, choice)?)
-                    } else if let Some(outcome) = chance {
-                        Rc::new(game.resolve(parent, outcome)?)
-                    } else {
-                        Rc::clone(parent)
-                    };
+                    let (next, frontier) =
+                        node.follow(game, positions[i].as_ref().unwrap(), edge.action)?;
                     if child == positions.len() {
-                        let new =
-                            Node::expand(game, &next, &prefix, evaluator, &self.projection).await?;
+                        let new = Node::expand(game, &next, frontier, evaluator, &self.projection)
+                            .await?;
                         tree.nodes.push(new);
                         tree.nodes[i].edges[slot].child = Some(child);
                         positions.push(Some(next));
@@ -171,19 +133,15 @@ impl<G: Evaluate> Search<G> {
                     }
                 }
                 i = child;
-                tree.nodes[i]
-                    .materialize(game, positions[i].as_ref().unwrap(), &prefix, evaluator)
-                    .await?;
-                let next = &tree.nodes[i];
-                // A forced continuation costs no policy evaluation. Bound the
-                // length of forced runs in variants that can retry forever.
-                if matches!(next.branch, Branch::Terminal { .. })
-                    || (advances > 0
-                        && next.visits == 0
-                        && matches!(next.branch, Branch::Decision { .. })
-                        && (next.edges.len() > 1 || advances >= 16))
-                {
-                    break;
+                let next = &mut tree.nodes[i];
+                match next.branch {
+                    Branch::Terminal { .. } => break,
+                    Branch::Decision { .. } if next.visits == 0 => break,
+                    Branch::Decision { .. } => {
+                        next.materialize(game, positions[i].as_ref().unwrap(), evaluator)
+                            .await?
+                    }
+                    Branch::Chance(_) => {}
                 }
             }
             if let Some(stats) = &mut tree.ownership {

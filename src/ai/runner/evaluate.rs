@@ -1,6 +1,6 @@
 //! Each reversed pair is one statistical observation. A pair can only
 //! contribute evidence if both games and both players had decisions.
-use super::record::{Decision, Record};
+use super::record::{MoveTrace, Record};
 use crate::{event::RuleEvent, Result};
 use average::{Estimate, Variance};
 use serde::Serialize;
@@ -30,17 +30,19 @@ impl Game {
         let mut decisions = [0, 0];
         let mut opening = r.events.len();
         for (i, event) in r.events.iter().enumerate() {
-            if matches!(
-                event.decision(),
-                Some(Decision::Search { .. } | Decision::Sample | Decision::External { .. })
-            ) {
-                let RuleEvent::Move { actor, .. } = event.rule else {
-                    return Err("Missing decision actor.".into());
-                };
-                let seat = actor.checked(2).ok_or("Invalid match actor.")?;
-                decisions[r.seat_players[seat]] += 1;
-                opening = opening.min(i);
-            }
+            let count = match &event.trace {
+                Some(MoveTrace::Mcts { roots }) => roots.len(),
+                Some(MoveTrace::Sample | MoveTrace::External { .. }) => 1,
+                _ => continue,
+            };
+            let RuleEvent::Move { actor, .. } = event.rule else {
+                return Err("Missing decision actor.".into());
+            };
+            // The shared opening ends when the player takes over, even
+            // if all selections in that first move are forced.
+            opening = opening.min(i);
+            let seat = actor.checked(2).ok_or("Invalid match actor.")?;
+            decisions[r.seat_players[seat]] += count;
         }
         let candidate = r.seat_players[0]; // For a two-seat permutation the inverse equals itself.
         let point = match r.winning_player()? {

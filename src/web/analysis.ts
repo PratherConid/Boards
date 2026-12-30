@@ -1,5 +1,4 @@
-import { hasPolicy, type EvaluatedMove, type Evaluation, type SearchScore } from "../ai/protocol.js";
-import { finishLabel } from "../core/move.js";
+import type { EvaluatedMove, Evaluation, MoveEvaluation, SearchScore } from "../ai/protocol.js";
 import type { OpenGame } from "../games/catalog.js";
 import { label } from "./dom.js";
 
@@ -30,7 +29,7 @@ function positionScore({ unit, value, bound }: SearchScore) {
 
 type Column = readonly [string, (move: EvaluatedMove) => string | undefined];
 
-function estimates(actor: string, report: Evaluation) {
+function estimates(actor: string, report: MoveEvaluation) {
   const result = document.createDocumentFragment();
   const summary = [actor + " to move"];
   if (report.winrate !== undefined) summary.push(percent(report.winrate) + " win rate");
@@ -76,49 +75,37 @@ function estimates(actor: string, report: Evaluation) {
   return result;
 }
 
-export function showAnalysis(game: OpenGame, node: number, draft: readonly number[], report: Evaluation) {
+export function showAnalysis(game: OpenGame, node: number, report: Evaluation) {
   const { info } = game;
   const actor = game.actor(node)!;
-  if (!hasPolicy(report)) return estimates(info.seats[actor], report);
+  if ("candidates" in report) return estimates(info.seats[actor], report);
   const values = report.values.map((v, seat) => info.seats[seat] + " " + score(v));
   const result = document.createDocumentFragment();
   if (report.recovery) {
-    result.append(label("p", "After repeated retries the AI will play " + report.recovery.label + ".", "panel-note"));
+    result.append(label("p", "After repeated retries the AI will play " + report.recovery + ".", "panel-note"));
   }
   result.append(label("p", values.join(" · "), "ai-values"));
   if (report.scores) {
     const points = report.scores.map((v, seat) => info.seats[seat] + " " + v.toFixed(2));
     result.append(label("p", "Estimated scores · " + points.join(" · "), "ai-values"));
   }
-  const moves = report.candidates.slice(0, 10);
-  const showScores = moves.some(c => c.scores);
-  const columns = ["Move", "Visits", "Value"];
+  const actions = report.actions.slice(0, 10);
+  const showScores = actions.some(action => action.scores);
+  const columns = ["Action", "Visits", "Prior", "Value"];
   if (showScores) columns.push("Score");
   result.append(
-    label("p", "Values range from −1 to +1. Higher is better for that seat. Moves show the acting player's estimates.", "panel-note"),
-    table(columns, moves.map(c => {
-      const row = [c.label, String(c.visits), c.winsNow ? "Win" : score(c.values[actor])];
-      if (showScores) row.push(c.scores?.[actor].toFixed(2) ?? "—");
+    label("p", "Next actions for " + info.seats[actor] + ". Values range from −1 to +1. Higher is better.", "panel-note"),
+    table(columns, actions.map(action => {
+      const value = action.winsNow ? "Win" : action.values ? score(action.values[actor]) : "—";
+      const row = [action.label, String(action.visits), percent(action.prior), value];
+      if (showScores) row.push(action.scores?.[actor].toFixed(2) ?? "—");
       return row;
     })));
-  const actions = game.actions(node, draft);
-  const names = new Map(actions.options.map(option => [option.action, option.label]));
-  const finish = finishLabel(actions);
-  if (finish !== null) names.set(actions.finish, finish);
-  const next = [...report.policy].sort((a, b) => b.visits - a.visits || b.prior - a.prior);
-  const details = document.createElement("details");
-  details.append(label("summary", "Next actions"),
-    table(["Action", "Visits", "Prior"], next.slice(0, 10).map(({ action, visits, prior }) =>
-      [names.get(action) ?? info.board.vertices[action].label, String(visits), percent(prior)])));
-  result.append(details);
   if (report.line.length > 1) {
     const line = document.createElement("details");
     line.append(label("summary", "Suggested line"),
-      table(["Seat", "Move", "Visits"], report.line.map(step => {
-        const seat = info.seats[step.actor];
-        const move = step.label.startsWith(seat + " ") ? step.label.slice(seat.length + 1) : step.label;
-        return [seat, move, String(step.visits)];
-      })));
+      table(["Seat", "Action", "Visits"], report.line.map(step =>
+        [info.seats[step.actor], step.label, String(step.visits)])));
     result.append(line);
   }
   return result;

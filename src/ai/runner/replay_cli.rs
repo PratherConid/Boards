@@ -135,7 +135,7 @@ pub fn run(args: Args) -> Result<()> {
 }
 
 /// Serialize the original f32 labels directly, with the same precision as the
-/// trajectory. Only the standalone JSON command flattens decision prefixes.
+/// trajectory.
 fn write_summary(
     writer: &mut impl Write,
     r: &Record,
@@ -169,35 +169,32 @@ fn write_summary(
         let mut scores = vec![];
         let mut variance = vec![];
         let mut future = vec![vec![]; heads.future_plies.len()];
-        for sample in decoded.game.samples() {
-            let decision = sample.decision;
-            let targets = &decision.temporal;
-            for pick in sample.picks() {
-                features.push(&pick.row.features);
-                policies.push(
-                    (0..=future_count)
-                        .map(|k| pick.policy(k))
-                        .collect::<Vec<_>>(),
-                );
-                for (i, rows) in temporal.iter_mut().enumerate() {
-                    rows.push(&targets.outcomes[i * pairs.len()..(i + 1) * pairs.len()]);
-                }
-                if heads.variance_time {
-                    variance.push(&targets.variance_time);
-                }
-                if heads.temporal_score {
-                    scores.push((!targets.scores.is_empty()).then(|| {
-                        targets
-                            .scores
-                            .chunks_exact(decoded.game.outputs.scores.len())
-                            .zip(targets.score_valid)
-                            .map(|(points, valid)| valid.then_some(points))
-                            .collect::<Vec<_>>()
-                    }));
-                }
-                for (rows, board) in future.iter_mut().zip(&decision.future) {
-                    rows.push(board.as_ref());
-                }
+        for pick in decoded.game.samples() {
+            let targets = &pick.row.temporal;
+            features.push(&pick.row.features);
+            policies.push(
+                (0..=future_count)
+                    .map(|k| pick.policy(k))
+                    .collect::<Vec<_>>(),
+            );
+            for (i, rows) in temporal.iter_mut().enumerate() {
+                rows.push(&targets.outcomes[i * pairs.len()..(i + 1) * pairs.len()]);
+            }
+            if heads.variance_time {
+                variance.push(&targets.variance_time);
+            }
+            if heads.temporal_score {
+                scores.push((!targets.scores.is_empty()).then(|| {
+                    targets
+                        .scores
+                        .chunks_exact(decoded.game.outputs.scores.len())
+                        .zip(targets.score_valid)
+                        .map(|(points, valid)| valid.then_some(points))
+                        .collect::<Vec<_>>()
+                }));
+            }
+            for (rows, board) in future.iter_mut().zip(&pick.row.future) {
+                rows.push(board.as_ref());
             }
         }
         let temporal = horizons()

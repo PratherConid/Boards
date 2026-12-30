@@ -1,4 +1,4 @@
-import { hasPolicy, type Evaluation } from "../ai/protocol.js";
+import type { Evaluation } from "../ai/protocol.js";
 import { operationIssue, type AlgorithmCapabilities, type Preview } from "../ai/capabilities.js";
 import type { EngineChoice } from "../ai/types.js";
 import type { AiController } from "./ai-controller.js";
@@ -24,7 +24,7 @@ function statusText(state: Snapshot, preview: Preview, issue?: string) {
     if (state.running) parts.push("Searching…");
     if (state.choice) parts.push(state.choice);
     if (report.visits !== undefined) parts.push(`${report.visits} ${report.visits === 1 ? "visit" : "visits"}`);
-    if (hasPolicy(report) && report.reusedVisits) parts.push(`${report.reusedVisits} reused`);
+    if ("actions" in report && report.reusedVisits) parts.push(`${report.reusedVisits} reused`);
     if (state.cached) parts.push("cached");
     return parts.join(" · ") || "Position analysis";
   }
@@ -66,7 +66,7 @@ export class AiPanel {
     this.stopButton.onclick = element("stop-ai-run").onclick = () => { controller.stop(); this.redraw(); };
     this.showControl.onchange = () => this.redraw();
     this.live.onchange = () => this.redraw();
-    this.analyzeButton.onclick = () => this.request(false, undefined, 1, Boolean(this.shown));
+    this.analyzeButton.onclick = () => this.request(false);
     this.playButton.onclick = () => this.request(true, undefined, this.count.valueAsNumber);
     this.count.oninput = () => this.playButton.textContent = this.count.valueAsNumber > 1 ? "Play AI moves" : "Play AI move";
   }
@@ -91,7 +91,7 @@ export class AiPanel {
     element("ai-settings").replaceChildren(form.fields);
   }
 
-  private present({ report, match, node, draft }: Snapshot) {
+  private present({ report, match, node }: Snapshot) {
     if (report === this.shown) return;
     const expanded = Array.from(this.result.querySelectorAll("details"), item => item.open);
     this.shown = report;
@@ -106,7 +106,7 @@ export class AiPanel {
         : report.ownership.samples === undefined ? "Larger squares mean stronger predicted ownership."
         : `Larger squares mean stronger agreement across ${report.ownership.samples} search samples.`;
     }
-    this.result.append(showAnalysis(game, node, draft, report));
+    this.result.append(showAnalysis(game, node, report));
     this.result.querySelectorAll("details").forEach((item, index) => { item.open = expanded[index] ?? false; });
   }
 
@@ -147,14 +147,14 @@ export class AiPanel {
     this.feedback(`Temperature set to ${value}.`);
   }
 
-  request(play: boolean, visits?: number, count = 1, refresh = false) {
+  request(play: boolean, visits?: number, count = 1) {
     try {
       const options = this.fields!.capabilities();
       const operation = play ? "play" : reviewOperation(options, this.live.checked);
       const issue = operationIssue(options, operation, this.controller.snapshot().draft);
       if (issue) throw new Error(issue);
       const settings = this.fields!.read(visits);
-      this.controller.request(settings, operation, count, refresh);
+      this.controller.request(settings, operation, count);
     } catch (error) {
       this.controller.fail(error);
     }

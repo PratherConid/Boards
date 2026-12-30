@@ -33,7 +33,6 @@ class LossConfig:
 class Objective:
     loss: torch.Tensor
     head_sums: dict[str, torch.Tensor]
-    weights: torch.Tensor
 
 
 def pairwise_loss(prediction, target, mask, *, relative=False):
@@ -53,7 +52,6 @@ class Batch:
         self.count = self.sizes.numel()
         self.graph = tensors["graph"]
         self.policies = PolicyTarget.unpack(labels, policy_sizes, self.count)
-        self.weight = labels["weight"]
         self.pair_mask = labels.get("pairMask")
         self.score_mask = labels.get("scoreMask")
         self.utility_mask = labels.get("utilityMask")
@@ -151,7 +149,5 @@ class Batch:
         for head in ("scoreMarginPDF", "scoreMarginCDF", "scorePDF", "scoreCDF", "score", "auxiliaryLoss"):
             if head in losses:
                 combined = combined + losses[head]
-        weights = self.weight
-        loss = (combined * weights).sum() / weights.sum()
-        sums = {key: (v.detach() * weights).sum() for key, v in losses.items()}
-        return Objective(loss, sums, weights)
+        sums = {key: v.detach().sum() for key, v in losses.items()}
+        return Objective(combined.mean(), sums)

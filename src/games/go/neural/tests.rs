@@ -250,7 +250,7 @@ fn neural_search_integrates_margins_and_uses_the_models_terminal_objective() {
         search.select(&game, "neural", Some(model)).unwrap();
         let start = |search: &mut Analysis<Go>, utility, search_utility| {
             let settings = serde_json::from_value(json!({
-                "seed":1, "visits":1, "utility":utility, "searchUtility":search_utility
+                "operation":"review", "seed":1, "visits":1, "utility":utility, "searchUtility":search_utility
             }))
             .unwrap();
             search.start(
@@ -285,8 +285,8 @@ fn neural_search_integrates_margins_and_uses_the_models_terminal_objective() {
             // A single black stone scores all nine points against zero.
             let margin = std::f64::consts::FRAC_2_PI * 1.5f64.atan();
             let win = ((1. + 0.25 * margin) / 1.25) as f32;
-            assert_eq!(reply["values"], json!([win, -win]));
-            assert_eq!(reply["scores"], json!([9., 0.]));
+            assert_eq!(reply["evaluation"]["values"], json!([win, -win]));
+            assert_eq!(reply["evaluation"]["scores"], json!([9., 0.]));
         } else {
             reply = search
                 .resume(2usize.into(), prediction(), 3usize.into())
@@ -295,10 +295,13 @@ fn neural_search_integrates_margins_and_uses_the_models_terminal_objective() {
             let expected = 0.25 * f(-1.5) + 0.75 * f(9.5);
             assert!((expected - f(6.75)).abs() > 0.05);
             let value = ((0.5 + 0.25 * expected) / 1.25) as f32;
-            assert_eq!(reply["values"], json!([value, -value]));
-            assert_eq!(reply["scores"], json!([-2.5, 14.]));
+            assert_eq!(reply["evaluation"]["values"], json!([value, -value]));
+            assert_eq!(reply["evaluation"]["scores"], json!([-2.5, 14.]));
         }
-        assert_eq!(reply["candidates"][0]["scores"], reply["scores"]);
+        assert_eq!(
+            reply["evaluation"]["actions"][0]["scores"],
+            reply["evaluation"]["scores"]
+        );
 
         // Reproject the cached forecasts without reusing any visits. The
         // center can move at most 0.5 * sqrt(9) towards zero, so it is 6.
@@ -319,9 +322,12 @@ fn neural_search_integrates_margins_and_uses_the_models_terminal_objective() {
             (0.5, 0.25 * curve(-1.5) + 0.75 * curve(9.5))
         };
         let value = ((rank + 0.25 * score) / 1.25) as f32;
-        assert_eq!(centered["reusedVisits"], 0);
-        assert_eq!(centered["values"], json!([value, -value]));
-        assert_eq!(centered["scores"], reply["scores"]);
+        assert_eq!(centered["evaluation"]["reusedVisits"], 0);
+        assert_eq!(centered["evaluation"]["values"], json!([value, -value]));
+        assert_eq!(
+            centered["evaluation"]["scores"],
+            reply["evaluation"]["scores"]
+        );
     }
 }
 
@@ -355,7 +361,8 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
                 .select(&game, "neural", Some(malformed))
                 .is_err_and(|e| e.contains("input layout")));
         }
-        let settings = serde_json::from_value(json!({"seed":1,"visits":2})).unwrap();
+        let settings =
+            serde_json::from_value(json!({"operation":"review","seed":1,"visits":2})).unwrap();
         let request = analysis
             .start(
                 Rc::clone(&game),
@@ -366,7 +373,7 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
             )
             .unwrap();
         assert_eq!(
-            request["evaluation"]["nodes"].as_array().unwrap().len(),
+            request["input"]["nodes"].as_array().unwrap().len(),
             9 * stride
         );
         let mut sites = vec![0.; 9];
@@ -381,7 +388,7 @@ fn switching_models_and_cancelling_at_a_leaf_keeps_recorded_history_intact() {
         let leaf = analysis
             .resume(2usize.into(), prediction, 3usize.into())
             .unwrap();
-        let nodes = leaf["evaluation"]["nodes"].as_array().unwrap();
+        let nodes = leaf["input"]["nodes"].as_array().unwrap();
         assert_eq!(nodes[stride + 1], 1.0); // White played site 1 in the simulation.
         assert_eq!(nodes[stride + past + 2], 1.0); // It was empty on the recorded board.
         assert_eq!(nodes[past], 1.0); // Black on 0 at the preceding ply.

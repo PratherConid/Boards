@@ -1,11 +1,10 @@
-//! Sample the entire retained training split. A row allowance can interrupt
-//! a batch, but never a decision with several trained prefixes.
+//! Draw one training row per sampled action from the retained split.
 use super::{
     data::{
         window::{Mode, Window},
         Game, Partition,
     },
-    runner::game_record::Sample,
+    runner::game_record::Pick,
     settings::{SampleBy, Training},
     Result,
 };
@@ -16,33 +15,17 @@ use serde_json::{json, Value};
 use std::collections::{BTreeMap, HashSet};
 
 #[derive(Serialize, Deserialize)]
-struct Draw {
-    id: usize,
-    index: usize,
-}
-
-#[derive(Serialize, Deserialize)]
 pub struct State {
     rng: u64,
     /// Sum of min(fresh training rows, target window rows) across collections.
     rated_rows: usize,
-    blocked: usize,
-    pending: Option<Draw>,
-    pub decisions: usize,
 }
 
 impl State {
-    pub fn pending_game(&self) -> Option<usize> {
-        self.pending.as_ref().map(|draw| draw.id)
-    }
-
     pub fn new(seed: u64) -> Self {
         Self {
             rng: seed,
             rated_rows: 0,
-            blocked: 0,
-            pending: None,
-            decisions: 0,
         }
     }
 }
@@ -77,7 +60,7 @@ impl<'a> Population<'a> {
             SampleBy::Decision => Self::Decision(
                 train
                     .scan(0, |end, game| {
-                        *end += game.retained.decisions;
+                        *end += game.retained.rows;
                         Some((*end, game))
                     })
                     .collect(),
@@ -85,26 +68,23 @@ impl<'a> Population<'a> {
         }
     }
 
-    fn pick(&self, rng: &mut Sampler) -> Option<Draw> {
+    fn pick(&self, rng: &mut Sampler) -> Option<(usize, usize)> {
         let (game, offset) = match self {
             Self::Game(games) => {
                 if games.is_empty() {
                     return None;
                 }
                 let game = games[rng.index(games.len())];
-                (game, rng.index(game.retained.decisions))
+                (game, rng.index(game.retained.rows))
             }
             Self::Decision(ends) => {
                 let slot = rng.index(ends.last()?.0);
                 let i = ends.partition_point(|&(end, _)| end <= slot);
                 let (end, game) = ends[i];
-                (game, slot - (end - game.retained.decisions))
+                (game, slot - (end - game.retained.rows))
             }
         };
-        Some(Draw {
-            id: game.id,
-            index: game.retained.first_sample + offset,
-        })
+        Some((game.id, game.retained.first_sample + offset))
     }
 }
 
@@ -115,10 +95,8 @@ pub struct Draws<'a> {
     waiting: bool,
     pub limit: usize,
     fraction: f64,
-    deferred: usize,
     pub used: usize,
-    decisions: usize,
-    batches: BTreeMap<(usize, usize), usize>,
+    batches: BTreeMap<usize, usize>,
     unique: HashSet<(usize, usize)>,
 }
 
@@ -133,13 +111,7 @@ impl<'a> Draws<'a> {
             .checked_add(data.fresh_training_rows.min(data.window_rows))
             .ok_or("Training row count overflow.")?;
         let (allowance, fraction) = credit(state.rated_rows, rate)?;
-        let limit = if waiting {
-            0
-        } else {
-            (allowance - previous)
-                .checked_add(state.blocked)
-                .ok_or("Deferred credit overflow.")?
-        };
+        let limit = if waiting { 0 } else { allowance - previous };
         Ok(Self {
             state,
             window,
@@ -147,65 +119,41 @@ impl<'a> Draws<'a> {
             waiting,
             limit,
             fraction,
-            deferred: 0,
             used: 0,
-            decisions: 0,
             batches: BTreeMap::new(),
             unique: HashSet::new(),
         })
     }
 
-    fn next_draw(&mut self) -> Option<Draw> {
-        if self.used == self.limit || self.deferred > 0 {
-            return None;
-        }
-        if let Some(draw) = self.state.pending.take() {
-            return Some(draw);
+    pub(super) fn next_sample(&mut self) -> Result<Option<Pick<'a>>> {
+        if self.used == self.limit {
+            return Ok(None);
         }
         let mut rng = Sampler(self.state.rng);
-        let draw = self.population.pick(&mut rng)?;
+        let (id, index) = self
+            .population
+            .pick(&mut rng)
+            .ok_or("Empty training window.")?;
         self.state.rng = rng.0;
-        Some(draw)
-    }
-
-    /// Defer a whole sample if its prefixes exceed the remaining row allowance.
-    pub(super) fn next_sample(&mut self) -> Result<Option<Sample<'a>>> {
-        let Some(draw) = self.next_draw() else {
-            return Ok(None);
-        };
         let sample = self
             .window
-            .record(draw.id)?
-            .sample(draw.index)
-            .ok_or_else(|| format!("Missing sample {} in game {}.", draw.index, draw.id))?;
-        let rows = sample.decision.rows.len();
-        if rows > self.limit - self.used {
-            self.state.pending = Some(draw);
-            self.deferred = rows;
-            return Ok(None);
-        }
-        self.state.decisions += 1;
-        self.unique.insert((draw.id, sample.decision.event));
-        self.decisions += 1;
-        self.used += rows;
+            .record(id)?
+            .samples()
+            .nth(index)
+            .ok_or_else(|| format!("Missing sample {index} in game {id}."))?;
+        self.unique.insert((id, sample.row.policy_index));
+        self.used += 1;
         Ok(Some(sample))
     }
 
-    pub(super) fn record_batch(&mut self, decisions: usize, rows: usize) {
-        *self.batches.entry((decisions, rows)).or_default() += 1;
+    pub(super) fn record_batch(&mut self, rows: usize) {
+        *self.batches.entry(rows).or_default() += 1;
     }
 
     pub fn finish(self) -> Value {
-        // Step limits cannot bank a backlog. Only fractional credit and
-        // credit blocked by an unaffordable move are carried to the next fit.
         let unused = self.limit - self.used;
-        if !self.waiting {
-            self.state.blocked = if self.deferred > 0 { unused } else { 0 };
-        }
         let reason = if self.waiting {
             "min rows"
-        } else if self.deferred > 0 {
-            "deferred decision"
         } else if unused > 0 {
             "step limit"
         } else if self.limit == 0 && self.fraction == 0. {
@@ -213,11 +161,13 @@ impl<'a> Draws<'a> {
         } else {
             "row limit"
         };
-        let batches=self.batches.into_iter().map(|((decisions,rows),count)|
-            json!({"decisions":decisions,"rows":rows,"count":count})).collect::<Vec<_>>();
+        let batches = self
+            .batches
+            .into_iter()
+            .map(|(rows, count)| json!({"rows":rows,"count":count}))
+            .collect::<Vec<_>>();
         json!({"samples":self.used,"sampleLimit":self.limit,"unusedRows":unused,
-            "carriedRows":self.state.blocked as f64+self.fraction,"deferredRows":self.deferred,
-            "constraint":reason,"decisions":self.decisions,"uniqueDecisions":self.unique.len(),
+            "carriedRows":self.fraction, "constraint":reason,"uniqueDecisions":self.unique.len(),
             "batches":batches})
     }
 }

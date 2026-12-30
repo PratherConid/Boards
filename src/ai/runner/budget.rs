@@ -1,23 +1,28 @@
 //! Choose a search budget from the decisions already made in this game.
-//! Replay uses the same calculation on the prefix before each recorded move.
+//! Replay uses the same calculation on the prefix before each recorded action.
 use super::{
     plan::{Limit, Sampling, SearchPlan},
-    record::{Decision, Record},
+    record::{Event, Record, Root},
 };
 use crate::{ai::pairwise, Result};
 
-pub(super) struct Turn {
+pub(super) struct Allocation {
     pub limit: Limit,
     pub weight: f64,
 }
 
 impl Record {
-    pub(super) fn turn(&self, node: usize, full: bool) -> Result<Turn> {
+    pub(super) fn allocation(
+        &self,
+        node: usize,
+        pending: &[Root],
+        full: bool,
+    ) -> Result<Allocation> {
         let SearchPlan::SelfPlay(plan) = &self.plan else {
             if !full {
                 return Err("A match cannot use a cheap search.".into());
             }
-            return Ok(Turn {
+            return Ok(Allocation {
                 limit: self.plan.match_limit()?,
                 weight: 0.,
             });
@@ -26,19 +31,17 @@ impl Record {
             return Err("Search mode disagrees with the plan.".into());
         }
         if !full {
-            return Ok(Turn {
+            return Ok(Allocation {
                 limit: Limit::Visits(plan.cheap_visits),
                 weight: plan.sampling.cheap_search_target_weight,
             });
         }
-        let recent =
-            self.events[..node]
-                .iter()
-                .rev()
-                .filter_map(|event| match event.decision()? {
-                    Decision::Search { pairwise_ahead, .. } => Some(pairwise_ahead.as_slice()),
-                    _ => None,
-                });
+        let recent = self.events[..node]
+            .iter()
+            .flat_map(Event::roots)
+            .chain(pending)
+            .rev()
+            .map(|root| root.pairwise_ahead.as_slice());
         Ok(plan
             .sampling
             .full_search(plan.visits, self.seat_players.len(), recent))
@@ -51,8 +54,8 @@ impl Sampling {
         visits: u32,
         seats: usize,
         mut recent: impl Iterator<Item = &'a [f32]>,
-    ) -> Turn {
-        let full = Turn {
+    ) -> Allocation {
+        let full = Allocation {
             limit: Limit::Visits(visits),
             weight: 1.,
         };
@@ -78,7 +81,7 @@ impl Sampling {
         let reduction = ((lead - threshold) / (1. - threshold)).powi(2);
         let budget = f64::from(visits)
             + reduction * (f64::from(self.reduced_visits_min) - f64::from(visits));
-        Turn {
+        Allocation {
             limit: Limit::Visits(budget.round() as u32),
             weight: 1. + reduction * (self.reduced_visits_weight - 1.),
         }

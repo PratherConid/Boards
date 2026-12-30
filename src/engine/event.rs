@@ -30,8 +30,6 @@ pub enum RuleEvent {
 
 pub struct Applied<S> {
     pub position: Position<S>,
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    pub choice: Option<Choice>,
     pub label: String,
 }
 
@@ -85,20 +83,13 @@ impl RuleEvent {
                     None => game.validate(p, r#move)?,
                 };
                 let position = game.play(p, &choice)?;
-                let label = game
-                    .transition(&position, r#move)
-                    .unwrap_or_else(|| choice.label.clone());
+                let label = game.transition(&position, r#move).unwrap_or(choice.label);
                 let label = if *automatic {
                     format!("{} · {label}", seats[actor.index()])
                 } else {
                     label
                 };
-                return Ok(Applied {
-                    position,
-                    label,
-                    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-                    choice: Some(choice),
-                });
+                (position, label)
             }
             // Rewinds can retain multiple resignations, including between
             // forced passes. A resignation need not belong to the acting seat.
@@ -114,11 +105,6 @@ impl RuleEvent {
             (Self::Draw {}, Status::Decision { .. }) => (game.draw(p)?, "Draw by agreement".into()),
             (Self::Draw {}, _) => return Err("A draw by agreement is unavailable.".into()),
         };
-        Ok(Applied {
-            position,
-            label,
-            #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-            choice: None,
-        })
+        Ok(Applied { position, label })
     }
 }

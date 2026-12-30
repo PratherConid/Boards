@@ -1,7 +1,7 @@
 import type { OpenGame } from "../games/catalog.js";
-import { evaluationOf, hasPolicy, type Analysis, type EngineReport, type Evaluation } from "./protocol.js";
+import type { EngineReport, Evaluation } from "./protocol.js";
 import type { EngineHost, EngineSettings } from "./types.js";
-import { analysisIdentity } from "./decision.js";
+import { recordKey } from "../core/record.js";
 
 /** A node belongs to one immutable game tree. Revisions change on live
  * play and rewinds, but a node's path, chance events and superko do not. */
@@ -14,9 +14,10 @@ export interface AnalysisKey {
   serverVersion?: string;
 }
 
-function keyOf({ node, prefix, settings, host, serverVersion }: AnalysisKey, report?: Analysis) {
-  const identity = analysisIdentity(settings, report);
-  if (identity) return JSON.stringify([node, prefix, host, serverVersion, identity]);
+/** A review at the same prefix is independent of the play temperature. */
+function keyOf({ node, prefix, settings, host, serverVersion }: AnalysisKey) {
+  const identity = settings.algorithm === "mcts" ? { ...settings, temperature: undefined } : settings;
+  return recordKey([node, prefix, host, serverVersion, identity]);
 }
 
 interface Entry {
@@ -30,7 +31,6 @@ export class AnalysisCache {
   get(key: AnalysisKey) {
     const entries = this.games.get(key.game)?.entries;
     const name = keyOf(key);
-    if (!name) return;
     const item = entries?.get(name);
     if (!entries || !item) return;
     entries.delete(name);
@@ -38,22 +38,14 @@ export class AnalysisCache {
     return item.report;
   }
 
-  /** A stored evaluation can be displayed again. Only a native search
-   * distribution can replace a new request for a move. */
-  reusable(key: AnalysisKey) {
-    if (key.settings.algorithm !== "mcts") return;
-    const report = this.get(key);
-    if (report && hasPolicy(report)) return report;
-  }
-
-  put(key: AnalysisKey, result: EngineReport) {
-    const report = evaluationOf(result);
+  put(key: AnalysisKey, { evaluation: report }: EngineReport) {
     if (!report) return;
-    const name = keyOf(key, hasPolicy(report) ? report : undefined);
-    if (!name) return;
-    const size = (report.ownership?.points.length ?? 0) + (hasPolicy(report)
-      ? report.policy.length + report.values.length + (report.scores?.length ?? 0)
-        + report.candidates.reduce((n, c) => n + c.selections.length + c.values.length + (c.scores?.length ?? 0) + 1, 0)
+    // A timed play can end before the requested review budget.
+    if ("actions" in report && key.settings.algorithm === "mcts" && report.visits < key.settings.visits) return;
+    const name = keyOf(key);
+    const size = (report.ownership?.points.length ?? 0) + ("actions" in report
+      ? report.values.length + (report.scores?.length ?? 0)
+        + report.actions.reduce((n, a) => n + (a.values?.length ?? 0) + (a.scores?.length ?? 0) + 1, 0)
       : report.candidates.reduce((n, c) => n + c.selections.length + (c.pv?.length ?? 0) + 1, 0));
     const cache = this.games.get(key.game) ?? { size: 0, entries: new Map<string, Entry>() };
     const { entries } = cache;

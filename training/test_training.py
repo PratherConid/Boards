@@ -327,7 +327,6 @@ class Training(RunnerCase):
         batch = Batch(inputs, dict(legal=torch.tensor([0, 7, 4, 5, 6,  0, 1, 7, 3, 4, 5,  7, 2]),
                                    sample=torch.tensor([0, 0, 1, 1, 1,  0, 0, 0, 1, 1, 1,  0, 0]),
                                    target=torch.tensor([.5, .5, .5, 0, .5,  .3, .5, .2, .1, .9, 0,  .25, .75]),
-                                   weight=torch.ones(2),
                                    pairMask=torch.ones(2, 3), utilityMask=torch.ones(2, 3),
                                    scoreMask=torch.ones(2, 3), occupancyMask=torch.tensor([[1., 1., 0.], [1.] * 3]),
                                    ownershipMask=torch.tensor([[1., 1., 0., 1., 0.], [1.] * 5]),

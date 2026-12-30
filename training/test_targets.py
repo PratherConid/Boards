@@ -5,6 +5,10 @@ import json
 from test_support import RunnerCase, lines, load, metrics, save, small_go, trajectory
 
 
+def roots(record):
+    return [root for event in record["events"] for root in event.get("trace", {}).get("roots", [])]
+
+
 class Targets(RunnerCase):
     def test_future_actions_skip_chance_but_keep_optional_finish_without_an_encoder(self):
         source, path = self.base / "quantum.json", self.base / "game.jsonl"
@@ -13,11 +17,11 @@ class Targets(RunnerCase):
         self.invoke("selfplay", "--config", source, "--output", path, "--games", 1, "--visits", 4,
                     "--cheap-probability", 0, "--reduce-visits", "false",
                     "--policy-surprise-data-weight", 0, "--value-surprise-data-weight", 0)
-        events = load(path)["events"]
-        self.assertTrue(any(e["rule"]["kind"] == "chance" for e in events))
+        record = load(path)
+        self.assertTrue(any(e["rule"]["kind"] == "chance" for e in record["events"]))
         # This game can finish a group after one site or choose a second
         # site. After two sites the trailing Finish is compulsory.
-        choices = [a for e in events if "trace" in e for a in e["trace"]["path"][:2]]
+        choices = [root["action"] for root in roots(record)]
         self.assertIn(9, choices)
         rows = json.loads(self.invoke("replay", "--input", path, "--future-actions", 1))["policyTargets"]
         for i, ((current, following), action) in enumerate(zip(rows, choices, strict=True)):
@@ -32,17 +36,18 @@ class Targets(RunnerCase):
         game["rules"]["turns"][0]["stones"] = [1, 2]
         save(source, game)
         self.invoke("selfplay", "--config", source, "--output", path, "--games", 1, "--model", "default",
-                    "--visits", 4, "--cheap-probability", 0, "--reduce-visits", "false",
+                    "--visits", 12, "--cheap-probability", 0, "--reduce-visits", "false",
                     "--policy-surprise-data-weight", 0, "--value-surprise-data-weight", 0)
         record = load(path)
-        searches = [e["trace"]["decision"] for e in record["events"]]
+        searches = roots(record)
         data = json.loads(self.invoke("replay", "--input", path, "--features", "--future-actions", 2))
         # One choice of site, one of color, then a forced Finish. From
         # the second row the next site is already the first future action.
         policies = data["policyTargets"]
         self.assertEqual(len(policies[0][0]), 49)
         self.assertEqual(len(policies[0][1]), 2)
-        self.assertGreater(sum(p > 0 for _, p in policies[0][2]), 1)
+        self.assertTrue(all(p > 0 for _, p in policies[0][1]))
+        self.assertEqual([s["visits"] for s in searches[:2]], [12, 12])
         for i, window in enumerate(policies):
             self.assertEqual(window, [policies[j][0] if j < len(policies) else [] for j in range(i, i + 3)])
         # The first move has two rows. Look ahead by plies, then compare
@@ -50,7 +55,7 @@ class Targets(RunnerCase):
         inputs = data["contract"]["layout"]["inputs"]["vertex"]
         self.assertEqual(inputs[:2], ["stoneOccupancy.1", "stoneOccupancy.2"])
         for distance in (8, 32):
-            row = sum(len(d["policies"]) for d in searches[:distance])
+            row = sum(len(e["trace"]["roots"]) for e in record["events"][:distance])
             nodes = data["features"][row]["nodes"]
             expected = [nodes[i] + 2 * nodes[i + 1] for i in range(0, len(nodes), len(inputs))]
             actual = data["futureOccupancy"][str(distance)]
@@ -66,8 +71,8 @@ class Targets(RunnerCase):
         del searches[1]["scores"]
         save(path, record)
         masked = json.loads(self.invoke("replay", "--input", path, "--features"))
-        self.assertEqual(masked["temporalScores"][:3], [None] * 3)
-        self.assertEqual(masked["temporalScores"][3:], data["temporalScores"][3:])
+        self.assertEqual(masked["temporalScores"][:2], [None] * 2)
+        self.assertEqual(masked["temporalScores"][2:], data["temporalScores"][2:])
 
     def test_search_settings_are_saved_and_checked(self):
         config = small_go()
@@ -110,8 +115,7 @@ class Targets(RunnerCase):
         games = lines(trajectory(run, 1))
         record = games[0]
         data = metrics(run, 1)["dataset"]
-        samples = [sum(d["copies"] * len(d.get("policies", [])) for e in game["events"]
-                       if (d := e.get("trace", {}).get("decision", {})).get("mode") == "search") for game in games]
+        samples = [sum(root["copies"] for root in roots(game)) for game in games]
         self.assertEqual(data["rows"], samples)
         self.assertEqual(sum(samples), data["summary"]["rows"])
         self.assertEqual(record["utility"], {"punishEarlyResign": True, "scoreUtilityMultiplier": 0.25})
@@ -127,7 +131,7 @@ class Targets(RunnerCase):
         standalone = load(game)
         self.assertEqual(standalone["plan"]["utility"]["dynamicScoreFraction"], 1)
         self.assertEqual(standalone["utility"], record["utility"])
-        self.assertFalse(any("scores" in e["trace"]["decision"] for e in standalone["events"]))
+        self.assertFalse(any("scores" in root for root in roots(standalone)))
         self.invoke("selfplay", *args, "--output", self.base / "conflict.jsonl",
                     "--score-utility-multiplier", 1, error="conflict")
         plan = record["plan"]
@@ -180,58 +184,46 @@ class Targets(RunnerCase):
             self.assertEqual(decoded["pairwiseAhead"], tied + ahead * 4 + last)
             for horizon in decoded["temporalTargets"].values():
                 self.assertEqual(horizon[0][-3:], last)
-            game["events"][2]["trace"]["decision"]["pairwiseAhead"][-3:] = ahead
+            roots(game)[0]["pairwiseAhead"][-3:] = ahead
             save(path, game)
             self.invoke("replay", "--input", path, error="contradict")
 
     def test_unselected_searches_advance_horizons_once_regardless_of_copies(self):
         path = self.base / "game.jsonl"
-        self.invoke("selfplay", "--output", path, "--sizes", 4, "--games", 1, "--start-index", 5, "--visits", 8,
+        self.invoke("selfplay", "--output", path, "--sizes", 4, "--games", 1, "--start-index", 6, "--visits", 8,
                     "--cheap-visits", 2, "--cheap-probability", 0.4, "--opening", 1)
         game = load(path)
         decoded = json.loads(self.invoke("replay", "--input", path, "--features", "--future-actions", 4))
         policies_only = json.loads(self.invoke("replay", "--input", path, "--future-actions", 4))
         self.assertEqual(policies_only["policyTargets"], decoded["policyTargets"])
-        searched = {i: e["trace"]["decision"] for i, e in enumerate(game["events"])
-                    if "trace" in e and e["trace"]["decision"]["mode"] == "search"}
-        cheap = {i for i, d in searched.items() if not d["full"]}
-        self.assertTrue(cheap)
-        self.assertTrue(any(searched[i]["copies"] > 1 for i in cheap))
-        self.assertTrue(any(d["copies"] == 0 for d in searched.values()))
-        self.assertTrue(all(d["visits"] > 0 for d in searched.values()))
-        self.assertTrue(any("policies" in d and d["copies"] == 0 for d in searched.values()))
-        rows = [(node, policy) for node, decision in searched.items()
-                for _ in range(decision["copies"])
-                for policy in decision.get("policies", [])]
+        searched = roots(game)
+        self.assertTrue(any(d["copies"] > 1 and not d["full"] for d in searched))
+        self.assertTrue(all(d["visits"] > 0 for d in searched))
+        rows = [(i, root["policy"]) for i, root in enumerate(searched) for _ in range(root["copies"])]
         self.assertTrue(rows)
         self.assertEqual(decoded["samples"], len(rows))
-        # Othello contributes one policy per genuine choice. Forced sites
-        # and passes are absent, while zero-copy searches keep their place.
-        sequence = [(i, d["policies"][0]) for i, d in searched.items() if "policies" in d]
-        self.assertTrue(any(searched[a]["copies"] and not searched[b]["copies"]
-                            for (a, _), (b, _) in zip(sequence, sequence[1:])))
+        # Forced sites and passes are absent. A zero-copy search still supplies a future policy.
+        self.assertTrue(any(a["copies"] and not b["copies"] for a, b in zip(searched, searched[1:])))
         for (parent, _), window in zip(rows, decoded["policyTargets"], strict=True):
-            start = next(i for i, (node, _) in enumerate(sequence) if node == parent)
-            expected = [p for _, p in sequence[start:start + 5]]
+            expected = [d["policy"] for d in searched[parent:parent + 5]]
             self.assertEqual([[p for _, p in row] for row in window], expected + [[]] * (5 - len(expected)))
         # Reconstruct all three probabilities in a fixed order even when the actor changes.
         result = game["utilities"][0]
         final = [int(result == v) for v in (1, 0, -1)]
         self.assertEqual(decoded["pairwiseAhead"], final)
-        advantage = {node: d["pairwiseAhead"][0] - d["pairwiseAhead"][2] for node, d in searched.items()}
+        advantage = [d["pairwiseAhead"][0] - d["pairwiseAhead"][2] for d in searched]
         for i, (parent, policy) in enumerate(rows):
-            values = [value for node, value in advantage.items() if node >= parent] + [result]
+            values = advantage[parent:] + [result]
             timing = sum(k * (b-a)**2 for k, (a, b) in enumerate(zip(values, values[1:]), 1))
             self.assertAlmostEqual(decoded["varianceTime"][i][0], timing, places=4)
             for name, coeff in (("valueLong", .176), ("valueMedium", .056), ("valueShort", .016)):
                 factor = 1 / (1 + 16 * coeff)
                 expected = [0., 0., 0.]
                 rest = 1.
-                for node, decision in searched.items():
-                    if node >= parent:
-                        for j, p in enumerate(decision["pairwiseAhead"]):
-                            expected[j] += rest * factor * p
-                        rest *= 1 - factor
+                for decision in searched[parent:]:
+                    for j, p in enumerate(decision["pairwiseAhead"]):
+                        expected[j] += rest * factor * p
+                    rest *= 1 - factor
                 actual = decoded["temporalTargets"][name][i]
                 for j, p in enumerate(final):
                     self.assertAlmostEqual(actual[j], expected[j] + rest * p, places=6)
@@ -239,5 +231,5 @@ class Targets(RunnerCase):
             for (_, p), saved in zip(actions, policy, strict=True):
                 self.assertAlmostEqual(p, saved, places=7)
             self.assertAlmostEqual(sum(policy), 1., places=6)
-            selected = game["events"][parent]["trace"]["path"][0]
+            selected = searched[parent]["action"]
             self.assertGreater(dict(actions)[selected], 0.)

@@ -55,8 +55,8 @@ fn mixed_pair_replays_both_colors_and_checks_external_visits() -> Result<()> {
             .events
             .iter_mut()
             .filter_map(|event| event.trace.as_mut())
-            .find_map(|trace| match &mut trace.decision {
-                record::Decision::External { visits } => Some(visits),
+            .find_map(|trace| match trace {
+                record::MoveTrace::External { visits } => Some(visits),
                 _ => None,
             })
             .unwrap();

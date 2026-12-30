@@ -27,7 +27,7 @@ fn root_temperatures_halve_the_gap_after_sqrt_area_and_cheap_roots_stay_clean() 
             actor: 0,
             sparse: false,
             own_utility: 0.,
-            complete: None,
+            prefix: vec![],
         },
         edges: vec![edge(0, 0.1, None), edge(1, 0.8, None), edge(2, 0.1, None)],
         estimate: crate::ai::Estimate::projected(vec![0.], vec![]),

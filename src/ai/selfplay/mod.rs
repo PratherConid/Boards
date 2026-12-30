@@ -1,31 +1,33 @@
-//! Self-play specializes the ordinary root policy for one decision.
+//! Explore, choose and label a single non-forced action.
 mod noise;
 mod policy;
-mod sampling;
 mod settings;
-mod targets;
 #[cfg(test)]
 mod tests;
 
 pub use settings::Exploration;
-pub use targets::{kl_term, PolicyTargets};
 
 use super::{
-    search::RootPolicy,
+    search::{draw, RootPolicy},
     tree::{Branch, Node},
     Puct, Tree,
 };
-use crate::{
-    game::{Game, Position, Sampler},
-    moves::Choice,
-    Result,
-};
+use crate::{game::Sampler, Result};
 
 pub struct Play {
-    pub choice: Choice,
-    pub policies: PolicyTargets,
+    pub action: usize,
+    pub policy: Box<[f32]>,
     pub policy_surprise: f64,
     pub prediction: Vec<f32>,
+}
+
+/// One entry of KL(target || prediction), in nats.
+pub fn kl_term(target: f64, prediction: f32) -> f64 {
+    if target > 0. {
+        target * (target / f64::from(prediction).max(1e-100)).ln()
+    } else {
+        0.
+    }
 }
 
 #[derive(Clone, Default)]
@@ -82,36 +84,40 @@ impl TrainingRoot {
             } else {
                 0.
             },
-            prediction: vec![],
+            prediction: root.estimate.pairwise_ahead.clone(),
             moments: vec![Moments::default(); root.edges.len()],
         }
     }
 
-    pub fn finish<G: Game>(
-        self,
-        tree: &Tree,
-        game: &G,
-        position: &Position<G::State>,
-        rng: &mut Sampler,
-    ) -> Result<Play> {
+    pub fn finish(self, tree: &Tree, rng: &mut Sampler) -> Result<Play> {
         let weights = self.weights(tree)?;
-        let choice = sampling::choose(tree, game.info().finish(), &weights, self.temperature, rng)?;
-        let (policies, policy_surprise) =
-            targets::finalize(tree, &weights, &choice, game, position)?;
+        let edges = &tree.nodes[0].edges;
+        let visits = weights
+            .iter()
+            .map(|w| f64::from(w.play))
+            .collect::<Vec<_>>();
+        let action = edges[draw(&visits, self.temperature, rng)?].action;
+        let total = weights.iter().map(|w| w.target).sum::<f64>();
+        let mut policy_surprise = 0.;
+        let policy = weights
+            .iter()
+            .zip(edges)
+            .map(|(w, edge)| {
+                let p = w.target / total;
+                policy_surprise += kl_term(p, edge.prior);
+                p as f32
+            })
+            .collect();
         Ok(Play {
-            choice,
-            policies,
-            policy_surprise,
+            action,
+            policy,
+            policy_surprise: policy_surprise.max(0.),
             prediction: self.prediction,
         })
     }
 }
 
 impl RootPolicy for TrainingRoot {
-    fn initial_prediction(&mut self, node: &Node) {
-        self.prediction.clone_from(&node.estimate.pairwise_ahead);
-    }
-
     fn select(&self, nodes: &[Node], rng: &mut Sampler, puct: &Puct) -> usize {
         let root = &nodes[0];
         if self.forced > 0. {

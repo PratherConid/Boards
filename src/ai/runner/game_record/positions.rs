@@ -1,28 +1,33 @@
 //! Attach targets while replay has each position in hand. Future boards
 //! advance by ply. Search policies advance by non-forced choice.
-use super::{Policies, Row};
-use crate::{ai::Evaluate, game::Position, Result};
+use super::Policies;
+use crate::{
+    ai::{Evaluate, Features},
+    game::Position,
+    Result,
+};
 use std::sync::Arc;
 
 pub(super) struct Observation {
-    pub event: usize,
-    pub rows: Vec<Row>,
+    pub index: usize,
+    pub prefix: usize,
+    pub features: Features,
     pub future: Vec<Arc<[u64]>>,
     ply: usize,
 }
 
 pub(in crate::ai::runner) struct Observations {
-    pub(super) moves: Vec<Observation>,
+    pub(super) samples: Vec<Observation>,
     pub policies: Policies,
     last_sample: Option<usize>,
-    // Each horizon advances over the selected moves just once.
+    // Each horizon advances over the selected roots just once.
     next: Vec<(usize, usize)>,
 }
 
 impl Observations {
     pub fn new(offsets: &[usize]) -> Self {
         Self {
-            moves: vec![],
+            samples: vec![],
             policies: Policies::default(),
             last_sample: None,
             next: offsets.iter().map(|&offset| (offset, 0)).collect(),
@@ -34,7 +39,7 @@ impl Observations {
     pub fn choice(
         &mut self,
         legal: Vec<usize>,
-        policy: Option<&[f32]>,
+        policy: &[f32],
         sampled: bool,
         horizon: usize,
     ) -> usize {
@@ -45,17 +50,19 @@ impl Observations {
         let needed = self
             .last_sample
             .is_some_and(|start| index - start <= horizon);
-        self.policies.0.push(match policy {
-            Some(p) if needed => legal.into_iter().zip(p.iter().copied()).collect(),
-            _ => Box::default(),
+        self.policies.0.push(if needed {
+            legal.into_iter().zip(policy.iter().copied()).collect()
+        } else {
+            Box::default()
         });
         index
     }
 
-    pub fn push(&mut self, event: usize, ply: usize, rows: Vec<Row>) {
-        self.moves.push(Observation {
-            event,
-            rows,
+    pub fn push(&mut self, index: usize, ply: usize, prefix: usize, features: Features) {
+        self.samples.push(Observation {
+            index,
+            prefix,
+            features,
             future: Vec::with_capacity(self.next.len()),
             ply,
         });
@@ -71,7 +78,7 @@ impl Observations {
         }
         let mut board = None;
         for (offset, next) in &mut self.next {
-            while let Some(sample) = self.moves.get_mut(*next) {
+            while let Some(sample) = self.samples.get_mut(*next) {
                 if p.result.is_none() && p.ply - sample.ply < *offset {
                     break;
                 }

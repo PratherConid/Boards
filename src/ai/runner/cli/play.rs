@@ -185,7 +185,7 @@ struct Games {
     /// Run seed for reproducible setup and search streams.
     #[arg(long, default_value_t = 1)]
     seed: u64,
-    /// Full search visit budget per decision.
+    /// Full visit budget per MCTS action or external engine move.
     #[arg(long, default_value_t = 64)]
     visits: u32,
     /// Evaluator name, .pt or .onnx file, or ID=PATH.
@@ -331,7 +331,7 @@ pub struct Match {
     /// Random opening plies shared by both games of a pair.
     #[arg(long, default_value_t = 4)]
     opening: usize,
-    /// Time budget in milliseconds per move in place of a visit budget.
+    /// Milliseconds per MCTS action in place of a visit budget.
     #[arg(long, conflicts_with = "visits")]
     ms: Option<u64>,
     #[command(flatten)]

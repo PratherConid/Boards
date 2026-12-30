@@ -20,7 +20,6 @@
     {"name":"legal", "dtype":"int64", "axis":"actions", "dims":[]},
     {"name":"sample", "dtype":"int64", "axis":"actions", "dims":[]},
     {"name":"target", "dtype":"float32", "axis":"actions", "dims":[]},
-    {"name":"weight", "dtype":"float32", "axis":"boards", "dims":[]},
     {"name":"pairMask", "dtype":"float32", "axis":"boards", "dims":["outputs.pairwiseAhead"]},
     {"name":"scoreMask", "dtype":"float32", "axis":"boards", "dims":["outputs.scores"]},
     {"name":"utilityMask", "dtype":"float32", "axis":"boards", "dims":["outputs.utilities"]},

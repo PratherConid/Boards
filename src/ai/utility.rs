@@ -90,11 +90,6 @@ pub trait Utility<G: Game>: Clone + Default + PartialEq + Serialize + Deserializ
         None
     }
 
-    /// A forced root normally needs no prediction.
-    fn needs_root_forecast(&self, _game: &G, _settings: &Self::SearchSettings) -> bool {
-        false
-    }
-
     /// Root-independent projection for final game results and training labels.
     fn base(&self, game: &G) -> Self::Projection;
 

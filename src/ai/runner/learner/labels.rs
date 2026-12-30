@@ -29,12 +29,10 @@ pub(super) fn append(
         }
         for (i, pick) in picks.iter().enumerate() {
             let n = pick.game.topology.vertices();
-            let decision = pick.decision;
             let axes = &pick.game.outputs;
             let terminal = &pick.game.terminal;
-            let temporal = &decision.temporal;
+            let temporal = &pick.row.temporal;
             match port.name.as_str() {
-                "weight" => buffer.extend(decision.weight().to_le_bytes()),
                 "pairMask" => mask(buffer, &axes.pairs)?,
                 "scoreMask" => mask(buffer, &axes.scores)?,
                 "utilityMask" => mask(buffer, &axes.utilities)?,
@@ -119,7 +117,7 @@ pub(super) fn append(
                 }
                 "futureOccupancy" => {
                     for i in 0..n {
-                        for board in &decision.future {
+                        for board in &pick.row.future {
                             let class = axes.occupancy.slot(
                                 usize::try_from(board[i]).map_err(|_| "Invalid occupancy.")?,
                             )?;

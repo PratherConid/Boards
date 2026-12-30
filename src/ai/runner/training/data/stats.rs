@@ -2,7 +2,7 @@
 use super::super::runner::{
     game_record::Policy,
     plan::SearchPlan,
-    record::{Decision, Record},
+    record::{MoveTrace, Record},
 };
 use super::{Game, Partition};
 use itertools::Itertools;
@@ -17,7 +17,6 @@ pub struct Prefix {
     legal: usize,
     positive: usize,
     entropy_sum: f64,
-    weight: f64,
 }
 
 impl Prefix {
@@ -26,13 +25,11 @@ impl Prefix {
         self.legal += other.legal;
         self.positive += other.positive;
         self.entropy_sum += other.entropy_sum;
-        self.weight += other.weight;
     }
 
-    pub fn observe(&mut self, policy: &Policy, weight: f32) {
+    pub fn observe(&mut self, policy: &Policy) {
         self.rows += 1;
         self.legal += policy.len();
-        self.weight += f64::from(weight);
         for &(_, probability) in policy {
             if probability > 0. {
                 self.positive += 1;
@@ -48,34 +45,32 @@ pub fn event_counts(game: &Record) -> BTreeMap<String, usize> {
     let mut add = |name: &str| *counts.entry(name.to_owned()).or_default() += 1;
     let mut cheap = false;
     for event in &game.events {
-        match event.decision() {
-            Some(Decision::Search {
-                full,
-                visits,
-                copies,
-                ..
-            }) => {
-                if *full {
-                    add("full");
-                    if matches!(&game.plan, SearchPlan::SelfPlay(plan) if *visits < plan.visits) {
-                        add("reduced");
+        match &event.trace {
+            Some(MoveTrace::Mcts { roots }) => {
+                for root in roots {
+                    if root.full {
+                        add("full");
+                        if matches!(&game.plan, SearchPlan::SelfPlay(plan) if root.visits < plan.visits)
+                        {
+                            add("reduced");
+                        }
+                        if root.copies == 0 {
+                            add("fullWithoutRows");
+                        }
+                        if cheap {
+                            add("fullAfterCheap");
+                        }
+                    } else {
+                        add("cheap");
+                        if root.copies > 0 {
+                            add("cheapWithRows");
+                        }
                     }
-                    if *copies == 0 {
-                        add("fullWithoutRows");
+                    if root.copies > 1 {
+                        add("repeated");
                     }
-                    if cheap {
-                        add("fullAfterCheap");
-                    }
-                } else {
-                    add("cheap");
-                    if *copies > 0 {
-                        add("cheapWithRows");
-                    }
+                    cheap = !root.full;
                 }
-                if *copies > 1 {
-                    add("repeated");
-                }
-                cheap = !*full;
             }
             Some(mode) => add(json!(mode)["mode"].as_str().unwrap()),
             None => add(json!(event.rule)["kind"].as_str().unwrap()),
@@ -113,7 +108,7 @@ pub fn summarize(games: &[&Game]) -> Value {
         "games":games.len(),"encoders":encoders,
         "boardSeeds":games.iter().filter_map(|g|g.board_seed).unique().count(),
         "prefixes":prefixes,"events":events,"endings":endings,"splits":splits,
-        "decisions":total(|g|g.retained.decisions),"rows":total(|g|g.retained.rows),"bytes":total(|g|g.bytes),
+        "rows":total(|g|g.retained.rows),"bytes":total(|g|g.bytes),
         "visits":games.iter().map(|g|g.visits).sum::<u64>()
     })
 }

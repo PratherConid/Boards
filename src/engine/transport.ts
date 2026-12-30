@@ -2,7 +2,7 @@ import { Engine } from "#engine";
 import type { RecordEvent } from "../core/game-tree.js";
 import { freezeRecord, recordKey } from "../core/record.js";
 import type { Selection } from "../ai/types.js";
-import type { Analysis } from "../ai/protocol.js";
+import type { EngineReport } from "../ai/protocol.js";
 import type { Observation, Prediction, Predictor } from "../ai/inference.js";
 import type { BoardGraph, EmbeddedGraph } from "../core/board.js";
 import type { GridDimensions } from "../core/grid.js";
@@ -20,7 +20,13 @@ export type { StoredPosition };
 
 type At = { position: Id64 };
 type Draft = At & { actions: readonly ActionId[] };
-type SearchReply = Analysis | { ticket: Id64; evaluation: Observation };
+type SearchInput = Pick<Draft, "actions"> & ({ operation: "play"; temperature: number } | { operation: "review" }) & {
+  seed: number; visits: number; timeMs?: number; ownership?: boolean; puct?: Puct;
+  /** Built-in evaluators accept game-specific settings. Neural models supply their own. */
+  utility?: Readonly<Record<string, unknown>>;
+  searchUtility?: Readonly<Record<string, unknown>>;
+};
+type SearchReply = EngineReport<"mcts"> | { ticket: Id64; input: Observation };
 type GameInitialization<K extends GameId> = Initialization<unknown> & GameDetails<K>;
 
 /** Each operation pairs its request fields with its only possible success reply. */
@@ -36,12 +42,7 @@ interface Queries {
   sample: [Draft & { algorithm: string; seed: number }, MoveChoice];
   evaluator: [{ id: string; checkpoint?: object }, null];
   matchModels: [{ id: string; targets: readonly ModelTarget[] }, readonly boolean[]];
-  analyze: [Draft & {
-    seed: number; visits: number; timeMs?: number; ownership?: boolean; puct?: Puct;
-    /** Built-in evaluators accept game-specific settings. Neural models supply their own. */
-    utility?: Readonly<Record<string, unknown>>;
-    searchUtility?: Readonly<Record<string, unknown>>;
-  }, SearchReply];
+  analyze: [At & SearchInput, SearchReply];
   resume: [{ ticket: Id64; prediction: Prediction }, SearchReply];
   cancel: [object, null];
 }
@@ -115,7 +116,7 @@ export function lineClient(config: GameRequest, binding?: Binding) {
     },
     sample: (fields: Omit<Queries["sample"][0], "position">) =>
       client.query("sample", { position: client.checkpoint().handle, ...fields }),
-    analyze: (fields: Omit<Queries["analyze"][0], "position">) =>
+    analyze: (fields: SearchInput) =>
       client.query("analyze", { position: client.checkpoint().handle, ...fields }),
     resume: (fields: Queries["resume"][0]) => client.query("resume", fields),
     cancel: () => client.query("cancel", {}),

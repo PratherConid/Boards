@@ -36,7 +36,7 @@ export function mctsFields(field: Field, initial: EngineChoice | undefined, game
   const mcts = initial?.algorithm === "mcts" ? initial : undefined;
   const evaluator = field("Evaluator", "evaluator", document.createElement("select"));
   const checkpoint = field("Checkpoint", "checkpoint", document.createElement("select"));
-  const visits = visitsField(field, mcts?.visits);
+  const visits = visitsField(field, "Visits per action", mcts?.visits);
   const temperature = field("Temperature", "temperature", document.createElement("input"));
   temperature.type = "number";
   temperature.min = "0";

@@ -7,7 +7,7 @@ import { activeGtpSettings, gnuGoLevelRange, gnuGoMcGamesPerLevelRange, gtpVisit
 export function gtpFields(field: Field, initial?: EngineChoice) {
   const saved = initial?.algorithm === "gtp" ? initial : undefined;
   return externalFields("gtp", field, saved, () => {
-    const visits = visitsField(field, saved?.visits);
+    const visits = visitsField(field, "Visits per move", saved?.visits);
     visits.max = String(gtpVisitLimit);
     const gnuGoLevel = integerField(field, "Level", "level", gnuGoLevelRange, saved?.gnuGoLevel);
     const gnuGoMonteCarlo = field("Monte Carlo", "monte-carlo", document.createElement("input"));

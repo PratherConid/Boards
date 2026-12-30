@@ -1,7 +1,6 @@
 import { spawnAgent } from "./engine-worker.js";
 import { EngineRegistry } from "./external-engines/registry.js";
-import { engineMove } from "../ai/decision.js";
-import type { SearchRoot } from "../ai/protocol.js";
+import { engineMove, type SearchRoot } from "../ai/protocol.js";
 import type { Matches } from "./matches.js";
 import { HttpError } from "./errors.js";
 import type { ServerInference } from "./inference.js";
@@ -63,7 +62,7 @@ export class ServerAgents {
           return this.client.search({ ...request, settings: fallback });
         });
         this.active = undefined;
-        if (report && !this.closed) this.matches.playEngine(request, engineMove(report, used), used);
+        if (report && !this.closed) this.matches.playEngine(request, engineMove(report), used);
       } catch (error) {
         this.active = undefined;
         if (!(error instanceof HttpError && error.status === 409)) {

@@ -105,7 +105,7 @@ pub(super) fn train(args: Args) -> Result<()> {
         state.fit.set_learning_rate(rate);
     }
     let records = Records::new(&model, cfg);
-    let mut buffer = ReplayBuffer::open(records, &store, &state, state.fit.pending_game())?;
+    let mut buffer = ReplayBuffer::open(records, &store, &state)?;
     if state.progress.iteration > 0 {
         let (steps, samples) = state.fit.totals();
         log.restored(&state.progress, buffer.restored(), steps, samples);
@@ -124,7 +124,7 @@ pub(super) fn train(args: Args) -> Result<()> {
         let log = log.iteration(&work, args.iterations.get());
         let collected = play.collect(&work, &mut buffer.records, &progress, log)?;
         let games = collected.games.len();
-        let window = buffer.freeze(&work, &run, collected.games, state.fit.pending_game())?;
+        let window = buffer.freeze(&work, &run, collected.games)?;
         log.data(games, &window, cfg.training.min_rows);
         let fit = state.fit.optimize(&mut learner, cfg, &window, log)?;
         if !fit.trained && window.mode == Mode::Offline {

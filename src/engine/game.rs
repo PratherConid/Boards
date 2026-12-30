@@ -164,6 +164,28 @@ pub trait Game {
         }
         self.draft(p, prefix)
     }
+    /// Advance the input, including every forced selection, without changing
+    /// the position. Only the caller of play commits a completed move.
+    fn next_action(&self, p: &Position<Self::State>, mut path: Vec<usize>) -> Result<MoveInput> {
+        let finish = self.info().finish();
+        if path.last() == Some(&finish) {
+            return self.decode(p, &path).map(MoveInput::Complete);
+        }
+        loop {
+            let (legal, complete) = self.inspect(p, &path).into_actions(self.info());
+            match legal.as_slice() {
+                [] => return Err("No legal continuation of this draft.".into()),
+                [id] if *id == finish => return Ok(MoveInput::Complete(complete.unwrap())),
+                [id] => path.push(*id),
+                _ => {
+                    return Ok(MoveInput::Select(ActionPoint {
+                        prefix: path,
+                        legal,
+                    }))
+                }
+            }
+        }
+    }
     fn decode(&self, p: &Position<Self::State>, actions: &[usize]) -> Result<Choice> {
         let prefix = actions
             .strip_suffix(&[self.info().finish()])

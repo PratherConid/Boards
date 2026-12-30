@@ -4,10 +4,9 @@ import test from "node:test";
 import { testCheckpoint } from "./ai-fixture.js";
 import { engineOptions } from "../src/ai/options.js";
 import { WorkerGame, nativeAgent, nativeAlgorithms } from "../src/ai/native.js";
-import { engineMove } from "../src/ai/decision.js";
 import { AgentClient } from "../src/ai/client.js";
 import { currentRoot, requestSearch } from "../src/match/engine.js";
-import type { Response } from "../src/ai/protocol.js";
+import { engineMove, type Response, type SearchRequest } from "../src/ai/protocol.js";
 import { parseCommand } from "../src/core/commands.js";
 import { playPuct } from "../src/core/views.generated.js";
 import { compileClegBoard } from "../src/core/cleg/index.js";
@@ -19,6 +18,18 @@ const mcts = () => nativeAlgorithms(new WorkerGame()).mcts;
 function request(session: MatchSession, visits: number, draft: number[] = [], node = session.head) {
   const settings = { algorithm: "mcts", evaluator: session.game.info.evaluators[0].id, temperature: 0, visits } as const;
   return { ...requestSearch("test", session, node, settings, draft), seed: 12345 };
+}
+
+async function review(agent: ReturnType<typeof mcts>, task: SearchRequest<"mcts">) {
+  const result = await agent.search(task);
+  assert.ok(!("choice" in result));
+  return result.evaluation;
+}
+
+async function play(agent: ReturnType<typeof mcts>, task: SearchRequest<"mcts">) {
+  const result = await agent.search({ ...task, operation: "play" });
+  assert.ok("choice" in result);
+  return result;
 }
 
 test("checkpoint choices depend on the declared Cleg program across different board sizes", () => {
@@ -71,7 +82,7 @@ test("search stays outside the recorded tree and returns complete legal moves in
     const session = new MatchSession(config, config.game);
     const { game } = session;
     const root = request(session, 12);
-    const report = await agent.search({ ...root, includeOwnership: true });
+    const report = await review(agent, { ...root, includeOwnership: true });
     if (config.game === "go") {
       assert.equal(report.ownership?.samples, 12);
       assert.equal(report.ownership.points.length, game.info.board.vertices.length);
@@ -79,12 +90,12 @@ test("search stays outside the recorded tree and returns complete legal moves in
     if (config.game === "go" || config.game === "quantum-go") {
       assert.equal(game.info.searchControl, "scoreCenter");
       const searchUtility = { dynamicScoreFraction: 0.75, dynamicCenterZeroWeight: 0.2, dynamicCenterScale: 0.75 };
-      const centered = await agent.search({ ...root, settings: { ...root.settings, searchUtility } });
+      const centered = await review(agent, { ...root, settings: { ...root.settings, searchUtility } });
       assert.equal(centered.reusedVisits, 0);
       assert.equal(centered.visits, root.settings.visits);
       assert.equal(report.scores?.length, game.info.seats.length);
       for (const [seat, points] of report.scores.entries()) {
-        const sum = report.candidates.reduce((total, c) => total + c.visits * c.scores![seat], 0);
+        const sum = report.actions.reduce((total, c) => total + c.visits * (c.scores?.[seat] ?? 0), 0);
         assert.ok(Math.abs(points - sum / report.visits) < 1e-6);
       }
     } else {
@@ -96,32 +107,32 @@ test("search stays outside the recorded tree and returns complete legal moves in
     assert.ok(game.info.evaluators.every(e => !game.info.samplers.includes(e.id)));
     const sampled = await random.search({ ...root, settings: { algorithm: "random" } });
     assert.ok("choice" in sampled && game.actions(0, sampled.choice.selections).finishKind, config.game);
-    const site = report.candidates.find(c => c.selections.length > 1)?.selections[0];
+    const site = sampled.choice.selections.length > 1 ? sampled.choice.selections[0] : undefined;
     if (site !== undefined) {
       const task = requestSearch("test", session, 0, { algorithm: "random" }, [site]);
       const partial = await random.search(task);
       assert.ok("choice" in partial && partial.choice.selections.includes(site));
       assert.equal(game.actions(0, partial.choice.selections).finishKind, "move");
     }
-    const replay = new MatchSession(config, config.game);
-    assert.deepEqual(report.line[0].move, report.candidates[0].move);
-    for (const step of report.line) {
-      assert.equal(replay.game.actor(replay.head), step.actor);
-      assert.ok(replay.game.actions(replay.head, step.selections).finishKind);
-      replay.submit(replay.revision, step.move);
-    }
+    assert.equal(report.line[0].label, report.actions[0].label);
+    assert.equal(report.line[0].actor, game.actor(0));
+    const actions = game.actions(0);
+    const legal = [...actions.vertices, ...actions.options.map(o => o.action)];
+    if (actions.finishKind) legal.push(actions.finish);
+    assert.deepEqual(new Set(report.actions.map(a => a.action)), new Set(legal), config.game);
     assert.equal(report.visits, 12);
-    assert.equal(report.candidates.reduce((n, c) => n + c.visits, 0), report.visits, config.game);
+    assert.equal(report.actions.reduce((n, c) => n + c.visits, 0), report.visits, config.game);
     assert.deepEqual(report.values.length, game.info.seats.length);
     assert.ok(report.values.every(v => v >= -1 && v <= 1));
-    assert.ok(Math.abs(report.policy.reduce((p, a) => p + a.prior, 0) - 1) < 1e-5);
-    for (const candidate of report.candidates) {
-      assert.ok(game.actions(0, candidate.selections).finishKind, config.game);
-      assert.ok(session.variation(0, candidate.move) > 0, config.game);
-    }
-    session.submit(0, report.candidates[0].move);
+    assert.ok(Math.abs(report.actions.reduce((p, a) => p + a.prior, 0) - 1) < 1e-5);
+    assert.ok(report.actions.every(a => Boolean(a.values) === (a.visits > 0)));
+    const result = await play(agent, root);
+    assert.equal(result.evaluation?.visits, 12);
+    assert.equal(result.evaluation.reusedVisits, 0);
+    assert.ok(game.actions(0, result.choice.selections).finishKind, config.game);
+    session.submit(0, result.choice.move);
     assert.equal(currentRoot(root.root, "test", session), false);
-    assert.equal((await agent.search(request(session, 4))).values.length, game.info.seats.length);
+    assert.equal((await review(agent, request(session, 4))).values.length, game.info.seats.length);
   }
 });
 
@@ -132,7 +143,7 @@ test("Random draws complete chess moves and honors a selected source", async () 
     const task = requestSearch("test", game, 0, { algorithm: "random" }, prefix);
     const report = await agent.search({ ...task, seed });
     assert.ok("choice" in report);
-    assert.deepEqual(engineMove(report, task.settings), report.choice.move);
+    assert.deepEqual(engineMove(report), report.choice.move);
     return report.choice.selections;
   };
   const moves = [];
@@ -147,15 +158,15 @@ test("neural evaluation is repeatable and only reuses visits at the same root", 
   const agent = mcts();
   const task = request(session, 64);
   assert.equal(task.settings.evaluator, "position-mobility");
-  const search = (evaluator: string) => agent.search({ ...task, settings: { ...task.settings, evaluator } });
+  const search = (evaluator: string) => review(agent, { ...task, settings: { ...task.settings, evaluator } });
   const mobility = await search("mobility");
   const corners = await search("corners");
   assert.equal(corners.reusedVisits, 0);
   assert.notDeepEqual(corners.values, mobility.values);
   assert.equal((await search("corners")).reusedVisits, corners.visits);
   const tuned = { ...task, settings: { ...task.settings, evaluator: "corners", puct: { ...playPuct, logGrowthBase: 2 } } };
-  assert.equal((await agent.search(tuned)).reusedVisits, 0);
-  assert.equal((await agent.search(tuned)).reusedVisits, task.settings.visits);
+  assert.equal((await review(agent, tuned)).reusedVisits, 0);
+  assert.equal((await review(agent, tuned)).reusedVisits, task.settings.visits);
   assert.equal((await search("corners")).reusedVisits, 0);
   const checkpoint = testCheckpoint();
   assert.throws(() => testCheckpoint(0.3, "bad-shape", 17), /ONNX shape/);
@@ -164,49 +175,49 @@ test("neural evaluation is repeatable and only reuses visits at the same root", 
   });
   await assert.rejects(agent.search({ ...neural(8), checkpoint: undefined }), /model is unavailable/);
   await assert.rejects(agent.search({ ...neural(8), checkpoint: testCheckpoint(-0.3) }), /model changed/);
-  const first = await agent.search(neural(64));
-  assert.deepEqual(first, await mcts().search(neural(64)));
-  const best = first.candidates[0];
-  session.submit(0, best.move);
+  const first = await review(agent, neural(64));
+  assert.deepEqual(first, await review(mcts(), neural(64)));
+  session.submit(0, engineMove(await play(agent, neural(64))));
   const next = neural(16);
-  const reply = await agent.search(next);
+  const reply = await review(agent, next);
   assert.equal(reply.reusedVisits, 0);
   assert.equal(reply.visits, 16);
   assert.equal(currentRoot(next.root, "test", session), true);
   session.rewind(1, 0);
   assert.equal(currentRoot(next.root, "test", session), false);
   assert.equal(currentRoot(task.root, "test", session), false);
-  assert.deepEqual(await agent.search(neural(64)), first);
-  assert.equal((await agent.search(request(session, 4))).reusedVisits, 0);
+  assert.deepEqual(await review(agent, neural(64)), first);
+  assert.equal((await review(agent, request(session, 4))).reusedVisits, 0);
 });
 
 test("move temperature samples by visits and leaves the analysis intact", async () => {
   const session = new MatchSession({ game: "othello" }, "Sampling");
   const task = request(session, 24);
-  const report = await mcts().search(task);
-  const [first, second] = report.candidates;
-  const choices = { ...report, candidates: [{ ...first, visits: 3 }, { ...second, visits: 1 }] };
-  const pick = (temperature: number) => engineMove(choices, { ...task.settings, temperature }, size => Math.floor(0.8 * size));
-  assert.deepEqual(pick(0), first.move);
-  assert.deepEqual(pick(0.5), first.move);
-  assert.deepEqual(pick(1), second.move);
-  assert.deepEqual(engineMove({ ...choices, recovery: first }, { ...task.settings, temperature: 1 }, size => size - 1), first.move);
+  const agent = mcts();
+  const reviewOnly = await agent.search(task);
+  assert.throws(() => engineMove(reviewOnly), /did not select/);
+  const best = await play(agent, task);
+  assert.deepEqual(best.choice.selections, [best.evaluation!.actions[0].action]);
+  const picks = new Set<number>();
+  for (let seed = 0; seed < 16; seed++) {
+    const result = await play(agent, { ...task, seed, settings: { ...task.settings, temperature: 1 } });
+    picks.add(Number(result.choice.selections[0]));
+    assert.equal(result.evaluation!.visits, 24);
+  }
+  assert.ok(picks.size > 1);
   assert.deepEqual(parseCommand("em 4"), { kind: "ai", count: 4 });
   assert.deepEqual(parseCommand("ai 24 3"), { kind: "ai", visits: 24, count: 3 });
   for (const text of ["ai 10 0", "em 2.5", "temp -1", "temp Infinity"]) assert.throws(() => parseCommand(text));
 });
 
-test("a verified back-rank mate ranks ahead of popular nonwinning moves", async () => {
+test("a verified back-rank mate wins at the destination root", async () => {
   const session = new MatchSession({ game: "chess", fen: "6k1/5ppp/8/8/8/3Q4/6PP/6K1 w - - 0 1" }, "Mate");
-  // With uniform priors the queen's destinations share one source branch.
-  // Give search enough visits to reach Qd8 before checking its rank.
-  const task = request(session, 256);
-  const [best, ...others] = (await mcts().search({
-    ...task, settings: { ...task.settings, evaluator: "material" },
-  })).candidates;
-  assert.equal(best.winsNow, true);
-  assert.ok(others.some(move => !move.winsNow && move.visits > best.visits));
-  session.submit(0, best.move);
+  const queen = session.game.info.board.vertices.findIndex(v => v.label.toLowerCase() === "d3");
+  const task = request(session, 64, [queen]);
+  const result = await play(mcts(), { ...task, settings: { ...task.settings, evaluator: "material" } });
+  assert.equal(result.evaluation!.actions[0].winsNow, true);
+  assert.equal(result.choice.selections[0], queen);
+  session.submit(0, result.choice.move);
   assert.equal(session.game.view(session.head).result?.kind, "checkmate");
 });
 
@@ -215,21 +226,22 @@ test("a Quantum Go draft can finish or continue, and sampled collapses replay on
     resolution: "random", touchAutocollapse: false }, "Groups");
   const agent = mcts();
   const task = request(session, 128, [8, 0]);
-  const opening = await agent.search(task);
-  assert.ok(opening.policy.some(p => p.action === 9 && p.visits));
-  assert.ok(opening.candidates.some(c => c.selections.length === 3));
-  for (const c of opening.candidates) assert.deepEqual(c.selections.slice(0, 2), [8, 0]);
+  const opening = await review(agent, task);
+  assert.ok(opening.actions.some(p => p.action === 9 && p.visits));
+  assert.ok(opening.actions.some(p => p.action !== 9 && p.visits));
+  const selected = await play(agent, task);
+  // The completed group is canonicalized. The reviewed draft keeps its input order.
+  assert.ok([8, 0].every(id => selected.choice.selections.includes(id)));
   assert.equal(currentRoot(task.root, "test", session, 0, [0, 8]), false);
   session.submit(0, [0, 8, 9]);
   const branch = session.head;
   const contact = request(session, 64, [1, 3, 6]);
   const one = await agent.search(contact);
-  assert.equal(one.candidates.length, 1);
-  assert.equal(one.line.length, 1, "the next state requires chance resolution");
+  assert.ok("choice" in one && !one.evaluation, "only Finish is legal");
   session.submit(1, [1, 3, 6, 9]);
   const settled = request(session, 16);
   assert.ok(settled.line.some(e => e.kind === "chance"));
-  assert.equal((await agent.search(settled)).reusedVisits, 0);
+  assert.equal((await review(agent, settled)).reusedVisits, 0);
   const other = session.variation(branch, [4, 9]);
   const alternative = request(session, 12, [], other);
   assert.equal(alternative.line.length, 2);
@@ -242,16 +254,18 @@ test("an automated retry can always leave a position where every placement fails
   const agent = mcts();
   const failed = [0, 1];
   for (let i = 0; i < 3; i++) {
-    assert.equal((await agent.search(request(session, 4))).recovery, undefined);
+    assert.equal((await review(agent, request(session, 4))).recovery, undefined);
     session.submit(session.revision, failed);
   }
   const task = request(session, 16);
-  const report = await agent.search(task);
-  assert.ok(report.policy.some(p => p.action === 0));
-  assert.equal((await agent.search(request(session, 4, [0]))).recovery, undefined);
-  assert.deepEqual(engineMove(report, task.settings), { fields: {} });
-  session.submit(session.revision, engineMove(report, task.settings));
-  assert.equal((await agent.search(request(session, 4))).recovery, undefined);
+  const report = await review(agent, task);
+  assert.ok(report.actions.some(p => p.action === 0));
+  const pending = await agent.search(request(session, 4, [0]));
+  assert.ok("choice" in pending && pending.choice.selections.length === 1);
+  const recovery = await play(agent, task);
+  assert.deepEqual(recovery.choice.move, { fields: {} });
+  session.submit(session.revision, recovery.choice.move);
+  assert.equal((await review(agent, request(session, 4))).recovery, undefined);
 });
 
 test("analysis respects superko even when a different history reaches the same board", async () => {
@@ -270,8 +284,8 @@ test("analysis respects superko even when a different history reaches the same b
   assert.deepEqual(played.game.view(played.head).pieces, fresh.game.view(0).pieces);
   const agent = mcts();
   for (const session of [played, fresh, played]) {
-    const report = await agent.search(request(session, 12));
-    assert.equal(report.policy.some(p => p.action === 12), session === fresh);
+    const report = await review(agent, request(session, 12));
+    assert.equal(report.actions.some(p => p.action === 12), session === fresh);
   }
 });
 
@@ -282,10 +296,10 @@ test("a timed play can stop early while review still gets the requested visits",
   const move = requestSearch("test", session, 0, review.settings, [], "play", 2999);
   assert.equal(review.stopAt, undefined);
   assert.ok(move.stopAt! <= Date.now());
-  const report = await mcts().search(move);
-  assert.equal(report.visits, 1);
-  assert.ok(session.game.actions(0, report.candidates[0].selections).finishKind);
-  assert.equal((await mcts().search(review)).visits, 12);
+  const report = await play(mcts(), move);
+  assert.equal(report.evaluation?.visits, 1);
+  assert.ok(session.game.actions(0, report.choice.selections).finishKind);
+  assert.equal((await mcts().search(review)).evaluation?.visits, 12);
 });
 
 test("stopping a search drops its late reply even after another job has started", async () => {
@@ -304,7 +318,7 @@ test("stopping a search drops its late reply even after another job has started"
   callbacks[1](reply);
   assert.equal(await old, undefined);
   const report = await latest;
-  assert.ok(report && "visits" in report && report.visits);
+  assert.ok(report?.evaluation?.visits);
   const invalid = client.search(task);
   callbacks[1]({ ...reply, root: { ...task.root, actor: 1 } });
   await assert.rejects(invalid, /different position/);

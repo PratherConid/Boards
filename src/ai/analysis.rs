@@ -9,16 +9,27 @@ use super::{
     Budget, Evaluate, ModelSpec, Prediction, Puct, Registry, Search, Utility,
 };
 use crate::{
-    game::{Position, Sampler},
+    game::{Position, Sampler, Status},
+    moves::MoveInput,
     Id, Result,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{rc::Rc, sync::Arc};
 
+/// A review stops at one root. Play samples each successive action.
+#[derive(Deserialize)]
+#[serde(tag = "operation", rename_all = "camelCase")]
+enum Operation {
+    Review,
+    Play { temperature: f64 },
+}
+
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Settings {
+    #[serde(flatten)]
+    operation: Operation,
     visits: u32,
     time_ms: Option<u64>,
     seed: u32,
@@ -43,7 +54,7 @@ struct Active<G: Evaluate> {
     search: Search<G>,
 }
 
-type Job<G> = Task<'static, (Active<G>, Value)>;
+type Job<G> = Task<'static, (Option<Active<G>>, Value)>;
 
 struct Pending<G: Evaluate> {
     task: Job<G>,
@@ -102,7 +113,14 @@ impl<G: Evaluate> Analysis<G> {
         settings: Settings,
         ticket: Id,
     ) -> Result<Value> {
-        let prefix = Id::checked_offsets(&settings.actions, game.info().finish() + 1)
+        if !matches!(game.status(&position), Status::Decision { .. }) {
+            return Err("Select a playable position for analysis.".into());
+        }
+        if matches!(settings.operation, Operation::Play { temperature } if !temperature.is_finite() || temperature < 0.)
+        {
+            return Err("Invalid action temperature.".into());
+        }
+        let prefix = Id::checked_offsets(&settings.actions, game.info().finish())
             .ok_or("Invalid action ID.")?;
         settings.puct.validate()?;
         if matches!(self.binding, Binding::Neural { .. }) && !settings.utility.is_empty() {
@@ -110,55 +128,91 @@ impl<G: Evaluate> Analysis<G> {
         }
         let builtin = G::Utility::read(&settings.utility)?;
         let utility = G::Utility::read_search(&settings.search_utility)?;
-        let previous = self.active.take();
+        let mut previous = self.active.take().filter(|active| {
+            matches!(settings.operation, Operation::Review)
+                && !settings.reset
+                && active.position == id
+                && active.search.tree.puct == settings.puct
+                && active.settings == utility
+        });
         // Binding owns the prepared evaluator. No references to the registry
         // or the host session can escape into the suspended future.
         let job = Job::new(|port| {
             let evaluator = self.binding.scorer(&game, Some(port), builtin);
             async move {
                 let mut evaluator = evaluator?;
-                let previous = previous.filter(|active| {
-                    let tree = &active.search.tree;
-                    !settings.reset
-                        && active.position == id
-                        && tree.prefix == prefix
-                        && active.objective == evaluator.utility
-                        && tree.puct == settings.puct
-                        && active.settings == utility
-                });
                 let p = &position;
                 let mut rng = Sampler(settings.seed.into());
                 let budget = Budget::new(settings.visits, settings.time_ms);
-                let mut active = match previous {
-                    Some(active) => active,
-                    None => Active {
-                        position: id,
-                        objective: evaluator.utility.clone(),
-                        search: Search::start(
+                let recovery = if prefix.is_empty() {
+                    game.recovery_move(p)
+                } else {
+                    None
+                };
+                if let (Operation::Play { .. }, Some(choice)) = (&settings.operation, &recovery) {
+                    return Ok((None, json!({"choice": choice})));
+                }
+
+                // A visit budget belongs to one action. The deadline belongs
+                // to the entire live move. Only the requested root is reported.
+                let mut evaluation = None;
+                let mut path = prefix;
+                loop {
+                    let point = match game.next_action(p, path)? {
+                        MoveInput::Select(point) => point,
+                        MoveInput::Complete(choice) => {
+                            let mut report = json!({"choice": choice});
+                            if let Some(first) = evaluation {
+                                report["evaluation"] = first;
+                            }
+                            return Ok((None, report));
+                        }
+                    };
+                    path = point.prefix.clone();
+                    let reused = previous.take().filter(|active| {
+                        active.search.tree.nodes[0].prefix() == path
+                            && active.objective == evaluator.utility
+                    });
+                    let mut search = match reused {
+                        Some(active) => active.search,
+                        None => {
+                            Search::start(&*game, p, point, settings.puct, &utility, &mut evaluator)
+                                .await?
+                        }
+                    };
+                    let first = evaluation.is_none();
+                    search.tree.ownership = (first && settings.ownership).then(Default::default);
+                    let visits = search.tree.visits();
+                    search
+                        .run(
                             &*game,
                             p,
-                            prefix,
-                            settings.puct,
-                            &utility,
+                            &mut Rollouts::new(budget.clone(), &mut rng),
                             &mut evaluator,
                         )
-                        .await?,
-                        settings: utility,
-                    },
-                };
-                active.search.tree.ownership = settings.ownership.then(Default::default);
-                let reused = active.search.tree.visits();
-                active
-                    .search
-                    .run(
-                        &*game,
-                        p,
-                        &mut Rollouts::new(budget, &mut rng),
-                        &mut evaluator,
-                    )
-                    .await?;
-                let report = json!(active.search.tree.report(&*game, p, reused)?);
-                Ok((active, report))
+                        .await?;
+                    if first {
+                        evaluation = Some(json!(search.tree.report(
+                            game.info(),
+                            visits,
+                            recovery.as_ref().map(|c| c.label.clone()),
+                        )));
+                    }
+                    match settings.operation {
+                        Operation::Play { temperature } => {
+                            path.push(search.tree.select(temperature, &mut rng)?)
+                        }
+                        Operation::Review => {
+                            let active = Active {
+                                position: id,
+                                objective: evaluator.utility,
+                                settings: utility,
+                                search,
+                            };
+                            return Ok((Some(active), json!({"evaluation": evaluation})));
+                        }
+                    }
+                }
             }
         });
         self.drive(job, ticket)
@@ -182,7 +236,7 @@ impl<G: Evaluate> Analysis<G> {
         loop {
             match task.advance()? {
                 Step::Done((active, result)) => {
-                    self.active = Some(active);
+                    self.active = active;
                     return Ok(result);
                 }
                 Step::Evaluate(request) => {
@@ -195,7 +249,7 @@ impl<G: Evaluate> Analysis<G> {
                             request,
                             ticket,
                         });
-                        return Ok(json!({"ticket": ticket, "evaluation": input}));
+                        return Ok(json!({"ticket": ticket, "input": input}));
                     }
                 }
             }

@@ -97,15 +97,15 @@ test("native and WebAssembly agents honor a live clock and resume suspended neur
   const prediction = { sites: Array(48).fill(0), extras: [0], pairwiseAhead: [0.625, 0, 0.375] };
   for (const timeMs of [0, undefined]) {
     const actors = new Set<number>();
-    let result = query({ op: "analyze", position: root.handle, seed: 23, visits: 48, reset: true, timeMs }).Ok;
-    while ("evaluation" in result) {
-      assert.equal(result.evaluation.nodes.length, 48 * 16);
-      actors.add(result.evaluation.context[0]);
+    let result = query({ op: "analyze", operation: "review", position: root.handle, seed: 23, visits: 48, reset: true, timeMs }).Ok;
+    while ("ticket" in result) {
+      assert.equal(result.input.nodes.length, 48 * 16);
+      actors.add(result.input.context[0]);
       result = query({ op: "resume", ticket: result.ticket, prediction }).Ok;
     }
-    assert.equal(result.visits, timeMs === 0 ? 1 : 48);
+    assert.equal(result.evaluation.visits, timeMs === 0 ? 1 : 48);
     if (timeMs === undefined) assert.deepEqual(actors, new Set([0, 1]));
-    assert.deepEqual(result.values, [0.25, -0.25]);
+    assert.deepEqual(result.evaluation.values, [0.25, -0.25]);
   }
 });
 

@@ -15,6 +15,7 @@ class FitMetrics:
 
     def reset(self):
         self.steps = 0
+        self.samples = 0
         self.totals = None
         self.heads = ()
         self.peak = None
@@ -23,8 +24,8 @@ class FitMetrics:
     def add(self, batch: Batch, objective: Objective, norm):
         self.steps += 1
         loss = objective.loss.detach()
-        weight = objective.weights.sum()
-        scalars = torch.stack((weight, loss, loss * weight, norm, (norm > self.clip_norm).to(norm.dtype)))
+        self.samples += batch.count
+        scalars = torch.stack((loss, loss * batch.count, norm, (norm > self.clip_norm).to(norm.dtype)))
         self.heads = tuple(objective.head_sums)
         values = torch.cat((scalars, torch.stack(tuple(objective.head_sums.values())))).double()
         self.totals = values if self.totals is None else self.totals + values
@@ -33,11 +34,11 @@ class FitMetrics:
 
     def report(self):
         if not self.steps:
-            return {"loss": None, "steps": 0}
-        weight, step_sum, loss_sum, norm, clipped, *heads = self.totals.tolist()
+            return {"loss": None, "steps": 0, "samples": 0}
+        step_sum, loss_sum, norm, clipped, *heads = self.totals.tolist()
         return {
-            "steps": self.steps, "stepMeanLoss": step_sum / self.steps, "loss": loss_sum / weight,
-            "effectiveWeight": weight, "headSums": dict(zip(self.heads, heads, strict=True)),
+            "steps": self.steps, "stepMeanLoss": step_sum / self.steps, "loss": loss_sum / self.samples,
+            "samples": self.samples, "headSums": dict(zip(self.heads, heads, strict=True)),
             "gradientNorm": {"mean": norm / self.steps, "max": self.peak.item(),
                              "parameters": self.parameter_count, "limit": self.clip_norm,
                              "clipped": int(clipped), "clipFraction": clipped / self.steps},

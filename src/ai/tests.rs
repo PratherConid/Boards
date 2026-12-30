@@ -123,16 +123,31 @@ fn analysis_reuses_only_the_same_resolved_utility() {
     let mut send = |x: serde_json::Value| session.execute(&x.to_string());
     let info = send(json!({"op":"init","config":{"game":"quantum-go","players":3}})).unwrap();
     assert_eq!(info["searchControl"], "scoreCenter");
-    let mut start = json!({"op":"analyze","position":info["root"]["handle"],"seed":7,"visits":3});
-    assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 0);
+    let mut start = json!({"op":"analyze","operation":"review","position":info["root"]["handle"],"seed":7,"visits":3});
+    assert_eq!(
+        send(start.clone()).unwrap()["evaluation"]["reusedVisits"],
+        0
+    );
     start["utility"] = json!({"punishEarlyResign":false});
-    assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 3);
+    assert_eq!(
+        send(start.clone()).unwrap()["evaluation"]["reusedVisits"],
+        3
+    );
     start["utility"] = json!({"punishEarlyResign":true});
-    assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 0);
+    assert_eq!(
+        send(start.clone()).unwrap()["evaluation"]["reusedVisits"],
+        0
+    );
     start["searchUtility"] = json!({"dynamicScoreFraction":0.75});
-    assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 0);
+    assert_eq!(
+        send(start.clone()).unwrap()["evaluation"]["reusedVisits"],
+        0
+    );
     start["searchUtility"]["dynamicCenterScale"] = json!(0.75);
-    assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 3);
+    assert_eq!(
+        send(start.clone()).unwrap()["evaluation"]["reusedVisits"],
+        3
+    );
     for bad in [
         json!({"dynamicScoreFraction":1.1}),
         json!({"dynamicCenterZeroWeight":-0.1}),
@@ -142,7 +157,10 @@ fn analysis_reuses_only_the_same_resolved_utility() {
         assert!(send(start.clone()).is_err());
     }
     start["searchUtility"] = json!({});
-    assert_eq!(send(start.clone()).unwrap()["reusedVisits"], 0);
+    assert_eq!(
+        send(start.clone()).unwrap()["evaluation"]["reusedVisits"],
+        0
+    );
     start["utility"] = json!({"unknown":true});
     assert!(send(start).is_err());
 }
@@ -187,13 +205,13 @@ fn interactive_predictions_are_single_use_and_reusable_by_input() {
     let mut send = |x: serde_json::Value| session.execute(&x.to_string());
     let info = send(json!({"op":"init","config":config})).unwrap();
     send(json!({"op":"evaluator","id":"neural","checkpoint":spec})).unwrap();
-    let start = json!({"op":"analyze","position":info["root"]["handle"],"seed":7,"visits":8});
+    let start = json!({"op":"analyze","operation":"review","position":info["root"]["handle"],"seed":7,"visits":8});
     let resume = |q: &serde_json::Value| {
         json!({"op":"resume","ticket":q["ticket"],
         "prediction":{"sites":vec![0.;16],"extras":[0.],"pairwiseAhead":[0.55,0.,0.45]}})
     };
     let first = send(start.clone()).unwrap();
-    assert_eq!(first["evaluation"]["sizes"], json!([16.0]));
+    assert_eq!(first["input"]["sizes"], json!([16.0]));
     send(json!({"op":"cancel"})).unwrap();
     let mut question = send(start.clone()).unwrap();
     assert!(send(resume(&first)).is_err());
@@ -211,9 +229,9 @@ fn interactive_predictions_are_single_use_and_reusable_by_input() {
         reports.push(question);
         question = send(start.clone()).unwrap();
     }
-    assert_eq!(reports[0]["visits"], 8);
-    assert_eq!(reports[1]["reusedVisits"], 8);
-    assert_eq!(reports[1]["visits"], 16);
+    assert_eq!(reports[0]["evaluation"]["visits"], 8);
+    assert_eq!(reports[1]["evaluation"]["reusedVisits"], 8);
+    assert_eq!(reports[1]["evaluation"]["visits"], 16);
     send(json!({"op":"cancel"})).unwrap();
     let mut reset = start;
     reset["reset"] = json!(true);
@@ -274,10 +292,14 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
                 .prepare(&game, None)?
                 .scorer(&game, Some(port), Default::default())?;
             let mut rng = Sampler(1350);
+            let crate::moves::MoveInput::Select(point) = game.next_action(&position, vec![])?
+            else {
+                panic!()
+            };
             let mut search = Search::start(
                 &game,
                 &position,
-                vec![],
+                point,
                 super::Puct::PLAY,
                 &Default::default(),
                 &mut evaluator,
@@ -310,7 +332,7 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
                     &mut evaluator,
                 )
                 .await?;
-            Ok(json!(search.tree.report(&game, &position, 0)?))
+            Ok(json!(search.tree.report(game.info(), 0, None)))
         })
         .without_inference()
         .unwrap()

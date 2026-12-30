@@ -129,6 +129,19 @@ pub struct ActionView<'a> {
     hint: Option<String>,
 }
 
+/// Legal actions for one prefix. Finish competes with other legal actions.
+/// A simulated turn can start with just one action.
+pub struct ActionPoint {
+    pub prefix: Vec<usize>,
+    pub legal: Vec<usize>,
+}
+
+/// Only genuine choices are returned to a player.
+pub enum MoveInput {
+    Select(ActionPoint),
+    Complete(Choice),
+}
+
 #[derive(Default)]
 pub struct Draft {
     pub next: Vec<usize>,

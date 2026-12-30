@@ -2,15 +2,15 @@
 //! Root search statistics have already served their purpose at this point.
 use super::{
     plan::SearchPlan,
-    record::{Decision, Event, Record, Teacher},
+    record::{MoveTrace, Record, Root, Teacher},
     weighting::CopyBudget,
 };
 use crate::{
     ai::{Evaluate, Utility},
     event::RuleEvent,
     game::Position,
-    moves::Choice,
-    Id, Result,
+    moves::{ActionPoint, Choice, MoveInput},
+    Result,
 };
 
 pub struct Audit<'a, G: Evaluate> {
@@ -45,7 +45,7 @@ impl<'a, G: Evaluate> Audit<'a, G> {
             objectives,
             searches: vec![0; record.teachers.len()],
             visits: vec![0; record.teachers.len()],
-            copies: CopyBudget::new(record.events.len()),
+            copies: CopyBudget::new(record.roots().count()),
         })
     }
 
@@ -56,144 +56,123 @@ impl<'a, G: Evaluate> Audit<'a, G> {
         Ok(())
     }
 
-    /// Visit every non-forced action once, even if the search was not sampled.
-    /// Every self-play search supplies a policy for each such prefix.
+    /// Replay the rules and consume exactly one saved root at each choice.
     pub fn advance(
         &mut self,
         game: &G,
         p: &Position<G::State>,
         node: usize,
-        event: &Event,
-        mut visit: impl FnMut(&[usize], Vec<usize>, Option<&[f32]>) -> Result<()>,
+        visit: impl FnMut(ActionPoint, &Root) -> Result<()>,
     ) -> Result<Position<G::State>> {
+        let r = self.record;
+        let event = &r.events[node];
         let applied = event.rule.apply(game, p, None)?;
-        match (&event.rule, &event.trace) {
-            (RuleEvent::Move { r#move, .. }, Some(trace)) => {
-                if trace.ply != p.ply {
-                    return Err("Wrong rule ply.".into());
-                }
-                let path = Id::checked_offsets(&trace.path, game.info().finish() + 1)
-                    .ok_or("Invalid action ID.")?;
-                let choice = game.decode(p, &path)?;
-                if choice.r#move != *r#move {
-                    return Err("Selection path and structured move disagree.".into());
-                }
-                let labelled =
-                    !self.record.plan.paired() && matches!(trace.decision, Decision::Search { .. });
-                let mut policies = trace.decision.policies().iter();
-                let mut has_choice = false;
-                for (step, selected) in path.iter().enumerate() {
-                    let draft = &path[..step];
-                    let (legal, _) = game.inspect(p, draft).into_actions(game.info());
-                    let slot = legal
-                        .iter()
-                        .position(|id| id == selected)
-                        .ok_or("Illegal step in recorded path.")?;
-                    if legal.len() == 1 {
-                        continue;
-                    }
-                    has_choice = true;
-                    let policy = if labelled {
-                        let policy = policies.next().ok_or("Missing policy target.")?;
-                        validate_policy(policy, legal.len(), slot)?;
-                        Some(policy.as_ref())
-                    } else {
-                        None
-                    };
-                    visit(draft, legal, policy)?;
-                }
-                if policies.next().is_some() {
-                    return Err("Unexpected policy target.".into());
-                }
-                self.decision(game, p, node, &trace.decision, &choice, has_choice)?;
-            }
+        let (played, automatic, trace) = match (&event.rule, &event.trace) {
+            (
+                RuleEvent::Move {
+                    r#move, automatic, ..
+                },
+                Some(trace),
+            ) => (r#move, *automatic, trace),
+            (RuleEvent::Chance { .. }, None) => return Ok(applied.position),
             (RuleEvent::Move { .. }, None) | (_, Some(_)) => {
                 return Err("Missing or unexpected move trace.".into())
             }
-            (RuleEvent::Chance { .. }, None) => (),
-            _ if node < self.record.branch_length => (),
+            _ if node < r.branch_length => return Ok(applied.position),
             _ => return Err("Unexpected terminal event.".into()),
         };
+        let k = r.seat_players[p.actor.index()];
+        let expected = if node < r.branch_length {
+            MoveTrace::Recorded
+        } else if automatic {
+            MoveTrace::Forced
+        } else if p.ply < r.plan.opening() {
+            MoveTrace::Opening
+        } else if let Some(recovery) = game.recovery_move(p) {
+            if recovery.r#move != *played {
+                return Err("Wrong recovery move.".into());
+            }
+            MoveTrace::Recovery
+        } else {
+            match (&r.teachers[k], trace) {
+                (Teacher::Sample { .. }, _) => MoveTrace::Sample,
+                (Teacher::External { .. }, MoveTrace::External { visits }) => {
+                    r.plan.match_limit()?.check_visits(*visits)?;
+                    self.searched(k, *visits);
+                    return Ok(applied.position);
+                }
+                (Teacher::Mcts { .. }, MoveTrace::Mcts { .. }) => {
+                    let choice = self.check_roots(game, p, node, k, visit)?;
+                    if choice.r#move != *played {
+                        return Err("Search actions and structured move disagree.".into());
+                    }
+                    return Ok(applied.position);
+                }
+                _ => return Err("Decision does not match the recorded player.".into()),
+            }
+        };
+        if *trace != expected {
+            return Err("Incorrect decision mode.".into());
+        }
         Ok(applied.position)
     }
 
-    fn decision(
+    fn check_roots(
         &mut self,
         game: &G,
         p: &Position<G::State>,
         node: usize,
-        decision: &Decision,
-        choice: &Choice,
-        has_choice: bool,
-    ) -> Result<()> {
+        k: usize,
+        mut visit: impl FnMut(ActionPoint, &Root) -> Result<()>,
+    ) -> Result<Choice> {
         let r = self.record;
-        let training = !r.plan.paired();
-        let k = r.seat_players[p.actor.index()];
-        let expected = if node < r.branch_length {
-            Decision::Recorded
-        } else if matches!(
-            r.events[node].rule,
-            RuleEvent::Move {
-                automatic: true,
-                ..
-            }
-        ) {
-            Decision::Forced
-        } else if p.ply < r.plan.opening() {
-            Decision::Opening
-        } else if let Some(recovery) = game.recovery_move(p) {
-            if recovery.r#move != choice.r#move {
-                return Err("Wrong recovery move.".into());
-            }
-            Decision::Recovery
-        } else if matches!(r.teachers[k], Teacher::Sample { .. }) {
-            Decision::Sample
-        } else {
-            match (&r.teachers[k], decision) {
-                (Teacher::External { .. }, Decision::External { .. }) => {}
-                (
-                    Teacher::Mcts { .. },
-                    Decision::Search {
-                        pairwise_ahead,
-                        scores,
-                        copies,
-                        ..
-                    },
-                ) => {
-                    if !training && *copies != 0 {
-                        return Err("A match cannot supply training samples.".into());
-                    }
-                    if !has_choice && *copies != 0 {
-                        return Err(
-                            "A search without a choice cannot supply training samples.".into()
-                        );
-                    }
-                    self.objectives[k].validate_search(
-                        game,
-                        p,
-                        pairwise_ahead,
-                        scores.as_deref(),
-                    )?;
-                }
-                _ => return Err("Decision does not match the recorded player.".into()),
-            }
-            let (full, visits) = decision.budget().ok_or("Missing search details.")?;
-            let turn = r.turn(node, full)?;
-            turn.limit.check_visits(visits)?;
-            self.searches[k] += 1;
-            self.visits[k] += u64::from(visits);
+        let roots = r.events[node].roots();
+        let mut path = vec![];
+        for (i, root) in roots.iter().enumerate() {
+            let MoveInput::Select(point) = game.next_action(p, path)? else {
+                return Err("Unexpected search after move completion.".into());
+            };
+            let action = root
+                .action
+                .checked(game.info().finish() + 1)
+                .ok_or("Invalid action ID.")?;
+            let slot = point
+                .legal
+                .iter()
+                .position(|&id| id == action)
+                .ok_or("Illegal action at search root.")?;
+            let allocation = r.allocation(node, &roots[..i], root.full)?;
+            allocation.limit.check_visits(root.visits)?;
+            self.objectives[k].validate_search(
+                game,
+                p,
+                &root.pairwise_ahead,
+                root.scores.as_deref(),
+            )?;
+            self.searched(k, root.visits);
+            path = point.prefix.clone();
+            path.push(action);
             if let SearchPlan::SelfPlay(plan) = &r.plan {
-                if has_choice {
-                    plan.sampling
-                        .check_copies(turn.weight, decision.copies(), &mut self.copies)?;
-                }
+                validate_policy(&root.policy, point.legal.len(), slot)?;
+                plan.sampling.check_copies(
+                    allocation.weight,
+                    root.copies as usize,
+                    &mut self.copies,
+                )?;
+                visit(point, root)?;
+            } else if root.copies != 0 || !root.policy.is_empty() {
+                return Err("A match cannot supply training samples.".into());
             }
-            return Ok(());
-        };
-        if *decision != expected {
-            return Err("Incorrect decision mode.".into());
         }
-        Ok(())
+        match game.next_action(p, path)? {
+            MoveInput::Complete(choice) => Ok(choice),
+            MoveInput::Select(_) => Err("Missing search for a non-forced action.".into()),
+        }
+    }
+
+    fn searched(&mut self, player: usize, visits: u32) {
+        self.searches[player] += 1;
+        self.visits[player] += u64::from(visits);
     }
 }
 

@@ -8,40 +8,27 @@ use super::{
 };
 use std::collections::BTreeMap;
 
-/// A suffix of a verified game. The underlying game stays intact, so
-/// sampler draws and deferred decisions use absolute sample indices.
+/// A suffix of a verified game. Draws use absolute sample indices.
 #[derive(Clone)]
 pub struct Retained {
     pub first_sample: usize,
-    pub decisions: usize,
     pub rows: usize,
     pub prefixes: BTreeMap<usize, Prefix>,
 }
 
 impl Retained {
-    /// A decision's trained prefixes share unit weight. Include the entire
-    /// oldest decision when the cutoff falls between two of its prefixes.
     pub(super) fn tail(game: &GameRecord, limit: usize) -> Self {
-        let mut rows = 0;
-        let mut samples = game.samples();
-        let count = samples.len();
+        let rows = game.samples().len().min(limit);
+        let first_sample = game.samples().len() - rows;
         let mut prefixes = BTreeMap::<usize, Prefix>::new();
-        while rows < limit {
-            let Some(sample) = samples.next_back() else {
-                break;
-            };
-            let decision = sample.decision;
-            rows += decision.rows.len();
-            for pick in sample.picks() {
-                prefixes
-                    .entry(pick.row.prefix)
-                    .or_default()
-                    .observe(pick.policy(0), decision.weight());
-            }
+        for pick in game.samples().skip(first_sample) {
+            prefixes
+                .entry(pick.row.prefix)
+                .or_default()
+                .observe(pick.policy(0));
         }
         Self {
-            first_sample: samples.len(),
-            decisions: count - samples.len(),
+            first_sample,
             rows,
             prefixes,
         }
@@ -95,7 +82,7 @@ impl Records<'_> {
             let before = tail.last().map_or(usize::MAX, |&i| games[i].id);
             let mut rows = Rows::default();
             *rows.for_split(partition) = remaining;
-            let older = self.restore(history, before, rows, None)?;
+            let older = self.restore(history, before, rows)?;
             let first = games.len();
             games.extend(older);
             tail.extend((first..games.len()).rev());

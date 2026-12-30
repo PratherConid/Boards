@@ -5,7 +5,7 @@ use super::{
     streams, Options,
 };
 use crate::{
-    ai::{model::EncoderOptions, selfplay::PolicyTargets, Evaluate},
+    ai::{model::EncoderOptions, Evaluate},
     event::RuleEvent,
     game::Outcome,
     Id, Result,
@@ -13,65 +13,38 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v15";
+pub const FORMAT: &str = "boards-selfplay-v16";
+
+/// One MCTS root. The rule state and the preceding actions determine its inputs.
+#[derive(Serialize, Deserialize, Debug, PartialEq)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct Root {
+    pub action: Id,
+    pub full: bool,
+    pub visits: u32,
+    pub pairwise_ahead: Vec<f32>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub scores: Option<Vec<f32>>,
+    pub copies: u32,
+    /// Every self-play root contributes a target, even with zero copies.
+    /// Paired matches have no training targets.
+    #[serde(default, skip_serializing_if = "<[f32]>::is_empty")]
+    pub policy: Box<[f32]>,
+}
 
 #[derive(Serialize, Deserialize, PartialEq, Debug)]
 #[serde(tag = "mode", rename_all = "camelCase", deny_unknown_fields)]
-pub enum Decision {
+pub enum MoveTrace {
     Recorded,
     Forced,
     Opening,
     Sample,
-    External {
-        visits: u32,
-    },
+    External { visits: u32 },
     Recovery,
-    Search {
-        full: bool,
-        visits: u32,
-        /// Mean outcome predictions in game order, including cheap decisions.
-        #[serde(rename = "pairwiseAhead")]
-        pairwise_ahead: Vec<f32>,
-        /// Search means in seat order. A uniform evaluator or an unscored
-        /// outcome can leave the entire search without a score estimate.
-        #[serde(skip_serializing_if = "Option::is_none")]
-        scores: Option<Vec<f32>>,
-        /// Number of training copies of this decision. Zero for unselected
-        /// searches and paired matches, regardless of the visit budget.
-        copies: u32,
-        /// One target per non-forced self-play choice, independent of copies.
-        /// Paired matches do not produce training targets.
-        #[serde(default, skip_serializing_if = "Vec::is_empty")]
-        policies: PolicyTargets,
-    },
+    Mcts { roots: Vec<Root> },
 }
 
-impl Decision {
-    /// Whether the full-search branch was chosen, and the actual visits spent.
-    pub fn budget(&self) -> Option<(bool, u32)> {
-        match self {
-            Self::Search { full, visits, .. } => Some((*full, *visits)),
-            Self::External { visits } => Some((true, *visits)),
-            _ => None,
-        }
-    }
-
-    pub fn policies(&self) -> &[Box<[f32]>] {
-        match self {
-            Self::Search { policies, .. } => policies,
-            _ => &[],
-        }
-    }
-
-    pub fn copies(&self) -> usize {
-        match self {
-            Self::Search { copies, .. } => *copies as usize,
-            _ => 0,
-        }
-    }
-}
-
-/// The rule event is exactly what the interactive game tree stores.
+/// Exactly one rule event per transition, regardless of the number of decisions.
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Event {
@@ -81,30 +54,10 @@ pub struct Event {
 }
 
 impl Event {
-    pub fn decision(&self) -> Option<&Decision> {
-        self.trace.as_ref().map(|trace| &trace.decision)
-    }
-
-    pub fn decision_mut(&mut self) -> Option<&mut Decision> {
-        self.trace.as_mut().map(|trace| &mut trace.decision)
-    }
-}
-
-#[derive(Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct MoveTrace {
-    pub ply: usize,
-    pub path: Vec<Id>,
-    pub decision: Decision,
-}
-
-impl MoveTrace {
-    pub fn new(ply: usize, mut path: Vec<Id>, finish: usize, decision: Decision) -> Self {
-        path.push(finish.into());
-        Self {
-            ply,
-            path,
-            decision,
+    pub fn roots(&self) -> &[Root] {
+        match &self.trace {
+            Some(MoveTrace::Mcts { roots }) => roots,
+            _ => &[],
         }
     }
 }
@@ -216,12 +169,21 @@ impl Record {
         })
     }
 
-    pub fn samples(&self) -> usize {
+    pub fn roots(&self) -> impl DoubleEndedIterator<Item = &Root> {
+        self.events.iter().flat_map(Event::roots)
+    }
+
+    pub fn roots_mut(&mut self) -> impl Iterator<Item = &mut Root> {
         self.events
-            .iter()
-            .filter_map(Event::decision)
-            .map(|decision| decision.policies().len() * decision.copies())
-            .sum()
+            .iter_mut()
+            .flat_map(|event| match &mut event.trace {
+                Some(MoveTrace::Mcts { roots }) => roots.as_mut_slice(),
+                _ => &mut [],
+            })
+    }
+
+    pub fn samples(&self) -> usize {
+        self.roots().map(|root| root.copies as usize).sum()
     }
 
     pub fn searched(&mut self, player: usize, visits: u32, started: std::time::Instant) {

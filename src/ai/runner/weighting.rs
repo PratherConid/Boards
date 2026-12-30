@@ -3,7 +3,7 @@
 use super::{
     game_record::Horizon,
     plan::{Sampling, SearchPlan},
-    record::{Decision, Record},
+    record::Record,
 };
 use crate::{
     ai::{ports::horizons, selfplay::kl_term},
@@ -11,7 +11,7 @@ use crate::{
     Result,
 };
 
-/// A base weight is at most one per event. Redistribution cannot increase
+/// A base weight is at most one per root. Redistribution cannot increase
 /// the total, and rounding adds less than one copy per decision. Enforce
 /// both bounds before replay allocates space for the saved copies.
 pub(super) struct CopyBudget {
@@ -20,10 +20,10 @@ pub(super) struct CopyBudget {
 }
 
 impl CopyBudget {
-    pub(super) fn new(events: usize) -> Self {
+    pub(super) fn new(roots: usize) -> Self {
         Self {
-            per_decision: events,
-            remaining: 2 * events,
+            per_decision: roots,
+            remaining: 2 * roots,
         }
     }
 }
@@ -62,7 +62,6 @@ pub(super) struct Candidates {
 }
 
 struct Candidate {
-    node: usize,
     prediction: Vec<f32>,
     weight: f64,
     policy_surprise: f64,
@@ -77,9 +76,8 @@ impl Candidates {
         }
     }
 
-    pub fn push(&mut self, node: usize, weight: f64, prediction: Vec<f32>, policy_surprise: f64) {
+    pub fn push(&mut self, weight: f64, prediction: Vec<f32>, policy_surprise: f64) {
         self.decisions.push(Candidate {
-            node,
             prediction,
             weight,
             policy_surprise,
@@ -97,6 +95,7 @@ impl Candidates {
         let SearchPlan::SelfPlay(plan) = &record.plan else {
             return;
         };
+        debug_assert_eq!(self.decisions.len(), record.roots().count());
         let settings = plan.sampling;
         if settings.value_surprise_data_weight > 0. && !terminal.is_empty() {
             // A zero horizon compares the prediction with this search alone.
@@ -110,27 +109,17 @@ impl Candidates {
                     .expect("short TD horizon")
             };
             let mut target = Horizon::new(sites, coefficient, terminal);
-            for candidate in self.decisions.iter_mut().rev() {
-                let Some(Decision::Search { pairwise_ahead, .. }) =
-                    record.events[candidate.node].decision()
-                else {
-                    unreachable!("each candidate belongs to a search")
-                };
-                let pairs = target.observe(pairwise_ahead);
+            for (candidate, root) in self.decisions.iter_mut().rev().zip(record.roots().rev()) {
+                let pairs = target.observe(&root.pairwise_ahead);
                 if candidate.weight > 0. {
                     candidate.value_surprise = value_surprise(pairs, &candidate.prediction);
                 }
             }
         }
         redistribute(&mut self.decisions, settings);
-        for candidate in self.decisions {
-            let Some(Decision::Search { copies, .. }) =
-                record.events[candidate.node].decision_mut()
-            else {
-                unreachable!("each candidate belongs to a search")
-            };
+        for (candidate, root) in self.decisions.into_iter().zip(record.roots_mut()) {
             let weight = candidate.weight;
-            *copies = weight.floor() as u32 + u32::from(rng.fraction() < weight.fract());
+            root.copies = weight.floor() as u32 + u32::from(rng.fraction() < weight.fract());
         }
     }
 }
@@ -202,7 +191,6 @@ fn saved_counts_follow_rounding_and_surprise_limits() {
 #[test]
 fn surprise_rescues_cheap_searches_and_tapers_small_value_signals() {
     let turn = |weight, policy_surprise, value_surprise| Candidate {
-        node: 0,
         prediction: vec![],
         weight,
         policy_surprise,

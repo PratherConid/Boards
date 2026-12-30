@@ -4,7 +4,7 @@ import { mkdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { remoteSearch, type ServerInfo } from "../src/ai/remote.js";
 import { requestSearch } from "../src/match/engine.js";
-import type { Analysis, EngineReport } from "../src/ai/protocol.js";
+import type { Analysis, ChosenMove, EngineReport, Review } from "../src/ai/protocol.js";
 import { standardGo } from "../src/games/go/config.js";
 import { readSetup } from "../src/match/game-requests.js";
 import { MatchSession } from "../src/match/session.js";
@@ -59,14 +59,14 @@ test("server analysis replays a private line without accepting checkpoints or co
   const settings = { algorithm: "mcts", evaluator: "neural", checkpointId: files[1].id, temperature: 0, visits: 8 } as const;
   const body = () => remoteSearch({ ...requestSearch("private", session, session.head, settings), checkpoint: files[1] });
   assert.ok(!("checkpoint" in body()) && !("root" in body()));
-  const { data } = await request<{ report: Analysis }>("/ai", body());
-  assert.equal(data.report.visits, 8);
+  const { data } = await request<{ report: Review<Analysis> }>("/ai", body());
+  assert.equal(data.report.evaluation.visits, 8);
   assert.equal(session.head, 0);
-  session.submit(0, data.report.candidates[0].move);
+  session.submit(0, [data.report.evaluation.actions[0].action, session.game.actions(0).finish]);
   const next = body();
   assert.equal(next.settings.algorithm, "mcts");
-  const { data: reply } = await request<{ report: Analysis; serverVersion: string }>("/ai", next);
-  session.submit(1, reply.report.candidates[0].move);
+  const { data: reply } = await request<{ report: ChosenMove<Analysis>; serverVersion: string }>("/ai", { ...next, operation: "play" });
+  session.submit(1, reply.report.choice.move);
   assert.equal(reply.serverVersion, info.version);
   assert.deepEqual(Object.keys(reply).sort(), ["report", "serverVersion"]);
   for (const bad of [{ checkpoint: testCheckpoint() }, { actor: 0 }, { settings: { ...settings, visits: 513 } },

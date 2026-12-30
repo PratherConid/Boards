@@ -1,7 +1,6 @@
-import { describeChoice, evaluationOf, type Evaluation, type SearchOperation, type SearchRoot } from "../ai/protocol.js";
+import { describeChoice, engineMove, type Evaluation, type SearchOperation, type SearchRoot } from "../ai/protocol.js";
 import type { EngineChoice } from "../ai/types.js";
 import type { Move } from "../core/move.js";
-import { engineMove } from "../ai/decision.js";
 import { currentRoot } from "../match/engine.js";
 import type { RandomSelfPlay } from "../match/self-play.js";
 import type { AiSearch, Position } from "./ai-search.js";
@@ -94,7 +93,7 @@ export class AiController {
     const { match, node, draft, blocked, selfPlay } = this.context!;
     if (blocked || draft.length || this.running || this.submitting.has(match) || !match.session.game.isDecision(node)) return;
     const settings = this.automatic(match, node, Boolean(selfPlay));
-    if (settings) this.launch(settings, "play", true, false);
+    if (settings) this.launch(settings, "play", true);
   }
 
   private resetDisplay() {
@@ -136,7 +135,7 @@ export class AiController {
     this.effects.changed();
   }
 
-  request(settings: EngineChoice, operation: SearchOperation, count: number, refresh: boolean) {
+  request(settings: EngineChoice, operation: SearchOperation, count: number) {
     const view = this.context;
     const play = operation === "play";
     if (!view || view.blocked || view.selfPlay || this.running || this.submitting.has(view.match)) {
@@ -148,7 +147,7 @@ export class AiController {
       this.pause();
       this.sequence = { remaining: count, variation: view.node !== view.match.session.head };
     }
-    this.launch(settings, operation, false, refresh);
+    this.launch(settings, operation, false);
     this.effects.changed();
   }
 
@@ -158,14 +157,14 @@ export class AiController {
     this.effects.changed();
   }
 
-  private launch(settings: EngineChoice, operation: SearchOperation, automatic: boolean, refresh: boolean) {
+  private launch(settings: EngineChoice, operation: SearchOperation, automatic: boolean) {
     const context = this.context!;
     const { match } = context;
     const play = operation === "play";
     const live = play && context.node === match.session.head && !this.sequence?.variation && context.selfPlay !== "variation";
     let task;
     try {
-      task = this.search.start(context, settings, { operation, live, refresh, progress: update => {
+      task = this.search.start(context, settings, { operation, live, progress: update => {
         if (this.job?.root !== root || !this.current(root)) return;
         this.interim = update;
         this.effects.changed();
@@ -175,7 +174,7 @@ export class AiController {
       this.fail(error);
       return;
     }
-    const { root, result, cached } = task;
+    const { root, result } = task;
     const sequence = this.sequence;
     this.job = { root, automatic };
     this.resetDisplay();
@@ -190,7 +189,7 @@ export class AiController {
       if (play) {
         this.submitting.add(match);
         try {
-          await this.effects.submit(engineMove(report, settings), sequence?.variation ?? false);
+          await this.effects.submit(engineMove(report), sequence?.variation ?? false);
           if (sequence && this.sequence === sequence) this.continueSequence(match, root, settings);
         } catch (error) {
           if (match === this.context?.match) {
@@ -202,13 +201,13 @@ export class AiController {
           if (match === this.context?.match) this.schedule();
         }
       } else {
-        if (!cached) this.fresh = evaluationOf(report);
+        this.fresh = report.evaluation;
         if ("choice" in report) {
           this.choice = describeChoice(report);
           this.effects.feedback(this.choice);
-        } else if ("policy" in report) {
-          const first = report.candidates[0];
-          this.effects.feedback(`${first.label} · ${first.visits} of ${report.visits} visits`);
+        } else if ("actions" in report.evaluation) {
+          const first = report.evaluation.actions[0];
+          this.effects.feedback(`${first.label} · ${first.visits} of ${report.evaluation.visits} visits`);
         }
       }
     }).catch(error => {
@@ -229,12 +228,12 @@ export class AiController {
       return;
     }
     const revision = match.session.revision;
-    // Even cached moves yield so that navigation or Escape can interrupt.
+    // Yield between moves so that navigation or Escape can interrupt.
     this.effects.defer(() => {
       if (this.sequence !== sequence) return;
       const current = this.context!;
       if (match === current.match && current.node === next.node && revision === match.session.revision
-        && this.canPlay && !current.draft.length) this.launch(settings, "play", false, false);
+        && this.canPlay && !current.draft.length) this.launch(settings, "play", false);
       else this.sequence = undefined;
       this.effects.changed();
     });

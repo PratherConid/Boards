@@ -50,7 +50,7 @@ impl State {
     }
 
     fn provenance(&self, run: &Run) -> Value {
-        json!({"drawsThisRun":self.sampler.decisions,
+        json!({"drawsThisRun":self.samples,
             "offline":run.offline(),"warmStart":run.warm})
     }
 
@@ -69,10 +69,6 @@ impl State {
 
     pub fn totals(&self) -> (usize, usize) {
         (self.steps, self.samples)
-    }
-
-    pub fn pending_game(&self) -> Option<usize> {
-        self.sampler.pending_game()
     }
 
     pub fn optimize(
@@ -106,7 +102,7 @@ impl State {
         }
         self.samples += draws.used;
         let mut stats = learner.metrics(true)?;
-        if stats.steps != steps || stats.loss.is_some() != trained {
+        if stats.steps != steps || stats.samples != draws.used || stats.loss.is_some() != trained {
             return Err("Learner diagnostics disagree with optimizer updates.".into());
         }
         display.report(&stats, &draws, true);

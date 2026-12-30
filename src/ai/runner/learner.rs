@@ -24,6 +24,7 @@ pub struct Session {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Diagnostics {
+    pub samples: usize,
     pub steps: usize,
     pub loss: Option<f64>,
     #[serde(flatten)]
@@ -31,11 +32,9 @@ pub struct Diagnostics {
 }
 
 impl Diagnostics {
-    /// Use the same effective row weights as the learner's reported total.
     pub fn head_loss(&self, name: &str) -> Option<f64> {
-        let weight = self.measurements.get("effectiveWeight")?.as_f64()?;
         let sum = self.measurements.get("headSums")?.get(name)?.as_f64()?;
-        (weight > 0.).then(|| sum / weight)
+        (self.samples > 0).then(|| sum / self.samples as f64)
     }
 }
 
@@ -115,7 +114,7 @@ impl Session {
         let mut pipe = Pipe::open(python, &script, &["--device", device], None)?;
         let hello: Value = serde_json::from_slice(pipe.exchange(1 << 20)?)
             .map_err(|e| format!("Invalid learner greeting: {e}"))?;
-        if hello["protocol"] != "boards-learner-v2" || hello["device"] != device {
+        if hello["protocol"] != "boards-learner-v3" || hello["device"] != device {
             return Err("Incompatible neural training worker.".into());
         }
         let cuda_devices = hello["cudaDevices"]

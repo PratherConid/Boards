@@ -65,19 +65,14 @@ fn training_rows(games: &[Game]) -> usize {
 }
 
 impl<'a> ReplayBuffer<'a> {
-    pub fn open(
-        mut records: Records<'a>,
-        store: &'a Store,
-        state: &State,
-        pending: Option<usize>,
-    ) -> Result<Self> {
+    pub fn open(mut records: Records<'a>, store: &'a Store, state: &State) -> Result<Self> {
         let mut games = vec![];
         let mut totals = Totals::default();
         if state.progress.iteration > 0 {
             let history = History::read(store, state, state.progress.iteration)?;
             totals = history.latest().totals;
             let retained = history.latest().retained;
-            games = records.restore(history, usize::MAX, retained, pending)?;
+            games = records.restore(history, usize::MAX, retained)?;
         }
         Ok(Self {
             records,
@@ -96,7 +91,6 @@ impl<'a> ReplayBuffer<'a> {
         work: &Iteration,
         run: &Run,
         mut fresh: Vec<Game>,
-        pending: Option<usize>,
     ) -> Result<Window<'_>> {
         let offline = run.offline();
         let train = self.records.training;
@@ -150,7 +144,7 @@ impl<'a> ReplayBuffer<'a> {
             .into_iter()
             .map(|i| slots[i].take().unwrap())
             .collect();
-        self.records.trim(&self.games, pending);
+        self.records.trim(&self.games);
         Ok(Window {
             records: &self.records.games,
             games: &self.games,

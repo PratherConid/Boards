@@ -37,20 +37,7 @@ Compare smaller final weights and zero biases on fixed inputs. Measure gradients
 
 ## Search targets
 
-### How much should a second selection teach?
-
-A **decision** chooses a complete move. A **row** teaches one choice along the path to that move. A Go turn offering two colors can produce a row for the site and another for the color at that site. [Forced selections](src/ai/selfplay/targets.rs) produce no row.
-
-The [sampler](src/ai/selfplay/sampling.rs) chooses a complete move using pruned counts, then samples an ordered path for that move. [Replay](src/ai/runner/game_record.rs) divides one unit of weight equally among the trained rows. If the selected site received a single visit, that one visit can determine a color target worth half the decision’s weight.
-
-In a historical three-seat check with five simulations per move, 14 of 37 color targets had only one visit. Measure that frequency in the live search tree before self-play normalizes the policy. A saved probability of one cannot distinguish a single visit from many identical visits.
-
-Two training goals lead to different weights.
-
-- **Finish the move actually played.** Compare spending more search at a sparsely visited prefix with downweighting that prefix according to its visit count.
-- **Learn the distribution of complete moves.** Weight each conditional policy loss by the probability of reaching its prefix. Include other visited prefixes or correct for the probability of sampling them. Playing at a temperature changes how often each path appears.
-
-In either case, keep the decision’s total value and ownership weights fixed. Changing a color target’s weight in the [combined loss](training/batches.py) currently changes the contribution of every head on that row.
+The [runner](src/ai/runner/decision.rs) starts a fresh search for each non-forced action. A Go site and a color at that site have separate budgets, policies and search values. [Replay](src/ai/runner/game_record.rs) uses the policy of the color search as the next target for the site. Both see the same rule ply.
 
 ### How much does a cheap search affect earlier decisions?
 
@@ -62,7 +49,7 @@ For a [horizon](src/ai/tensors.json) with coefficient `c` and N sites, each sear
 
 | When applied | Which examples change? |
 | --- | --- |
-| [Boards during collection](src/ai/runner/weighting.rs) | The effective search prior and initial evaluator prediction determine surprise. Rust resolves a sample count per decision at game end. Its prefixes share the same count. |
+| [Boards during collection](src/ai/runner/weighting.rs) | The effective search prior and initial evaluator prediction determine surprise. Rust resolves a separate sample count for each non-forced action at game end. |
 | [Goes](https://github.com/PratherConid/Goes/blob/d6cc22a938b42d8e6c9257def534f68a9b5e13b1/ai/src/training/self_play.cpp#L65-L121) and [KataGo](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/program/play.cpp#L2112-L2169) during collection | The search prior supplies the reference. A sufficiently surprising cheap turn can receive positive training weight even if its initial weight was zero. |
 
 For example, take two full turns with policy surprise 0.10 each and one cheap turn with 0.35. With half the weight allocated to policy surprise and no value surprise, the Goes threshold is 1.5 × 0.10. The cheap turn contributes 0.20 above that threshold. The three weights become 0.75, 0.75 and 0.50 before stochastic rounding.
@@ -105,11 +92,11 @@ The [sampler](src/ai/runner/training/sampling.rs) draws from the entire retained
 
 For example, consider two decisions with one copy each. If one game contains five copies in total and the other contains 46, game sampling makes the first decision **9.2 times** as likely to be drawn. Decision sampling gives both equal probability.
 
-[Training credit](src/ai/runner/training/sampling.rs) counts all new training rows, while [batch size](src/ai/runner/training/fit.rs) counts decisions. A two-row decision earns and spends twice the row credit of a one-row decision but carries the same base loss weight. A small final batch still takes one optimizer step. Compare row and decision allowances at equal compute, recording unique decisions, rows and optimizer steps.
+[Training credit](src/ai/runner/training/sampling.rs) and [batch size](src/ai/runner/training/fit.rs) both count rows. A decision contributes one row per sampled copy. A small final batch still takes one optimizer step.
 
 ### How long examples survive
 
-The [replay window](src/ai/runner/training/data/schedule.rs) follows [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L454-L465) and [KataGo](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/shuffle.py#L414-L435) in growing with usable rows. The initial training allowance includes every training row, even when the first collection greatly exceeds the window. In Boards, a decision can also take several rows. Compare the current window with one based on unique decisions. Measure the age and representation of each source after eviction.
+The [replay window](src/ai/runner/training/data/schedule.rs) follows [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L454-L465) and [KataGo](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/python/shuffle.py#L414-L435) in growing with usable rows. Each collection earns training credit for at most one window of fresh training rows. Repeated copies occupy separate rows. Compare the current window with one based on unique decisions. Measure the age and representation of each source after eviction.
 
 ## Evaluation
 

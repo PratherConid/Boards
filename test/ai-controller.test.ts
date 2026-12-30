@@ -4,10 +4,9 @@ import { setImmediate } from "node:timers/promises";
 import { SearchAgent } from "../src/ai/agent.js";
 import { AnalysisCache } from "../src/ai/cache.js";
 import { AgentClient } from "../src/ai/client.js";
-import type { EngineReport, ReportProgress } from "../src/ai/protocol.js";
+import { engineMove, type EngineReport, type ReportProgress } from "../src/ai/protocol.js";
 import { standardGo } from "../src/games/go/config.js";
 import { placeStone } from "../src/games/go/move.js";
-import { engineMove } from "../src/ai/decision.js";
 import { nativeAgent } from "../src/ai/native.js";
 import { requestSearch, searchRoot } from "../src/match/engine.js";
 import { MatchSession } from "../src/match/session.js";
@@ -36,15 +35,15 @@ test("a worker can return a move without a native search, model or cacheable ana
   cache.put(key, reply.report);
   assert.equal(cache.get(key), undefined);
   assert.equal(session.head, 0);
-  session.submit(0, engineMove(reply.report, task.settings, () => assert.fail("A chosen move cannot be resampled.")));
+  session.submit(0, engineMove(reply.report));
   assert.equal(session.head, 1);
 });
 
 test("match events schedule one turn, pause invalidates its reply, and unfinished branches can play", async () => {
   const session = new MatchSession({ game: "othello" }, "Controller");
   const match = new LocalMatch("test", session, [settings, null]);
-  const report = await nativeAgent().search(requestSearch(match.id, session, 0, settings));
-  assert.ok("candidates" in report);
+  const report = await nativeAgent().search(requestSearch(match.id, session, 0, settings, [], "play"));
+  assert.ok("choice" in report);
   const jobs: ((report: EngineReport) => void)[] = [];
   let moves = 0;
   let node = 0;
@@ -54,7 +53,7 @@ test("match events schedule one turn, pause invalidates its reply, and unfinishe
     lookup: () => undefined,
     start(position) {
       const root = searchRoot(match.id, session, position.node, []);
-      return { root, result: new Promise<EngineReport>(resolve => jobs.push(resolve)), cached: false };
+      return { root, result: new Promise<EngineReport>(resolve => jobs.push(resolve)) };
     },
   }, {
     changed() {}, feedback: assert.fail, defer: queueMicrotask,
@@ -82,7 +81,7 @@ test("match events schedule one turn, pause invalidates its reply, and unfinishe
   node = 0;
   controller.positionChanged(view(), true);
   assert.equal(jobs.length, 2);
-  node = await match.vary(0, report.candidates[1].move);
+  node = await match.vary(0, [session.game.actions(0).vertices.find(v => v !== report.choice.selections[0])!, session.game.actions(0).finish]);
   controller.positionChanged(view(), true);
   assert.equal(jobs.length, 3);
   controller.stop();
@@ -109,14 +108,14 @@ test("the worker confirms resident models and temperature changes reuse complete
   for (const checkpoint of [a, undefined, b, a, b]) {
     const choice = checkpoint ? { ...settings, evaluator: "neural", checkpointId: checkpoint.id } : settings;
     const report = await client.search({ ...task, settings: choice, checkpoint });
-    assert.ok(report && "candidates" in report);
+    assert.ok(report?.evaluation && "actions" in report.evaluation);
     const key = { game: session.game, node: 0, prefix: [], settings: choice, host: settings.host };
     cache.put(key, report);
-    assert.equal(cache.get({ ...key, settings: { ...choice, temperature: 1 } }), report);
+    assert.equal(cache.get({ ...key, settings: { ...choice, temperature: 1 } }), report.evaluation);
     if (checkpoint === a) {
       const remote = { ...key, host: "server", serverVersion: "one" } as const;
       cache.put(remote, report);
-      assert.equal(cache.get(remote), report);
+      assert.equal(cache.get(remote), report.evaluation);
       assert.equal(cache.get({ ...remote, serverVersion: "two" }), undefined);
     }
   }
@@ -137,17 +136,17 @@ test("live estimates belong to the displayed node and late updates cannot replac
     stop() {}, lookup: () => undefined,
     start(position, _, options) {
       streams.push(options.progress!);
-      return { root: searchRoot(match.id, session, position.node, []), result: new Promise<EngineReport>(() => {}), cached: false };
+      return { root: searchRoot(match.id, session, position.node, []), result: new Promise<EngineReport>(() => {}) };
     },
   }, { changed() {}, feedback: assert.fail, defer: queueMicrotask, async submit() { assert.fail(); } });
   controller.positionChanged(view(0));
-  controller.request(choice, "continuous", 1, true);
+  controller.request(choice, "continuous", 1);
   streams[0]({ visits: 5, candidates: [] });
   assert.equal(controller.snapshot(choice).report?.visits, 5);
   const { node } = session.submit(0, placeStone(4, 1));
   controller.positionChanged(view(node), true);
   assert.equal(controller.snapshot(choice).report, undefined);
-  controller.request(choice, "continuous", 1, true);
+  controller.request(choice, "continuous", 1);
   streams[1]({ visits: 10, candidates: [] });
   streams[0]({ visits: 50, candidates: [] });
   assert.equal(controller.snapshot(choice).report?.visits, 10);

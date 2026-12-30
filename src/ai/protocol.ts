@@ -52,22 +52,22 @@ export interface EvaluatedMove extends MoveChoice, Estimates {
   readonly pv?: readonly string[];
 }
 
-export interface Evaluation extends Estimates {
+export interface MoveEvaluation extends Estimates {
   readonly candidates: readonly EvaluatedMove[];
   readonly ownership?: Ownership;
 }
 
+export type Evaluation = MoveEvaluation | Analysis;
 export type ReportProgress = (update: Evaluation) => void;
 
-/** Native estimates use fixed seat order. Scores are final points in game units. */
-interface SeatEstimates {
-  readonly values: readonly number[];
-  readonly scores?: readonly number[];
-}
-
-export interface Candidate extends EvaluatedMove, SeatEstimates {
-  readonly winsNow: boolean;
+export interface EvaluatedAction {
+  readonly action: number;
+  readonly label: string;
+  readonly prior: number;
   readonly visits: number;
+  readonly winsNow: boolean;
+  readonly values?: readonly number[];
+  readonly scores?: readonly number[];
 }
 
 export interface Ownership {
@@ -75,42 +75,41 @@ export interface Ownership {
   readonly points: readonly (readonly [color: number, fraction: number] | null)[];
 }
 
-/** Native MCTS also supplies a complete policy from which Boards can sample. */
-export interface Analysis extends Evaluation, SeatEstimates {
-  readonly recovery?: MoveChoice;
+/** Each native estimate belongs to one action root. Values and final
+ * point estimates are in fixed seat order. Unvisited actions have no estimates. */
+export interface Analysis {
+  readonly recovery?: string;
   readonly visits: number;
   readonly reusedVisits: number;
   readonly nodes: number;
-  readonly candidates: readonly Candidate[];
-  readonly line: readonly (MoveChoice & { readonly actor: number; readonly visits: number })[];
-  readonly policy: readonly { readonly action: number; readonly visits: number; readonly prior: number }[];
+  readonly ownership?: Ownership;
+  readonly values: readonly number[];
+  readonly scores?: readonly number[];
+  readonly actions: readonly EvaluatedAction[];
+  readonly line: readonly { readonly actor: number; readonly label: string; readonly visits: number }[];
 }
 
-/** An algorithm can return a complete choice without reporting search statistics. */
-export interface ChosenMove {
+export interface ChosenMove<E extends Evaluation = MoveEvaluation> {
   readonly choice: MoveChoice;
   readonly sampled?: boolean;
-  readonly evaluation?: Evaluation;
+  readonly evaluation?: E;
 }
 
-export interface Review {
-  readonly evaluation: Evaluation;
+export interface Review<E extends Evaluation = MoveEvaluation> {
+  readonly evaluation: E;
 }
 
-/** A continuous review can finish without choosing a move. Only a native
- * policy can be reused to select a different move after a cache lookup. */
 export type EngineReport<Id extends AlgorithmId = AlgorithmId> =
-  Id extends "mcts" ? Analysis : Id extends ExternalId ? ChosenMove | Review : ChosenMove;
+  Id extends "mcts" ? ChosenMove<Analysis> | Review<Analysis> :
+  Id extends ExternalId ? ChosenMove | Review : ChosenMove<never>;
 
-export function hasPolicy(report: Evaluation | EngineReport): report is Analysis {
-  return "policy" in report;
+/** Only a play result can be submitted to the game. */
+export function engineMove(report: EngineReport) {
+  if (!("choice" in report)) throw new Error("The engine did not select a move.");
+  return report.choice.move;
 }
 
-export function evaluationOf(report: EngineReport) {
-  return hasPolicy(report) ? report : report.evaluation;
-}
-
-export function describeChoice(report: ChosenMove) {
+export function describeChoice(report: ChosenMove<Evaluation>) {
   return (report.sampled ? "Sampled move · " : "Selected move · ") + report.choice.label;
 }
 

@@ -4,9 +4,7 @@ import { operationIssue, requireSetting } from "../ai/capabilities.js";
 import type { AlgorithmId, Checkpoint, EngineSettings, Selection } from "../ai/types.js";
 import { readFile } from "node:fs/promises";
 import { nativeAgent } from "../ai/native.js";
-import { engineMove } from "../ai/decision.js";
-import { describeChoice } from "../ai/protocol.js";
-import { AnalysisCache, type AnalysisKey } from "../ai/cache.js";
+import { describeChoice, engineMove } from "../ai/protocol.js";
 import { readCheckpoint } from "../ai/checkpoint.js";
 import { loadModels } from "../ai/node-models.js";
 import { algorithms, availableAlgorithms, defaultAlgorithm, defaultEvaluator, defaultVisits, describeEvaluator, readEngine } from "../ai/settings.js";
@@ -15,7 +13,6 @@ import type { MatchSession } from "../match/session.js";
 
 export class TerminalAI {
   private readonly engine = nativeAgent();
-  private readonly cache = new AnalysisCache();
   private readonly models = loadModels();
   private choice?: { selection: Selection; model?: Checkpoint };
   private algorithm: AlgorithmId = defaultAlgorithm;
@@ -92,40 +89,35 @@ export class TerminalAI {
     if (issue) throw new Error(issue);
     if (visits !== undefined) requireSetting(capabilities, "visits");
     const { settings, model } = this.optionsForMove(session, visits);
-    const key: AnalysisKey = { host: "terminal", game: session.game, node, prefix, settings };
-    const cached = this.cache.reusable(key);
-    if (cached) return { report: cached, cached: true, settings };
     const request = requestSearch("terminal", session, node, settings, prefix, operation, Date.now());
-    const report = await this.engine.search({ ...request, checkpoint: model });
-    this.cache.put(key, report);
-    return { report, cached: false, settings };
+    return this.engine.search({ ...request, checkpoint: model });
   }
 
   async move(session: MatchSession, node: number, prefix: number[], visits?: number) {
-    const { report, settings } = await this.search(session, node, prefix, visits, true);
-    return engineMove(report, settings);
+    return engineMove(await this.search(session, node, prefix, visits, true));
   }
 
   async analyze(session: MatchSession, node: number, prefix: number[], visits?: number) {
-    const { report, cached } = await this.search(session, node, prefix, visits, false);
+    const result = await this.search(session, node, prefix, visits, false);
     const { game } = session;
-    if ("choice" in report) {
-      console.log(describeChoice(report));
+    if ("choice" in result) {
+      console.log(describeChoice(result));
       return;
     }
-    if (!("policy" in report)) throw new Error("Expected a native analysis.");
+    const report = result.evaluation;
+    if (!("actions" in report)) throw new Error("Expected a native analysis.");
     const actor = game.actor(node)!;
-    console.log(`${report.visits} visits · ${report.reusedVisits} reused` + (cached ? " · cached" : ""));
+    console.log(`${report.visits} visits · ${report.reusedVisits} reused`);
     console.log(report.values.map((value, seat) => game.info.seats[seat] + " " + value.toFixed(3)).join(" · "));
     if (report.scores) {
       const points = report.scores.map((value, seat) => game.info.seats[seat] + " " + value.toFixed(2));
       console.log("Estimated scores · " + points.join(" · "));
     }
-    if (report.recovery) console.log("After repeated retries the AI will play " + report.recovery.label);
+    if (report.recovery) console.log("After repeated retries the AI will play " + report.recovery);
     if (report.line.length > 1) console.log("Suggested line   " + report.line.map(step => step.label).join(" → "));
-    for (const c of report.candidates.slice(0, 10)) {
+    for (const c of report.actions.slice(0, 10)) {
       const points = c.scores ? " · " + c.scores[actor].toFixed(2) + " points" : "";
-      console.log(`${c.label} · ${c.visits} visits · ${c.values[actor].toFixed(3)}${points}`);
+      console.log(`${c.label} · ${c.visits} visits · ${c.values?.[actor].toFixed(3) ?? "—"}${points}`);
     }
   }
 }

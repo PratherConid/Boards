@@ -17,8 +17,8 @@ export function integerField(field: Field, title: string, name: string, range: I
   return input;
 }
 
-export function visitsField(field: Field, initial?: number) {
-  return integerField(field, "Visits per move", "visits", { min: 1, default: defaultVisits }, initial);
+export function visitsField(field: Field, title: string, initial?: number) {
+  return integerField(field, title, "visits", { min: 1, default: defaultVisits }, initial);
 }
 
 type Resource = { readonly id: string; readonly name: string };

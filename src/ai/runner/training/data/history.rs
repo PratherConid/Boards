@@ -133,13 +133,12 @@ impl<'a> History<'a> {
         mut self,
         before: usize,
         mut rows: Rows,
-        mut pending: Option<usize>,
         mut add: impl FnMut(usize, &[u8], Partition, usize) -> Result<()>,
     ) -> Result<()> {
         let mut selected = Vec::new();
         let mut entry = self.latest;
         let mut end = entry.games;
-        while !rows.empty() || pending.is_some() {
+        while !rows.empty() {
             if entry.games != end {
                 return Err("Noncontiguous game numbers in metrics.jsonl.".into());
             }
@@ -156,22 +155,20 @@ impl<'a> History<'a> {
                 };
                 let remaining = rows.for_split(split);
                 let take = count.min(*remaining);
-                if pending == Some(id) {
-                    pending = None;
-                } else if take == 0 {
+                if take == 0 {
                     continue;
                 }
                 *remaining -= take;
                 selected.push((entry.iteration, offset, id, split, take));
             }
-            if rows.empty() && pending.is_none() {
+            if rows.empty() {
                 break;
             }
             let Some(pos) = self.starts.pop() else { break };
             end = first;
             entry = read_entry(&mut self.log, pos, self.starts.len() + 1)?;
         }
-        if !rows.empty() || pending.is_some() {
+        if !rows.empty() {
             return Err("Replay history is missing required rows.".into());
         }
         let mut selected = selected.into_iter().rev().peekable();

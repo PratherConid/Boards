@@ -1,9 +1,9 @@
-//! One player binding per game. A player supplies a complete decision, while
-//! the game loop owns rule transitions and automatic events.
+//! Each MCTS decision selects exactly one action. The game decides when
+//! that input constitutes a complete move.
 use super::{
     external,
     plan::SearchPlan,
-    record::{Decision, Record},
+    record::{MoveTrace, Record, Root},
     streams::Streams,
     weighting::Candidates,
 };
@@ -13,7 +13,7 @@ use crate::{
         Evaluate, MoveSampler, Search,
     },
     game::Position,
-    moves::Choice,
+    moves::{ActionPoint, Choice, MoveInput},
     Result,
 };
 use std::time::Instant;
@@ -35,28 +35,50 @@ impl<G: Evaluate> Strategy<'_, G> {
         streams: &Streams,
         record: &mut Record,
         candidates: &mut Candidates,
-    ) -> Result<(Choice, Decision)> {
-        let start = Instant::now();
-        let (choice, decision) = match self {
-            Self::Sample(sampler) => (
+    ) -> Result<(Choice, MoveTrace)> {
+        let player = record.seat_players[p.actor.index()];
+        match self {
+            Self::Sample(sampler) => Ok((
                 (sampler.pick)(
                     game,
                     p,
                     &[],
                     &mut streams.game("sample", record.events.len()),
                 )?,
-                Decision::Sample,
-            ),
+                MoveTrace::Sample,
+            )),
             Self::Mcts {
                 evaluator,
                 settings,
-            } => search(game, p, settings, evaluator, streams, record, candidates).await?,
-            Self::External(player) => {
+            } => {
+                let mut turn = Turn {
+                    streams,
+                    record,
+                    candidates,
+                    roots: vec![],
+                };
+                let mut path = Vec::new();
+                let choice = loop {
+                    let point = match game.next_action(p, path)? {
+                        MoveInput::Complete(choice) => break choice,
+                        MoveInput::Select(point) => point,
+                    };
+                    path = point.prefix.clone();
+                    let start = Instant::now();
+                    let root = turn.search(game, p, point, settings, evaluator).await?;
+                    turn.record.searched(player, root.visits, start);
+                    path.push(root.action.index());
+                    turn.roots.push(root);
+                };
+                Ok((choice, MoveTrace::Mcts { roots: turn.roots }))
+            }
+            Self::External(player_engine) => {
+                let start = Instant::now();
                 let turn = external::Turn {
                     actor: p.actor,
                     history: &mut record.events.iter().map(|event| &event.rule),
                 };
-                let mut reply = player.choose(turn).await?;
+                let mut reply = player_engine.choose(turn).await?;
                 record.plan.match_limit()?.check_visits(reply.visits)?;
                 reply.selections.push(game.info().finish());
                 let choice = game.decode(p, &reply.selections).map_err(|e| {
@@ -65,96 +87,97 @@ impl<G: Evaluate> Strategy<'_, G> {
                         p.ply
                     )
                 })?;
-                (
+                record.searched(player, reply.visits, start);
+                Ok((
                     choice,
-                    Decision::External {
+                    MoveTrace::External {
                         visits: reply.visits,
                     },
-                )
+                ))
             }
-        };
-        if let Some((_, visits)) = decision.budget() {
-            record.searched(record.seat_players[p.actor.index()], visits, start);
         }
-        Ok((choice, decision))
     }
 }
 
-async fn search<G: Evaluate>(
-    game: &G,
-    p: &Position<G::State>,
-    settings: &SearchSettings<G>,
-    evaluator: &mut Scorer<G>,
-    streams: &Streams,
-    record: &Record,
-    candidates: &mut Candidates,
-) -> Result<(Choice, Decision)> {
-    let node = record.events.len();
-    let plan = &record.plan;
-    let full = match plan {
-        SearchPlan::SelfPlay(s) => streams.game("budget", node).fraction() >= s.cheap_probability,
-        SearchPlan::PairedMatch { .. } => true,
-    };
-    let turn = record.turn(node, full)?;
-    let budget = turn.limit.budget();
-    let mut rng = streams.game("search", node);
-    let finish = game.info().finish();
+struct Turn<'a> {
+    streams: &'a Streams,
+    record: &'a mut Record,
+    candidates: &'a mut Candidates,
+    roots: Vec<Root>,
+}
 
-    let mut search = Search::start(game, p, vec![], plan.puct(), settings, evaluator).await?;
-    let (choice, policies) = if let SearchPlan::SelfPlay(s) = plan {
-        let root = TrainingRoot::start(
-            &mut search.tree,
-            &s.exploration,
-            full || turn.weight > 0.,
-            p.ply,
-            game.info().board.len(),
-            &mut streams.game("exploration", node),
-        );
-        let mut rollouts = Rollouts {
-            budget,
-            rng: &mut rng,
-            root,
+impl Turn<'_> {
+    async fn search<G: Evaluate>(
+        &mut self,
+        game: &G,
+        p: &Position<G::State>,
+        point: ActionPoint,
+        settings: &SearchSettings<G>,
+        evaluator: &mut Scorer<G>,
+    ) -> Result<Root> {
+        let record = &self.record;
+        let streams = self.streams;
+        let index = record.searches.iter().sum::<u64>() as usize;
+        let plan = &record.plan;
+        let full = match plan {
+            SearchPlan::SelfPlay(s) => {
+                streams.game("budget", index).fraction() >= s.cheap_probability
+            }
+            SearchPlan::PairedMatch { .. } => true,
         };
-        search.run(game, p, &mut rollouts, evaluator).await?;
-        let play =
-            rollouts
+        let allocation = record.allocation(record.events.len(), &self.roots, full)?;
+        let budget = allocation.limit.budget();
+        let mut rng = streams.game("search", index);
+
+        let mut search = Search::start(game, p, point, plan.puct(), settings, evaluator).await?;
+        let (action, policy) = if let SearchPlan::SelfPlay(s) = plan {
+            let root = TrainingRoot::start(
+                &mut search.tree,
+                &s.exploration,
+                full || allocation.weight > 0.,
+                p.ply,
+                game.info().board.len(),
+                &mut streams.game("exploration", index),
+            );
+            let mut rollouts = Rollouts {
+                budget,
+                rng: &mut rng,
+                root,
+            };
+            search.run(game, p, &mut rollouts, evaluator).await?;
+            let play = rollouts
                 .root
-                .finish(&search.tree, game, p, &mut streams.game("sampling", node))?;
-        let weight = if play.policies.is_empty() {
-            0.
+                .finish(&search.tree, &mut streams.game("sampling", index))?;
+            self.candidates
+                .push(allocation.weight, play.prediction, play.policy_surprise);
+            (play.action, play.policy)
         } else {
-            turn.weight
+            search
+                .run(game, p, &mut Rollouts::new(budget, &mut rng), evaluator)
+                .await?;
+            (search.tree.select(0., &mut rng)?, Box::default())
         };
-        candidates.push(node, weight, play.prediction, play.policy_surprise);
-        (play.choice, play.policies)
-    } else {
-        search
-            .run(game, p, &mut Rollouts::new(budget, &mut rng), evaluator)
-            .await?;
-        (search.tree.candidates(finish)?[0].choice.clone(), vec![])
-    };
 
-    let visits = search.tree.visits();
-    turn.limit.check_visits(visits)?;
-    let estimate = &search.tree.nodes[0].estimate;
-    let pairwise_ahead = estimate.pairwise_ahead.clone();
-    let scores = estimate
-        .scores
-        .as_ref()
-        .filter(|_| candidates.record_scores)
-        .map(|values| values.iter().map(|&x| x as f32).collect::<Vec<_>>());
-    if scores.iter().flatten().any(|v| !v.is_finite()) {
-        return Err("Search score exceeds the training tensor range.".into());
-    }
-    Ok((
-        choice,
-        Decision::Search {
+        let visits = search.tree.visits();
+        allocation.limit.check_visits(visits)?;
+        let estimate = &search.tree.nodes[0].estimate;
+        let pairwise_ahead = estimate.pairwise_ahead.clone();
+        let scores = estimate
+            .scores
+            .as_ref()
+            .filter(|_| self.candidates.record_scores)
+            .map(|values| values.iter().map(|&x| x as f32).collect::<Vec<_>>());
+        if scores.iter().flatten().any(|v| !v.is_finite()) {
+            return Err("Search score exceeds the training tensor range.".into());
+        }
+        Ok(Root {
+            action: action.into(),
             full,
             visits,
             pairwise_ahead,
             scores,
             copies: 0,
-            policies,
-        },
-    ))
+            policy,
+        })
+    }
 }

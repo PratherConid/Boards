@@ -1,5 +1,5 @@
 //! Translate between a recorded starting path and Boards game files.
-use super::record::{Decision, Event, MoveTrace, Record};
+use super::record::{Event, MoveTrace, Record};
 use crate::{
     event::RuleEvent,
     game::{Game, Position},
@@ -13,14 +13,7 @@ pub fn restore<G: Game>(
     rule: &RuleEvent,
 ) -> Result<(Position<G::State>, Event)> {
     let applied = rule.apply(game, p, None)?;
-    let trace = applied.choice.map(|choice| {
-        MoveTrace::new(
-            p.ply,
-            choice.selections,
-            game.info().finish(),
-            Decision::Recorded,
-        )
-    });
+    let trace = matches!(rule, RuleEvent::Move { .. }).then_some(MoveTrace::Recorded);
     Ok((
         applied.position,
         Event {

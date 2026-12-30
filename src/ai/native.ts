@@ -25,7 +25,7 @@ export class WorkerGame {
 
 export function nativeAlgorithms(line: WorkerGame, inference: Inference = new Networks()) {
   const sampling = {
-    async search(request: SearchRequest<SamplingId>): Promise<ChosenMove> {
+    async search(request: SearchRequest<SamplingId>): Promise<ChosenMove<never>> {
       const choice = line.sync(request).sample({ algorithm: request.settings.algorithm,
         seed: request.seed, actions: request.root.prefix });
       return { choice, sampled: true };

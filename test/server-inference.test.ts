@@ -48,8 +48,9 @@ test("server play and review share a loading predictor across search cancellatio
     const turn = play.search({ ...task, operation: "play" });
     finish();
     const [analysis, move] = await Promise.all([replacement, turn]);
-    assert.ok(analysis && "visits" in analysis && analysis.visits === settings.visits);
-    assert.deepEqual(move, analysis);
+    assert.equal(analysis?.evaluation?.visits, settings.visits);
+    assert.ok(move && "choice" in move);
+    assert.deepEqual(move.evaluation, analysis?.evaluation);
     assert.equal(loads, 1);
   } finally {
     finish();
