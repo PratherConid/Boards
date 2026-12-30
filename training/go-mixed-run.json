@@ -5,7 +5,14 @@
       "game": "go",
       "board": {
         "kind": "cleg",
-        "source": "rectB(randInt(7, 13), randInt(7, 13));",
+        "source": {
+          "kind": "weightedChoice",
+          "weights": [1, 1],
+          "values": [
+            "rectB(randInt(9, 15), randInt(9, 15));",
+            "modify([nis(\"(rrmp \" + randReal(0, 0.1) + \" (all node))\"), eis(\"(conve edge (conva quad (all node)))\")], rectB(randInt(9, 15), randInt(9, 15)));"
+          ]
+        },
         "sampling": "per-game"
       },
       "rules": {
@@ -252,20 +259,25 @@
   },
   "gameConfigMatcher": {
     "board": {
-      "cleg": ["rectB(randInt(7, 13), randInt(7, 13));"],
+      "cleg": [
+        "rectB(randInt(9, 15), randInt(9, 15));",
+        "modify([nis(\"(rrmp \" + randReal(0, 0.1) + \" (all node))\"), eis(\"(conve edge (conva quad (all node)))\")], rectB(randInt(9, 15), randInt(9, 15)));"
+      ],
       "clegList": {
         "lines": [
           "string[] rectangles(number lo, number hi) {",
           "  string[] boards = nil(string);",
+          "  string drop = \"modify([nis(\\\"(rrmp 0.05 (all node))\\\"), eis(\\\"(conve edge (conva quad (all node)))\\\")], \";",
           "  for (number w = lo; w <= hi; w = w + 1) {",
           "    for (number h = lo; h <= hi; h = h + 1) {",
-          "      boards = boards + [\"rectB(\" + w + \", \" + h + \");\"];",
+          "      string rect = \"rectB(\" + w + \", \" + h + \")\";",
+          "      boards = boards + [rect + \";\", drop + rect + \");\"];",
           "    }",
           "  }",
           "  return boards;",
           "}",
           "",
-          "rectangles(7, 13);"
+          "rectangles(9, 15);"
         ]
       }
     },
@@ -491,7 +503,7 @@
     ],
     "captureCounts": [[true, true], [true, true], [true, true], [true, true]]
   },
-  "grid": { "sideLens": [13, 13], "embedScale": 1, "connPx": 0 },
+  "grid": { "sideLens": [15, 15], "embedScale": 1, "connPx": 0 },
   "network": {
     "kind": "residual-cnn-v2",
     "width": 128,

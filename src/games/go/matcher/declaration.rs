@@ -104,17 +104,41 @@ mod tests {
 
     #[test]
     fn rectangle_starters_export_only_board_identities() {
-        let mut expected = vec!["rectB(randInt(7, 13), randInt(7, 13));".to_owned()];
-        for w in 7..=13 {
-            for h in 7..=13 {
-                expected.push(format!("rectB({w}, {h});"));
-            }
-        }
-        for config in [
-            include_str!("../../../../training/go-run.json"),
-            include_str!("../../../../training/go-cnn-run.json"),
-            include_str!("../../../../training/go-mixed-run.json"),
+        let mixed = include_str!("../../../../training/go-mixed-run.json");
+        let preset =
+            include_str!("../../../../public/board_presets/rect_13_13_nice_drop_0.05.cleg");
+        for (config, lo, hi, nice_drop) in [
+            (
+                include_str!("../../../../training/go-run.json"),
+                7,
+                13,
+                false,
+            ),
+            (
+                include_str!("../../../../training/go-cnn-run.json"),
+                7,
+                13,
+                false,
+            ),
+            (mixed, 9, 15, true),
         ] {
+            let mut expected = Vec::new();
+            let mut add = |rect: String, rate: &str| {
+                expected.push(format!("{rect};"));
+                if nice_drop {
+                    let program = preset.replace("rectB(13, 13)", &rect).replace("0.05", rate);
+                    expected.push(crate::cleg::program_identity(&program).unwrap());
+                }
+            };
+            add(
+                format!("rectB(randInt({lo}, {hi}), randInt({lo}, {hi}))"),
+                r#"" + randReal(0, 0.1) + ""#,
+            );
+            for w in lo..=hi {
+                for h in lo..=hi {
+                    add(format!("rectB({w}, {h})"), "0.05");
+                }
+            }
             let raw = serde_json::from_str::<Value>(config).unwrap()["gameConfigMatcher"].take();
             assert!(GameConfigMatcher::read("go", raw.clone()).is_err());
             let saved = json!(MatcherInput::Declaration(raw).parse("go").unwrap());

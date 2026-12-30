@@ -108,6 +108,14 @@ pub fn call(ev: &mut Evaluator, name: &str, args: &[Value]) -> Result<Value> {
             }
             Value::Num(a + (cx.random()? * (b - a + 1.)).floor())
         }
+        "randReal" => {
+            let (a, b) = (args[0].num(), args[1].num());
+            if !a.is_finite() || !b.is_finite() || a > b {
+                return Err("randReal needs ordered finite bounds.".into());
+            }
+            let t = cx.random()?;
+            Value::Num(((1. - t) * a + t * b).clamp(a, b))
+        }
         "abs" | "sqrt" | "trunc" | "round" | "pow" | "sin" | "cos" | "tan" | "cot" | "sec"
         | "csc" => {
             let x = args[0].num();

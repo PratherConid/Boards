@@ -4,14 +4,14 @@ mod template;
 pub(crate) use template::{fields, Fields, Template};
 
 use crate::{
-    ai::generation::{Draw, Generator, Resolve},
+    ai::generation::{Draw, Generator, Literal, Resolve},
     cleg::{self, Fonts, Output},
     graph::Graph,
     Result,
 };
 use serde::Deserialize;
 use serde_json::Value;
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 
 pub fn grid_only(board: Option<&Board>) -> Result<()> {
     if board.is_some() {
@@ -73,7 +73,7 @@ impl Resolve for Dimensions {
 #[serde(tag = "kind", rename_all = "lowercase", deny_unknown_fields)]
 enum BoardSpec {
     Cleg {
-        source: String,
+        source: Generator<ClegSource>,
         sampling: String,
         seed: Option<u32>,
     },
@@ -89,10 +89,30 @@ pub enum Board {
     Graph(Graph),
 }
 
-/// A board generator whose every draw has a program and a concrete seed.
 pub struct ClegBoard {
-    pub program: cleg::Origin,
-    pub identity: String,
+    source: Generator<ClegSource>,
+    seed: Option<u32>,
+}
+
+/// Keep the original text for replay and its parsed identity for matching.
+#[derive(Clone, Deserialize)]
+#[serde(try_from = "String")]
+struct ClegSource {
+    text: String,
+    identity: String,
+}
+
+impl Literal for ClegSource {}
+
+impl TryFrom<String> for ClegSource {
+    type Error = String;
+
+    fn try_from(text: String) -> Result<Self> {
+        Ok(Self {
+            identity: cleg::program_identity(&text)?,
+            text,
+        })
+    }
 }
 
 impl TryFrom<BoardSpec> for Board {
@@ -111,10 +131,7 @@ impl TryFrom<BoardSpec> for Board {
                 ) {
                     return Err("Choose per-game sampling or a fixed Cleg seed.".into());
                 }
-                Ok(Self::Cleg(ClegBoard {
-                    identity: cleg::program_identity(&source)?,
-                    program: cleg::Origin { source, seed },
-                }))
+                Ok(Self::Cleg(ClegBoard { source, seed }))
             }
             BoardSpec::Graph { graph } => Ok(Self::Graph(graph)),
         }
@@ -146,21 +163,46 @@ pub struct Origin {
 }
 
 impl Board {
-    pub fn draw(&self, board_seed: u32) -> Result<(Graph, Option<Origin>)> {
+    pub fn draw(&self, board_seed: u32, draw: &mut Draw<'_>) -> Result<(Graph, Option<Origin>)> {
         match self {
             Self::Graph(graph) => Ok((graph.clone(), None)),
             Self::Cleg(board) => board
-                .draw(board_seed)
-                .map(|(graph, origin)| (graph, Some(origin))),
+                .draw(board_seed, draw)
+                .map(|(graph, origin, _)| (graph, Some(origin))),
         }
     }
 }
 
 impl ClegBoard {
-    pub fn draw(&self, board_seed: u32) -> Result<(Graph, Origin)> {
-        let seed = self.program.seed.unwrap_or(board_seed);
+    pub fn identities(&self) -> impl Iterator<Item = &str> {
+        self.source
+            .alternatives()
+            .iter()
+            .map(|s| s.identity.as_str())
+    }
+
+    /// All alternatives share the seed policy. Never execute a per-game
+    /// program to infer the model layout or decide whether it matches.
+    pub fn fixed_sizes(&self) -> Result<Option<BTreeSet<usize>>> {
+        let Some(seed) = self.seed else {
+            return Ok(None);
+        };
+        let mut sizes = BTreeSet::new();
+        for source in self.source.alternatives() {
+            let program = cleg::Origin {
+                source: source.text.clone(),
+                seed: Some(seed),
+            };
+            sizes.insert(generate(&program)?.0.len());
+        }
+        Ok(Some(sizes))
+    }
+
+    pub fn draw(&self, board_seed: u32, draw: &mut Draw<'_>) -> Result<(Graph, Origin, String)> {
+        let ClegSource { text, identity } = draw.field("board.source", &self.source);
+        let seed = self.seed.unwrap_or(board_seed);
         let program = cleg::Origin {
-            source: self.program.source.clone(),
+            source: text,
             seed: Some(seed),
         };
         let (graph, assets) = generate(&program)
@@ -173,6 +215,7 @@ impl ClegBoard {
                 selector: None,
                 opening_seed: None,
             },
+            identity,
         ))
     }
 }

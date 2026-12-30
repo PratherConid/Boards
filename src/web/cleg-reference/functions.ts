@@ -64,6 +64,7 @@ export const functions: ReferencePage = {
       note: "A new game draws a fresh seed. Within a given program and seed, the same choices reproduce the board. Sampling is uniform without replacement and stops at the size of the set.",
       entries: [
         ["randInt(a, b)", "Draw an integer between a and b, including both endpoints. Use integer bounds with a ≤ b."],
+        ["randReal(a, b)", "Draw a real number uniformly between a and b. Use finite bounds with a ≤ b."],
         ["randRmN(set, n)", "Remove n random elements. Use a nonnegative integer."],
         ["randRmP(set, p)", "Remove a random fraction p of the set, rounding the count down."],
         ["randTakeN(set, n)", "Keep n random elements. Use a nonnegative integer."],

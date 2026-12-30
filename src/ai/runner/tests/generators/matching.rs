@@ -380,6 +380,23 @@ fn mixed_rule_branches_have_one_capacity_but_separate_coverage() {
 }
 
 #[test]
+fn cleg_choices_check_every_program_and_only_reachable_fixed_sizes() {
+    let mut g = fixed_board();
+    g["board"]["source"] = json!({
+        "kind":"weightedChoice", "values":["rectB(9, 9);", "rectB(11, 11);"], "weights":[999, 1]
+    });
+    g["rules"]["moveBounds"] = json!({"plyBoundByNumNode":1});
+    let mut m = go_matcher();
+    m["rules"]["maxPlies"] = json!({"kind":"oneOf","values":[81,121]});
+    check_go(&g, &m).unwrap();
+    m["board"] = json!({"cleg":["rectB(9, 9);"]});
+    assert!(check_go(&g, &m).err().unwrap().contains("rectB(11, 11)"));
+    m["board"]["cleg"] = g["board"]["source"]["values"].clone();
+    m["rules"]["maxPlies"] = json!(81);
+    assert!(check_go(&g, &m).err().unwrap().contains("maxPlies"));
+}
+
+#[test]
 fn model_description_does_not_execute_a_resampled_program() {
     let mut generator: Value =
         serde_json::from_str(include_str!("../../../../../training/go.json")).unwrap();

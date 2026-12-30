@@ -248,6 +248,42 @@ fn a_fresh_source_has_one_complete_generator() {
 }
 
 #[test]
+fn mixed_go_draws_board_programs_independently_of_the_rules() -> Result<()> {
+    let run: Value =
+        serde_json::from_str(include_str!("../../../../training/go-mixed-run.json")).unwrap();
+    let mut g = run["sources"]["gameConfigGenerator"].clone();
+    let mixed = parse_pool(g.clone())?;
+    let choices = g["board"]["source"]["values"].clone();
+    g["board"]["source"] = choices[0].clone();
+    let plain = parse_pool(g)?;
+    let options = game_options("selfplay --output unused --seed 2301");
+    let mut seen = std::collections::BTreeSet::new();
+    for i in 0..12 {
+        let opening = mixed.resolve(&options, i)?;
+        let GameConfig::Go((board, game)) = opening.config else {
+            unreachable!()
+        };
+        let GameConfig::Go((_, control)) = plain.resolve(&options, i)?.config else {
+            unreachable!()
+        };
+        assert!(game.rules.turns == control.rules.turns);
+        assert_eq!(game.rules.komi, control.rules.komi);
+        assert_eq!(game.cleg.seed, control.cleg.seed);
+        assert_eq!(
+            game.program,
+            crate::cleg::program_identity(&game.cleg.source)?
+        );
+        let replay = opening.setup.origin.generator.unwrap().program;
+        assert!(game.cleg == replay);
+        let (rebuilt, _) = crate::generated::generate(&replay)?;
+        assert_eq!(json!(board.definition()), json!(rebuilt.definition()));
+        seen.insert(game.cleg.source);
+    }
+    assert_eq!(seen, serde_json::from_value(choices).unwrap());
+    Ok(())
+}
+
+#[test]
 fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
     let mut o = game_options("match --against random-no-eye-fill --games 4 --start-index 2");
     let mut source = go_source();

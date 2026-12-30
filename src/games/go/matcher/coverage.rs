@@ -16,15 +16,25 @@ use crate::{
 use std::ops::RangeInclusive;
 
 impl ModelMatcher {
-    pub(in crate::go) fn covers(
+    pub(in crate::go) fn check_programs<'a>(
         &self,
-        program: &str,
+        programs: impl Iterator<Item = &'a str>,
+    ) -> Result<()> {
+        for program in programs {
+            if !self.board.matches(program) {
+                return Err(format!(
+                    "Generated board is outside gameConfigMatcher: {program}"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    pub(in crate::go) fn covers_rules(
+        &self,
         rules: &Generator<RuleGenerator>,
         sizes: RangeInclusive<u64>,
     ) -> Result<()> {
-        if !self.board.matches(program) {
-            return Err("Generated board is outside gameConfigMatcher.".into());
-        }
         // Nested vectors are indexed against their own shape. A wildcard
         // inside another shape must never contribute to this proof.
         let patterns = self.rules.alternatives().expect("validated Go matcher");

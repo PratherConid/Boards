@@ -14,7 +14,7 @@ use crate::{
         generation::{Draw, GeneratedVec, Generator, Literal, Resolve},
         Contract, GameConfigMatcher, ModelRequest,
     },
-    generated::{self, Board, ClegBoard, Generate, Origin},
+    generated::{Board, ClegBoard, Generate, Origin},
     graph::Graph,
     Id, Result,
 };
@@ -170,7 +170,7 @@ impl Generate for ConfigGenerator {
         [board_seed, _]: [u32; 2],
         draw: &mut Draw<'_>,
     ) -> Result<(Self::Config, Option<Origin>)> {
-        let (board, origin) = self.board.draw(board_seed)?;
+        let (board, origin, program) = self.board.draw(board_seed, draw)?;
         let (mut rules, per_node) = draw.field("rules", &self.rules);
         if let Some(factor) = per_node {
             rules.max_plies = Some(bounds::resolve(rules.max_plies, factor, board.len())?);
@@ -181,7 +181,7 @@ impl Generate for ConfigGenerator {
         let config = super::Config {
             rules,
             cleg: origin.program.clone(),
-            program: self.board.identity.clone(),
+            program,
         };
         Ok(((board, config), Some(origin)))
     }
@@ -205,25 +205,23 @@ impl ConfigGenerator {
             Some(_) => return Err("Expected a Go gameConfigMatcher.".into()),
             None => None,
         };
-        // A fixed board can supply its exact size. Never sample a per-game
-        // program to check a rule or infer the network's input layout.
-        let program = &self.board.program;
-        let vertices = if program.seed.is_some() {
-            Some(generated::generate(program)?.0.len())
-        } else {
-            None
-        };
-        let contract = neural::describe(self.rules.alternatives(), request, vertices)?;
+        // Only fixed seeds give exact board sizes. Size the common layout for
+        // the largest fixed board, but check each program against its own size.
+        let sizes = self.board.fixed_sizes()?;
+        let largest = sizes.as_ref().and_then(|s| s.last().copied());
+        let contract = neural::describe(self.rules.alternatives(), request, largest)?;
         if let Some(m) = matcher {
-            let sizes = match vertices {
-                Some(n) => n as u64..=n as u64,
-                None => {
-                    1..=contract.encoder_options["nBound"]
-                        .as_u64()
-                        .expect("resolved Go descriptor")
+            m.check_programs(self.board.identities())?;
+            if let Some(sizes) = sizes {
+                for n in sizes {
+                    m.covers_rules(&self.rules, n as u64..=n as u64)?;
                 }
-            };
-            m.covers(&self.board.identity, &self.rules, sizes)?;
+            } else {
+                let bound = contract.encoder_options["nBound"]
+                    .as_u64()
+                    .expect("resolved Go descriptor");
+                m.covers_rules(&self.rules, 1..=bound)?;
+            }
         }
         Ok(contract)
     }

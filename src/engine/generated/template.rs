@@ -74,7 +74,7 @@ where
         let Some(board) = &self.board else {
             return Ok(((fields, None), None));
         };
-        let (graph, mut origin) = board.draw(board_seed)?;
+        let (graph, mut origin) = board.draw(board_seed, draw)?;
         if let Some(origin) = &mut origin {
             T::on_cleg(&mut fields, &graph, origin, seed)?;
         }

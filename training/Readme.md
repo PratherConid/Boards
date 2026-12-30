@@ -29,7 +29,7 @@ Start with CPU. Pass `--device cuda` with a CUDA-enabled PyTorch installation to
 
 The command above targets two completed games in a smoke test on the [graph network](go-run.json) with an eight-row training threshold. For the full schedule, start a new run with a different directory and omit the four overrides after `--run $run`. All three Go starters target 500 completed games per iteration and hold out 5% of games that produce examples for [validation](#sampling-and-validation). They use uniform MCTS until a completed collection brings the total to at least 2,048 training rows, then train and switch to the latest candidate. Full searches use up to 600 visits. Cheap searches use 100 visits and occur with probability 0.75. They skip promotion matches.
 
-All three train on [random rectangles](go.json). Each game draws width and height independently from 7 through 13. The [matchers](#game-configuration-matchers) list the random program and all 49 fixed `rectB` programs, including both `rectB(7, 13);` and `rectB(13, 7);`.
+The graph and standard CNN starters train on [random rectangles](go.json) with width and height drawn independently from 7 through 13. Their [matchers](#game-configuration-matchers) include the random program and all 49 fixed rectangles. The [mixed CNN](#mixed-go-rulesets) draws each side from 9 through 15 and includes Nice Drop boards.
 
 Each game draws the two seats’ komi independently from a continuous uniform distribution between 0 and 10. The matchers accept any komi from 0 to 10 inclusive for each seat.
 
@@ -116,7 +116,7 @@ The same encoder also supports multiplayer Go, multiple color choices and finite
 
 Choose one positive `nBound` large enough for every board covered by the matcher. As in Goes, the [Go encoder](../Architecture.md#go-observations-and-history) uses its bit length for the number of liberty channels and divides group sizes by the bound. Boards also uses the bound to scale [optional capture counts](#go-scoring-and-capture-inputs). The run and each exported model store the resolved value. Smaller boards use the same channels and scale. Boards checks each actual draw against the bound.
 
-- A CNN defaults to the product of its grid side lengths. The 13×13 starter grid gives `nBound = 169` and eight liberty channels.
+- A CNN defaults to the product of its grid side lengths. The 13×13 Go CNN grid gives `nBound = 169` and the 15×15 mixed grid gives `nBound = 225`. Both use eight liberty channels.
 - A fixed graph defaults to its vertex count. For a graph model with multiple sizes or per-game board sampling, set a shared bound explicitly. The [graph starter](go-run.json) uses 169 and follows [Goes’ graph defaults](https://github.com/PratherConid/Goes/blob/515d8d00ff6efa280737ee9cd841b2baeb34ecd7/ai/src/train.cpp#L51-L58) with nine message-passing blocks of width 128. To include 19×19, set `--n-bound 361` and add `rectB(19, 19);` to `gameConfigMatcher.board.cleg`. Add a corresponding source to train on it.
 
 Each game checks the selected model when preparing its inputs. An oversized board stops that task and reports the task index, run seed and Cleg seed. Training never resamples a board to make it fit. Changing the bound rescales group sizes and any selected capture counts even when the channel count stays the same. Start a new run for a new bound. You can [replay raw games](#continue-initialize-or-reuse-data) with the new encoder.
@@ -435,7 +435,7 @@ The starter matchers already cover this example. To narrow eligibility to these 
 }
 ```
 
-- **Boards.** Every Go generator requires a Cleg program. It can draw a new board per game or use a fixed seed. The [9×9 generator](go-9x9.json) fixes the board and uses area scoring. It shares the komi, ko, suicide and ply-limit distributions of [go.json](go.json).
+- **Boards.** Set `board.source` to a Cleg program or a `weightedChoice` of programs. The choice is independent of the rules. The selected program runs with a fresh seed per game or the seed specified by `sampling: "fixed"`. The [9×9 generator](go-9x9.json) fixes the board and uses area scoring. It shares the komi, ko, suicide and ply-limit distributions of [go.json](go.json).
 - **Rules.** You can choose a complete `rules` template or vary `stones`, `turns`, `scoring`, `komi`, `playerLimits`, `globalLimits`, `koRule`, `forcedPassOnly`, `allowSuicide`, `moveBounds` and `setup`. Lists allow choices of the whole list and its elements. Each turn also allows choices of `player`, `stones`, `friendly` and `protected`.
 - **Indexing.** Seat IDs start at 0. Stone IDs start at 1. Rows of `playerLimits` follow the stone array and columns follow seat order. A nonempty `setup` needs one entry per vertex of the generated board. Use 0 for an empty vertex.
 - **Validation.** Every possible value must satisfy the [model matcher](#game-configuration-matchers), including every combination of independent choices inside a single matched turn. The trainer checks this before play. The generator stays in `run.json`, the model carries the matcher, and each trajectory records its concrete rules. Ordinary replay uses those rules directly. `replay --audit` also repeats the draws.
@@ -636,7 +636,11 @@ When compiling the matcher, `describe` and new runs evaluate `clegList` once wit
 
 ### Mixed Go rulesets
 
-[go-mixed-run.json](go-mixed-run.json) uses the same board generator, board matcher, 13×13 grid, network settings, search and training schedule as [go-cnn-run.json](go-cnn-run.json). It chooses each of the nine [Go variants](../src/games/go/presets.ts) below with probability 1/9, independently of board size. Each game draws both seats’ komi, the ko rule, suicide permission and one of the [five scoring tables](#go-scoring-and-capture-inputs). Self-play starts on an empty board. The model also accepts games with initial stones.
+[go-mixed-run.json](go-mixed-run.json) chooses plain rectangles and [Nice Drop](../public/board_presets/rect_13_13_nice_drop_0.05.cleg) equally. Both draw width and height independently from 9 through 15 and fit a 15×15 CNN grid. Nice Drop draws a uniform fraction `p` from 0 to 0.1 per game, removes `floor(p × width × height)` randomly chosen vertices, then keeps only the edges and vertices of surviving unit squares. This second step can remove additional vertices.
+
+The matcher accepts both random programs and all 49 fixed sizes for each board type. Fixed-size Nice Drop programs use the preset’s 0.05 fraction.
+
+Self-play chooses each of the nine [Go variants](../src/games/go/presets.ts) below with probability 1/9, independently of board size. Each game draws both seats’ komi, the ko rule, suicide permission and one of the [five scoring tables](#go-scoring-and-capture-inputs). Self-play starts on an empty board. The model also accepts games with initial stones.
 
 | Ruleset | Seat cycle | Colors offered on successive turns | [Ply bound](#go-move-bounds) for N vertices |
 | --- | --- | --- | --- |
@@ -661,7 +665,7 @@ The full schedule targets 500 games per iteration. For a small local check, use 
 & $runner train --python $python --config training/go-mixed-run.json --run checkpoints/go/mixed-trial --workers 1 --min-rows 8 --games-per-iteration 4 --full-visits 4 --cheap-visits 1
 ```
 
-Use `weightedChoice` at `sources` when the board and rules must change together. Put the choice at `rules` when all rulesets share the same board generator. To vary just the schedule at fixed counts, choose complete `turns` lists. In `gameConfigMatcher.rules`, use `oneOf` with one complete predicate per supported ruleset. Even `{"kind":"any"}` for `turns` respects its branch’s counts.
+Use separate `weightedChoice` fields at `board.source` and `rules` to mix boards and rules independently. Use a choice at `sources` when the two must change together. To vary just the schedule at fixed counts, choose complete `turns` lists. In `gameConfigMatcher.rules`, use `oneOf` with one complete predicate per supported ruleset. Even `{"kind":"any"}` for `turns` respects its branch’s counts.
 
 The model takes the largest seat, color and turn counts in the matcher independently. Call these sizes P, C and T. A model accepting (2 seats, 4 colors, 4 turns) and (3 seats, 3 colors, 3 turns) has capacity (3, 4, 4). A game with those three maxima still needs its own matching branch. Boards saves the derived `encoderOptions.capacity` when the counts vary. Leave it out of the run settings.
 
@@ -1154,13 +1158,13 @@ This example draws from three existing [Cleg programs](../public/board_presets/)
 New-Item -ItemType Directory -Force -Path checkpoints | Out-Null
 $cfg = Get-Content training/go-run.json -Raw | ConvertFrom-Json
 $presets = 'rect_7_7_to_13_13', 'decorated_rect_13_13_0.3', 'randConnBishopOrtho_rect_13_13_0.1'
-$starts = @(foreach ($name in $presets) {
-  $game = Get-Content training/go.json -Raw | ConvertFrom-Json
-  $game.board.source = [IO.File]::ReadAllText((Join-Path $PWD "public/board_presets/$name.cleg")).Trim()
-  @{ gameConfigGenerator = $game }
+$programs = @(foreach ($name in $presets) {
+  [IO.File]::ReadAllText((Join-Path $PWD "public/board_presets/$name.cleg")).Trim()
 })
-$cfg.sources = @{ kind = 'weightedChoice'; values = $starts; weights = @(1, 1, 1) }
-$cfg.gameConfigMatcher.board = @{ cleg = @(foreach ($source in $starts) { $source.gameConfigGenerator.board.source }) }
+$game = Get-Content training/go.json -Raw | ConvertFrom-Json
+$game.board.source = @{ kind = 'weightedChoice'; values = $programs; weights = @(1, 1, 1) }
+$cfg.sources.gameConfigGenerator = $game
+$cfg.gameConfigMatcher.board = @{ cleg = $programs }
 $cfg.search.games = 90
 $cfg.encoderOptions.nBound = 2 * 13 * 13
 $path = Join-Path $PWD 'checkpoints/graphs.json'
@@ -1274,7 +1278,7 @@ if ($LASTEXITCODE -ne 0) { throw 'KataGo download failed' }
 
 ### Run parallel matches against KataGo
 
-**Use square boards only when matching Boards against `kata1-b6c96`.** The [archived g170 self-play configurations](https://katagoarchive.org/g170/selfplay/index.html) for these networks sample side lengths from 7 through 19 with `allowRectangleProb = 0.00`. The bundled Boards Go configurations support every square from 7×7 through 13×13.
+**Use square boards only when matching Boards against `kata1-b6c96`.** The [archived g170 self-play configurations](https://katagoarchive.org/g170/selfplay/index.html) for these networks sample side lengths from 7 through 19 with `allowRectangleProb = 0.00`. The graph and standard CNN starters support squares from 7×7 through 13×13. The mixed CNN supports squares from 9×9 through 15×15.
 
 Build `boards-ai` and install the [Python dependencies](#first-run). Use a KataGo executable with the [JSON analysis protocol](https://github.com/lightvector/KataGo/blob/master/docs/Analysis_Engine.md). Pass a Boards `.pt` or `.onnx` checkpoint to `--model` and one downloaded network to `--against-katago`. This option replaces `--against`. Use `--katago-bin PATH` if `katago` is outside `PATH`.
 

@@ -59,7 +59,7 @@ pub(super) fn signature(name: &str, args: &[Type]) -> Option<Result<Type>> {
             [t @ Set(_), Number] => Ok(t.clone()),
             _ => invalid(),
         },
-        "randInt" | "pow" => guard(nums(2), Number),
+        "randInt" | "randReal" | "pow" => guard(nums(2), Number),
         "abs" | "sqrt" | "round" | "trunc" | "cos" | "sin" | "tan" | "cot" | "csc" | "sec" => {
             guard(nums(1), Number)
         }
