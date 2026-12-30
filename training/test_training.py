@@ -5,7 +5,7 @@ import json
 from math import log
 
 from runtime import ROOT, bootstrap, inside
-from test_support import RunnerCase, heads, lines, load, metrics, save, small_go, trajectory
+from test_support import RunnerCase, heads, lines, load, metrics, save, small_go, trajectory, weighted_choice
 from test_transport import check_transport, replay_inputs
 
 bootstrap()
@@ -217,7 +217,7 @@ class Training(RunnerCase):
         cfg["training"]["auxiliaryTargets"] = dict(futureActions=[0.1, 0.04], futurePosition=[dict(plies=1, weight=0.2)], varianceTime=0,
                                                    temporalScore=0, utility=1)
         cfg["training"].update(scoreMarginCDF=0, scoreCDF=0)
-        generator = cfg["sources"][0]["gameConfigGenerator"]
+        generator = cfg["sources"]["gameConfigGenerator"]
         generator["board"]["source"] = "cublatB(3, 2, 2);"
         cfg["gameConfigMatcher"]["board"]["cleg"] = ["cublatB(3, 2, 2);"]
         generator["rules"].update({
@@ -245,13 +245,13 @@ class Training(RunnerCase):
         cfg["grid"] = dict(sideLens=[5, 3, 3], connPx=2, embedScale=2)
         source = self.base / "cube-generator.json"
         save(source, generator)
-        cfg["sources"][0]["gameConfigGenerator"] = source.name
+        cfg["sources"]["gameConfigGenerator"] = source.name
         run = self.train("cube", cfg, "--past-occu", 8, "--past-action", 4, "--temporal-horizons", 0.2, 0.1, 0,
                          "--soft-policy-weight", 3, "--soft-future-actions", "[1.2]")
         manifest = load(run / "run.json")
         self.assertEqual(manifest["settings"]["training"]["gridAugmentation"],
                          dict(orientation=True, translation=True))
-        self.assertEqual(manifest["settings"]["sources"][0]["gameConfigGenerator"], generator)
+        self.assertEqual(manifest["settings"]["sources"]["gameConfigGenerator"], generator)
         spec = manifest["spec"]
         self.assertNotIn("gameConfigGenerator", spec)
         for field in ("komi", "koRule", "scoring", "allowSuicide"):
@@ -462,7 +462,7 @@ class Training(RunnerCase):
         targets = load(ROOT / "training/go-run.json")["training"]["auxiliaryTargets"]
         cfg["training"].update(optimizer="adamw", weightDecay=0.003,
                                auxiliaryTargets=dict(targets, varianceTime=0.02))
-        second = copy.deepcopy(cfg["sources"][0])
+        second = copy.deepcopy(cfg["sources"])
         second["gameConfigGenerator"]["board"]["source"] = "rectB(4, 5);"
         second["gameConfigGenerator"]["rules"]["turns"][0]["stones"] = [1, 2]
         second["gameConfigGenerator"]["rules"]["globalLimits"] = [3, None]
@@ -471,7 +471,7 @@ class Training(RunnerCase):
         cfg["gameConfigMatcher"]["rules"]["globalLimits"][0] = {"kind": "oneOf", "values": [None, 3]}
         cfg["encoderOptions"]["globalStoneBudget"] = [2, None]
         cfg["encoderOptions"]["pastAction"] = 5
-        cfg["sources"].append(second)
+        cfg["sources"] = weighted_choice(cfg["sources"], second)
         run = self.train("resident", cfg, "--past-occu", 3, "--games-per-iteration", 6, "--bias-decay", 0.003,
                          "--optimizer", "sgd", "--future-actions", "[0.2,0.1,0.04]")
         self.train("resident", None, "--past-occu", 2, error="--past-occu")
@@ -532,7 +532,7 @@ class Training(RunnerCase):
         cfg = small_go(cnn=True)
         cfg.pop("encoderOptions")  # The starter masks describe two seats and two colors.
         n = len(colors)
-        game = cfg["sources"][0]["gameConfigGenerator"]
+        game = cfg["sources"]["gameConfigGenerator"]
         game["rules"].update(seatCount=n, colorCount=n, turnCount=n, stones=colors, komi=[0] * n,
                              turns=[{"player": i, "stones": [i + 1]} for i in range(n)])
         scoring = game["rules"]["scoring"] = []
@@ -573,7 +573,7 @@ class Training(RunnerCase):
         cfg = self.cnn_for_seats(["#112233"])
         duel = self.cnn_for_seats(["#112233", "#334455"])
         triple = self.cnn_for_seats(["#112233", "#334455", "#abcdef"])
-        cfg["sources"] += triple["sources"]
+        cfg["sources"] = weighted_choice(cfg["sources"], triple["sources"])
         rules = [source["gameConfigMatcher"]["rules"] for source in (cfg, duel, triple)]
         cfg["gameConfigMatcher"]["rules"] = dict(kind="oneOf", values=rules)
         cfg["encoderOptions"] = dict(seatExists=[False, True, True], turns=[None, None, {"exists": True}])
@@ -581,7 +581,7 @@ class Training(RunnerCase):
         cfg["search"].update(games=2, visits=2)
         cfg["evaluation"] = dict(pairs=2, visits=2, opening=0, opponents={"random-no-eye-fill": 0.}, incumbent=0.)
         self.train("invalid", cfg, error="two seats")
-        save(self.base / "duel.json", duel["sources"][0]["gameConfigGenerator"])
+        save(self.base / "duel.json", duel["sources"]["gameConfigGenerator"])
         cfg["evaluation"].update(sources=[dict(gameConfigGenerator="duel.json")], pairs=1)
         run = self.train("mixed", cfg)
         self.train("mixed", None, "--iterations", 2)
@@ -634,7 +634,7 @@ class Training(RunnerCase):
 
     def test_othello_pointwise_exports_one_pair(self):
         cfg = load(ROOT / "training/othello-run.json")
-        cfg["sources"][0]["gameConfigGenerator"]["dimensions"] = dict(width=4, height=4)
+        cfg["sources"]["gameConfigGenerator"]["dimensions"] = dict(width=4, height=4)
         cfg["search"] = dict(games=1, visits=2, cheapProbability=0,
                              sampling=dict(reduceVisits=False, policySurpriseDataWeight=0, valueSurpriseDataWeight=0))
         # The very last choice alone would have no future action to train on.
@@ -659,12 +659,12 @@ class Training(RunnerCase):
     def test_match_coverage_is_independent_of_training_weights(self):
         cfg = load(ROOT / "training/othello-run.json")
         self.assertIsNone(cfg["evaluation"])
-        rectangles, = cfg["sources"]
-        rectangles["weight"] = 4
+        sources = [cfg["sources"]]
         for size in (4, 5):
             side = dict(kind="fixed", value=size)
             square = dict(game="othello", dimensions=dict(width=side, height=side))
-            cfg["sources"].append(dict(gameConfigGenerator=square))
+            sources.append(dict(gameConfigGenerator=square))
+        cfg["sources"] = weighted_choice(*sources, weights=[4, 1, 1])
         cfg["evaluation"] = dict(pairs=3, visits=2, opponents={"position-mobility": 0.55}, incumbent=0.51)
         cfg["search"].update(games=4, opening=100)
         run = self.train("quota", cfg)

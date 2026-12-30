@@ -131,16 +131,23 @@ pub struct Function {
 pub struct Program {
     pub functions: BTreeMap<String, Function>,
     pub body: Vec<Stmt>,
+    pub result: Expr,
 }
 /// Use the parsed program, as in Goes. No generator, seed or board is needed.
 pub(super) fn identity(source: &str) -> Result<String> {
-    limits::source_limit(source)?;
-    Ok(compile(source)?.to_string())
+    Ok(compile(source, Type::Board)?.to_string())
 }
 
-pub fn compile(source: &str) -> Result<Program> {
+pub fn compile(source: &str, expected: Type) -> Result<Program> {
+    limits::source_limit(source)?;
     let program = parser::parse(lexer::tokens(source)?)?;
-    check::check(&program)?;
+    let actual = check::check(&program)?;
+    if actual != expected {
+        return Err(match expected {
+            Type::Board => format!("A board description must produce an egr, got {actual}."),
+            _ => format!("Expected a Cleg program producing {expected}, got {actual}."),
+        });
+    }
     Ok(program)
 }
 pub use signatures::builtin;

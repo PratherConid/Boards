@@ -16,28 +16,20 @@ pub struct Evaluator<'a> {
     nesting: usize,
 }
 impl<'a> Evaluator<'a> {
-    pub fn run(
-        program: &'a Program,
-        seed: Option<u32>,
-        fonts: &'a mut fonts::Fonts,
-    ) -> Result<Rc<Board>> {
-        let mut run = Self {
+    pub fn new(program: &'a Program, seed: Option<u32>, fonts: &'a mut fonts::Fonts) -> Self {
+        Self {
             cx: Context::new(seed),
             program,
             fonts,
             nesting: 0,
-        };
+        }
+    }
+    pub fn run(&mut self) -> Result<Value> {
         let mut env = vec![HashMap::new()];
-        let (last, body) = program.body.split_last().unwrap();
-        for stmt in body {
-            run.stmt(stmt, &mut env)?;
+        for stmt in &self.program.body {
+            self.stmt(stmt, &mut env)?;
         }
-        if let Stmt::Eval(e) = last {
-            if let Value::Board(b) = run.expr(e, &mut env)? {
-                return Ok(b);
-            }
-        }
-        Err("A Cleg program must produce an egr.".into())
+        self.expr(&self.program.result, &mut env)
     }
     fn block(&mut self, body: &[Stmt], env: &mut Env) -> Result<Flow> {
         env.push(HashMap::new());

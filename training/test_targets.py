@@ -26,7 +26,7 @@ class Targets(RunnerCase):
 
     def test_future_boards_and_seat_scores_use_the_whole_played_line(self):
         source, path = self.base / "go.json", self.base / "game.jsonl"
-        game = small_go()["sources"][0]["gameConfigGenerator"]
+        game = small_go()["sources"]["gameConfigGenerator"]
         game["board"]["source"] = "rectB(7, 7);"
         game["rules"].update(moveBounds={"maxPlies": 36}, forcedPassOnly=True, allowSuicide=False)
         game["rules"]["turns"][0]["stones"] = [1, 2]
@@ -120,7 +120,7 @@ class Targets(RunnerCase):
         # A standalone neural teacher carries its objective, even without the run settings.
         game = self.base / "neural.jsonl"
         source = self.base / "source.json"
-        save(source, cfg["sources"][0]["gameConfigGenerator"])
+        save(source, cfg["sources"]["gameConfigGenerator"])
         args = ("--config", source, "--model", run / "models/000001.onnx", "--games", 1, "--visits", 2)
         self.invoke("selfplay", *args, "--output", game, "--record-scores", "false",
                     "--dynamic-score-fraction", 1)
@@ -148,7 +148,7 @@ class Targets(RunnerCase):
 
     def test_go_pair_order_and_resignation_history(self):
         # No stone scores, so even random play must leave the active seats tied.
-        generator = small_go()["sources"][0]["gameConfigGenerator"]
+        generator = small_go()["sources"]["gameConfigGenerator"]
         neutral = dict(territory=[0] * 4, stones=[0] * 4, captures=[[0] * 4] * 4)
         generator["rules"].update(seatCount=4, scoring=[neutral, neutral], komi=[0, 0, 2.25, 1])
         source = self.base / "go.json"

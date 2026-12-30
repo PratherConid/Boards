@@ -6,7 +6,7 @@ mod sampling;
 use super::{
     describe, evaluate, generate, grid, replay_cli,
     schedule::Pool,
-    sources::{Declaration, Input},
+    sources::{Declaration, SourceGenerator},
     training,
 };
 use crate::Result;
@@ -42,7 +42,7 @@ impl GeneratorArgs {
             return Ok(());
         };
         for source in entries {
-            let Input::GameConfigGenerator(g) = &mut source.input else {
+            let Declaration::GameConfigGenerator(g) = source else {
                 return Err("--ply-bound-by-num-node requires fresh Go games.".into());
             };
             crate::go::ConfigGenerator::set_ply_bound(g, *min, *max)?;
@@ -56,7 +56,7 @@ impl GeneratorArgs {
     }
 
     // The scheduler receives the same resolved declarations for a single
-    // generator, a list of sources or the settings in a saved run.
+    // game generator, a source generator or the settings in a saved run.
     pub fn parse_sources(&self, mut value: Value) -> Result<SelectedSources> {
         if let Some(settings) =
             training::Settings::for_sources(&mut value, self).map_err(|e| e.to_string())?
@@ -66,13 +66,13 @@ impl GeneratorArgs {
                 training: Some(Box::new(settings)),
             });
         }
-        let mut entries = if let Some(sources) = value.get_mut("sources") {
-            serde_json::from_value::<Vec<Declaration>>(sources.take()).map_err(|e| e.to_string())?
+        let mut generator = if let Some(sources) = value.get_mut("sources") {
+            SourceGenerator::read(sources.take())?
         } else {
-            vec![Declaration::single(value)]
+            SourceGenerator::Fixed(Declaration::single(value))
         };
-        self.apply(&mut entries)?;
-        SelectedSources::standalone(&entries)
+        self.apply(generator.alternatives_mut())?;
+        SelectedSources::standalone(&generator)
     }
 }
 
@@ -84,9 +84,9 @@ pub(super) struct SelectedSources {
 }
 
 impl SelectedSources {
-    fn standalone(entries: &[Declaration]) -> Result<Self> {
+    fn standalone(generator: &SourceGenerator) -> Result<Self> {
         Ok(Self {
-            pool: Pool::new(entries)?,
+            pool: Pool::new(generator)?,
             training: None,
         })
     }

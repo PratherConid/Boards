@@ -133,7 +133,8 @@ impl<'a> ReplayBuffer<'a> {
         };
         let recent = &games[start..end];
         let retained = indices.iter().map(|&i| &games[i]).collect::<Vec<_>>();
-        let producer = (!offline).then_some((run.id.as_str(), run.settings.sources.len()));
+        let producer =
+            (!offline).then_some((run.id.as_str(), run.settings.sources.alternatives().len()));
         let coverage = coverage::report(producer, recent, &retained)?;
         let summary = stats::summarize(&recent.iter().collect::<Vec<_>>());
         let counts = Rows::count(&retained);

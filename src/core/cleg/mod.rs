@@ -32,6 +32,23 @@ pub fn program_identity(source: &str) -> Result<String> {
     syntax::identity(source)
 }
 
+/// Evaluate a string[] with no random stream or host resources. Its elements
+/// are data. The caller decides whether they denote valid board descriptions.
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) fn string_list(source: &str) -> Result<Vec<String>> {
+    let program = syntax::compile(source, Type::Text.array())?;
+    let mut fonts = Fonts::default();
+    let mut evaluator = Evaluator::new(&program, None, &mut fonts);
+    let result = evaluator.run()?;
+    let mut strings = Vec::new();
+    for item in result.list() {
+        // Array repetition can share a large string. Charge each exported copy.
+        evaluator.cx.spend(item.text().len())?;
+        strings.push(item.text().to_owned());
+    }
+    Ok(strings)
+}
+
 pub enum Output {
     Graph(Graph),
     Font(String),
@@ -46,12 +63,12 @@ pub fn preset(source: &str) -> Result<Graph> {
 }
 
 pub fn compile(source: &str, seed: Option<u32>, fonts: &mut Fonts) -> Result<Output> {
-    limits::source_limit(source)?;
-    let program = syntax::compile(source)?;
+    let program = syntax::compile(source, Type::Board)?;
     fonts.missing = None;
-    let b = match Evaluator::run(&program, seed, fonts) {
+    let b = match Evaluator::new(&program, seed, fonts).run() {
         Err(e) => return fonts.missing.take().map(Output::Font).ok_or(e),
-        Ok(board) => board,
+        Ok(Value::Board(board)) => board,
+        Ok(_) => unreachable!("checked board program"),
     };
     if b.len() == 0 {
         return Err("A board needs at least one vertex.".into());

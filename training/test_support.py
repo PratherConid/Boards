@@ -45,13 +45,18 @@ def heads(**enabled):
                 temporalScore=False, shortScoreError=False, shortValueError=False, varianceTime=False) | enabled
 
 
+def weighted_choice(*values, weights=None):
+    return dict(kind="weightedChoice", values=list(values),
+                weights=weights if weights is not None else [1] * len(values))
+
+
 def small_go(*, cnn=False):
     cfg = load(ROOT / "training" / ("go-cnn-run.json" if cnn else "go-run.json"))
     generator = load(ROOT / "training/go.json")
     generator["board"]["source"] = "rectB(4, 4);"
-    cfg["gameConfigMatcher"]["board"]["cleg"] = [generator["board"]["source"]]
+    cfg["gameConfigMatcher"]["board"] = {"cleg": [generator["board"]["source"]]}
     generator["rules"]["moveBounds"] = {"maxPlies": 3}
-    cfg.update(sources=[{"gameConfigGenerator": generator}], evaluation=None)
+    cfg.update(sources={"gameConfigGenerator": generator}, evaluation=None)
     # Keep the test workload independent of the full self-play schedule.
     cfg["network"] = dict(kind=cfg["network"]["kind"], width=8, layers=1)
     if not cnn:

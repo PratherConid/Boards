@@ -1,16 +1,14 @@
 {
   "seed": 404801,
-  "sources": [
-    {
-      "gameConfigGenerator": {
-        "game": "othello",
-        "dimensions": {
-          "width": { "kind": "weightedChoice", "values": [6, 8], "weights": [1, 2] },
-          "height": { "kind": "discreteUniform", "min": 6, "max": 10, "step": 2 }
-        }
+  "sources": {
+    "gameConfigGenerator": {
+      "game": "othello",
+      "dimensions": {
+        "width": { "kind": "weightedChoice", "values": [6, 8], "weights": [1, 2] },
+        "height": { "kind": "discreteUniform", "min": 6, "max": 10, "step": 2 }
       }
     }
-  ],
+  },
   "gameConfigMatcher": {
     "dimensions": { "kind": "any" }
   },

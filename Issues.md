@@ -57,7 +57,7 @@ See the [AI implementation review](#ai-implementation-review) for code structure
 
 - [ ] **14 · Check evaluation sources separately before promotion.** [Promotion](src/ai/runner/training/promotion.rs) currently checks the combined score for each opponent and budget. Allow explicit per-source thresholds and independent final holdouts. Report latency, peak memory and throughput alongside the [per-source scores](src/ai/runner/evaluate.rs).
 
-- [ ] **15 · Improve sampling reports.** The [coverage report](src/ai/runner/training/data/coverage.rs) shows game counts by run and source. Compare those counts with requested quotas and report rejected inputs and time by source. Compare strength per training hour as well as retained examples per second.
+- [ ] **15 · Improve sampling reports.** The [coverage report](src/ai/runner/training/data/coverage.rs) shows game counts by run and source. Compare observed start frequencies with the configured source probabilities and report rejected inputs and time by source. Compare strength per training hour as well as retained examples per second.
 
 ### Training experiments
 

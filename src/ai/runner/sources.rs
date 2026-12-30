@@ -1,6 +1,7 @@
 //! Each source starts fresh from one generator or continues a recorded branch.
 use super::streams::Streams;
 use crate::{
+    ai::generation::{templates_mut, Generator, Literal},
     event::RuleEvent,
     game_generator::{GameConfig, GameConfigGenerator},
     Result,
@@ -12,10 +13,7 @@ use std::path::Path;
 /// Resolve relative filenames once. Saved runs contain complete declarations.
 pub(super) fn read_config(path: &Path) -> Result<Value> {
     let mut config: Value = super::read_json(path)?;
-    for pointer in ["/sources", "/evaluation/sources"] {
-        let Some(sources) = config.pointer_mut(pointer).and_then(Value::as_array_mut) else {
-            continue;
-        };
+    let expand = |sources: &mut [Value]| -> Result<()> {
         for source in sources {
             for key in ["gameConfigGenerator", "savedGame"] {
                 if let Some(name) = source[key].as_str() {
@@ -23,25 +21,30 @@ pub(super) fn read_config(path: &Path) -> Result<Value> {
                 }
             }
         }
+        Ok(())
+    };
+    if let Some(sources) = config.get_mut("sources") {
+        expand(templates_mut(sources)?)?;
+    }
+    if let Some(sources) = config
+        .pointer_mut("/evaluation/sources")
+        .and_then(Value::as_array_mut)
+    {
+        expand(sources)?;
     }
     Ok(config)
 }
 
-#[derive(Deserialize, Serialize)]
-#[serde(deny_unknown_fields)]
-pub struct Declaration {
-    #[serde(flatten)]
-    pub input: Input,
-    #[serde(default = "unit_weight")]
-    pub weight: usize,
-}
+pub type SourceGenerator = Generator<Declaration>;
 
-#[derive(Deserialize, Serialize)]
+#[derive(Clone, Deserialize, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub enum Input {
+pub enum Declaration {
     GameConfigGenerator(Value),
     SavedGame(Value),
 }
+
+impl Literal for Declaration {}
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -85,29 +88,21 @@ pub enum Source {
     Saved { record: Value, rules: usize },
 }
 
-fn unit_weight() -> usize {
-    1
-}
-
 impl Declaration {
     pub fn single(input: Value) -> Self {
-        let input = if input.get("tree").is_some() {
-            Input::SavedGame(input)
+        if input.get("tree").is_some() {
+            Self::SavedGame(input)
         } else {
-            Input::GameConfigGenerator(input)
-        };
-        Self {
-            input,
-            weight: unit_weight(),
+            Self::GameConfigGenerator(input)
         }
     }
 
     pub fn prepare(&self) -> Result<Source> {
-        Ok(match &self.input {
-            Input::GameConfigGenerator(value) => {
+        Ok(match self {
+            Self::GameConfigGenerator(value) => {
                 Source::Fresh(GameConfigGenerator::read(value.clone())?)
             }
-            Input::SavedGame(record) => {
+            Self::SavedGame(record) => {
                 if record["version"] != 1 || record["actionVersion"] != 1 {
                     return Err("Unsupported Boards record or action version.".into());
                 }

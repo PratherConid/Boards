@@ -60,7 +60,7 @@ fn credit(fresh: usize, rate: f64) -> Result<(usize, f64)> {
     Ok((rows, fraction))
 }
 
-/// Source quotas only schedule new games. The training split can contain
+/// Source weights only affect starts. The training split can contain
 /// games from any number of sources and runs, including partial games.
 enum Population<'a> {
     Game(Vec<&'a Game>),

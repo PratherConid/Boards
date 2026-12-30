@@ -5,7 +5,7 @@ mod selfplay;
 
 use super::{
     data::window::{Mode, Window},
-    runner::sources::Input,
+    runner::sources::{Declaration, SourceGenerator},
     store::{Iteration, Progress, Store},
     Args, Run,
 };
@@ -78,15 +78,18 @@ impl Log {
         if let Some(options) = run.spec.get("encoderOptions") {
             self.line(format_args!("Encoder options={options}"));
         }
-        for (i, source) in cfg.sources.iter().enumerate() {
-            let input = match &source.input {
-                Input::GameConfigGenerator(g) => format!("gameConfigGenerator={g}"),
-                Input::SavedGame(game) => format!("savedGame head={}", game["head"]),
-            };
+        if let SourceGenerator::WeightedChoice { weights, .. } = &cfg.sources {
             self.line(format_args!(
-                "Source {i}   weight={}   {input}",
-                source.weight
+                "Source weights=[{}]",
+                weights.weights().join(", ")
             ));
+        }
+        for (i, source) in cfg.sources.alternatives().iter().enumerate() {
+            let input = match source {
+                Declaration::GameConfigGenerator(g) => format!("gameConfigGenerator={g}"),
+                Declaration::SavedGame(game) => format!("savedGame head={}", game["head"]),
+            };
+            self.line(format_args!("Source {i}   {input}"));
         }
         if !run.offline() {
             self.line(format_args!(

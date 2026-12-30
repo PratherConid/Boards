@@ -19,13 +19,10 @@ impl Display for Program {
             block(f, &def.body)?;
             f.write_str("\n")?;
         }
-        for (i, stmt) in self.body.iter().enumerate() {
-            if i != 0 {
-                f.write_str("\n")?;
-            }
-            write!(f, "{stmt}")?;
+        for stmt in &self.body {
+            writeln!(f, "{stmt}")?;
         }
-        Ok(())
+        write!(f, "{};", self.result)
     }
 }
 

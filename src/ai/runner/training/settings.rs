@@ -10,7 +10,7 @@ use super::{
         learner::{Optimizer, ValueTargets},
         plan::{Sampling, SelfPlay},
         schedule::Pool,
-        sources::{read_config, Declaration},
+        sources::{read_config, Declaration, SourceGenerator},
     },
     Result,
 };
@@ -30,7 +30,7 @@ use std::path::Path;
 pub struct Settings {
     pub seed: u64,
     pub model_seed: u64,
-    pub sources: Vec<Declaration>,
+    pub sources: SourceGenerator,
     pub game_config_matcher: Value,
     pub encoder: String,
     #[serde(default)]
@@ -155,7 +155,7 @@ fn defaults(section: &mut Value, defaults: Value) -> Result<()> {
 }
 
 impl Settings {
-    /// Resolve the same source lists and pair quotas for an original
+    /// Resolve the same source generator and pair quotas for an original
     /// training JSON and a saved manifest, without starting a learner.
     pub fn for_sources(
         data: &mut Value,
@@ -172,7 +172,7 @@ impl Settings {
         };
         settings.apply_generation(overrides)?;
         if let Some(gate) = &mut settings.evaluation {
-            gate.validate(settings.sources.len())?;
+            gate.validate(settings.sources.alternatives().len())?;
         }
         Ok(Some(settings))
     }
@@ -268,8 +268,8 @@ impl Settings {
         if s.plan.cheap_probability == 1. && s.plan.sampling.cheap_search_target_weight == 0. {
             return Err("Training needs a nonzero probability of full searches or positive cheap search weight.".into());
         }
-        if self.sources.is_empty() || [s.games, s.max_events, t.steps, t.batch].contains(&0) {
-            return Err("Expected sources, positive game counts, limits and batch size.".into());
+        if [s.games, s.max_events, t.steps, t.batch].contains(&0) {
+            return Err("Expected positive game counts, limits and batch size.".into());
         }
         if t.min_rows == 0
             || t.taper_window_scale <= 0.
@@ -327,7 +327,7 @@ impl Settings {
             return Err("training.gridAugmentation requires a grid.".into());
         }
         if let Some(gate) = &mut self.evaluation {
-            gate.validate(self.sources.len())?;
+            gate.validate(self.sources.alternatives().len())?;
         } else if !offline && s.teacher_policy == TeacherPolicy::Promoted {
             return Err("The promoted teacher policy requires evaluation.".into());
         }
@@ -345,7 +345,7 @@ impl Settings {
     }
 
     fn apply_generation(&mut self, args: &super::runner::cli::GeneratorArgs) -> crate::Result<()> {
-        args.apply(&mut self.sources)?;
+        args.apply(self.sources.alternatives_mut())?;
         if let Some(sources) = self.evaluation.as_mut().and_then(|e| e.sources.as_mut()) {
             args.apply(sources)?;
         }
@@ -371,6 +371,7 @@ fn go_starters_set_one_weight_per_future_action() {
     for source in [
         include_str!("../../../../training/go-run.json"),
         include_str!("../../../../training/go-cnn-run.json"),
+        include_str!("../../../../training/go-mixed-run.json"),
     ] {
         let mut data: Value = serde_json::from_str(source).unwrap();
         let training = Settings::from_config(data.clone()).unwrap().training;

@@ -32,7 +32,7 @@ pub struct Args {
     /// Write one game as a Boards save file.
     #[arg(long, value_names = ["INDEX", "FILE"], num_args = 2, action = clap::ArgAction::Set)]
     extract: Vec<String>,
-    /// Regenerate each start using a generator, source list or saved run.json.
+    /// Regenerate each start using a game generator, source generator or saved run.json.
     #[arg(long, value_name = "FILE")]
     audit: Option<String>,
     #[command(flatten)]

@@ -185,7 +185,7 @@ fn initialize<'a>(store: &'a Store, args: &Args, mut session: Session) -> Result
         &pool,
         &cfg.encoder(),
         cfg.grid.as_ref(),
-        cfg.game_config_matcher.clone(),
+        cfg.game_config_matcher.take(),
         &cfg.utility,
     )?;
     cfg.utility = model.utility.clone();
@@ -197,6 +197,7 @@ fn initialize<'a>(store: &'a Store, args: &Args, mut session: Session) -> Result
         &cfg.training.heads(&model.contract),
     )?;
     let mut spec = json!(model);
+    cfg.game_config_matcher = spec["gameConfigMatcher"].clone();
     spec["network"] = cfg.network.clone();
     let mut learner = create(session, &spec, &model.contract, &cfg)?;
     let parent = store.root.parent().ok_or("Missing run parent.")?;

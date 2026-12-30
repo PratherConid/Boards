@@ -10,10 +10,32 @@ pub enum GameConfigMatcher {
     Othello(othello::ModelMatcher),
 }
 
+enum Input {
+    Model,
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    Training,
+}
+
 impl GameConfigMatcher {
+    /// Model files and discovery requests accept only resolved predicates.
     pub fn read(game: &str, value: Value) -> Result<Self> {
+        Self::parse(game, value, Input::Model)
+    }
+
+    /// Only the training configuration can contain instructions to build a matcher.
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    pub fn compile(game: &str, value: Value) -> Result<Self> {
+        Self::parse(game, value, Input::Training)
+    }
+
+    fn parse(game: &str, value: Value, input: Input) -> Result<Self> {
         let result = match game.parse::<GameId>() {
-            Ok(GameId::Go) => go::ModelMatcher::read(value).map(|m| Self::Go(Box::new(m))),
+            Ok(GameId::Go) => match input {
+                Input::Model => go::ModelMatcher::read(value),
+                #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+                Input::Training => go::ModelMatcher::compile(value),
+            }
+            .map(|m| Self::Go(Box::new(m))),
             Ok(GameId::Othello) => othello::ModelMatcher::read(value).map(Self::Othello),
             _ => return Err(format!("No network matcher registered for {game}.")),
         };

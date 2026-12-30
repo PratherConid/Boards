@@ -29,11 +29,11 @@ test("checkpoint choices depend on the declared Cleg program across different bo
   };
   const small = start(0), large = start(1);
   const { encoder, gameConfigMatcher } = JSON.parse(readFileSync("training/go-run.json", "utf8"));
-  const target = { game: "go", rulesRevision: small.game.info.version, encoder,
-    gameConfigMatcher: { ...gameConfigMatcher, board: { cleg: [source] } } };
-  const graph = { name: "Graph", id: "graph", target };
+  const target = (...cleg: string[]) => ({ game: "go", rulesRevision: small.game.info.version, encoder,
+    gameConfigMatcher: { rules: gameConfigMatcher.rules, board: { cleg } } });
+  const graph = { name: "Graph", id: "graph", target: target(source) };
   const cnn = { ...graph, name: "CNN", id: "cnn" };
-  const files = [graph, cnn, { ...graph, id: "other", target: { ...target, gameConfigMatcher } }];
+  const files = [graph, cnn, { ...graph, id: "other", target: target("rectB(3,4);", "rectB(4,4);") }];
   assert.deepEqual([small, large].map(s => s.game.info.board.vertices.length), [12, 16]);
   const a = engineOptions(small.game, files), b = engineOptions(large.game, files);
   assert.deepEqual(a.evaluators, b.evaluators);

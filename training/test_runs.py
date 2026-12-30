@@ -2,8 +2,9 @@
 
 import copy
 import json
+from collections import Counter
 
-from test_support import RunnerCase, lines, load, metrics as report_at, save, small_go, trajectory
+from test_support import RunnerCase, lines, load, metrics as report_at, save, small_go, trajectory, weighted_choice
 
 
 class Runs(RunnerCase):
@@ -11,12 +12,12 @@ class Runs(RunnerCase):
         cfg = small_go()
         cfg["search"]["games"] = 1
         cfg["training"].update(validation=0, steps=2, batch=8)
-        cfg["sources"][0]["gameConfigGenerator"]["rules"]["forcedPassOnly"] = True
+        cfg["sources"]["gameConfigGenerator"]["rules"]["forcedPassOnly"] = True
         cfg["gameConfigMatcher"]["rules"]["forcedPassOnly"] = True
         run = self.train("threshold", cfg, "--min-rows", 4, "--verbosity", 0,
                          "--ply-bound-by-num-node", 2.5, 3.5)
         manifest = load(run / "run.json")
-        source, = manifest["settings"]["sources"]
+        source = manifest["settings"]["sources"]
         self.assertEqual(source["gameConfigGenerator"]["rules"]["moveBounds"], {
             "maxPlies": 3, "plyBoundByNumNode": {"kind": "uniform", "min": 2.5, "max": 3.5},
         })
@@ -89,16 +90,16 @@ class Runs(RunnerCase):
         matcher = cfg.pop("gameConfigMatcher")
         self.train("missing", cfg, error="gameConfigMatcher")
         cfg["gameConfigMatcher"] = matcher
-        second = copy.deepcopy(cfg["sources"][0])
+        second = copy.deepcopy(cfg["sources"])
         second["gameConfigGenerator"]["rules"]["komi"][1] = 10.5
-        cfg["sources"].append(second)
+        cfg["sources"] = weighted_choice(cfg["sources"], second, weights=[999, 1])
         self.train("outside", cfg, error="Source 1: Generated komi[1] is outside gameConfigMatcher")
 
     def test_empty_collections_keep_teacher_and_advance_schedule(self):
         cfg = small_go()
-        short = copy.deepcopy(cfg["sources"][0])
+        short = copy.deepcopy(cfg["sources"])
         short["gameConfigGenerator"]["rules"]["moveBounds"]["maxPlies"] = 1
-        cfg["sources"].insert(0, short)
+        cfg["sources"] = weighted_choice(short, cfg["sources"])
         cfg["training"].update(validation=0, minRows=1)
         cfg["search"].update(games=1, opening=1)
         run = self.train("empty", cfg)
@@ -125,14 +126,15 @@ class Runs(RunnerCase):
 
     def test_live_game_crosses_a_model_change_at_a_ply_boundary(self):
         cfg = small_go()
-        long, = cfg["sources"]
+        long = cfg["sources"]
         long["gameConfigGenerator"]["rules"].update(forcedPassOnly=True, moveBounds={"maxPlies": 2})
         cfg["gameConfigMatcher"]["rules"]["forcedPassOnly"] = True
         short = copy.deepcopy(long)
         short["gameConfigGenerator"]["rules"]["moveBounds"]["maxPlies"] = 1
         # Draw 0 trains the first network. Draw 2 finishes before draw 1,
         # which then finishes its last ply alongside draw 3 on the next model.
-        cfg["sources"] = [short, long, short]
+        cfg["seed"] = 6  # The first four draws are short, long, short, short.
+        cfg["sources"] = weighted_choice(short, long)
         cfg["search"]["games"] = 1
         cfg["training"].update(minRows=1, validation=0)
         run = self.train("handoff", cfg, "--games-per-worker", 2)
@@ -221,7 +223,7 @@ class Runs(RunnerCase):
     def test_deferred_move_survives_restart_and_eviction(self):
         cfg = small_go()
         cfg["seed"] = 5  # Draw the two-prefix move, then the one-prefix move.
-        rules = cfg["sources"][0]["gameConfigGenerator"]["rules"]
+        rules = cfg["sources"]["gameConfigGenerator"]["rules"]
         rules.update(forcedPassOnly=True, moveBounds={"maxPlies": 2})
         rules["turns"][0]["stones"] = [1, 2]
         matcher = cfg["gameConfigMatcher"]["rules"]
@@ -276,12 +278,12 @@ class Runs(RunnerCase):
         cfg = small_go()
 
         def rectangle(width):
-            generator = copy.deepcopy(cfg["sources"][0]["gameConfigGenerator"])
+            generator = copy.deepcopy(cfg["sources"]["gameConfigGenerator"])
             generator["board"]["source"] = f"rectB({width}, 4);"
             return generator
 
-        cfg["gameConfigMatcher"]["board"]["cleg"] = [rectangle(n)["board"]["source"] for n in (4, 5, 6)]
-        cfg["sources"] = [dict(gameConfigGenerator=rectangle(n)) for n in (4, 5)]
+        cfg["gameConfigMatcher"]["board"]["clegList"] = '["rectB(5, 4);", "rectB(6, 4);"];'
+        cfg["sources"] = weighted_choice(*(dict(gameConfigGenerator=rectangle(n)) for n in (4, 5)))
         cfg["training"].update(minRows=9, sampleBy="decision")
         parent = self.train("coverage", cfg)
         first = parent / "models/000001.pt"
@@ -289,7 +291,10 @@ class Runs(RunnerCase):
         dataset = report["dataset"]
         self.assertEqual(dataset["totals"], dict(training=9, uniform=9, validation=3))
         coverage = dataset["coverage"]
-        self.assertEqual(len(load(parent / "run.json")["spec"]["gameConfigMatcher"]["board"]["cleg"]), 3)
+        manifest = load(parent / "run.json")
+        for key in ("settings", "spec"):
+            self.assertEqual(manifest[key]["gameConfigMatcher"]["board"],
+                             {"cleg": ["rectB(4, 4);", "rectB(5, 4);", "rectB(6, 4);"]})
         # Both board sizes have two games. Only one game goes to validation.
         self.assertCountEqual([(s["train"], s["valid"]) for s in coverage["sources"]], [(2, 0), (1, 1)])
         # The optimizer step limit still caps actual draws below the row allowance.
@@ -327,8 +332,8 @@ class Runs(RunnerCase):
 
     def test_offline_union_preserves_explicit_partitions_and_source_indices(self):
         cfg = small_go()
-        source, = cfg["sources"]
-        cfg["sources"] = [dict(source, weight=2), source]
+        source = cfg["sources"]
+        cfg["sources"] = weighted_choice(source, source, weights=[2, 1])
         cfg["search"]["games"] = 6
         cfg["training"]["minRows"] = 5
         parent = self.train("producer", cfg)
@@ -337,12 +342,12 @@ class Runs(RunnerCase):
         model = parent / "models/000001.pt"
         restricted = copy.deepcopy(cfg)
         restricted["gameConfigMatcher"]["rules"]["maxPlies"] = {"kind": "oneOf", "values": [7]}
-        for item in restricted["sources"]:
+        for item in restricted["sources"]["values"]:
             item["gameConfigGenerator"]["rules"]["moveBounds"]["maxPlies"] = 7
         self.train("outside-import", restricted, "--retrain", raw, error="does not match this go setup")
         # A raw iteration and its retained window can overlap. Preserve the
         # producer's split, source indices and all prefixes of raw games.
-        cfg["sources"] = [source]
+        cfg["sources"] = source
         cfg["seed"] += 1
         cfg["training"]["validation"] = 0
         window = ["--retrain-window", parent, 1]
@@ -351,7 +356,9 @@ class Runs(RunnerCase):
         self.assertEqual(lines(trajectory(child, 1)), lines(raw))
         self.assertEqual(data["rows"], saved["rows"])
         self.assertEqual(data["validationGames"], saved["validationGames"])
-        self.assertEqual([(s["source"], s["fresh"]) for s in data["coverage"]["sources"]], [(0, 4), (1, 2)])
+        starts = Counter(record["origin"]["source"] for record in lines(raw))
+        self.assertEqual(set(starts), {0, 1})
+        self.assertEqual({s["source"]: s["fresh"] for s in data["coverage"]["sources"]}, starts)
         other = self.train("all-train", cfg, "--retrain", raw)
         self.train("split-conflict", cfg, *window, "--retrain-window", other, 1, error="Conflicting partitions")
         cfg["encoderOptions"]["pastOccu"] = 4
@@ -392,7 +399,7 @@ class Runs(RunnerCase):
         tree = dict(load(saved), head=0)
         shorter = copy.deepcopy(tree)
         shorter["tree"]["nodes"].pop()
-        cfg["sources"] = [dict(savedGame=r) for r in (shorter, tree)]
+        cfg["sources"] = weighted_choice(dict(savedGame=shorter), dict(savedGame=tree))
         branch = self.train("branch", cfg)
         self.assertEqual({g["origin"]["source"] for g in lines(trajectory(branch, 1))}, {0, 1})
         data = report_at(branch, 1)["dataset"]
@@ -401,8 +408,7 @@ class Runs(RunnerCase):
 
     def test_opening_only_pairs_cannot_pass_and_sampler_decisions_count(self):
         cfg = small_go()
-        source, = cfg["sources"]
-        cfg["sources"] = [dict(source, weight=2), source]
+        cfg["sources"] = weighted_choice(cfg["sources"], cfg["sources"], weights=[2, 1])
         cfg["evaluation"] = dict(pairs=2, visits=3, opening=4, opponents={"random-no-eye-fill": 0}, incumbent=0)
         run = self.train("short", cfg)
         self.assertEqual({p.name for p in run.glob("*.json")}, {"run.json"})
@@ -416,11 +422,12 @@ class Runs(RunnerCase):
         self.assertEqual((score["pairs"], score["automaticGames"], score["score"]), (0, 4, None))
         # Standalone play and audits read the appropriate source weights from the saved run.
         settings = run / "run.json"
+        self.assertEqual(load(settings)["settings"]["sources"], cfg["sources"])
         play = self.base / "play.jsonl"
         self.invoke("selfplay", "--config", settings, "--output", play, "--games", 3, "--visits", 3,
                     "--games-per-worker", 2)
         records = sorted(map(json.loads, play.read_bytes().splitlines()), key=lambda r: r["index"])
-        self.assertEqual([r["origin"]["source"] for r in records], [0, 0, 1])
+        self.assertEqual([r["origin"]["source"] for r in records], [1, 1, 1])
         paired = (work / result["path"]).read_bytes()
         matches = sorted(map(json.loads, paired.splitlines()), key=lambda r: r["index"])
         self.assertEqual([r["origin"]["source"] for r in matches], [0, 0, 1, 1])

@@ -8,7 +8,7 @@ use super::super::{
     plan::{Limit, Sampling, SearchPlan, SelfPlay},
     runtime::Runtime,
     service::PlayerSpec,
-    sources::Declaration,
+    sources::{Declaration, SourceGenerator},
     Options,
 };
 use crate::{
@@ -21,10 +21,10 @@ use std::path::PathBuf;
 #[derive(Args)]
 #[command(mut_arg("ply_bound_by_num_node", |a| a.requires("config")))]
 pub struct Sources {
-    /// Game configuration generator, source pool, saved game or training run.json.
+    /// Game configuration generator, source generator, saved game or training run.json.
     #[arg(long, value_name = "FILE", conflicts_with = "sizes")]
     config: Option<String>,
-    /// Comma-separated Othello sizes, e.g. 6,8,6x8.
+    /// Sample uniformly from comma-separated Othello sizes, e.g. 6,8,6x8.
     #[arg(long, value_delimiter = ',', default_value = "8", action = clap::ArgAction::Set)]
     sizes: Vec<String>,
     #[command(flatten)]
@@ -41,7 +41,7 @@ impl Sources {
             .iter()
             .map(|size| crate::othello::size_generator(size).map(Declaration::single))
             .collect::<Result<Vec<_>>>()?;
-        super::SelectedSources::standalone(&sources)
+        super::SelectedSources::standalone(&SourceGenerator::equally_likely(sources)?)
     }
 }
 

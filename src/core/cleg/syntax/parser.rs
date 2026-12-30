@@ -36,7 +36,14 @@ pub fn parse(tokens: Vec<Token>) -> Result<Program> {
             p.expect(";")?
         }
     }
-    Ok(Program { functions, body })
+    let Some(Stmt::Eval(result)) = body.pop() else {
+        return Err("The last top-level statement must be an expression.".into());
+    };
+    Ok(Program {
+        functions,
+        body,
+        result,
+    })
 }
 fn depth(d: usize) -> Result<()> {
     if d > 128 {

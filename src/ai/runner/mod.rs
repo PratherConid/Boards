@@ -61,7 +61,7 @@ fn describe_model(
 ) -> Result<ModelSpec> {
     let sources = pool.selfplay_sources();
     let source = sources.first().ok_or("No model sources.")?;
-    let game_config_matcher = GameConfigMatcher::read(source.game()?, raw)?;
+    let game_config_matcher = GameConfigMatcher::compile(source.game()?, raw)?;
     let contract = describe(sources, encoder, grid, Some(&game_config_matcher))?;
     let model = ModelSpec::configured(contract, game_config_matcher, utility)?;
     check_evaluation_sources(pool, &model)?;

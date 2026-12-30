@@ -1,7 +1,9 @@
 //! Model discovery checks declared board identity and the resolved rules.
-//! It never samples a generator or evaluates a Cleg program.
+//! Only training declarations can run a program to enumerate identities.
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 mod coverage;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+mod declaration;
 mod fields;
 
 use self::fields::{ScoringMatcher, TurnMatcher};
@@ -18,24 +20,23 @@ type Limit = Number<u64, Option<u64>>;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct ModelMatcher {
-    board: BoardMatcher,
+pub struct Matcher<B> {
+    board: B,
     rules: Choice<RuleMatcher>,
 }
 
+pub type ModelMatcher = Matcher<BoardMatcher>;
+
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-struct BoardMatcher {
+pub struct BoardMatcher {
     cleg: Vec<String>,
 }
 
 impl BoardMatcher {
-    fn validate(&mut self) -> Result<()> {
-        if self.cleg.is_empty() {
-            return Err("Declare at least one Cleg program.".into());
-        }
-        for source in &mut self.cleg {
-            *source = program_identity(source)?;
+    fn normalize(sources: &mut [String], field: &str) -> Result<()> {
+        for (i, source) in sources.iter_mut().enumerate() {
+            *source = program_identity(source).map_err(|e| format!("board.{field}[{i}]: {e}"))?;
         }
         Ok(())
     }
@@ -145,11 +146,18 @@ impl RuleMatcher {
 
 impl ModelMatcher {
     pub fn read(value: Value) -> Result<Self> {
-        let mut m: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
-        m.board.validate()?;
-        m.rules.validate("rules", RuleMatcher::validate)?;
-        m.capacity()?;
-        Ok(m)
+        let mut matcher: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        BoardMatcher::normalize(&mut matcher.board.cleg, "cleg")?;
+        matcher.validate()
+    }
+
+    fn validate(mut self) -> Result<Self> {
+        if self.board.cleg.is_empty() {
+            return Err("Declare at least one Cleg program.".into());
+        }
+        self.rules.validate("rules", RuleMatcher::validate)?;
+        self.capacity()?;
+        Ok(self)
     }
 
     pub(super) fn capacity(&self) -> Result<Counts> {

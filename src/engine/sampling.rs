@@ -6,6 +6,7 @@ use crate::{
 };
 
 /// An exact weighted draw for both game events and configuration choices.
+#[derive(Clone)]
 pub(crate) struct WeightedIndex(Vec<u64>);
 
 impl WeightedIndex {
@@ -29,6 +30,17 @@ impl WeightedIndex {
     pub fn draw(&self, rng: &mut Sampler) -> usize {
         let pick = rng.index_u64(*self.0.last().unwrap());
         self.0.partition_point(|&end| end <= pick)
+    }
+
+    /// Recover the declared weights when saving a run.
+    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+    pub fn weights(&self) -> impl Iterator<Item = u64> + '_ {
+        let mut start = 0;
+        self.0.iter().map(move |&end| {
+            let weight = end - start;
+            start = end;
+            weight
+        })
     }
 }
 

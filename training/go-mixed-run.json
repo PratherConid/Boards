@@ -1,35 +1,137 @@
 {
   "seed": 2301,
-  "sources": [
-    { "gameConfigGenerator": "go-9x9.json" },
-    {
-      "gameConfigGenerator": {
-        "game": "go",
-        "board": { "kind": "cleg", "source": "rectB(9, 9);", "sampling": "fixed", "seed": 0 },
-        "rules": {
-          "seatCount": 2,
-          "colorCount": 4,
-          "turnCount": 4,
-          "moveBounds": { "maxPlies": 243 },
-          "stones": ["#282929", "#f9f5e8", "#438670", "#dab052"],
-          "turns": [
-            { "player": 0, "stones": [1] }, { "player": 1, "stones": [2] },
-            { "player": 0, "stones": [3] }, { "player": 1, "stones": [4] }
-          ],
-          "komi": [0, 0],
-          "koRule": "situational",
-          "scoring": [
-            { "territory": [1,0], "stones": [1,0], "captures": [[0,0],[0,0]] },
-            { "territory": [0,1], "stones": [0,1], "captures": [[0,0],[0,0]] },
-            { "territory": [1,0], "stones": [1,0], "captures": [[0,0],[0,0]] },
-            { "territory": [0,1], "stones": [0,1], "captures": [[0,0],[0,0]] }
-          ]
-        }
+  "sources": {
+    "gameConfigGenerator": {
+      "game": "go",
+      "board": {
+        "kind": "cleg",
+        "source": "rectB(randInt(7, 13), randInt(7, 13));",
+        "sampling": "per-game"
+      },
+      "rules": {
+        "kind": "weightedChoice",
+        "weights": [1, 1],
+        "values": [
+          {
+            "seatCount": 2,
+            "colorCount": 2,
+            "turnCount": 2,
+            "moveBounds": { "plyBoundByNumNode": { "kind": "uniform", "min": 2.5, "max": 3.5 } },
+            "stones": ["#282929", "#f9f5e8"],
+            "turns": [{ "player": 0, "stones": [1] }, { "player": 1, "stones": [2] }],
+            "komi": [{ "kind": "uniform", "min": 0, "max": 10 }, { "kind": "uniform", "min": 0, "max": 10 }],
+            "koRule": {
+              "kind": "weightedChoice",
+              "values": ["simple", "positional", "situational"],
+              "weights": [1, 1, 1]
+            },
+            "scoring": {
+              "kind": "weightedChoice",
+              "values": [
+                [
+                  { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
+                  { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
+                ],
+                [
+                  { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
+                  { "territory": [0, 1], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
+                ],
+                [
+                  { "territory": [0, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
+                  { "territory": [0, 0], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
+                ],
+                [
+                  { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
+                  { "territory": [0, 1], "stones": [0, 0], "captures": [[0, 0], [0, 0]] }
+                ],
+                [
+                  { "territory": [0, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
+                  { "territory": [0, 0], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
+                ]
+              ],
+              "weights": [1, 1, 1, 1, 1]
+            },
+            "allowSuicide": { "kind": "weightedChoice", "values": [false, true], "weights": [1, 1] }
+          },
+          {
+            "seatCount": 2,
+            "colorCount": 4,
+            "turnCount": 4,
+            "moveBounds": { "plyBoundByNumNode": { "kind": "uniform", "min": 4, "max": 6 } },
+            "stones": ["#282929", "#f9f5e8", "#438670", "#dab052"],
+            "turns": [
+              { "player": 0, "stones": [1] },
+              { "player": 1, "stones": [2] },
+              { "player": 0, "stones": [3] },
+              { "player": 1, "stones": [4] }
+            ],
+            "komi": [{ "kind": "uniform", "min": 0, "max": 10 }, { "kind": "uniform", "min": 0, "max": 10 }],
+            "koRule": {
+              "kind": "weightedChoice",
+              "values": ["simple", "positional", "situational"],
+              "weights": [1, 1, 1]
+            },
+            "scoring": {
+              "kind": "weightedChoice",
+              "values": [
+                [
+                  { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
+                  { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] },
+                  { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
+                  { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
+                ],
+                [
+                  { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
+                  { "territory": [0, 1], "stones": [0, 0], "captures": [[1, 0], [1, 0]] },
+                  { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
+                  { "territory": [0, 1], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
+                ],
+                [
+                  { "territory": [0, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
+                  { "territory": [0, 0], "stones": [0, 1], "captures": [[0, 0], [0, 0]] },
+                  { "territory": [0, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
+                  { "territory": [0, 0], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
+                ],
+                [
+                  { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
+                  { "territory": [0, 1], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
+                  { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
+                  { "territory": [0, 1], "stones": [0, 0], "captures": [[0, 0], [0, 0]] }
+                ],
+                [
+                  { "territory": [0, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
+                  { "territory": [0, 0], "stones": [0, 0], "captures": [[1, 0], [1, 0]] },
+                  { "territory": [0, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
+                  { "territory": [0, 0], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
+                ]
+              ],
+              "weights": [1, 1, 1, 1, 1]
+            },
+            "allowSuicide": { "kind": "weightedChoice", "values": [false, true], "weights": [1, 1] }
+          }
+        ]
       }
     }
-  ],
+  },
   "gameConfigMatcher": {
-    "board": { "cleg": ["rectB(9, 9);"] },
+    "board": {
+      "cleg": ["rectB(randInt(7, 13), randInt(7, 13));"],
+      "clegList": {
+        "lines": [
+          "string[] rectangles(number lo, number hi) {",
+          "  string[] boards = nil(string);",
+          "  for (number w = lo; w <= hi; w = w + 1) {",
+          "    for (number h = lo; h <= hi; h = h + 1) {",
+          "      boards = boards + [\"rectB(\" + w + \", \" + h + \");\"];",
+          "    }",
+          "  }",
+          "  return boards;",
+          "}",
+          "",
+          "rectangles(7, 13);"
+        ]
+      }
+    },
     "rules": {
       "kind": "oneOf",
       "values": [
@@ -39,18 +141,39 @@
           "turnCount": 2,
           "stones": { "kind": "any" },
           "turns": [{ "player": 0, "stones": [1] }, { "player": 1, "stones": [2] }],
+          "scoring": {
+            "kind": "oneOf",
+            "values": [
+              [
+                { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
+                { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
+              ],
+              [
+                { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
+                { "territory": [0, 1], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
+              ],
+              [
+                { "territory": [0, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
+                { "territory": [0, 0], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
+              ],
+              [
+                { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
+                { "territory": [0, 1], "stones": [0, 0], "captures": [[0, 0], [0, 0]] }
+              ],
+              [
+                { "territory": [0, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
+                { "territory": [0, 0], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
+              ]
+            ]
+          },
           "komi": [{ "kind": "range", "min": 0, "max": 10 }, { "kind": "range", "min": 0, "max": 10 }],
-          "koRule": { "kind": "any" },
-          "scoring": [
-            { "territory": [1,0], "stones": [1,0], "captures": [[0,0],[0,0]] },
-            { "territory": [0,1], "stones": [0,1], "captures": [[0,0],[0,0]] }
-          ],
-          "playerLimits": [[null,null],[null,null]],
-          "globalLimits": [null,null],
+          "playerLimits": [[null, null], [null, null]],
+          "globalLimits": [null, null],
+          "koRule": { "kind": "oneOf", "values": ["simple", "positional", "situational"] },
           "forcedPassOnly": false,
-          "allowSuicide": { "kind": "any" },
+          "allowSuicide": { "kind": "oneOf", "values": [false, true] },
           "maxPlies": { "kind": "any" },
-          "setup": []
+          "setup": { "kind": "any" }
         },
         {
           "seatCount": 2,
@@ -58,34 +181,107 @@
           "turnCount": 4,
           "stones": { "kind": "any" },
           "turns": [
-            { "player": 0, "stones": [1] }, { "player": 1, "stones": [2] },
-            { "player": 0, "stones": [3] }, { "player": 1, "stones": [4] }
+            { "player": 0, "stones": [1] },
+            { "player": 1, "stones": [2] },
+            { "player": 0, "stones": [3] },
+            { "player": 1, "stones": [4] }
           ],
-          "komi": [0, 0],
-          "koRule": "situational",
-          "scoring": [
-            { "territory": [1,0], "stones": [1,0], "captures": [[0,0],[0,0]] },
-            { "territory": [0,1], "stones": [0,1], "captures": [[0,0],[0,0]] },
-            { "territory": [1,0], "stones": [1,0], "captures": [[0,0],[0,0]] },
-            { "territory": [0,1], "stones": [0,1], "captures": [[0,0],[0,0]] }
-          ],
-          "playerLimits": [[null,null],[null,null],[null,null],[null,null]],
-          "globalLimits": [null,null,null,null],
+          "scoring": {
+            "kind": "oneOf",
+            "values": [
+              [
+                { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
+                { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] },
+                { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
+                { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
+              ],
+              [
+                { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
+                { "territory": [0, 1], "stones": [0, 0], "captures": [[1, 0], [1, 0]] },
+                { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
+                { "territory": [0, 1], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
+              ],
+              [
+                { "territory": [0, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
+                { "territory": [0, 0], "stones": [0, 1], "captures": [[0, 0], [0, 0]] },
+                { "territory": [0, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
+                { "territory": [0, 0], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
+              ],
+              [
+                { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
+                { "territory": [0, 1], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
+                { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
+                { "territory": [0, 1], "stones": [0, 0], "captures": [[0, 0], [0, 0]] }
+              ],
+              [
+                { "territory": [0, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
+                { "territory": [0, 0], "stones": [0, 0], "captures": [[1, 0], [1, 0]] },
+                { "territory": [0, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
+                { "territory": [0, 0], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
+              ]
+            ]
+          },
+          "komi": [{ "kind": "range", "min": 0, "max": 10 }, { "kind": "range", "min": 0, "max": 10 }],
+          "playerLimits": [[null, null], [null, null], [null, null], [null, null]],
+          "globalLimits": [null, null, null, null],
+          "koRule": { "kind": "oneOf", "values": ["simple", "positional", "situational"] },
           "forcedPassOnly": false,
-          "allowSuicide": false,
+          "allowSuicide": { "kind": "oneOf", "values": [false, true] },
           "maxPlies": { "kind": "any" },
-          "setup": []
+          "setup": { "kind": "any" }
         }
       ]
     }
   },
   "encoder": "go-graph-v13",
+  "utility": { "punishEarlyResign": false, "scoreUtilityMultiplier": 1 },
   "encoderOptions": {
-    "colorExists": [false, false, true, false]
+    "colorExists": [false, false, true, false],
+    "scoring": [
+      { "territory": [true, false], "stones": [true, false], "captures": [null, [false, true]] },
+      null,
+      null,
+      null
+    ],
+    "captureCounts": [[true, true], [true, true], [true, true], [true, true]]
   },
-  "grid": { "sideLens": [9, 9] },
-  "network": { "kind": "residual-cnn-v2", "width": 16, "layers": 2 },
-  "search": { "games": 2, "visits": 4, "cheapProbability": 0 },
-  "training": { "steps": 1, "batch": 8, "samplesPerFresh": 4, "minRows": 4, "validation": 0 },
+  "grid": { "sideLens": [13, 13], "embedScale": 1, "connPx": 0 },
+  "network": {
+    "kind": "residual-cnn-v2",
+    "width": 128,
+    "kernelSize": 3
+  },
+  "search": {
+    "games": 500,
+    "visits": 600,
+    "utility": { "dynamicScoreFraction": 0.75, "dynamicCenterZeroWeight": 0.2, "dynamicCenterScale": 0.75 },
+    "cheapProbability": 0.75,
+    "cheapVisits": 100
+  },
+  "training": {
+    "steps": 3906,
+    "batch": 128,
+    "minRows": 2048,
+    "samplesPerFresh": 4,
+    "sampleBy": "decision",
+    "validation": 0.05,
+    "ownership": 1,
+    "valueTargets": "separate",
+    "separateValueWeights": [0.25, 0.25, 0.25, 0.25],
+    "temporalHorizons": [0.176, 0.056, 0.016],
+    "auxiliaryTargets": {
+      "futureActions": [0.2, 0.1],
+      "softPolicy": 8,
+      "softFutureActions": [1.6, 0.8]
+    },
+    "gridAugmentation": {
+      "orientation": true,
+      "translation": true
+    },
+    "optimizer": "sgd",
+    "learningRate": 0.00384,
+    "weightDecay": 0.00003,
+    "biasDecay": 0
+  },
   "evaluation": null
 }

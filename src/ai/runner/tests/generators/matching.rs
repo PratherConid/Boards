@@ -31,7 +31,7 @@ fn check_go(g: &Value, m: &Value) -> Result<ModelSpec> {
 
 #[test]
 fn generated_rules_require_full_matcher_coverage() {
-    let pool = parse_pool(json!({"sources":[go_source()]})).unwrap();
+    let pool = parse_pool(json!({"sources":go_source()})).unwrap();
     let mut matcher = go_matcher();
     let inputs = go_inputs();
     let check = |m: &Value| describe_model(&pool, &inputs, None, m.clone(), &Default::default());
@@ -62,7 +62,7 @@ fn generated_rules_require_full_matcher_coverage() {
     let mut source = go_source();
     source["gameConfigGenerator"]["rules"]["komi"][0] =
         json!({"kind":"uniform","min":0,"max":1e64});
-    let pool = parse_pool(json!({"sources":[source]})).unwrap();
+    let pool = parse_pool(json!({"sources":source})).unwrap();
     let error = describe(pool.selfplay_sources(), &inputs, None, None)
         .err()
         .unwrap();
@@ -107,7 +107,7 @@ fn opening_length_and_ply_limit_use_the_same_board_draw() {
     let mut m = go_matcher();
     g["board"]["source"] = json!("rectB(randInt(1, 169), 1);");
     g["rules"]["moveBounds"] = json!({"plyBoundByNumNode":1});
-    m["board"]["cleg"] = json!([g["board"]["source"]]);
+    m["board"] = json!({"cleg":[g["board"]["source"]]});
     let mut single = m["rules"].take();
     let mut larger = single.clone();
     single["setup"] = json!([0]);
@@ -302,7 +302,7 @@ fn model_description_does_not_execute_a_resampled_program() {
     // Syntactically valid, but no execution can produce a board.
     generator["board"]["source"] = json!("rectB(0, randInt(1, 3));");
     let mut matcher = go_matcher();
-    matcher["board"]["cleg"] = json!([generator["board"]["source"]]);
+    matcher["board"] = json!({"cleg":[generator["board"]["source"]]});
     let pool = parse_pool(generator).unwrap();
     let Command::Describe { inputs, .. } =
         Command::try_parse_from(["describe", "--n-bound", "25"]).unwrap()

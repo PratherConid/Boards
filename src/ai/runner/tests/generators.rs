@@ -137,10 +137,48 @@ fn othello_checks_all_sizes_and_shares_both_draws_in_a_pair() {
 }
 
 #[test]
+fn sources_use_the_same_seeded_choice_as_nested_fields() {
+    use crate::ai::generation::{Draw, Generator};
+
+    let starts = [4, 6].map(|width| {
+        json!({"gameConfigGenerator":{
+            "game":"othello", "dimensions":{
+                "width":width, "height":{"kind":"discreteUniform","min":4,"max":8,"step":2}
+            }
+        }})
+    });
+    let choice = |values: Value| json!({"kind":"weightedChoice","values":values,"weights":[3,1]});
+    let pool = parse_pool(json!({"sources":choice(json!(starts))})).unwrap();
+    let fixed = parse_pool(json!({"sources":{"kind":"fixed","value":starts[0]}})).unwrap();
+    let expected = Generator::<u64>::read(choice(json!([0, 1]))).unwrap();
+    let options = game_options("match --against corners --games 64 --seed 9");
+    let mut seen = [false; 2];
+    for pair in (0..32).rev() {
+        let stream = streams::Streams::new(&options, pair * 2);
+        let id = Draw::new(&|path| stream.shared(path)).field("sources", &expected) as usize;
+        seen[id] = true;
+        let GameConfig::Othello(control) = fixed.resolve(&options, pair * 2).unwrap().config else {
+            unreachable!()
+        };
+        for index in [pair * 2, pair * 2 + 1] {
+            let start = pool.resolve(&options, index).unwrap();
+            assert_eq!(start.setup.origin.source, id);
+            let GameConfig::Othello(grid) = start.config else {
+                unreachable!()
+            };
+            assert_eq!((grid.width, grid.height), ([4, 6][id], control.height));
+        }
+    }
+    assert_eq!(seen, [true, true]);
+}
+
+#[test]
 fn a_fresh_source_has_one_complete_generator() {
     let valid = go_source();
-    let parse = |source: Value| parse_pool(json!({"sources":[source]}));
+    let parse = |source: Value| parse_pool(json!({"sources":source}));
     parse(valid.clone()).unwrap();
+    assert!(parse(json!([valid])).is_err());
+    assert!(parse(json!({"kind":"weightedChoice","values":[valid],"weights":[0]})).is_err());
     let mut mixed = valid.clone();
     mixed["savedGame"] = json!({});
     assert!(parse(mixed).is_err());
@@ -201,11 +239,11 @@ fn paired_setups_share_a_draw_and_restarting_preserves_the_index() {
     let mut o = game_options("match --against random-no-eye-fill --games 4 --start-index 2");
     let mut source = go_source();
     source["gameConfigGenerator"]["rules"]["komi"][0] = json!({"kind":"uniform","min":2,"max":4});
-    o.pool = parse_pool(json!({"sources":[source]})).unwrap();
+    o.pool = parse_pool(json!({"sources":source})).unwrap();
     source["gameConfigGenerator"]["rules"]["komi"] = json!([
         {"kind":"fixed","value":1}, {"kind":"fixed","value":7.5}
     ]);
-    let fixed_komi = parse_pool(json!({"sources":[source]})).unwrap();
+    let fixed_komi = parse_pool(json!({"sources":source})).unwrap();
     let schedule = schedule::Schedule::new(&o).unwrap();
     for expected in [2, 4] {
         let (index, first) = schedule.next(&o).unwrap().unwrap();

@@ -1,7 +1,7 @@
 use super::{builtin, signatures, Expr, HashMap, Program, Result, Stmt, Type};
 use Type::*;
 
-pub fn check(p: &Program) -> Result<()> {
+pub fn check(p: &Program) -> Result<Type> {
     let functions: HashMap<_, _> = p
         .functions
         .iter()
@@ -18,7 +18,7 @@ pub fn check(p: &Program) -> Result<()> {
     let mut check = Checker {
         functions,
         env: vec![],
-        result: Board,
+        function_result: None,
     };
     for f in p.functions.values() {
         let mut names = std::collections::HashSet::new();
@@ -27,7 +27,7 @@ pub fn check(p: &Program) -> Result<()> {
                 return Err(format!("Duplicate Cleg parameter '{name}'."));
             }
         }
-        check.result = f.result.clone();
+        check.function_result = Some(f.result.clone());
         check.env.push(
             f.params
                 .iter()
@@ -37,25 +37,17 @@ pub fn check(p: &Program) -> Result<()> {
         check.block(&f.body, false)?;
         check.env.pop();
     }
+    check.function_result = None;
     check.env.push(HashMap::new());
-    let Some((Stmt::Eval(last), rest)) = p.body.split_last() else {
-        return Err("The last top-level statement must be an expression.".into());
-    };
-    for s in rest {
+    for s in &p.body {
         check.stmt(s, false)?
     }
-    let ty = check.expr(last)?;
-    if ty != Board {
-        return Err(format!(
-            "A board description must produce an egr, got {ty}."
-        ));
-    }
-    Ok(())
+    check.expr(&p.result)
 }
 struct Checker {
     functions: HashMap<String, Type>,
     env: Vec<HashMap<String, Type>>,
-    result: Type,
+    function_result: Option<Type>,
 }
 fn expect(got: Type, want: &Type) -> Result<()> {
     if &got == want {
@@ -125,7 +117,13 @@ impl Checker {
                 self.block(b, true)?;
                 self.env.pop();
             }
-            Stmt::Return(e) => expect(self.expr(e)?, &self.result)?,
+            Stmt::Return(e) => {
+                let result = self
+                    .function_result
+                    .as_ref()
+                    .ok_or("Return outside a function.")?;
+                expect(self.expr(e)?, result)?;
+            }
             Stmt::Break | Stmt::Continue => {
                 if !in_loop {
                     return Err("Loop control outside a loop.".into());

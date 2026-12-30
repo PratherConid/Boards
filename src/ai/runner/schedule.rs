@@ -1,49 +1,32 @@
 use super::{
-    sources::{Declaration, Opening, Source},
+    sources::{Declaration, Opening, Source, SourceGenerator},
     streams::Streams,
     Options,
 };
-use crate::Result;
+use crate::{
+    ai::generation::{Draw, Generator},
+    Result,
+};
 use std::sync::{Arc, Mutex, OnceLock};
 
-/// One cumulative quota per source. A resumed task keeps its assignment.
-#[derive(Clone)]
-struct Cycle(Arc<[usize]>);
-
-impl Cycle {
-    fn new(weights: impl IntoIterator<Item = usize>, count: usize) -> Result<Self> {
-        let mut ends = Vec::with_capacity(count);
-        let mut total = 0usize;
-        for weight in weights {
-            total = total
-                .checked_add(weight)
-                .filter(|_| weight > 0)
-                .ok_or("Expected positive source weights with a finite sum.")?;
-            ends.push(total);
-        }
-        if ends.len() != count || count == 0 {
-            return Err("Expected one quota per source in a nonempty pool.".into());
-        }
-        Ok(Self(ends.into()))
-    }
-
-    fn source(&self, sample: usize) -> usize {
-        let slot = sample % self.0.last().unwrap();
-        self.0.partition_point(|&end| end <= slot)
-    }
-}
-
-/// Match quotas always apply to pairs. An omitted list reuses the play sources.
+/// Explicit evaluation quotas count pairs, independent of the self-play draw.
 #[derive(Clone)]
 struct Pairs {
     sources: Option<Arc<[Source]>>,
-    quota: Cycle,
+    ends: Arc<[usize]>,
+}
+
+impl Pairs {
+    fn source(&self, pair: usize) -> usize {
+        let slot = pair % self.ends.last().unwrap();
+        self.ends.partition_point(|&end| end <= slot)
+    }
 }
 
 #[derive(Clone)]
 pub struct Pool {
     sources: Arc<[Source]>,
-    play: Cycle,
+    play: Arc<Generator<usize>>,
     pairs: Option<Pairs>,
 }
 
@@ -65,10 +48,10 @@ fn check_pairs(sources: &[Source]) -> Result<()> {
 }
 
 impl Pool {
-    pub fn new(declarations: &[Declaration]) -> Result<Self> {
+    pub fn new(generator: &SourceGenerator) -> Result<Self> {
         Ok(Self {
-            sources: prepare(declarations)?,
-            play: Cycle::new(declarations.iter().map(|s| s.weight), declarations.len())?,
+            sources: prepare(generator.alternatives())?,
+            play: Arc::new(generator.indices()),
             pairs: None,
         })
     }
@@ -81,13 +64,21 @@ impl Pool {
         let sources = declarations.map(prepare).transpose()?;
         let active = sources.as_deref().unwrap_or(&self.sources);
         check_pairs(active)?;
-        let quota = Cycle::new(quotas.iter().copied(), active.len())?;
-        self.pairs = Some(Pairs { sources, quota });
+        // Evaluation::validate has checked the count, positivity and total.
+        let mut total = 0;
+        let ends = quotas
+            .iter()
+            .map(|n| {
+                total += n;
+                total
+            })
+            .collect();
+        self.pairs = Some(Pairs { sources, ends });
         Ok(self)
     }
 
     /// Explicit evaluation pools are already checked before training.
-    /// Standalone matches can instead use a plain self-play source list.
+    /// Standalone matches can instead draw from the self-play generator.
     pub fn check_pairing(&self) -> Result<()> {
         if self.pairs.is_none() {
             check_pairs(&self.sources)?;
@@ -95,22 +86,20 @@ impl Pool {
         Ok(())
     }
 
-    fn cycle(&self, paired: bool) -> (&[Source], &Cycle) {
-        match &self.pairs {
-            Some(pairs) if paired => (
-                pairs.sources.as_deref().unwrap_or(&self.sources),
-                &pairs.quota,
-            ),
-            _ => (&self.sources, &self.play),
-        }
-    }
-
     pub fn selfplay_sources(&self) -> &[Source] {
         &self.sources
     }
 
+    fn active(&self, paired: bool) -> (&[Source], Option<&Pairs>) {
+        let pairs = self.pairs.as_ref().filter(|_| paired);
+        let sources = pairs
+            .and_then(|p| p.sources.as_deref())
+            .unwrap_or(&self.sources);
+        (sources, pairs)
+    }
+
     pub fn sources_for(&self, plan: &super::plan::SearchPlan) -> &[Source] {
-        self.cycle(plan.paired()).0
+        self.active(plan.paired()).0
     }
 
     /// Model checks need a second pass only for a separate evaluation pool.
@@ -129,8 +118,11 @@ impl Pool {
     }
 
     pub fn draw(&self, streams: &Streams, branch: Option<usize>) -> Result<Opening> {
-        let (sources, cycle) = self.cycle(streams.paired);
-        let source = cycle.source(streams.sample);
+        let (sources, pairs) = self.active(streams.paired);
+        let source = match pairs {
+            Some(pairs) => pairs.source(streams.sample),
+            None => Draw::new(&|path| streams.shared(path)).field("sources", self.play.as_ref()),
+        };
         sources[source]
             .resolve(source, streams, branch)
             .map_err(|e| {
@@ -142,11 +134,11 @@ impl Pool {
     }
 }
 
-type Draw = Arc<OnceLock<Result<Arc<Opening>>>>;
+type SharedOpening = Arc<OnceLock<Result<Arc<Opening>>>>;
 
 struct Cursor {
     offset: usize,
-    next: Option<Draw>,
+    next: Option<SharedOpening>,
 }
 
 pub struct Schedule(Mutex<Cursor>);

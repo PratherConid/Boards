@@ -6,7 +6,7 @@ pub use range::first_index;
 
 use crate::{game::Sampler, sampling::WeightedIndex, Result};
 use range::{RealRange, Steps};
-use serde::{de::DeserializeOwned, Deserialize, Deserializer};
+use serde::{de::DeserializeOwned, Deserialize, Deserializer, Serialize, Serializer};
 use serde_json::Value;
 use std::{convert::Infallible, fmt::Write};
 
@@ -86,25 +86,13 @@ impl<T: Resolve + Default> Default for Generator<T> {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
-enum Spec {
-    Fixed {
-        value: Value,
-    },
-    WeightedChoice {
-        values: Vec<Value>,
-        weights: Vec<u64>,
-    },
-    DiscreteUniform {
-        min: Value,
-        max: Value,
-        step: Value,
-    },
-    Uniform {
-        min: Value,
-        max: Value,
-    },
+enum Spec<T = Value> {
+    Fixed { value: T },
+    WeightedChoice { values: Vec<T>, weights: Vec<u64> },
+    DiscreteUniform { min: T, max: T, step: T },
+    Uniform { min: T, max: T },
 }
 
 /// Edit a compound field before saving a generator declaration. Preserve
@@ -164,11 +152,55 @@ impl<'de, T: Resolve + DeserializeOwned> Deserialize<'de> for Generator<T> {
 }
 
 impl<T: Resolve<Range = Infallible>> Generator<T> {
+    /// The CLI shorthand for a list of equally likely alternatives.
+    pub fn equally_likely(mut values: Vec<T>) -> Result<Self> {
+        if values.len() == 1 {
+            return Ok(Self::Fixed(values.pop().unwrap()));
+        }
+        let weights = WeightedIndex::new(std::iter::repeat_n(1, values.len()))?;
+        Ok(Self::WeightedChoice { values, weights })
+    }
+
     /// Inspect all alternatives for a structural or categorical field.
     pub fn alternatives(&self) -> &[T] {
         match self {
             Self::Fixed(value) => std::slice::from_ref(value),
             Self::WeightedChoice { values, .. } => values,
+            Self::Range(never) => match *never {},
+        }
+    }
+
+    pub fn alternatives_mut(&mut self) -> &mut [T] {
+        match self {
+            Self::Fixed(value) => std::slice::from_mut(value),
+            Self::WeightedChoice { values, .. } => values,
+            Self::Range(never) => match *never {},
+        }
+    }
+
+    /// Draw a stable index into prepared alternatives without cloning a
+    /// template or preparing it again for each game.
+    pub fn indices(&self) -> Generator<usize> {
+        match self {
+            Self::Fixed(_) => Generator::Fixed(0),
+            Self::WeightedChoice { values, weights } => Generator::WeightedChoice {
+                values: (0..values.len()).collect(),
+                weights: weights.clone(),
+            },
+            Self::Range(never) => match *never {},
+        }
+    }
+}
+
+impl<T: Resolve<Range = Infallible> + Serialize> Serialize for Generator<T> {
+    fn serialize<S: Serializer>(&self, s: S) -> std::result::Result<S::Ok, S::Error> {
+        match self {
+            Self::Fixed(value) => value.serialize(s),
+            Self::WeightedChoice { values, weights } => Spec::WeightedChoice {
+                values: values.iter().collect(),
+                weights: weights.weights().collect(),
+            }
+            .serialize(s),
             Self::Range(never) => match *never {},
         }
     }
@@ -221,6 +253,7 @@ impl<T: Literal> Resolve for T {
 impl Literal for bool {}
 impl Literal for char {}
 impl Literal for String {}
+impl Literal for usize {}
 
 macro_rules! scalar {
     ($t:ty, $range:ty) => {

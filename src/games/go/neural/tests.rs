@@ -15,7 +15,7 @@ fn single_color_matcher() -> Value {
     let mut m = serde_json::from_str::<Value>(include_str!("../../../../training/go-run.json"))
         .unwrap()["gameConfigMatcher"]
         .take();
-    m["board"]["cleg"] = json!(["rectB(randInt(3,6), randInt(3,6));"]);
+    m["board"] = json!({"cleg":["rectB(randInt(3,6), randInt(3,6));"]});
     m["rules"]["komi"][1] = json!({"kind":"range","min":0,"max":0.5});
     m
 }
