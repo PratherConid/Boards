@@ -10,33 +10,38 @@ pub enum GameConfigMatcher {
     Othello(othello::ModelMatcher),
 }
 
-enum Input {
-    Model,
+/// The enclosing file determines which grammar applies. A saved run
+/// contains the same compiled predicates as the exported model.
+pub(crate) enum MatcherInput {
+    Model(Value),
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    Training,
+    Declaration(Value),
 }
 
 impl GameConfigMatcher {
     /// Model files and discovery requests accept only resolved predicates.
     pub fn read(game: &str, value: Value) -> Result<Self> {
-        Self::parse(game, value, Input::Model)
+        MatcherInput::Model(value).parse(game)
     }
+}
 
-    /// Only the training configuration can contain instructions to build a matcher.
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    pub fn compile(game: &str, value: Value) -> Result<Self> {
-        Self::parse(game, value, Input::Training)
-    }
-
-    fn parse(game: &str, value: Value, input: Input) -> Result<Self> {
+impl MatcherInput {
+    pub fn parse(self, game: &str) -> Result<GameConfigMatcher> {
         let result = match game.parse::<GameId>() {
-            Ok(GameId::Go) => match input {
-                Input::Model => go::ModelMatcher::read(value),
+            Ok(GameId::Go) => match self {
+                Self::Model(value) => go::ModelMatcher::read(value),
                 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-                Input::Training => go::ModelMatcher::compile(value),
+                Self::Declaration(value) => go::ModelMatcher::compile(value),
             }
-            .map(|m| Self::Go(Box::new(m))),
-            Ok(GameId::Othello) => othello::ModelMatcher::read(value).map(Self::Othello),
+            .map(|m| GameConfigMatcher::Go(Box::new(m))),
+            Ok(GameId::Othello) => {
+                let value = match self {
+                    Self::Model(value) => value,
+                    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+                    Self::Declaration(value) => value,
+                };
+                othello::ModelMatcher::read(value).map(GameConfigMatcher::Othello)
+            }
             _ => return Err(format!("No network matcher registered for {game}.")),
         };
         result.map_err(|e| format!("Invalid {game} gameConfigMatcher: {e}"))

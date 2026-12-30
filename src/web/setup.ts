@@ -108,7 +108,9 @@ export function installSetup(create: (request: SetupRequest, signal: AbortSignal
     game.append(new Option(entry.title, id));
     setups.set(id, entry.install(fieldsHost, refresh));
   }
-  fieldsHost.addEventListener("input", () => {
+  fieldsHost.addEventListener("input", event => {
+    // Draft controls affect the game only when their editor explicitly applies them.
+    if (event.target instanceof Element && event.target.closest("[data-setup-draft]")) return;
     awaitingChange = true;
     invalidate();
   }, true);

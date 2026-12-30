@@ -7,7 +7,7 @@ use super::{
     describe, evaluate, generate, grid, replay_cli,
     schedule::Pool,
     sources::{Declaration, SourceGenerator},
-    training,
+    training, MatcherInput,
 };
 use crate::Result;
 use clap::{error::ErrorKind, Parser};
@@ -58,12 +58,12 @@ impl GeneratorArgs {
     // The scheduler receives the same resolved declarations for a single
     // game generator, a source generator or the settings in a saved run.
     pub fn parse_sources(&self, mut value: Value) -> Result<SelectedSources> {
-        if let Some(settings) =
+        if let Some((pool, description)) =
             training::Settings::for_sources(&mut value, self).map_err(|e| e.to_string())?
         {
             return Ok(SelectedSources {
-                pool: settings.pool()?,
-                training: Some(Box::new(settings)),
+                pool,
+                training: Some(Box::new(description)),
             });
         }
         let mut generator = if let Some(sources) = value.get_mut("sources") {
@@ -80,7 +80,7 @@ impl GeneratorArgs {
 /// describe inherits those settings. Play always binds the selected model.
 pub(super) struct SelectedSources {
     pub pool: Pool,
-    training: Option<Box<training::Settings>>,
+    training: Option<Box<training::Description>>,
 }
 
 impl SelectedSources {
@@ -91,7 +91,8 @@ impl SelectedSources {
         })
     }
 
-    fn describe(self, mut inputs: play::Inputs, mut matcher: Option<Value>) -> Result<Value> {
+    fn describe(self, mut inputs: play::Inputs, matcher: Option<Value>) -> Result<Value> {
+        let mut matcher = matcher.map(MatcherInput::Declaration);
         let mut utility = Default::default();
         if let Some(settings) = self.training {
             if inputs.encoder.id.is_none() {
@@ -99,7 +100,7 @@ impl SelectedSources {
                 inputs.encoder = super::encoding::EncoderArgs::new(settings.encoder, options);
             }
             inputs.grid = inputs.grid.or(settings.grid);
-            matcher = matcher.or(Some(settings.game_config_matcher));
+            matcher = matcher.or(Some(settings.matcher));
             utility = settings.utility;
         }
         let grid = inputs.grid.as_ref();

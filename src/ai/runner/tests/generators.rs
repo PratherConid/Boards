@@ -52,6 +52,8 @@ fn fixed_generators_agree_with_interactive_openings() -> crate::Result<()> {
         "komi":[0,7.5], "koRule":"situational", "scoring":crate::go::Scoring::area(2)
     });
     let mut source = json!({"game":"go","board":{"kind":"cleg","source":program,"sampling":"fixed","seed":0},"rules":rules});
+    source["rules"]["scoring"] =
+        json!({"type":"preset","method":"area","owners":[[true,false],[false,true]]});
     source["rules"]["colorCount"] = json!(2);
     source["rules"]["turnCount"] = json!(2);
     let mut graph_only = source.clone();
@@ -69,7 +71,15 @@ fn othello_checks_all_sizes_and_shares_both_draws_in_a_pair() {
         "height":{"kind":"discreteUniform","min":4,"max":9,"step":2}
     }});
     let pool = parse_pool(source.clone()).unwrap();
-    let check = |m: Value| describe_model(&pool, &Default::default(), None, m, &Default::default());
+    let check = |m: Value| {
+        describe_model(
+            &pool,
+            &Default::default(),
+            None,
+            MatcherInput::Declaration(m),
+            &Default::default(),
+        )
+    };
     let mut matcher = json!({"dimensions":{"width":{"kind":"range","min":5,"max":8},
         "height":{"kind":"oneOf","values":[4,6,8]}}});
     check(matcher.clone()).unwrap();
@@ -113,7 +123,7 @@ fn othello_checks_all_sizes_and_shares_both_draws_in_a_pair() {
         &correlated,
         &Default::default(),
         None,
-        paired.clone(),
+        MatcherInput::Declaration(paired.clone()),
         &Default::default(),
     )
     .unwrap();
@@ -127,7 +137,7 @@ fn othello_checks_all_sizes_and_shares_both_draws_in_a_pair() {
         &independent,
         &Default::default(),
         None,
-        paired,
+        MatcherInput::Declaration(paired),
         &Default::default()
     )
     .is_err());
@@ -190,7 +200,7 @@ fn a_fresh_source_has_one_complete_generator() {
     let rules = &mut shorthand["gameConfigGenerator"]["rules"];
     rules["koRule"] = json!("simple");
     rules["komi"] = json!([0, 7.5]);
-    rules["scoring"] = json!({"kind":"fixed","value":area});
+    rules["scoring"] = json!({"kind":"fixed","value":{"type":"custom","colors":area}});
     rules["allowSuicide"] = json!({"kind":"weightedChoice","values":[true,false],"weights":[1,1]});
     parse(shorthand).unwrap();
     for (name, invalid) in [
@@ -199,7 +209,10 @@ fn a_fresh_source_has_one_complete_generator() {
         ("moveBounds", json!({"plyBoundByNumNode":-0.01})),
         (
             "scoring",
-            json!({"kind":"weightedChoice","values":[area,[]],"weights":[100,1]}),
+            json!({"kind":"weightedChoice","values":[
+                {"type":"custom","colors":area},
+                {"type":"preset","method":"stone","owners":[[true,false],[false]]}
+            ],"weights":[100,1]}),
         ),
         (
             "komi",
@@ -211,9 +224,9 @@ fn a_fresh_source_has_one_complete_generator() {
         ),
         (
             "scoring",
-            json!([{"territory":[1,0],"stones":[1,0],"captures":[[0,0],
+            json!({"type":"custom","colors":[{"territory":[1,0],"stones":[1,0],"captures":[[0,0],
                 {"kind":"weightedChoice","values":[[0,0],[1]],"weights":[999,1]}]},
-                area[1]]),
+                area[1]]}),
         ),
         (
             "playerLimits",
@@ -281,7 +294,7 @@ fn go_scores_the_tighter_ply_limit_and_replays_the_absolute_rule() {
     let mut g = go_source()["gameConfigGenerator"].take();
     g["board"]["source"] = json!("rectB(3, 3);");
     g["rules"]["forcedPassOnly"] = json!(true);
-    g["rules"]["scoring"] = json!(crate::go::Scoring::area(2));
+    g["rules"]["scoring"]["method"] = json!("area");
     // Black plays once and owns all nine vertices. Komi decides who wins.
     for (absolute, factor, komi, winner) in [(2, 0.2, 10, 1usize), (1, 3.5, 0, 0)] {
         g["rules"]["komi"] = json!([0, komi]);

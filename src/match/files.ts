@@ -1,5 +1,5 @@
 import { pgnFormat } from "../games/chess/records.js";
-import { clegFormat, sgfFormat, tryReadGoesRecord } from "../games/go/records.js";
+import { clegFormat, sgfFormat } from "../games/go/records.js";
 import { switchClock } from "./clock.js";
 import { MatchSession, type MatchSnapshot } from "./session.js";
 
@@ -13,13 +13,11 @@ export function matchFileAccept(): string {
 export function readMatchFile(filename: string, source: string): MatchSession {
   const extension = extensionOf(filename) ?? "";
   const format = formats.get(extension);
-  const basename = format || extension === "json" ? filename.slice(0, -extension.length - 1) : filename;
-  const title = basename.replace(/[_-]+/g, " ");
-  if (format) return MatchSession.fromRecord(format.read(source, title));
-  const raw: unknown = JSON.parse(source);
-  const converted = tryReadGoesRecord(raw, title);
-  if (converted) return MatchSession.fromRecord(converted);
-  const saved = raw as MatchSnapshot;
+  if (format) {
+    const title = filename.slice(0, -extension.length - 1).replace(/[_-]+/g, " ");
+    return MatchSession.fromRecord(format.read(source, title));
+  }
+  const saved = JSON.parse(source) as MatchSnapshot;
   if (saved?.version !== 1 || typeof saved.title !== "string") throw new Error("Unknown game record format.");
   return MatchSession.restore(saved);
 }

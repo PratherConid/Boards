@@ -6,7 +6,7 @@ mod coverage;
 mod declaration;
 mod fields;
 
-use self::fields::{ScoringMatcher, TurnMatcher};
+use self::fields::{ScoringTables, TurnMatcher};
 use super::config::{check_colors, valid_komi, Counts, Ko, Rules, MAX_LIMIT};
 use crate::{
     ai::matching::{Choice, ChoiceVec, Number},
@@ -20,12 +20,10 @@ type Limit = Number<u64, Option<u64>>;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub struct Matcher<B> {
-    board: B,
+pub struct ModelMatcher {
+    board: BoardMatcher,
     rules: Choice<RuleMatcher>,
 }
-
-pub type ModelMatcher = Matcher<BoardMatcher>;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -48,12 +46,12 @@ impl BoardMatcher {
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
-struct RuleMatcher {
+struct RuleMatcher<S = ScoringTables> {
     #[serde(flatten)]
     counts: Counts,
     stones: ChoiceVec<Choice<String>>,
     turns: ChoiceVec<Choice<TurnMatcher>>,
-    scoring: ChoiceVec<Choice<ScoringMatcher>>,
+    scoring: S,
     komi: ChoiceVec<Number<f64>>,
     player_limits: ChoiceVec<ChoiceVec<Limit>>,
     global_limits: ChoiceVec<Limit>,

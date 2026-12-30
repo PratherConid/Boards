@@ -233,11 +233,12 @@ class Training(RunnerCase):
             "captureCounts": [None, [True, False]],
         }
         # Vary one coefficient in an otherwise fixed area table.
-        area = generator["rules"]["scoring"]["values"][0]
-        generator["rules"]["scoring"] = area
-        cfg["gameConfigMatcher"]["rules"]["scoring"] = copy.deepcopy(area)
-        generator["rules"]["scoring"][0]["territory"][0] = {"kind": "uniform", "min": -1, "max": 0}
-        cfg["gameConfigMatcher"]["rules"]["scoring"][0]["territory"][0] = {"kind": "range", "min": -1, "max": 0}
+        area = [dict(territory=row, stones=row.copy(), captures=[[0, 0], [0, 0]]) for row in ([1, 0], [0, 1])]
+        generator["rules"]["scoring"] = dict(type="custom", colors=area)
+        allowed = copy.deepcopy(area)
+        cfg["gameConfigMatcher"]["rules"]["scoring"] = dict(type="custom", colors=allowed)
+        area[0]["territory"][0] = {"kind": "uniform", "min": -1, "max": 0}
+        allowed[0]["territory"][0] = {"kind": "range", "min": -1, "max": 0}
         cfg["gameConfigMatcher"]["rules"]["playerLimits"][0][0] = {"kind": "range", "min": 1, "max": 3}
         cfg["gameConfigMatcher"]["rules"]["komi"][1] = {"kind": "range", "min": 0.5, "max": 9.5}
         cfg["gameConfigMatcher"]["rules"]["koRule"] = {"kind": "any"}
@@ -254,7 +255,8 @@ class Training(RunnerCase):
         self.assertEqual(manifest["settings"]["sources"]["gameConfigGenerator"], generator)
         spec = manifest["spec"]
         self.assertNotIn("gameConfigGenerator", spec)
-        for field in ("komi", "koRule", "scoring", "allowSuicide"):
+        self.assertEqual(spec["gameConfigMatcher"]["rules"]["scoring"], allowed)
+        for field in ("komi", "koRule", "allowSuicide"):
             self.assertEqual(spec["gameConfigMatcher"]["rules"][field], cfg["gameConfigMatcher"]["rules"][field])
         self.assertEqual(spec["network"]["globalPoolingChannels"], 3)
         self.assertEqual(spec["network"]["policyChannels"], 5)
@@ -290,7 +292,7 @@ class Training(RunnerCase):
         channels = spec["layout"]["inputs"]["global"]
         self.assertAlmostEqual(context[0, channels.index("komi.1")].item(), rules["komi"][1] / 20)
         self.assertEqual(context[0, channels.index("koRule." + rules["koRule"])].item(), 1)
-        self.assertEqual(rules["scoring"][1], generator["rules"]["scoring"][1])
+        self.assertEqual(rules["scoring"][1], area[1])
         self.assertAlmostEqual(context[0, channels.index("scoring.1.territory.0")].item(),
                                rules["scoring"][0]["territory"][0])
         self.assertEqual(context[0, channels.index("captureCounts.2.0")].item(), 0)
@@ -535,10 +537,8 @@ class Training(RunnerCase):
         game = cfg["sources"]["gameConfigGenerator"]
         game["rules"].update(seatCount=n, colorCount=n, turnCount=n, stones=colors, komi=[0] * n,
                              turns=[{"player": i, "stones": [i + 1]} for i in range(n)])
-        scoring = game["rules"]["scoring"] = []
-        for i in range(n):
-            row = [int(i == j) for j in range(n)]
-            scoring.append(dict(territory=row, stones=row, captures=[[0] * n] * n))
+        game["rules"]["scoring"] = dict(type="preset", method="area",
+                                       owners=[[seat == color for seat in range(n)] for color in range(n)])
         game["board"]["source"] = "rectB(4, 5);"
         cfg["grid"] = {"sideLens": [4, 5]}
         matcher = cfg["gameConfigMatcher"]

@@ -171,7 +171,7 @@ impl<G: Evaluate> State<G> {
             .iter()
             .map(|player| player.bind(game, &self.registry, &self.utility, &record.plan))
             .collect::<Result<(Vec<_>, Vec<_>)>>()?;
-        // As in Goes, a saved game names the model that finished it.
+        // A saved game names the model that finished it.
         record.teachers = teachers;
         let finish = game.info().finish();
         loop {

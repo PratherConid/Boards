@@ -40,10 +40,7 @@
       "values": ["simple", "positional", "situational"],
       "weights": [1, 1, 1]
     },
-    "scoring": [
-      { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-      { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-    ],
+    "scoring": { "type": "preset", "method": "area", "owners": [[true, false], [false, true]] },
     "allowSuicide": {
       "kind": "weightedChoice",
       "values": [false, true],

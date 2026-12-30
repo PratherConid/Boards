@@ -59,12 +59,15 @@ interface BoardOperations {
 }
 
 /** Native and WebAssembly bindings share this single JSON boundary. */
+export function readReply<T>(text: string): T {
+  const reply = JSON.parse(text) as { Ok: T } | { Err: string };
+  if ("Err" in reply) throw new Error(reply.Err);
+  return reply.Ok;
+}
+
 function connect<Ops extends { [K in keyof Ops]: [object, unknown] }>(binding: Binding) {
-  return <K extends keyof Ops>(op: K, fields: Ops[K][0]): Ops[K][1] => {
-    const reply = JSON.parse(binding.request(JSON.stringify({ ...fields, op }))) as { Ok: Ops[K][1] } | { Err: string };
-    if ("Err" in reply) throw new Error(reply.Err);
-    return reply.Ok;
-  };
+  return <K extends keyof Ops>(op: K, fields: Ops[K][0]): Ops[K][1] =>
+    readReply(binding.request(JSON.stringify({ ...fields, op })));
 }
 
 export const boardChannel = (binding: Binding) => connect<BoardOperations>(binding);

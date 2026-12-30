@@ -54,8 +54,7 @@ export class BoardCamera {
     const dragW = Math.cos(halfAngle);
     const drag = scale([-dy, -dx, 0], Math.sin(halfAngle) / pixels);
     const current = this.orientation;
-    // Goes applies one rotation around the camera's current right and up axes.
-    // Right multiplication composes that rotation in camera-local coordinates.
+    // Right multiplication applies one rotation around the camera's current right and up axes.
     const w = current.w * dragW - dot(current.vector, drag);
     const vector = add(add(scale(drag, current.w), scale(current.vector, dragW)), cross(current.vector, drag));
     const magnitude = Math.hypot(w, ...vector);

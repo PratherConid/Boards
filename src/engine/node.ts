@@ -9,6 +9,7 @@ export const BoardBuilder: new () => Binding & {
   registerFont(name: string, bytes: Uint8Array): void;
 } = addon.BoardBuilder;
 export const readModel: (bytes: Uint8Array) => string = addon.readModel;
+export const goScoring: (request: string) => string = addon.goScoring;
 
 export interface NativePredictor {
   predict(observation: string): Promise<string>;

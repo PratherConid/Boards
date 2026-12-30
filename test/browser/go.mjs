@@ -2,6 +2,44 @@ import assert from "node:assert/strict";
 import { readdirSync } from "node:fs";
 import { openLocal } from "./page.mjs";
 
+async function checkScoringGenerator({ click, evaluate, setupFields, waitFor }) {
+  const scoring = 'JSON.parse(document.getElementById("setup-rules").value).scoring';
+  const owners = 'Array.from(document.querySelectorAll("#go-owners input"), input => input.checked)';
+  await click("#go-stone-editor > summary");
+  await click("#go-scoring-generator > summary");
+  await waitFor(`(${owners}).length === 4`);
+  assert.deepEqual(await evaluate(owners), [true, false, false, true]);
+  await waitFor('!document.getElementById("setup-submit").disabled');
+  assert.ok(await evaluate('document.getElementById("setup-dialog").scrollWidth <= document.getElementById("setup-dialog").clientWidth'));
+  const area = await evaluate(scoring);
+  await click("#go-stones > fieldset:first-child summary");
+  const cells = 'Array.from(document.querySelectorAll("#go-stones > fieldset:first-child .go-scoring input"), input => input.valueAsNumber)';
+  await waitFor(`(${cells}).length === 8`);
+  const generatorHeight = 'document.getElementById("go-scoring-generator").offsetHeight';
+  const before = await evaluate(generatorHeight);
+  await setupFields({ "go-scoring-method": "captureonly" });
+  await click('#go-owners input[aria-label="Seat 2 owns color 1"]');
+  assert.deepEqual(await evaluate(scoring), area, "draft changes wait for the button");
+  assert.equal(await evaluate('document.getElementById("setup-submit").disabled'), false, "draft choices keep the current game ready");
+  await click("#go-generate-scoring");
+  assert.equal(await evaluate(generatorHeight), before, "confirming a scoring change keeps the layout stable");
+  assert.deepEqual(await evaluate(scoring + "[0]"), {
+    territory: [0, 0], stones: [0, 0], captures: [[0, 1], [1, 0]],
+  });
+  assert.deepEqual(await evaluate(cells), [0, 0, 0, 0, 0, 1, 1, 0]);
+  assert.ok(await evaluate('document.querySelector("#go-stones > fieldset:first-child details").open'));
+  await setupFields({ "go-preset": "four-two-ply" });
+  assert.deepEqual(await evaluate(owners), [true, false, true, false, false, true, false, true]);
+  assert.deepEqual(await evaluate(scoring + ".map(row => row.captures[0])"), [[0, 1], [0, 1], [1, 0], [1, 0]]);
+  assert.equal(await evaluate('document.getElementById("go-scoring-method").value'), "captureonly");
+  await click("#go-stones > fieldset:first-child button");
+  assert.deepEqual(await evaluate(owners), [true, false, false, true, false, true]);
+  await setupFields({ "go-scoring-method": "area", "go-preset": "standard" });
+  assert.deepEqual(await evaluate(scoring), area);
+  await click("#go-scoring-generator > summary");
+  await click("#go-stone-editor > summary");
+}
+
 export async function touch(page) {
   const {
     send, evaluate, waitFor, click, center, boardCenter, clearColor, tap, boardBounds, phone, viewport,
@@ -15,10 +53,8 @@ export async function touch(page) {
   const selectedRules = `[document.getElementById("go-preset").selectedOptions[0].text,
     document.getElementById("go-ko").value, document.getElementById("go-komi").value,
     document.getElementById("go-suicide").checked]`;
-  assert.deepEqual(await evaluate(selectedRules), ["Go (area scoring)", "situational", "0, 7.5", false]);
-  await setupFields({ "go-preset": "territory" });
-  assert.deepEqual(await evaluate(selectedRules), ["Go (territory scoring)", "simple", "0, 6.5", false]);
-  await setupFields({ "go-preset": "standard" });
+  assert.deepEqual(await evaluate(selectedRules), ["Go", "situational", "0, 7.5", false]);
+  await checkScoringGenerator(page);
   const files = readdirSync(new URL("../../public/board_presets/", import.meta.url)).filter(name => name.endsWith(".cleg"));
   const presets = await evaluate('Array.from(document.getElementById("go-board-preset").options, o => o.value)');
   assert.deepEqual(presets.sort(), ["", ...files.map(name => name.slice(0, -5))].sort());

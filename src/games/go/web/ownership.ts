@@ -17,7 +17,7 @@ export function centerRenderer(view: BoardFrameInput, spacing: number, colors: r
   return (at: Vec3, site: number): BoardInstance[] => {
     const owner = territory?.[site];
     if (owner) {
-      // Goes uses a quarter-cell square with a centered stroke one sixth of its side.
+      // Center the stroke on the boundary of a quarter-cell square.
       const side = spacing / 4, stroke = side / 6;
       return [square(at, (side + stroke) / 2, "#888"), square(at, (side - stroke) / 2, colors[owner - 1])];
     }

@@ -33,7 +33,7 @@ mod weighting;
 mod worker;
 
 use super::{Contract, Evaluate, GameConfigMatcher, ModelSpec, Registry};
-use crate::{GameOperation, Result};
+use crate::{game_model::MatcherInput, GameOperation, Result};
 pub use cli::run;
 use options::Options;
 use serde_json::Value;
@@ -56,12 +56,12 @@ fn describe_model(
     pool: &schedule::Pool,
     encoder: &encoding::EncoderArgs,
     grid: Option<&super::grid::GridSpec>,
-    raw: Value,
+    matcher: MatcherInput,
     utility: &super::utility::Options,
 ) -> Result<ModelSpec> {
     let sources = pool.selfplay_sources();
     let source = sources.first().ok_or("No model sources.")?;
-    let game_config_matcher = GameConfigMatcher::compile(source.game()?, raw)?;
+    let game_config_matcher = matcher.parse(source.game()?)?;
     let contract = describe(sources, encoder, grid, Some(&game_config_matcher))?;
     let model = ModelSpec::configured(contract, game_config_matcher, utility)?;
     check_evaluation_sources(pool, &model)?;

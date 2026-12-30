@@ -61,7 +61,7 @@
         <p id="directory-error" class="error" role="alert"></p>
       </section>
       <div class="library-footer">
-        <button type="button" id="import-game" class="quiet">Import game or preset</button>
+        <button type="button" id="import-game" class="quiet">Import game or board</button>
         <button type="button" id="import-ai-resources" class="quiet" aria-haspopup="dialog" aria-controls="ai-resources-dialog">Import AI resources</button>
         <button type="button" id="open-help" class="quiet">Command reference</button>
         <button type="button" id="open-cleg-reference" class="quiet" aria-haspopup="dialog" aria-controls="cleg-reference-dialog">Cleg reference</button>
@@ -282,22 +282,24 @@
           <svg aria-hidden="true"><use href="#close-icon"/></svg>
         </button>
       </div>
-      <label>Game
-        <select id="setup-game"></select>
-      </label>
-      <label>Game name<input id="setup-title" autocomplete="off"></label>
-      <label id="setup-mode-label">Play mode
-        <select id="setup-mode"><option value="local">Local</option><option value="online">Online</option></select>
-      </label>
-      <label>Clock
-        <select id="setup-clock">
-          <option value="">Untimed</option>
-          <option value="3+2">3 minutes + 2 seconds per move</option>
-          <option value="5+3">5 minutes + 3 seconds per move</option>
-          <option value="10+5">10 minutes + 5 seconds per move</option>
-          <option value="15+10">15 minutes + 10 seconds per move</option>
-        </select>
-      </label>
+      <div class="dialog-grid setup-basics">
+        <label>Game
+          <select id="setup-game"></select>
+        </label>
+        <label>Game name<input id="setup-title" autocomplete="off"></label>
+        <label id="setup-mode-label">Play mode
+          <select id="setup-mode"><option value="local">Local</option><option value="online">Online</option></select>
+        </label>
+        <label>Clock
+          <select id="setup-clock" title="Starting time + time added after each move">
+            <option value="">Untimed</option>
+            <option value="3+2">3m + 2s</option>
+            <option value="5+3">5m + 3s</option>
+            <option value="10+5">10m + 5s</option>
+            <option value="15+10">15m + 10s</option>
+          </select>
+        </label>
+      </div>
       <div id="setup-game-fields"></div>
       <div id="setup-preview-holder" class="setup-preview">
         <div id="setup-preview-board" class="visual-board" role="img" aria-label="Board preview"></div>

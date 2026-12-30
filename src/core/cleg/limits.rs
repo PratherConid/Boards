@@ -41,7 +41,7 @@ impl Context {
         self.spend(n.saturating_mul(dims.len()))?;
         Ok(n)
     }
-    /// Mulberry32 with the same overflow semantics and draw order as Goes.
+    /// Mulberry32 uses wrapping 32-bit arithmetic.
     pub fn random(&mut self) -> Result<f64> {
         let state = self
             .seed

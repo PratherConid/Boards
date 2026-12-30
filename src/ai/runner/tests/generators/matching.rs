@@ -24,7 +24,7 @@ fn check_go(g: &Value, m: &Value) -> Result<ModelSpec> {
         &parse_pool(g.clone())?,
         &go_inputs(),
         None,
-        m.clone(),
+        MatcherInput::Declaration(m.clone()),
         &Default::default(),
     )
 }
@@ -34,7 +34,15 @@ fn generated_rules_require_full_matcher_coverage() {
     let pool = parse_pool(json!({"sources":go_source()})).unwrap();
     let mut matcher = go_matcher();
     let inputs = go_inputs();
-    let check = |m: &Value| describe_model(&pool, &inputs, None, m.clone(), &Default::default());
+    let check = |m: &Value| {
+        describe_model(
+            &pool,
+            &inputs,
+            None,
+            MatcherInput::Declaration(m.clone()),
+            &Default::default(),
+        )
+    };
     matcher["rules"]["komi"][1] = json!({"kind":"oneOf","values":[0.1,0.3]});
     assert!(check(&matcher).err().unwrap().contains("komi[1]"));
     matcher["rules"]["komi"][1]["values"] = json!([0.1, 0.2, 0.3]);
@@ -47,7 +55,7 @@ fn generated_rules_require_full_matcher_coverage() {
     let saved = json!(spec.game_config_matcher);
     assert_eq!(saved["rules"]["komi"][1], matcher["rules"]["komi"][1]);
     let mut mismatched = matcher.clone();
-    mismatched["rules"]["scoring"] = json!(crate::go::Scoring::area(2));
+    mismatched["rules"]["scoring"]["method"] = json!("area");
     assert!(check(&mismatched).err().unwrap().contains("scoring"));
     for (field, value) in [
         ("koRule", json!("situational")),
@@ -71,7 +79,8 @@ fn generated_rules_require_full_matcher_coverage() {
     // A rare capture coefficient can exceed f32. Only selected weights
     // need to fit the network, even when checking many possible draws.
     let mut source = fixed_board();
-    source["rules"]["scoring"][0]["captures"][1] = json!({
+    source["rules"]["scoring"] = json!({"type":"custom","colors":crate::go::Scoring::area(2)});
+    source["rules"]["scoring"]["colors"][0]["captures"][1] = json!({
         "kind":"weightedChoice","values":[[0,0],[0,1e64]],"weights":[999,1]
     });
     let pool = parse_pool(source).unwrap();
@@ -150,16 +159,91 @@ fn nested_limits_and_turns_keep_joint_choices_and_check_every_combination() {
 }
 
 #[test]
+fn scoring_presets_match_coefficients_and_keep_whole_game_choices_together() {
+    let mut g = fixed_board();
+    let mut m = go_matcher();
+    let area = crate::go::Scoring::area(2);
+    let custom = json!({"type":"custom","colors":area});
+    let stone = json!({"type":"preset","method":"stone","owners":[[true,false],[false,true]]});
+    let preset = g["rules"]["scoring"].clone();
+    g["rules"]["scoring"] =
+        json!({"kind":"weightedChoice","values":[custom,stone],"weights":[1,1]});
+    m["rules"]["scoring"] = json!({"kind":"oneOf","values":[preset,stone]});
+    let model = check_go(&g, &m).unwrap();
+    let saved = json!(model.game_config_matcher);
+    assert_eq!(saved["rules"]["scoring"]["values"][0], json!(area));
+    // A manually edited game can reproduce either complete table. Mixing
+    // one area color with one stone-only color fails the joint predicate.
+    let mut mixed = saved["rules"]["scoring"]["values"][0].clone();
+    mixed[1] = saved["rules"]["scoring"]["values"][1][1].clone();
+    g["rules"]["scoring"]["values"][0]["colors"] = mixed;
+    assert!(check_go(&g, &m).err().unwrap().contains("scoring"));
+    m["rules"]["scoring"]["values"][0] = g["rules"]["scoring"]["values"][0].clone();
+    check_go(&g, &m).unwrap();
+}
+
+#[test]
+fn nested_ownership_flags_preserve_matrix_and_row_choices() {
+    let mut g = fixed_board();
+    let mut m = go_matcher();
+    let score = &mut g["rules"]["scoring"];
+    score["method"] =
+        json!({"kind":"weightedChoice","values":["area","captureonly"],"weights":[1,2]});
+    let flag = json!({"kind":"weightedChoice","values":[false,true],"weights":[2,1]});
+    score["owners"] = json!({"kind":"weightedChoice","weights":[1,1],"values":[
+        [[true, flag],[false,false]],
+        [[false,false],{"kind":"weightedChoice","values":[[false,true],[true,true]],"weights":[1,1]}]
+    ]});
+    let owners = json!({"kind":"oneOf","values":[
+        [{"kind":"oneOf","values":[[true,false],[true,true]]},[false,false]],
+        [[false,false],{"kind":"any"}]
+    ]});
+    m["rules"]["scoring"]["owners"] = owners;
+    let spec = check_go(&g, &m).unwrap();
+    let GameConfigMatcher::Go(matcher) = spec.game_config_matcher else {
+        unreachable!()
+    };
+    let pool = parse_pool(g.clone()).unwrap();
+    let options = game_options("selfplay --output unused");
+    for i in 0..8 {
+        let GameConfig::Go((_, config)) = pool.resolve(&options, i).unwrap().config else {
+            unreachable!()
+        };
+        assert!(matcher.matches(&config.program, &config.rules));
+    }
+    g["rules"]["scoring"]["owners"] = json!([[true, false], [false, true]]);
+    assert!(check_go(&g, &m).err().unwrap().contains("scoring"));
+    m["rules"]["scoring"]["owners"] = json!([[{"kind":"any"},false],[false,true]]);
+    check_go(&g, &m).unwrap();
+    m["rules"]["scoring"]["owners"][0] = json!([true]);
+    assert!(check_go(&g, &m).err().unwrap().contains("owners"));
+    m["rules"]["scoring"]["owners"][0] = json!([1, 0]);
+    assert!(check_go(&g, &m).is_err());
+    g["rules"]["scoring"]["owners"][0] = json!([1, 0]);
+    assert!(parse_pool(g).is_err());
+
+    // A compact wildcard must not attempt to allocate 2^64 matrices.
+    m["rules"]["seatCount"] = json!(64);
+    m["rules"]["scoring"]["owners"] = json!({"kind":"any"});
+    assert!(MatcherInput::Declaration(m)
+        .parse("go")
+        .err()
+        .unwrap()
+        .contains("scoring.owners"));
+}
+
+#[test]
 fn nested_scoring_checks_whole_rows_and_individual_coefficients() {
     let mut g = fixed_board();
     let mut m = go_matcher();
+    g["rules"]["scoring"] = json!({"type":"custom","colors":crate::go::Scoring::area(2)});
     m["rules"]["scoring"] = g["rules"]["scoring"].clone();
     let any = json!({"kind":"any"});
     let cell = json!({"kind":"discreteUniform","min":-1.0,"max":0.0,"step":0.5});
-    g["rules"]["scoring"][0]["captures"][1] = json!({
+    g["rules"]["scoring"]["colors"][0]["captures"][1] = json!({
         "kind":"weightedChoice","values":[[cell, 1], [0, 0]],"weights":[1,999]
     });
-    m["rules"]["scoring"][0]["captures"] = json!([any, {
+    m["rules"]["scoring"]["colors"][0]["captures"] = json!([any, {
         "kind":"oneOf","values":[[{"kind":"range","min":-1,"max":0},1],[0,0]]
     }]);
     let spec = check_go(&g, &m).unwrap();
@@ -178,7 +262,7 @@ fn nested_scoring_checks_whole_rows_and_individual_coefficients() {
     assert!(!matcher.matches(&config.program, &config.rules));
 
     // Independent coefficients can form the same rejected row.
-    g["rules"]["scoring"][0]["captures"][1] = json!([cell,
+    g["rules"]["scoring"]["colors"][0]["captures"][1] = json!([cell,
         {"kind":"weightedChoice","values":[0,1],"weights":[1,1]}]);
     assert!(check_go(&g, &m)
         .err()
@@ -258,7 +342,7 @@ fn mixed_rule_branches_have_one_capacity_but_separate_coverage() {
     let other = json!({
         "seatCount":3, "colorCount":1, "turnCount":3, "stones":["#121212"],
         "turns":[{"player":0,"stones":[1]},{"player":1,"stones":[1]},{"player":2,"stones":[1]}],
-        "komi":[0,0,1], "scoring": &crate::go::Scoring::area(3)[..1], "koRule":"simple"
+        "komi":[0,0,1], "scoring":{"type":"preset","method":"area","owners":[[true,false,false]]}, "koRule":"simple"
     });
     g["rules"] = json!({"kind":"weightedChoice","weights":[9999,1],"values":[g["rules"], other]});
     let pool = parse_pool(g).unwrap();
@@ -277,7 +361,7 @@ fn mixed_rule_branches_have_one_capacity_but_separate_coverage() {
             &pool,
             &Default::default(),
             None,
-            m.clone(),
+            MatcherInput::Declaration(m.clone()),
             &Default::default(),
         )
     };
@@ -309,7 +393,14 @@ fn model_description_does_not_execute_a_resampled_program() {
     else {
         unreachable!()
     };
-    let spec = describe_model(&pool, &inputs.encoder, None, matcher, &Default::default()).unwrap();
+    let spec = describe_model(
+        &pool,
+        &inputs.encoder,
+        None,
+        MatcherInput::Declaration(matcher),
+        &Default::default(),
+    )
+    .unwrap();
     assert_eq!(spec.contract.encoder_options["nBound"], 25);
     let options = game_options("selfplay --output games.jsonl");
     assert!(pool.resolve(&options, 0).is_err());

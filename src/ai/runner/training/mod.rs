@@ -29,7 +29,7 @@ use data::{
 use logging::Log;
 use run::Opened;
 use run::Run;
-pub(super) use settings::Settings;
+pub(super) use settings::{Description, Settings};
 use std::{
     path::{Path, PathBuf},
     time::Instant,

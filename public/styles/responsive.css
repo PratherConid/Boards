@@ -37,6 +37,8 @@
   .app-header { gap: 6px; padding-inline: 7px; }
   .brand, .header-actions { gap: 5px; }
   .header-actions button { padding-inline: 6px; }
+  #setup-dialog { padding-inline: 10px; }
+  .setup-basics select { padding-inline: 3px; }
 }
 @media (max-height: 360px) {
   #main-area:has(#command-input:focus) .command-area {

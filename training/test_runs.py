@@ -295,7 +295,9 @@ class Runs(RunnerCase):
         for key in ("settings", "spec"):
             self.assertEqual(manifest[key]["gameConfigMatcher"]["board"],
                              {"cleg": ["rectB(4, 4);", "rectB(5, 4);", "rectB(6, 4);"]})
-        # Both board sizes have two games. Only one game goes to validation.
+        described = json.loads(self.invoke("describe", "--config", parent / "run.json"))["spec"]
+        self.assertEqual(described["gameConfigMatcher"], manifest["spec"]["gameConfigMatcher"])
+        # Both board sizes have two games. Only one game enters validation.
         self.assertCountEqual([(s["train"], s["valid"]) for s in coverage["sources"]], [(2, 0), (1, 1)])
         # The optimizer step limit still caps actual draws below the row allowance.
         self.assertEqual(report["training"]["sampleLimit"], 27)

@@ -2,7 +2,11 @@
 //! from the resolved game, never from a preset, model name or vertex label.
 mod grid;
 
-use super::{config::Ko, scoring::Scoring, Go};
+use super::{
+    config::Ko,
+    scoring::{Scoring, ScoringMethod},
+    Go,
+};
 use crate::{game::Game, Result};
 pub use grid::GoGrid;
 use serde::Serialize;
@@ -40,22 +44,13 @@ pub enum ExternalScoring {
 impl ExternalScoring {
     pub fn profiles() -> impl Iterator<Item = (Self, Vec<Scoring>)> {
         Self::VARIANTS.iter().copied().map(|name| {
-            let mut weights = Scoring::area(2);
-            for (color, w) in weights.iter_mut().enumerate() {
-                if name == Self::Stone {
-                    w.territory.fill(0.);
-                }
-                if matches!(name, Self::Territory | Self::TerritoryOnly) {
-                    w.stones.fill(0.);
-                }
-                if name == Self::Territory {
-                    // A prisoner counts for the opposite color even on suicide.
-                    for row in &mut w.captures {
-                        row[1 - color] = 1.;
-                    }
-                }
-            }
-            (name, weights)
+            let method = match name {
+                Self::Area => ScoringMethod::Area,
+                Self::Territory => ScoringMethod::Territory,
+                Self::Stone => ScoringMethod::Stone,
+                Self::TerritoryOnly => ScoringMethod::TerritoryOnly,
+            };
+            (name, method.standard(2))
         })
     }
 }

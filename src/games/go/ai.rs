@@ -65,7 +65,7 @@ impl Evaluate for Go {
         };
         // A resignation has observable counts but no final points or ownership labels.
         if p.result.as_ref().is_some_and(utility::scored) {
-            // Goes scales each point error by color count / actual vertex count.
+            // Scale each point error by color count / actual vertex count.
             data.score_scale = counts.len() as f32 / world.cells().len() as f32;
             data.ownership = Some(
                 world

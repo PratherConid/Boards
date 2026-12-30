@@ -1,6 +1,7 @@
 import { goStonePalette, type ColorScoring, type GoOptions } from "../config.js";
 import { addGoStone, checkGoSeatCount, removeGoStone } from "../setup-options.js";
 import { scoringSection } from "./scoring.js";
+import { installScoringGenerator } from "./setup-scoring.js";
 import { button, element, label } from "../../../web/dom.js";
 
 function addColor(rules: GoOptions): GoOptions {
@@ -18,10 +19,13 @@ function replace<T>(items: readonly T[], index: number, value: T): T[] {
   return items.map((item, current) => current === index ? value : item);
 }
 
-export function installGoStones(read: () => GoOptions, write: (options: GoOptions) => void) {
+export function installGoStones(read: () => GoOptions, write: (options: GoOptions, colorsChanged: boolean) => void) {
   const panel = element<HTMLDetailsElement>("go-stone-editor");
   const entries = element("go-stones");
   const error = element("go-stone-error");
+  const generator = installScoringGenerator();
+  const status = element("go-scoring-status");
+  let editors: ReturnType<typeof renderStone>[] = [];
 
   function settings() {
     const rules = read();
@@ -30,22 +34,28 @@ export function installGoStones(read: () => GoOptions, write: (options: GoOption
   }
 
   function render() {
-    if (!panel.open) return entries.replaceChildren();
+    editors = [];
+    status.textContent = "";
     try {
       const rules = settings();
-      entries.replaceChildren(...rules.stones.map((stone, index) => renderStone(stone, index, rules, rules.scoring[index])));
+      generator.refresh(rules);
       error.textContent = "";
+      if (!panel.open) return entries.replaceChildren();
+      editors = rules.stones.map((stone, index) => renderStone(stone, index, rules, rules.scoring[index]));
+      entries.replaceChildren(...editors.map(editor => editor.item));
     } catch (failure) {
       entries.replaceChildren();
       error.textContent = (failure as Error).message;
     }
   }
 
-  function edit(update: (rules: GoOptions) => GoOptions, rebuild = false) {
+  function edit(update: (rules: GoOptions) => GoOptions, after?: (rules: GoOptions) => void) {
     try {
-      write(update(settings()));
+      const current = settings();
+      const rules = update(current);
+      write(rules, rules.stones !== current.stones);
       error.textContent = "";
-      if (rebuild) render();
+      after?.(rules);
     } catch (failure) {
       error.textContent = (failure as Error).message;
     }
@@ -81,8 +91,11 @@ export function installGoStones(read: () => GoOptions, write: (options: GoOption
     picker.setAttribute("aria-label", `Color ${color + 1}`);
     picker.addEventListener("change", () => edit(options => ({
       ...options, stones: replace(options.stones, color, picker.value),
-    })));
-    const remove = button("Remove color", () => edit(options => removeGoStone(options, color), true), "quiet");
+    }), generator.refresh));
+    const remove = button("Remove color", () => edit(options => removeGoStone(options, color), () => {
+      generator.remove(color);
+      render();
+    }), "quiet");
     remove.setAttribute("aria-label", `Remove color ${color + 1}`);
     remove.disabled = rules.stones.length <= 1;
     row.append(picker, remove);
@@ -108,13 +121,20 @@ export function installGoStones(read: () => GoOptions, write: (options: GoOption
         return { ...options, scoring: replace(all, color, updated) };
       }),
     });
-    item.append(heading, row, details);
-    return item;
+    item.append(heading, row, details.section);
+    return { item, updateScoring: details.update };
   }
 
   panel.addEventListener("toggle", () => {
     if (panel.open && !entries.childElementCount) render();
   });
-  element("go-add-stone").addEventListener("click", () => edit(addColor, true));
-  return render;
+  panel.addEventListener("change", () => { status.textContent = ""; });
+  element("go-add-stone").addEventListener("click", () => edit(addColor, render));
+  element("go-generate-scoring").addEventListener("click", () => edit(generator.generate, rules => {
+    // Generation can also repair an incomplete scoring table in the JSON editor.
+    if (!editors.length) render();
+    else editors.forEach((editor, i) => editor.updateScoring(rules.scoring[i]));
+    status.textContent = "Applied";
+  }));
+  return { render, fromPreset: generator.fromPreset };
 }

@@ -11,7 +11,8 @@ test("reservations, moves and resignations belong to seats, rewind votes belong 
     title: "Partners", listed: true, randomizeSeats: true,
     seats: ["host", { invite: "Morgan" }, "host", { invite: "MORGAN" }],
     config: { game: "go", rules: {
-      ...standardGo(3), seatCount: 4, komi: [0, 0, 0, 0], scoring: [areaScoring(4, [0, 2]), areaScoring(4, [1, 3])],
+      ...standardGo(3), seatCount: 4, komi: [0, 0, 0, 0],
+      scoring: [areaScoring([true, false, true, false]), areaScoring([false, true, false, true])],
       turns: [0, 1, 2, 3].map(player => ({ player, stones: [player % 2 + 1] })),
     } },
   };

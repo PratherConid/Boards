@@ -21,7 +21,8 @@ pub(crate) use matcher::ModelMatcher;
 mod neural;
 mod regions;
 mod scoring;
-#[cfg(test)]
+pub(crate) use scoring::GoScoringRequest;
+#[cfg(any(test, feature = "view-types"))]
 pub(crate) use scoring::Scoring;
 mod utility;
 #[cfg(any(test, feature = "view-types"))]

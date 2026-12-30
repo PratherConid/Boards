@@ -1,10 +1,39 @@
-//! Only the training runner accepts executable matcher declarations.
-//! The resulting model contains ordinary, canonical board program identities.
-use super::{BoardMatcher, Matcher, ModelMatcher};
-use crate::{cleg, Result};
+//! Training declarations compile to ordinary board identities and scoring
+//! coefficients. Model discovery never needs the original declaration.
+mod scoring;
+
+use super::{BoardMatcher, ModelMatcher, RuleMatcher};
+use crate::{ai::matching::Choice, cleg, Result};
 use itertools::Itertools;
 use serde::Deserialize;
 use serde_json::Value;
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Declaration {
+    board: BoardDeclaration,
+    rules: Choice<RuleMatcher<scoring::Declaration>>,
+}
+
+impl RuleMatcher<scoring::Declaration> {
+    fn compile(self) -> Result<RuleMatcher> {
+        self.counts.validate()?;
+        Ok(RuleMatcher {
+            counts: self.counts,
+            scoring: scoring::compile(self.scoring, self.counts)?,
+            stones: self.stones,
+            turns: self.turns,
+            komi: self.komi,
+            player_limits: self.player_limits,
+            global_limits: self.global_limits,
+            ko_rule: self.ko_rule,
+            forced_pass_only: self.forced_pass_only,
+            allow_suicide: self.allow_suicide,
+            max_plies: self.max_plies,
+            setup: self.setup,
+        })
+    }
+}
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -47,11 +76,22 @@ impl BoardDeclaration {
 
 impl ModelMatcher {
     pub fn compile(value: Value) -> Result<Self> {
-        let Matcher { board, rules }: Matcher<BoardDeclaration> =
+        let Declaration { board, rules } =
             serde_json::from_value(value).map_err(|e| e.to_string())?;
         Self {
             board: board.compile()?,
-            rules,
+            rules: match rules {
+                Choice::Single(r) => Choice::Single(r.compile()?),
+                Choice::OneOf { values } => Choice::OneOf {
+                    values: values
+                        .into_iter()
+                        .map(RuleMatcher::compile)
+                        .collect::<Result<_>>()?,
+                },
+                Choice::Any {} => {
+                    return Err("Go rules must declare seatCount, colorCount and turnCount.".into())
+                }
+            },
         }
         .validate()
     }
@@ -59,7 +99,7 @@ impl ModelMatcher {
 
 #[cfg(test)]
 mod tests {
-    use crate::game_model::GameConfigMatcher;
+    use crate::game_model::{GameConfigMatcher, MatcherInput};
     use serde_json::{json, Value};
 
     #[test]
@@ -77,7 +117,7 @@ mod tests {
         ] {
             let raw = serde_json::from_str::<Value>(config).unwrap()["gameConfigMatcher"].take();
             assert!(GameConfigMatcher::read("go", raw.clone()).is_err());
-            let saved = json!(GameConfigMatcher::compile("go", raw).unwrap());
+            let saved = json!(MatcherInput::Declaration(raw).parse("go").unwrap());
             assert_eq!(saved["board"], json!({"cleg": expected}));
             GameConfigMatcher::read("go", saved).unwrap();
         }
@@ -89,7 +129,7 @@ mod tests {
             let mut config: Value =
                 serde_json::from_str(include_str!("../../../../training/go-run.json")).unwrap();
             config["gameConfigMatcher"]["board"] = json!({"clegList": source});
-            GameConfigMatcher::compile("go", config["gameConfigMatcher"].take())
+            MatcherInput::Declaration(config["gameConfigMatcher"].take()).parse("go")
         };
         let generated = compile(r#"["rectB(7,8);", "rectB(7, 8);"];"#).unwrap();
         assert_eq!(json!(generated)["board"], json!({"cleg":["rectB(7, 8);"]}));

@@ -11,6 +11,7 @@ use super::{
         plan::{Sampling, SelfPlay},
         schedule::Pool,
         sources::{read_config, Declaration, SourceGenerator},
+        MatcherInput,
     },
     Result,
 };
@@ -24,6 +25,15 @@ use crate::ai::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::path::Path;
+
+/// Network defaults inherited by `describe` when selecting game sources.
+pub struct Description {
+    pub encoder: String,
+    pub encoder_options: EncoderOptions,
+    pub grid: Option<GridSpec>,
+    pub utility: crate::ai::utility::Options,
+    pub matcher: MatcherInput,
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -160,8 +170,9 @@ impl Settings {
     pub fn for_sources(
         data: &mut Value,
         overrides: &super::runner::cli::GeneratorArgs,
-    ) -> Result<Option<Self>> {
-        let mut settings = if data.get("settings").is_some() {
+    ) -> Result<Option<(Pool, Description)>> {
+        let saved = data.get("settings").is_some();
+        let mut settings = if saved {
             serde_json::from_value::<super::Run>(data.take())
                 .map_err(|e| format!("Invalid training run: {e}"))?
                 .settings
@@ -174,7 +185,20 @@ impl Settings {
         if let Some(gate) = &mut settings.evaluation {
             gate.validate(settings.sources.alternatives().len())?;
         }
-        Ok(Some(settings))
+        Ok(Some((
+            settings.pool()?,
+            Description {
+                encoder: settings.encoder,
+                encoder_options: settings.encoder_options,
+                grid: settings.grid,
+                utility: settings.utility,
+                matcher: if saved {
+                    MatcherInput::Model(settings.game_config_matcher)
+                } else {
+                    MatcherInput::Declaration(settings.game_config_matcher)
+                },
+            },
+        )))
     }
 
     pub(super) fn from_config(mut data: Value) -> Result<Self> {

@@ -3,7 +3,7 @@
 mod sets;
 
 use super::{
-    fields::{ScoringMatcher, TurnMatcher},
+    fields::{ColorScoringMatcher, ScoringTables, TurnMatcher},
     ModelMatcher, Number, Result, RuleMatcher,
 };
 use crate::{
@@ -11,7 +11,7 @@ use crate::{
         coverage::{categorical, choices, fields, number, vector, Cases, Coverage},
         Generator,
     },
-    go::generator::{RuleGenerator, ScoringGenerator, TurnGenerator},
+    go::generator::{ColorScoringGenerator, RuleGenerator, ScoringGenerator, TurnGenerator},
 };
 use std::ops::RangeInclusive;
 
@@ -65,12 +65,7 @@ fn cover_rules(r: &RuleGenerator, ms: &[&RuleMatcher], sizes: &RangeInclusive<u6
         "stones",
         vector(&r.stones, &fields(ms, |m| &m.stones), categorical),
     )?;
-    cases.and(
-        "scoring",
-        vector(&r.scoring, &fields(ms, |m| &m.scoring), |g, ms| {
-            choices(g.alternatives(), ms, scoring)
-        }),
-    )?;
+    cases.and("scoring", scoring(r, &fields(ms, |m| &m.scoring)))?;
     cases.and(
         "playerLimits",
         vector(
@@ -113,7 +108,38 @@ fn openings(r: &RuleGenerator, ms: &[&RuleMatcher], sizes: &RangeInclusive<u64>)
     Ok(result)
 }
 
-fn scoring(g: &ScoringGenerator, ms: &[&ScoringMatcher]) -> Coverage {
+fn scoring(r: &RuleGenerator, ms: &[&ScoringTables]) -> Coverage {
+    let mut cases = Cases::default();
+    for branch in r.scoring.alternatives() {
+        match branch {
+            ScoringGenerator::Preset { method, owners } => {
+                // One method for the entire board, even when ownership of
+                // each color is drawn independently.
+                for &method in method.alternatives() {
+                    cases.extend(vector(owners, ms, |row, patterns| {
+                        let mut rows = Cases::default();
+                        for flags in row.alternatives() {
+                            for weights in
+                                method.possible_colors(flags.iter().map(Generator::alternatives))
+                            {
+                                rows.observe(patterns, |m| m.accepts(|p| p.matches(&weights)))?;
+                            }
+                        }
+                        Ok(rows)
+                    })?);
+                }
+            }
+            ScoringGenerator::Custom { colors } => {
+                cases.extend(vector(colors, ms, |g, ms| {
+                    choices(g.alternatives(), ms, coefficients)
+                })?);
+            }
+        }
+    }
+    Ok(cases)
+}
+
+fn coefficients(g: &ColorScoringGenerator, ms: &[&ColorScoringMatcher]) -> Coverage {
     let mut cases = Cases::all(ms.len());
     cases.and(
         "territory",

@@ -13,8 +13,8 @@ struct Child {
 
 impl Child {
     fn new(slot: usize, prior: f32, mean: f32, stats: &Moments) -> Self {
-        // Goes and KataGo give small samples a max-variance prior. Each
-        // Boards backup has unit weight and utilities are bounded by ±1.
+        // Give small samples a maximum-variance prior. Each backup has
+        // unit weight and utilities are bounded by ±1.
         let n = f64::from(stats.count);
         let prior_weight = 1. / (n * n);
         let weight = n + prior_weight;
@@ -60,7 +60,7 @@ impl TrainingRoot {
                 ));
             }
         }
-        // A self-play root starts empty. Every visit goes to one child.
+        // A self-play root starts empty. Each visit selects one child.
         adjust(&children, root.edges.len(), tree.puct.scale(root.visits))
     }
 }

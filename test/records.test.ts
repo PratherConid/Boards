@@ -1,38 +1,23 @@
 import assert from "node:assert/strict";
 import test from "node:test";
+import { goBoard, standardGoSettings } from "../src/games/go/config.js";
+import { generateScoring } from "../src/games/go/scoring.js";
 import { readMatchFile, writeMatchFile } from "../src/match/files.js";
+import { MatchSession } from "../src/match/session.js";
 
-test("played Go placements match both SGF and Goes records", () => {
+test("played Go placements match SGF records", () => {
   const played = readMatchFile("start.sgf", "(;SZ[3])");
   played.submit(0, [0, played.game.actions(0).finish]);
   const sgf = readMatchFile("game.sgf", "(;SZ[3];B[ac])");
-  const goes = readMatchFile("game.json", JSON.stringify({
-    config: {
-      boardDescr: "rectB(3,3);", numPlayers: 2, numStones: 2,
-      turnList: [{ player: 1, stones: [1, 0] }, { player: 2, stones: [0, 1] }],
-    },
-    moves: [{ pos: 0, stone: 1 }],
-  }));
   assert.deepEqual(sgf.game.record(), played.game.record());
-  assert.deepEqual(goes.game.record(), played.game.record());
 });
 
-test("shared Goes scoring survives Boards JSON and cannot be mislabeled as SGF", () => {
-  const imported = readMatchFile("shared.json", JSON.stringify({
-    config: {
-      boardDescr: "rectB(3,3);", numPlayers: 2, numStones: 2,
-      turnList: [{ player: 1, stones: [1, 0] }, { player: 2, stones: [0, 1] }],
-      stoneToPlayerMap: { 1: [1, 2], 2: [] }, scoreRule: "territory", koRule: "simple",
-    },
-    moves: [],
-  }));
-  assert.ok(imported.config.game === "go");
-  assert.deepEqual(imported.config.rules.scoring, [
-    { territory: [1, 1], stones: [0, 0], captures: [[1, 0], [0, 1]] },
-    { territory: [0, 0], stones: [0, 0], captures: [[1, 0], [0, 1]] },
-  ]);
-  assert.deepEqual(readMatchFile("go.json", writeMatchFile("go.json", imported)).config, imported.config);
-  assert.throws(() => writeMatchFile("go.sgf", imported), /compatible rule profile/);
+test("shared Go scoring survives Boards JSON and cannot be mislabeled as SGF", () => {
+  const options = generateScoring(standardGoSettings(), [[true, true], [false, false]], "territory");
+  const rules = { ...options, ...goBoard("rectB(3, 3);"), koRule: "simple" as const };
+  const game = new MatchSession({ game: "go", rules }, "Shared");
+  assert.deepEqual(readMatchFile("go.json", writeMatchFile("go.json", game)).config, game.config);
+  assert.throws(() => writeMatchFile("go.sgf", game), /compatible rule profile/);
 });
 
 test("recorded outcomes export independently of their display labels", () => {

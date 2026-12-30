@@ -103,12 +103,12 @@ The reported `loss` adds `policy`, `pairwiseAheadLoss`, `scorePDF`, `scoreCDF`, 
 | --- | --- | --- |
 | Go on arbitrary graphs | [Graph model](go-run.json) | Uses exact adjacency. Supports disconnected, high-dimensional and irregular boards without a fixed grid. |
 | Go on a useful 2D or 3D embedding | [CNN](go-cnn-run.json) | Choose a grid and scale covering every supported program. Increasing resolution also increases memory and computation. |
-| Ordinary Go and Four-color Go together | [Mixed CNN](go-mixed-run.json) | One grid and one model cover both rulesets. Each ruleset supplies its own turn cycle and ply bound. |
+| Ordinary Go and both four-color schedules | [Mixed CNN](go-mixed-run.json) | One grid and one model cover all three rulesets. Each ruleset supplies its own turn cycle and ply bound. |
 | Othello | [Pointwise model](othello-run.json) | Uses relative disc and board features and a value for the acting player. A terminal starting board contributes no decisions. |
 
 Othello can also use the graph or CNN architectures. Keep the Othello encoder and generator, choose the corresponding `network` settings, and supply a `grid` covering your boards for a CNN. Othello has no ownership labels, so its starter explicitly sets `training.ownership` to zero.
 
-All Go starters alternate two seats and allow passing. Each game independently draws one of [five scoring rules](#go-scoring-and-capture-inputs), one of three ko rules and whether to allow suicide. Each of the 30 combinations has probability 1/30. The [ply limit](#go-move-bounds) uses a uniform multiplier of 2.5–3.5 for ordinary Go and 4–6 for Four-color Go in the [mixed starter](#mixed-go-rulesets).
+All Go starters use two seats and allow passing. Each game independently draws one of [five scoring rules](#go-scoring-and-capture-inputs), one of three ko rules and whether to allow suicide. Each of the 30 combinations has probability 1/30. The [ply limit](#go-move-bounds) uses a uniform multiplier of 2.5–3.5 for ordinary Go and 4–6 for both four-color schedules in the [mixed starter](#mixed-go-rulesets).
 
 The same encoder also supports multiplayer Go, multiple color choices and finite budgets. For more than two seats set `evaluation` to `null`. Automatic comparisons require two seats. The other seven games support search and replay with their built-in evaluators.
 
@@ -389,7 +389,7 @@ A choice at a parent keeps related settings together. Only the selected template
 
 #### Go rules
 
-A Go generator owns `game`, `board` and `rules`. Each `rules` alternative declares its own positive integers `seatCount`, `colorCount` and `turnCount`. Its vectors and matrices must fit those counts. Supply one nonnegative komi per seat, one scoring table per color and a ko rule of `simple`, `positional` or `situational`. These fields are required even for fixed values.
+A Go generator owns `game`, `board` and `rules`. Each `rules` alternative declares its own positive integers `seatCount`, `colorCount` and `turnCount`. Its vectors and matrices must fit those counts. Supply one nonnegative komi per seat, a [scoring declaration](#go-scoring-declarations) and a ko rule of `simple`, `positional` or `situational`. These fields are required even for fixed values.
 
 For example, the following complete generator keeps area scoring, draws White’s komi from ten equally likely half-point values and chooses simple ko with probability ¼ or situational superko with probability ¾. Save it alongside your run settings and reference it by filename, or put the object directly in `gameConfigGenerator`.
 
@@ -416,10 +416,7 @@ For example, the following complete generator keeps area scoring, draws White’
       "values": ["simple", "situational"],
       "weights": [1, 3]
     },
-    "scoring": [
-      { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-      { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-    ]
+    "scoring": { "type": "preset", "method": "area", "owners": [[true, false], [false, true]] }
   }
 }
 ```
@@ -433,20 +430,55 @@ The starter matchers already cover this example. To narrow eligibility to these 
     { "kind": "range", "min": 0.5, "max": 9.5 }
   ],
   "koRule": { "kind": "oneOf", "values": ["simple", "situational"] },
-  "scoring": [
-    { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-    { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-  ],
+  "scoring": { "type": "preset", "method": "area", "owners": [[true, false], [false, true]] },
   "allowSuicide": false
 }
 ```
 
 - **Boards.** Every Go generator requires a Cleg program. It can draw a new board per game or use a fixed seed. The [9×9 generator](go-9x9.json) fixes the board and uses area scoring. It shares the komi, ko, suicide and ply-limit distributions of [go.json](go.json).
-- **Rules.** You can choose a complete `rules` template or vary `stones`, `turns`, `scoring`, `komi`, `playerLimits`, `globalLimits`, `koRule`, `forcedPassOnly`, `allowSuicide`, `moveBounds` and `setup`. Lists allow choices of the whole list and its elements. Each turn also allows choices of `player`, `stones`, `friendly` and `protected`. For scoring you can choose the entire list, the table for a single color, a points vector, the capture matrix, one of its rows, or an individual coefficient.
+- **Rules.** You can choose a complete `rules` template or vary `stones`, `turns`, `scoring`, `komi`, `playerLimits`, `globalLimits`, `koRule`, `forcedPassOnly`, `allowSuicide`, `moveBounds` and `setup`. Lists allow choices of the whole list and its elements. Each turn also allows choices of `player`, `stones`, `friendly` and `protected`.
 - **Indexing.** Seat IDs start at 0. Stone IDs start at 1. Rows of `playerLimits` follow the stone array and columns follow seat order. A nonempty `setup` needs one entry per vertex of the generated board. Use 0 for an empty vertex.
 - **Validation.** Every possible value must satisfy the [model matcher](#game-configuration-matchers), including every combination of independent choices inside a single matched turn. The trainer checks this before play. The generator stays in `run.json`, the model carries the matcher, and each trajectory records its concrete rules. Ordinary replay uses those rules directly. `replay --audit` also repeats the draws.
 
-For example, set `rules.scoring[0].captures[1]` to the following object to vary the credit for seat 1 capturing a stone of color 1. The first row awards no points. The second draws a penalty for seat 0 and awards one point to seat 1.
+### Go scoring declarations
+
+Both `rules.scoring` in the generator and `gameConfigMatcher.rules.scoring` accept a **preset** or **custom** declaration. Use `kind: "weightedChoice"` around whole declarations to draw one per game. Use `kind: "oneOf"` at the same level in the matcher to allow a list of complete declarations. Either list may mix both types.
+
+**Preset.** The [standard generator](go.json) draws one method for the whole board. The [CNN matcher](go-cnn-run.json) uses the same method names in a `oneOf` predicate without weights.
+
+```json
+{
+  "type": "preset",
+  "owners": [[true, false], [false, true]],
+  "method": {
+    "kind": "weightedChoice",
+    "values": ["area", "territory", "stone", "territoryonly", "captureonly"],
+    "weights": [1, 1, 1, 1, 1]
+  }
+}
+```
+
+`owners[color][seat]` is a boolean, with the same row and column order as `playerLimits`. Each of the `colorCount` rows has exactly `seatCount` flags. In a two-seat game, `[true, true]` gives both seats credit for that color and `[false, false]` leaves it unowned. The turn schedule independently controls who can place a color.
+
+Use `weightedChoice` to draw a whole matrix, one row or a single flag. A matcher can use `oneOf` or `any` at each of those levels. For example, `[true, {"kind":"any"}]` requires the first seat to own the color and leaves the second seat's ownership unrestricted.
+
+The matcher compiles each color independently. A row with `k` unrestricted flags produces `2^k` possible coefficient tables for that color. The existing limit of one million capture coefficients applies to the expanded matrix for each method. Use `"scoring": {"kind":"any"}` if the model accepts arbitrary coefficients.
+
+The [five methods](#go-scoring-and-capture-inputs) use the same calculation as **Generate scoring** in the game editor. For `territory` and `captureonly`, capturing a color the actor does not own earns that actor one point. Otherwise every other seat shares the point equally. A solo player gets no points for capturing an owned color.
+
+**Custom.** Supply a table for each color under `colors`. Here a stone of the first color earns half a point for seat 0. You can vary the complete list, any color's table, a points vector, the capture matrix, one of its rows or a single coefficient.
+
+```json
+{
+  "type": "custom",
+  "colors": [
+    { "territory": [1, 0], "stones": [0.5, 0], "captures": [[0, 0], [0, 0]] },
+    { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
+  ]
+}
+```
+
+For example, set `rules.scoring.colors[0].captures[1]` to the following object to vary the credit for seat 1 capturing a stone of color 1. The first row awards no points. The second draws a penalty for seat 0 and awards one point to seat 1.
 
 ```json
 {
@@ -456,7 +488,9 @@ For example, set `rules.scoring[0].captures[1]` to the following object to vary 
 }
 ```
 
-The corresponding `gameConfigMatcher.rules.scoring[0].captures[1]` can accept exactly those rows with `{"kind":"oneOf","values":[[0,0],[{"kind":"range","min":-1,"max":0},1]]}`. A row like `[-0.5,0]` fails this predicate. Use [scoring inputs](#go-scoring-and-capture-inputs) to expose selected coefficients to the network.
+The corresponding `gameConfigMatcher.rules.scoring.colors[0].captures[1]` can accept exactly those rows with `{"kind":"oneOf","values":[[0,0],[{"kind":"range","min":-1,"max":0},1]]}`. A row like `[-0.5,0]` fails this predicate. Use [scoring inputs](#go-scoring-and-capture-inputs) to expose selected coefficients to the network.
+
+### Go placement limits
 
 For a placement-limit example, add this field to `rules` to choose a matrix, then a row, then a cell. Half the games have no limits. In the second matrix, stone 2 has a limit of 4 for seat 1. The first row then gives seat 0 either an unlimited supply of stone 1 or a limit drawn from 1, 3 and 5.
 
@@ -594,7 +628,7 @@ When compiling the matcher, `describe` and new runs evaluate `clegList` once wit
 - `rules` is one object or a `oneOf` list of complete rule objects. Each object declares its own `seatCount`, `colorCount` and `turnCount`. All other rule fields are required predicates. An array accepts `any`, a list of predicates in index order, or `oneOf` complete lists. Each alternative must respect the declared counts.
 - `turns` follows the turn cycle. Each turn has a `player`, offered `stones`, and optional `friendly` and `protected` sets that default to empty. A literal set ignores order and duplicates. Predicates within a set match distinct color IDs in ascending order. Seat IDs start at 0 and color IDs at 1.
 - `stones` matches the display palette. `setup` matches initial occupancy in vertex order. Use `[]` for an empty board of any size.
-- `scoring` follows color order. For each color, `territory[p]` and `stones[p]` award points to seat p. The entry `captures[s][p]` awards points to p per stone removed by seat s. Predicates can constrain the whole list, a color, a matrix, a row or an individual weight.
+- [Scoring declarations](#go-scoring-declarations) compile to predicates on the actual coefficients in color order. A hand-edited table matching a preset's coefficients qualifies too. A method applies across all colors. A model accepting area and stone-only scoring rejects a mix of the two unless a complete alternative admits it. Use `{"kind":"any"}` for `scoring` to accept arbitrary weights.
 - `komi` follows seat order. Komi, `koRule` and `allowSuicide` have dedicated global inputs. The matcher also checks `forcedPassOnly`.
 - `playerLimits[color][seat]`, `globalLimits[color]` and `maxPlies` accept `null` for unlimited, `{"kind":"range","min":0}` for every finite limit, or `{"kind":"any"}` for both. Array indices start at 0.
 - `maxPlies` matches the resolved integer or `null` stored in the game. For a size-dependent limit, generator validation uses the exact size of a fixed board. For per-game Cleg, validation considers sizes from 1 through `nBound` without sampling the program. It checks `setup` and `maxPlies` together at each size. A nonempty setup fixes the required number of vertices. All Go starters use `any` for `maxPlies` so the exported model also plays unlimited games.
@@ -602,12 +636,13 @@ When compiling the matcher, `describe` and new runs evaluate `clegList` once wit
 
 ### Mixed Go rulesets
 
-[go-mixed-run.json](go-mixed-run.json) uses the same board generator, board matcher, 13×13 grid, network settings, search and training schedule as [go-cnn-run.json](go-cnn-run.json). It chooses ordinary Go or [Four-color Go](../src/games/go/presets.ts) with equal probability, independently of board size. Each game draws both seats’ komi, the ko rule, suicide permission and one of the [five scoring tables](#go-scoring-and-capture-inputs). Self-play starts on an empty board. The model also accepts games with initial stones.
+[go-mixed-run.json](go-mixed-run.json) uses the same board generator, board matcher, 13×13 grid, network settings, search and training schedule as [go-cnn-run.json](go-cnn-run.json). It chooses each of the three [Go presets](../src/games/go/presets.ts) below with probability 1/3, independently of board size. Each game draws both seats’ komi, the ko rule, suicide permission and one of the [five scoring tables](#go-scoring-and-capture-inputs). Self-play starts on an empty board. The model also accepts games with initial stones.
 
 | Ruleset | Colors played by seat 1 | Colors played by seat 2 | [Ply bound](#go-move-bounds) for N vertices |
 | --- | --- | --- | --- |
 | Ordinary Go | 1 | 2 | `floor(Uniform(2.5, 3.5) × N)` |
 | Four-color Go | 1 and 3 | 2 and 4 | `floor(Uniform(4, 6) × N)` |
+| Four-color Two-ply Go | 1 then 2 | 3 then 4 | `floor(Uniform(4, 6) × N)` |
 
 The colors cycle in numerical order. Each color scores for its seat. When captures count, the other seat gets one point for each stone removed, including self-captures.
 
@@ -635,21 +670,22 @@ Global rule inputs are optional. A `true` leaf adds one binary channel. A `false
 
 The `turns` array has T entries. Array indices start at zero, so the first color flag represents color ID 1. These bits describe the entire schedule and remain fixed during a game. The current-turn input advances through the actual cycle.
 
-The example reserves two seats, four colors and four turns. One optional bit tells the model whether the third color exists, even on an empty board.
+The mixed starter reserves two seats, four colors and four turns. Two bits identify the ruleset even on an empty board. The first indicates whether color 3 exists. The second indicates whether seat 1 takes the second turn.
 
 ```json
 {
-  "colorExists": [false, false, true, false]
+  "colorExists": [false, false, true, false],
+  "turns": [null, { "player": [true, false] }, null, null]
 }
 ```
 
-This gives `0` for ordinary Go and `1` for Four-color Go. Choose enough inputs to distinguish rules you expect the model to treat differently. Output masking always uses the actual game, even when you omit all optional inputs. The [scoring](#go-scoring-and-capture-inputs) and [budget](#go-placement-budget-inputs) arrays also use the model maxima. Missing entries in smaller games contribute zeros.
+The bits are `00` for ordinary Go, `10` for Four-color Go and `11` for Four-color Two-ply Go. Choose enough inputs to distinguish rules you expect the model to treat differently. Output masking always uses the actual game, even when you omit all optional inputs. The [scoring](#go-scoring-and-capture-inputs) and [budget](#go-placement-budget-inputs) arrays also use the model maxima. Missing entries in smaller games contribute zeros.
 
 ### Go scoring and capture inputs
 
 The [graph](go-run.json) and [ordinary CNN](go-cnn-run.json) starters use 18 global channels. Eleven describe the turn, passes and basic rules. Three distinguish the five scoring tables drawn by [go.json](go.json). Four record captures.
 
-The [mixed CNN](go-mixed-run.json) uses 27 global channels. Sixteen describe the turn, passes, basic rules and presence of color 3. The same three scoring coefficients distinguish the five tables. Eight counters cover four captured colors and two capturing seats. In ordinary Go, the counters for colors 3 and 4 stay at zero.
+The [mixed CNN](go-mixed-run.json) uses 28 global channels. Seventeen describe the turn, passes, basic rules and the two ruleset bits above. The same three scoring coefficients distinguish the five tables. Eight counters cover four captured colors and two capturing seats. In ordinary Go, the counters for colors 3 and 4 stay at zero.
 
 | Scoring rule | Territory | Stones | Captures |
 | --- | ---: | ---: | ---: |
@@ -682,7 +718,7 @@ Go graph networks and CNNs support two independent masks in `encoderOptions`. A 
 
 Use the [model maxima](#mixed-go-rulesets) for C colors and P seats. Each supplied outer array has C entries in palette order. Each color in `scoring` takes `null` or an object with any of the keys `territory`, `stones` and `captures`. For example, `{"stones": [true, false]}` selects only the first seat’s stone coefficient for that color. Each inner array has P entries, including the list of rows in `captures`. Colors in channel names start at 1. Seat IDs and JSON indices start at 0.
 
-- `scoring` mirrors `rules.scoring`. For each color, the encoder reads `territory[recipient]`, `stones[recipient]` and `captures[capturingSeat][recipient]` in that order. Each selected channel carries the signed coefficient directly. The example adds `scoring.1.territory.0`, `scoring.1.stones.0` and `scoring.1.captures.1.1`.
+- `scoring` mirrors the resolved coefficient tables for either declaration type. For each color, the encoder reads `territory[recipient]`, `stones[recipient]` and `captures[capturingSeat][recipient]` in that order. Each selected channel carries the signed coefficient directly. The example adds `scoring.1.territory.0`, `scoring.1.stones.0` and `scoring.1.captures.1.1`.
 - `captureCounts` selects cumulative counts by captured color and capturing seat. The example adds `captureCounts.1.0`, `captureCounts.1.1`, `captureCounts.2.0` and `captureCounts.2.1`. Each channel holds the count on the current branch divided by [`nBound`](#go-vertex-bound). Repeated captures can bring it above 1.
 
 The [matcher](#game-configuration-matchers) controls which games can use a model. When training across scoring tables, select the coefficients the model needs to distinguish them. Changing the selected channels changes the model’s input layout. You can [retrain from existing trajectories](#continue-initialize-or-reuse-data) to regenerate the inputs.

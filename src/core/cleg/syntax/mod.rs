@@ -133,7 +133,7 @@ pub struct Program {
     pub body: Vec<Stmt>,
     pub result: Expr,
 }
-/// Use the parsed program, as in Goes. No generator, seed or board is needed.
+/// Canonicalize the parsed program without drawing a seed or building a board.
 pub(super) fn identity(source: &str) -> Result<String> {
     Ok(compile(source, Type::Board)?.to_string())
 }

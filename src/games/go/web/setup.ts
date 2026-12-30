@@ -40,15 +40,15 @@ export const installGoSetup: InstallGameSetup = (host, changed) => {
     suicide.checked = options.allowSuicide ?? false;
     plies.value = options.maxPlies?.toString() ?? "";
   };
-  const renderStones = installGoStones(settings, options => {
+  const stones = installGoStones(settings, (options, colorsChanged) => {
     write(options);
-    renderTurns();
+    if (colorsChanged) renderTurns();
     changed();
   });
   const refreshRules = () => {
     try { fillControls(settings()); }
     catch { /* The preview reports invalid rules. */ }
-    renderStones();
+    stones.render();
     renderTurns();
     changed();
   };
@@ -83,11 +83,12 @@ export const installGoSetup: InstallGameSetup = (host, changed) => {
   set(suicide, "allowSuicide", () => suicide.checked);
   set(plies, "maxPlies", () => plies.value === "" ? undefined : plies.valueAsNumber);
   ruleField.addEventListener("change", refreshRules);
+  const presetOptions = () => stones.fromPreset(goRulePresets[rulePreset.value]);
   rulePreset.addEventListener("change", () => {
-    write(goRulePresets[rulePreset.value].rules);
+    write(presetOptions());
     refreshRules();
   });
-  const initial = goRulePresets[rulePreset.value].rules;
+  const initial = presetOptions();
   write(initial);
   fillControls(initial);
   return {

@@ -29,7 +29,7 @@ In Windows PowerShell, use `npm.cmd` if the shell blocks `npm.ps1`. The build us
 
 When changing the [Rust game views](Architecture.md#game-and-move-input-apis), run `npm run generate:views` to refresh the TypeScript types. `npm test` checks that they match.
 
-Open `http://127.0.0.1:4173`. The site opens a local Chess game. Use **New game** to choose a ruleset and board, or **Connect** to register or log in. Local games live in the current tab until you reload or close it. Use **More → Export game** to keep a JSON copy, then **Import game or preset** to reopen it.
+Open `http://127.0.0.1:4173`. The site opens a local Chess game. Use **New game** to choose a ruleset and board, or **Connect** to register or log in. Local games live in the current tab until you reload or close it. Use **More → Export game** to keep a JSON copy, then **Import game or board** to reopen it.
 
 For online play, connect to the same Boards server. You can sign in as different players in two tabs or windows of one browser. If a copied tab opens with the first player's account, choose **Switch account** to sign in as the second player there. Click **Connect** or your username to enter a server URL, match link, or match ID.
 
@@ -387,28 +387,39 @@ Under **Move Rules (Datalog)**, edit **Base Definitions** to change board relati
 
 Go includes multi-seat and multi-color presets and a **Board Constructor** with a board preview. Pick a Cleg preset or edit its program directly. Choose rules independently and configure seats, stone colors, scoring, limits, and turn order. Advanced rules are editable as JSON.
 
-Choose **Rules preset** to load a starting set of rules for the current board. You can then edit any setting.
+Choose **Rules preset** to load the rules and stone owners for the current board. Selecting a preset regenerates scoring with the currently selected method. The initial method is **Area**.
 
 | Preset | How it plays |
 | --- | --- |
-| Go (area scoring) | The default. Count surviving stones and territory. Seat 2 receives 7.5 komi. Uses situational superko. |
-| Go (territory scoring) | Count territory and prisoners. Seat 2 receives 6.5 komi. Uses simple ko and disables self-capture. |
+| Go | The default. Seat 2 receives 7.5 komi. Uses situational superko. |
 | Three-player Protected Go | Each color is protected on its own turn. Two players can fill the two eyes of a third player's group on successive turns. |
+| Four-color Go | Seat 1 plays colors 1 and 3. Seat 2 plays colors 2 and 4. Each seat owns the colors it plays. |
+| Four-color Two-ply Go | Seat 1 plays colors 1 then 2. Seat 2 plays colors 3 then 4. Each color has its own turn and belongs to the seat that plays it. |
 | Four-color Protected Go | Seat 1 plays colors 1 and 3, and seat 2 plays colors 2 and 4. Each color is protected on its own ply and the next, including color 4 on color 1's ply. |
-| Free-color Go and Three-player Free-color Go | Every seat can place any color. Each color still scores for its matching seat. |
+| Free-color Go and Three-player Free-color Go | Every seat can place any color. Each seat owns its matching color. |
 | Limited-color Go | Both seats can play either color. They share two placements of color 1 across the whole game. Color 2 is unlimited. |
-| 3 Sabotago and 10 Sabotago | Each player may place the opponent's color up to 3 or 10 times per game. Their own color is unlimited. Stones score for their color's owner regardless of who placed them. |
+| 3 Sabotago and 10 Sabotago | Each player may place the opponent's color up to 3 or 10 times per game. Their own color is unlimited. Ownership is independent of who placed the stone. |
 | Asymmetric Friendly Go | On seat 1's turn, stones of color 1 count as liberties for adjacent groups of the other color. |
 | Asymmetric Two-ply Go | Seats move in the repeating order 2, 1, 2. Seat 2 plays twice across the boundary between cycles. |
 | Three-player Forced-pass Go | Each seat can pass only when it has no legal placement. |
 
-The territory preset is based on the [Japanese rules](https://www.cs.cmu.edu/~wjh/go/rules/Japanese.html). Each removed black stone gives White a point and vice versa, even if you enable self-capture. Boards scores the final position as played. It has no separate dead-stone agreement phase or special treatment of seki.
+For a setup based on the [Japanese rules](https://www.cs.cmu.edu/~wjh/go/rules/Japanese.html), choose **Go**, set **Ko rule** to **Simple ko**, set **Komi by seat** to `0, 6.5`, and generate **Territory** scoring. Each removed black stone gives White a point and vice versa, even if you enable self-capture. Boards scores the final position as played. It has no separate dead-stone agreement phase or special treatment of seki.
 
 In **Rule settings**, set **Number of seats** just after **Ply limit**. **Turn schedule** uses seat numbers starting at 1. Changing the count keeps the same number of turns, so add turns as needed for new seats. For solo play, set the count to 1 and play every turn.
 
-**Stone Colors** numbers colors independently of seats. Expand **Scoring and limits** under any color. Each column names the seat receiving points. Enter the points per territory intersection, per surviving stone and per stone of this color removed by each seat. Negative and fractional values are allowed. A color with all weights set to zero still takes up space and affects liberties.
+Open **Stone Colors → Generate scoring** to choose a scoring rule and check which seats own each color. A color can have several owners or none. Choose **Generate scoring rule** to replace the coefficients for every color. Changing the dropdown or checkboxes alone leaves manual edits intact. You can edit **Scoring and limits** under each color after generating.
 
-Every Go preset supplies explicit scoring weights. **Add color** starts the new color with all weights at zero. Adding a seat also starts its weights at zero. Removing a seat drops its scoring rows and columns. Each seat starts with its own komi. Only empty regions bordered by a single color count as territory.
+| Scoring rule | Counts |
+| --- | --- |
+| Area | Territory and surviving stones |
+| Territory | Territory and captures |
+| Stone only | Surviving stones |
+| Territory only | Territory |
+| Capture only | Captures |
+
+Each owner gets one full point per counted stone or territory intersection. An empty region counts as territory only when exactly one color borders it. For captures, a seat earns one point per removed stone of a color it does not own, including a neutral color. If the seat owns the color, all other seats split the point equally, including co-owners. In solo play such a removal awards no points.
+
+Each column of **Scoring and limits** names the seat receiving points. You can use negative and fractional values. **Add color** starts the new color with no owners and zero weights. Added seats start with zero weights. Removing a seat drops its scoring rows, columns and ownership checks. Komi is added separately.
 
 In **Advanced rules JSON**, `stones` lists hex colors starting with color 1. `scoring` is required and must contain one set of weights for each color in that order. Seat indices in `turns[].player` and the scoring arrays start at 0. For example, this entry for color 1 awards territory to Seat 1 and gives Seat 2 a point whenever a stone of color 1 is removed, including by Seat 1’s self-capture.
 
@@ -468,7 +479,7 @@ Run `npm run test:browser -- /path/to/chromium` for a browser smoke test using a
 
 ### Exchange Chess and Go records
 
-**Import game or preset** and the terminal `record` command accept one PGN or Go SGF game per file. PGN imports Chess and Chess960 moves, including FEN starts and nested variations. Go SGF imports rectangular boards, root setup stones, komi, passes, and variations. SGF coordinates support up to 52 points per side. Use Boards JSON for larger boards. Both import the declared main-line result. Comments and board markup are omitted. [PGN specification](https://www.saremba.de/chessgml/standards/pgn/pgn-complete.htm) · [SGF specification](https://www.red-bean.com/sgf/sgf4.html) · [Go SGF properties](https://www.red-bean.com/sgf/go.html)
+**Import game or board** and the terminal `record` command accept one PGN or Go SGF game per file. PGN imports Chess and Chess960 moves, including FEN starts and nested variations. Go SGF imports rectangular boards, root setup stones, komi, passes, and variations. SGF coordinates support up to 52 points per side. Use Boards JSON for larger boards. Both import the declared main-line result. Comments and board markup are omitted. [PGN specification](https://www.saremba.de/chessgml/standards/pgn/pgn-complete.htm) · [SGF specification](https://www.red-bean.com/sgf/sgf4.html) · [Go SGF properties](https://www.red-bean.com/sgf/go.html)
 
 The SGF `RU` property selects one [Boards rule profile](src/games/go/sgf-rules.ts) for the whole game. Put it in the root node or omit it to use **Boards situational superko**. Matching ignores case and extra whitespace. An empty, unrecognized or misplaced name stops import and reports the value. Export uses the canonical name. These profiles cover scoring, ko and suicide. Komi comes from `KM` and defaults to zero. Use Boards JSON for custom scoring weights that no SGF profile can represent.
 
@@ -481,20 +492,13 @@ The SGF `RU` property selects one [Boards rule profile](src/games/go/sgf-rules.t
 | New Zealand | NZ, NewZealand, New-Zealand, New_Zealand | Area | Situational superko | Yes |
 | Tromp-Taylor | Tromp Taylor, TrompTaylor, Tromp_Taylor | Area | Positional superko | Yes |
 
-Use **More** to export PGN from standard Chess or Chess960 and SGF from compatible two-color rectangular Go. The terminal `save` command chooses the format from the filename. Terminal saves and `import:goes` outputs must stay inside the Boards repository. You can read input files from other directories. Interchange files follow the live line and can extend it through a stored continuation. Boards JSON preserves the exact live position, each control and chance event, and clocks.
+Use **More** to export PGN from standard Chess or Chess960 and SGF from compatible two-color rectangular Go. The terminal `save` command chooses the format from the filename. Terminal saves must stay inside the Boards repository. You can read input files from other directories. Interchange files follow the live line and can extend it through a stored continuation. Boards JSON preserves the exact live position, each control and chance event, and clocks.
 
-### Import from Goes
+### Cleg board files
 
-**Import game or preset** accepts Boards JSON records, Goes presets and finished games, and Cleg board files. The **Board Constructor** offers all 65 Goes board presets, additional square, cylindrical and hexagonal boards, and an editable Cleg program. Changes update the board preview. Programs can define functions and compose board constructors and modifiers. Text boards load their fonts from the Boards server. [Bundled font licenses](public/fonts/cleg/) · [Board presets](public/board_presets/)
+**Import game or board** and the terminal `record` command open a standalone `.cleg` file as a Go game with the standard rules and board seed `0`. The **Board Constructor** offers all 65 Goes board presets, additional square, cylindrical and hexagonal boards, and an editable Cleg program. Changes update the board preview. Programs can define functions and compose board constructors and modifiers. Text boards load their fonts from the Boards server. [Bundled font licenses](public/fonts/cleg/) · [Board presets](public/board_presets/)
 
 Each **New game** setup for Go, Quantum Go, or Dots and Boxes draws a fresh 32-bit board seed. The preview and the game use the same seed for construction and optional shape selection. Boards saves the resolved graph and, for Dots and Boxes, the selected boundaries for replay. A saved Go game also requires the `cleg` object with its source and seed. Reopening the game uses the saved graph without drawing a new board.
-
-The command-line importer writes a Boards record with resolved vertices and edges. Standalone Cleg files use seed `0`. Goes records use the recorded `boardSeed`, and replay of a randomized finished game requires that seed.
-
-```sh
-npm run import:goes -- board.cleg board.json
-npm run import:goes -- finished-game.json boards-game.json
-```
 
 Cleg programs can also use the Boards constructors `torusB(w, h)` and `hexGridB(w, h)`.
 

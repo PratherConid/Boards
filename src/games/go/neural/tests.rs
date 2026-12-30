@@ -16,6 +16,8 @@ fn single_color_matcher() -> Value {
         .unwrap()["gameConfigMatcher"]
         .take();
     m["board"] = json!({"cleg":["rectB(randInt(3,6), randInt(3,6));"]});
+    // These tests supply model metadata, whose scoring is already compiled.
+    m["rules"]["scoring"] = json!(crate::go::Scoring::area(2));
     m["rules"]["komi"][1] = json!({"kind":"range","min":0,"max":0.5});
     m
 }

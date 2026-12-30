@@ -1,9 +1,9 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 import { compileClegBoard } from "../src/core/cleg/index.js";
-import { restoreGame } from "../src/games/catalog.js";
-import { convertGoes } from "../src/games/go/goes-record.js";
-import { readMatchFile } from "../src/match/files.js";
+import { goBoard, standardGoOptions } from "../src/games/go/config.js";
+import { readMatchFile, writeMatchFile } from "../src/match/files.js";
+import { MatchSession } from "../src/match/session.js";
 import { withNodeClegFonts } from "../src/terminal/cleg-files.js";
 import { clegReference } from "../src/web/cleg-reference/index.js";
 import type { ReferencePage } from "../src/web/reference.js";
@@ -35,19 +35,19 @@ test("Cleg functions, loops, and modifiers build the graph used by a Go match", 
   assert.deepEqual(match.game.info.board.edges, board.edges);
   assert.equal(compileClegBoard("torusB(4, 4);").edges.length, 32);
   assert.equal(compileClegBoard("hexGridB(3, 3);").edges.length, 16);
+  assert.equal(compileClegBoard("gtsqB(2, 2, 2);").vertices.length, 12);
+  assert.equal(compileClegBoard("rectdB(5, 5, 2);").edges.length, 48);
+  const twisted = compileClegBoard("twsqB(2, 2, 2);");
+  assert.deepEqual([twisted.vertices.length, twisted.edges.length], [16, 20]);
 });
 
-test("a finished Goes record uses its board seed and preserves move vertex IDs", () => {
-  const boardDescr = "rectB(randInt(3, 13), 3);";
-  const preset = { boardDescr, numPlayers: 2, numStones: 2,
-    turnList: [{ player: 1, stones: [1, 0] }, { player: 2, stones: [0, 1] }] };
-  const moves = [{ pos: 1, stone: 1 }];
-  const saved = convertGoes({ config: { ...preset, boardSeed: 314 }, moves }, "Seeded game");
-  const restored = restoreGame(saved);
-  assert.deepEqual(restored.info.board.vertices, compileClegBoard(boardDescr, 314).vertices);
-  assert.equal(restored.view(saved.head).pieces[1]?.color, 0);
-  assert.throws(() => convertGoes({ config: preset, moves }, "Missing seed"), /needs a board seed/);
-  assert.doesNotThrow(() => convertGoes({ config: { ...preset, boardDescr: "rectB(3, 3);" }, moves }, "Fixed board"));
+test("Boards JSON preserves a random Cleg board, its seed and move vertex IDs", () => {
+  const rules = { ...standardGoOptions(), ...goBoard("rectB(randInt(3, 13), 3);", 314) };
+  const played = new MatchSession({ game: "go", rules }, "Seeded game");
+  played.submit(0, [1, played.game.actions(0).finish]);
+  const restored = readMatchFile("go.json", writeMatchFile("go.json", played));
+  assert.deepEqual(restored.config, played.config);
+  assert.equal(restored.game.view(restored.head).pieces[1]?.color, 0);
 });
 
 test("Cleg accepts large lattices and bounds program execution", () => {

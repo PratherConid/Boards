@@ -7,7 +7,7 @@ use bounds::MoveBounds;
 use super::{
     config::{Counts, Ko, Rules, Turn},
     neural,
-    scoring::Scoring,
+    scoring::{Scoring, ScoringMethod, ScoringSpec},
 };
 use crate::{
     ai::{
@@ -23,6 +23,7 @@ use serde_json::Value;
 use std::convert::Infallible;
 
 impl Literal for Ko {}
+impl Literal for ScoringMethod {}
 
 pub(super) type Ids = GeneratedVec<Generator<u64>>;
 pub(super) type Points = GeneratedVec<Generator<f64>>;
@@ -40,7 +41,7 @@ pub(super) struct RuleGenerator {
     pub counts: Counts,
     pub stones: GeneratedVec<Generator<String>>,
     pub turns: GeneratedVec<Generator<TurnGenerator>>,
-    pub scoring: GeneratedVec<Generator<ScoringGenerator>>,
+    pub scoring: Generator<ScoringGenerator>,
     pub player_limits: GeneratedVec<GeneratedVec<Limit>>,
     pub global_limits: GeneratedVec<Limit>,
     pub setup: Ids,
@@ -54,15 +55,35 @@ pub(super) struct RuleGenerator {
     pub move_bounds: Generator<MoveBounds>,
 }
 
+pub(super) type ScoringGenerator = ScoringSpec<
+    Generator<ScoringMethod>,
+    GeneratedVec<GeneratedVec<Generator<bool>>>,
+    GeneratedVec<Generator<ColorScoringGenerator>>,
+>;
+
+impl Resolve for ScoringGenerator {
+    type Output = Vec<Scoring>;
+    type Range = Infallible;
+
+    fn resolve(&self, draw: &mut Draw<'_>) -> Vec<Scoring> {
+        match self {
+            Self::Preset { method, owners } => draw
+                .field("method", method)
+                .table(&draw.field("owners", owners)),
+            Self::Custom { colors } => draw.field("colors", colors),
+        }
+    }
+}
+
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ScoringGenerator {
+pub(super) struct ColorScoringGenerator {
     pub territory: Points,
     pub stones: Points,
     pub captures: GeneratedVec<Points>,
 }
 
-impl Resolve for ScoringGenerator {
+impl Resolve for ColorScoringGenerator {
     type Output = Scoring;
     type Range = Infallible;
 

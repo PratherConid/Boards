@@ -85,7 +85,7 @@ impl VertexLayout {
                 };
                 row[offset + channel] = 1.;
                 if offset == 0 && color == 0 {
-                    // Goes assigns zero liberties to an empty site. All ramps start at one.
+                    // Empty sites have zero liberties, so all ramps start at one.
                     row[self.liberty.clone()].fill(1.);
                 }
             }

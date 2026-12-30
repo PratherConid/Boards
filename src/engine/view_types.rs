@@ -52,6 +52,8 @@ pub fn view_types() -> String {
     declarations.visit::<crate::ai::Puct>();
     let play_puct = serde_json::to_string(&crate::ai::Puct::PLAY).unwrap();
     declarations.visit::<crate::go::GoSearchUtility>();
+    declarations.visit::<crate::go::GoScoringRequest>();
+    declarations.visit::<crate::go::Scoring>();
     let go_search = serde_json::to_string(&crate::go::GoSearchUtility::default()).unwrap();
     let go_profiles = crate::go::protocol_profiles();
     let names = serde_json::to_string(&crate::chess::NAMES[1..]).unwrap();

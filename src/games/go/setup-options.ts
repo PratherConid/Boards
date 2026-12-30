@@ -38,7 +38,7 @@ export function addGoStone(options: GoOptions, color: string): GoOptions {
   checkGoSeatCount(options.seatCount, options.stones.length + 1);
   return {
     ...options, stones: [...options.stones, color],
-    scoring: [...options.scoring, areaScoring(options.seatCount, [])],
+    scoring: [...options.scoring, areaScoring(Array<boolean>(options.seatCount).fill(false))],
     globalLimits: options.globalLimits && [...options.globalLimits, null],
     playerLimits: options.playerLimits && [...options.playerLimits, Array<number | null>(options.seatCount).fill(null)],
   };

@@ -28,8 +28,7 @@ impl Totals {
         self.training - before
     }
 
-    /// Goes' desired_window_rows. Only network-guided rows can grow the
-    /// window past minRows.
+    /// Only network-guided rows can grow the window past minRows.
     pub fn window_rows(self, cfg: &Training) -> Result<usize> {
         let min = cfg.min_rows;
         let usable = self.training - self.uniform + self.uniform.min(min);
@@ -68,7 +67,7 @@ fn replay_growth_uses_cumulative_network_rows() -> Result<()> {
     assert_eq!(window(2047, 0)?, 0);
     assert_eq!(window(2048, 0)?, 2048);
     assert_eq!(window(20_000, 0)?, 2048);
-    // Goes' default taper, including a warm start with no uniform examples.
+    // Default taper, including a warm start with no uniform examples.
     for (network, expected) in [(10_000, 5919), (100_000, 34120), (1_000_000, 193896)] {
         assert_eq!(window(20_000, network)?, expected);
         assert_eq!(window(0, network + 2048)?, expected);

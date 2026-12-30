@@ -79,6 +79,14 @@ export type ColorCount = {
     readonly stones: number;
     readonly territory: number;
 };
+export type ColorScoring = {
+    readonly territory: ReadonlyArray<number>;
+    readonly stones: ReadonlyArray<number>;
+    /**
+     * Rows select the capturing seat. Columns select the seat receiving points.
+     */
+    readonly captures: ReadonlyArray<ReadonlyArray<number>>;
+};
 export type DotsView = {
     readonly edgeColors: ReadonlyArray<number | null>;
     readonly faces: ReadonlyArray<ClaimedFace>;
@@ -125,6 +133,15 @@ export type GoMetadata = {
     } | {
         readonly Err: string;
     };
+};
+export type GoScoringMethod = "area" | "territory" | "stone" | "territoryonly" | "captureonly";
+export type GoScoringRequest = {
+    readonly method: GoScoringMethod;
+    readonly seatCount: number;
+    /**
+     * Indexed by stone color, then seat.
+     */
+    readonly owners: ReadonlyArray<ReadonlyArray<boolean>>;
 };
 export type GoScoringView = {
     /**

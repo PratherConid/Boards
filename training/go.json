@@ -40,30 +40,13 @@
       "weights": [1, 1, 1]
     },
     "scoring": {
-      "kind": "weightedChoice",
-      "values": [
-        [
-          { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-          { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-        ],
-        [
-          { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
-          { "territory": [0, 1], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
-        ],
-        [
-          { "territory": [0, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-          { "territory": [0, 0], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-        ],
-        [
-          { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
-          { "territory": [0, 1], "stones": [0, 0], "captures": [[0, 0], [0, 0]] }
-        ],
-        [
-          { "territory": [0, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
-          { "territory": [0, 0], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
-        ]
-      ],
-      "weights": [1, 1, 1, 1, 1]
+      "type": "preset",
+      "owners": [[true, false], [false, true]],
+      "method": {
+        "kind": "weightedChoice",
+        "values": ["area", "territory", "stone", "territoryonly", "captureonly"],
+        "weights": [1, 1, 1, 1, 1]
+      }
     },
     "allowSuicide": {
       "kind": "weightedChoice",

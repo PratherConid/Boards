@@ -1,8 +1,9 @@
 import type { EmbeddedGraph, GraphDefinition } from "../../core/board.js";
 import { compileClegBoard } from "../../core/cleg/index.js";
-import { goProfiles, type ExternalScoring, type KoRule } from "../../core/views.generated.js";
+import { goProfiles, type ColorScoring, type ExternalScoring, type KoRule } from "../../core/views.generated.js";
+import { colorScoring } from "./scoring.js";
 
-export type { ExternalScoring, KoRule };
+export type { ColorScoring, ExternalScoring, KoRule };
 
 export const goBoardDefaults = { preset: "rect_9_9", source: "rectB(9, 9);" } as const;
 export const goStonePalette = [
@@ -15,13 +16,6 @@ export interface GoTurn {
   readonly stones: readonly number[];
   readonly protected?: readonly number[];
   readonly friendly?: readonly number[];
-}
-
-export interface ColorScoring {
-  readonly territory: readonly number[];
-  readonly stones: readonly number[];
-  /** Rows select the capturing seat. Columns select the seat receiving points. */
-  readonly captures: readonly (readonly number[])[];
 }
 
 export interface GoConfig {
@@ -43,6 +37,7 @@ export interface GoConfig {
 }
 
 export type GoOptions = Omit<GoConfig, "board" | "cleg">;
+export type GoRuleSettings = Omit<GoOptions, "scoring">;
 
 export interface GoGameConfig {
   readonly game: "go";
@@ -59,9 +54,8 @@ export interface GoDefinition {
   };
 }
 
-export function areaScoring(seats: number, beneficiaries: readonly number[]): ColorScoring {
-  const weights = Array.from({ length: seats }, (_, seat) => Number(beneficiaries.includes(seat)));
-  return { territory: weights, stones: weights, captures: weights.map(() => Array<number>(seats).fill(0)) };
+export function areaScoring(owners: readonly boolean[]): ColorScoring {
+  return colorScoring("area", owners);
 }
 
 export const standardScoring: Readonly<Record<ExternalScoring, readonly ColorScoring[]>> = goProfiles.scoring;
@@ -70,14 +64,18 @@ export function isExternalScoring(value: unknown): value is ExternalScoring {
   return typeof value === "string" && Object.hasOwn(standardScoring, value);
 }
 
-export function standardGoOptions(): GoOptions {
+export function standardGoSettings(): GoRuleSettings {
   return {
     seatCount: 2,
     stones: goStonePalette.slice(0, 2),
-    scoring: standardScoring.area,
     turns: [{ player: 0, stones: [1] }, { player: 1, stones: [2] }],
     komi: [0, 7.5],
+    koRule: "situational",
   };
+}
+
+export function standardGoOptions(): GoOptions {
+  return { ...standardGoSettings(), scoring: standardScoring.area };
 }
 
 export function goBoard(source: string, seed: number | null = 0) {

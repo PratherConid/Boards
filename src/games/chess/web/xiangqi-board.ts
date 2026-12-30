@@ -10,8 +10,8 @@ export function chessRectangle({ metadata }: BoardInfo) {
   return metadata && "rectangle" in metadata ? metadata.rectangle : undefined;
 }
 
-/** The lines are ink on the playing surface. Picking goes through them to
- * the half-cell on either side of each intersection, including the river. */
+/** Picking ignores the painted lines and covers half a cell on either side
+ * of each intersection, including the river. */
 export function xiangqiBoard(info: BoardInfo): BoardBase {
   const rectangle = chessRectangle(info);
   if (!rectangle) throw new Error("Xiangqi display requires a rectangular grid.");

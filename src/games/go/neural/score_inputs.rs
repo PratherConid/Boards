@@ -115,7 +115,7 @@ impl ScoreInputs {
     /// Only coefficients included in the input must fit a neural float.
     #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
     pub fn check_source(&self, rules: &crate::go::generator::RuleGenerator) -> Result<()> {
-        use crate::go::generator::Points;
+        use crate::go::generator::{Points, ScoringGenerator};
         for weight in &self.weights {
             if !weight.present(rules.counts) {
                 continue;
@@ -130,6 +130,12 @@ impl ScoreInputs {
                 .scoring
                 .alternatives()
                 .iter()
+                // Presets only produce coefficients in [0, 1].
+                .filter_map(|scoring| match scoring {
+                    ScoringGenerator::Preset { .. } => None,
+                    ScoringGenerator::Custom { colors } => Some(colors.alternatives()),
+                })
+                .flatten()
                 .flat_map(|table| table[weight.color].alternatives());
             for coefficients in choices {
                 let valid = match weight.term {

@@ -21,7 +21,7 @@ impl Default for Puct {
 }
 
 impl Puct {
-    /// Goes' SearchParams::server and RootSettings::play.
+    /// Exploration settings for interactive play.
     pub const PLAY: Self = Self {
         coefficient: 1.0,
         log_growth_coeff: 0.45,
@@ -92,7 +92,7 @@ impl Puct {
 }
 
 #[test]
-fn goes_exploration_and_first_play_urgency() {
+fn exploration_and_first_play_urgency() {
     let play = Puct::PLAY;
     assert_eq!(play.scale(0), 0.1);
     let at_base = (1. + 0.45 * std::f64::consts::LN_2) * 500.01_f64.sqrt();

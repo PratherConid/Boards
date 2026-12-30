@@ -1,5 +1,14 @@
 #go-turns > details { background: var(--paper); border-radius: 7px; padding: 6px 8px; }
 #go-turns .rule-fields, #go-turns .inline-actions, #go-add-turn { margin-top: 6px; }
+#go-stone-editor { min-width: 0; }
+#go-scoring-generator { min-width: 0; border: 1px solid var(--divider); border-radius: 7px; padding: 6px 10px; }
+#go-scoring-generator summary { cursor: pointer; }
+#go-scoring-generator .panel-note { margin: 4px 0 8px; }
+#go-scoring-generator .inline-actions { align-items: center; }
+#go-owners { margin-top: 6px; }
+#go-owners td { padding: 0; }
+#go-owners label { place-items: center; margin: 0; min-height: 36px; cursor: pointer; }
+#go-owners input { width: 1.1rem; height: 1.1rem; cursor: pointer; }
 #go-stones { display: grid; gap: 7px; margin: 8px 0; }
 #go-stones > fieldset { min-width: 0; border: 1px solid var(--divider); border-radius: 7px; }
 #go-stones input[type="color"] { flex: 1; min-width: 52px; padding: 3px; }

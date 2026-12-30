@@ -238,6 +238,8 @@ dialog::backdrop { background: #2638317a; }
 .dialog-grid details { margin-top: 7px; }
 .dialog-grid details label { margin-top: 5px; }
 #setup-form label { min-width: 0; grid-template-columns: minmax(0, 1fr); }
+.setup-basics { grid-template-columns: minmax(min(10rem, 55%), 1fr) minmax(0, 1fr); }
+.setup-basics label { grid-template-rows: auto 1fr; }
 .game-setup-fields, .game-setup-fields > fieldset { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
 .game-setup-fields > fieldset > legend { padding: 0 0 6px; font-size: .9rem; font-weight: 650; }
 .shape-selector textarea, .move-programs textarea { width: 100%; }

@@ -240,7 +240,7 @@ impl Node {
                 mass += f64::from(edge.prior);
             }
         }
-        // Like Goes, include the node's own evaluation exactly once in the
+        // Include the node's own evaluation exactly once in the
         // FPU mean. A fresh root or draft may never have been a search leaf.
         let mut mean = f64::from(self.estimate.utilities[actor]);
         if self.visits == visits {

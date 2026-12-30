@@ -1,7 +1,6 @@
-import { gameRecordHeader, openGame, type SavedGame } from "../catalog.js";
+import { gameRecordHeader, openGame } from "../catalog.js";
 import type { RecordFormat } from "../record-format.js";
 import { goBoard, standardGoOptions } from "./config.js";
-import { convertGoes, goesData } from "./goes-record.js";
 import { importSgf } from "./sgf.js";
 import { canExportSgf, exportSgf } from "./sgf-export.js";
 
@@ -20,7 +19,3 @@ export const sgfFormat: RecordFormat = {
   read: importSgf,
   export: { label: "Export SGF", canWrite: canExportSgf, write: exportSgf },
 };
-
-export function tryReadGoesRecord(value: unknown, title: string): SavedGame | undefined {
-  return goesData(value) ? convertGoes(value, title) : undefined;
-}

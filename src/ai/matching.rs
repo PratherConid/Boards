@@ -1,14 +1,26 @@
 //! Shared predicates for individual fields. Games choose the field types,
 //! validate their domains and decide which comparisons make sense.
 use crate::Result;
-use serde::{Deserialize, Serialize};
+use serde::{de::Error, Deserialize, Deserializer, Serialize};
+use serde_json::Value;
+
+/// Only objects with an explicit kind are predicates. Serde's internally
+/// tagged enums also accept positional tags, so deriving directly on a
+/// predicate with a literal fallback can turn the list [0] into a wildcard.
+#[derive(Deserialize)]
+#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+enum Predicate<T, N> {
+    Any {},
+    OneOf { values: Vec<T> },
+    Range { min: Option<N>, max: Option<N> },
+}
 
 /// A list can be unrestricted, one row of predicates, or a choice of
 /// complete rows. The predicates at each index can be choices themselves.
 pub type ChoiceVec<T> = Choice<Vec<T>>;
 
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Choice<T> {
     Any {},
     OneOf {
@@ -16,6 +28,22 @@ pub enum Choice<T> {
     },
     #[serde(untagged)]
     Single(T),
+}
+
+impl<'de, T: Deserialize<'de>> Deserialize<'de> for Choice<T> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let value = Value::deserialize(d)?;
+        if value.get("kind").is_none() {
+            return T::deserialize(value)
+                .map(Self::Single)
+                .map_err(D::Error::custom);
+        }
+        match Predicate::<T, Value>::deserialize(value).map_err(D::Error::custom)? {
+            Predicate::Any {} => Ok(Self::Any {}),
+            Predicate::OneOf { values } => Ok(Self::OneOf { values }),
+            Predicate::Range { .. } => Err(D::Error::custom("Only numbers can match a range.")),
+        }
+    }
 }
 
 impl<T> Choice<T> {
@@ -82,8 +110,8 @@ impl<T> ChoiceVec<T> {
 
 /// V is the value accepted in an explicit list. It can be Option<N> for a
 /// nullable limit. A range always compares numbers, so it never admits null.
-#[derive(Clone, Serialize, Deserialize)]
-#[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
+#[derive(Clone, Serialize)]
+#[serde(tag = "kind", rename_all = "camelCase")]
 pub enum Number<N, V = N> {
     Any {},
     OneOf {
@@ -97,6 +125,22 @@ pub enum Number<N, V = N> {
     },
     #[serde(untagged)]
     Exact(V),
+}
+
+impl<'de, N: Deserialize<'de>, V: Deserialize<'de>> Deserialize<'de> for Number<N, V> {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> std::result::Result<Self, D::Error> {
+        let value = Value::deserialize(d)?;
+        if value.get("kind").is_none() {
+            return V::deserialize(value)
+                .map(Self::Exact)
+                .map_err(D::Error::custom);
+        }
+        match Predicate::deserialize(value).map_err(D::Error::custom)? {
+            Predicate::Any {} => Ok(Self::Any {}),
+            Predicate::OneOf { values } => Ok(Self::OneOf { values }),
+            Predicate::Range { min, max } => Ok(Self::Range { min, max }),
+        }
+    }
 }
 
 impl<N: Copy + PartialOrd, V: Copy + PartialEq + Into<Option<N>>> Number<N, V> {
@@ -130,4 +174,12 @@ impl<N: Copy + PartialOrd, V: Copy + PartialEq + Into<Option<N>>> Number<N, V> {
         }
         Ok(())
     }
+}
+
+#[test]
+fn singleton_zero_is_a_literal_numeric_row() {
+    let row: ChoiceVec<Number<u64>> = serde_json::from_str("[0]").unwrap();
+    assert!(row.matches_vec(&[0], |n, &x| n.matches(x)));
+    assert!(!row.matches_vec(&[1], |n, &x| n.matches(x)));
+    assert!(serde_json::from_str::<Number<u64>>("[0]").is_err());
 }

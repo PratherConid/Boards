@@ -71,16 +71,7 @@ impl Counts {
     }
 
     pub fn validate(self) -> Result<()> {
-        if self.seats == 0 {
-            return Err("Go seat count must be a positive integer.".into());
-        }
-        if self.colors == 0 {
-            return Err("Go needs at least one stone color.".into());
-        }
-        // Capture coefficients require a seat-by-seat matrix per color.
-        if self.seats > 1_000_000 / self.seats / self.colors {
-            return Err("Too many seat and stone combinations.".into());
-        }
+        Scoring::validate_dimensions(self.seats, self.colors)?;
         if self.turns == 0 {
             return Err("Set up at least one turn.".into());
         }

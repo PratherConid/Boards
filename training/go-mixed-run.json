@@ -10,7 +10,7 @@
       },
       "rules": {
         "kind": "weightedChoice",
-        "weights": [1, 1],
+        "weights": [1, 1, 1],
         "values": [
           {
             "seatCount": 2,
@@ -26,30 +26,13 @@
               "weights": [1, 1, 1]
             },
             "scoring": {
-              "kind": "weightedChoice",
-              "values": [
-                [
-                  { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-                  { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-                ],
-                [
-                  { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
-                  { "territory": [0, 1], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
-                ],
-                [
-                  { "territory": [0, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-                  { "territory": [0, 0], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-                ],
-                [
-                  { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
-                  { "territory": [0, 1], "stones": [0, 0], "captures": [[0, 0], [0, 0]] }
-                ],
-                [
-                  { "territory": [0, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
-                  { "territory": [0, 0], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
-                ]
-              ],
-              "weights": [1, 1, 1, 1, 1]
+              "type": "preset",
+              "owners": [[true, false], [false, true]],
+              "method": {
+                "kind": "weightedChoice",
+                "values": ["area", "territory", "stone", "territoryonly", "captureonly"],
+                "weights": [1, 1, 1, 1, 1]
+              }
             },
             "allowSuicide": { "kind": "weightedChoice", "values": [false, true], "weights": [1, 1] }
           },
@@ -72,40 +55,42 @@
               "weights": [1, 1, 1]
             },
             "scoring": {
+              "type": "preset",
+              "owners": [[true, false], [false, true], [true, false], [false, true]],
+              "method": {
+                "kind": "weightedChoice",
+                "values": ["area", "territory", "stone", "territoryonly", "captureonly"],
+                "weights": [1, 1, 1, 1, 1]
+              }
+            },
+            "allowSuicide": { "kind": "weightedChoice", "values": [false, true], "weights": [1, 1] }
+          },
+          {
+            "seatCount": 2,
+            "colorCount": 4,
+            "turnCount": 4,
+            "moveBounds": { "plyBoundByNumNode": { "kind": "uniform", "min": 4, "max": 6 } },
+            "stones": ["#282929", "#f9f5e8", "#438670", "#dab052"],
+            "turns": [
+              { "player": 0, "stones": [1] },
+              { "player": 0, "stones": [2] },
+              { "player": 1, "stones": [3] },
+              { "player": 1, "stones": [4] }
+            ],
+            "komi": [{ "kind": "uniform", "min": 0, "max": 10 }, { "kind": "uniform", "min": 0, "max": 10 }],
+            "koRule": {
               "kind": "weightedChoice",
-              "values": [
-                [
-                  { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-                  { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] },
-                  { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-                  { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-                ],
-                [
-                  { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
-                  { "territory": [0, 1], "stones": [0, 0], "captures": [[1, 0], [1, 0]] },
-                  { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
-                  { "territory": [0, 1], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
-                ],
-                [
-                  { "territory": [0, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-                  { "territory": [0, 0], "stones": [0, 1], "captures": [[0, 0], [0, 0]] },
-                  { "territory": [0, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-                  { "territory": [0, 0], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-                ],
-                [
-                  { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
-                  { "territory": [0, 1], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
-                  { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
-                  { "territory": [0, 1], "stones": [0, 0], "captures": [[0, 0], [0, 0]] }
-                ],
-                [
-                  { "territory": [0, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
-                  { "territory": [0, 0], "stones": [0, 0], "captures": [[1, 0], [1, 0]] },
-                  { "territory": [0, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
-                  { "territory": [0, 0], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
-                ]
-              ],
-              "weights": [1, 1, 1, 1, 1]
+              "values": ["simple", "positional", "situational"],
+              "weights": [1, 1, 1]
+            },
+            "scoring": {
+              "type": "preset",
+              "owners": [[true, false], [true, false], [false, true], [false, true]],
+              "method": {
+                "kind": "weightedChoice",
+                "values": ["area", "territory", "stone", "territoryonly", "captureonly"],
+                "weights": [1, 1, 1, 1, 1]
+              }
             },
             "allowSuicide": { "kind": "weightedChoice", "values": [false, true], "weights": [1, 1] }
           }
@@ -142,29 +127,9 @@
           "stones": { "kind": "any" },
           "turns": [{ "player": 0, "stones": [1] }, { "player": 1, "stones": [2] }],
           "scoring": {
-            "kind": "oneOf",
-            "values": [
-              [
-                { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-                { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-              ],
-              [
-                { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
-                { "territory": [0, 1], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
-              ],
-              [
-                { "territory": [0, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-                { "territory": [0, 0], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-              ],
-              [
-                { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
-                { "territory": [0, 1], "stones": [0, 0], "captures": [[0, 0], [0, 0]] }
-              ],
-              [
-                { "territory": [0, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
-                { "territory": [0, 0], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
-              ]
-            ]
+            "type": "preset",
+            "owners": [[true, false], [false, true]],
+            "method": { "kind": "oneOf", "values": ["area", "territory", "stone", "territoryonly", "captureonly"] }
           },
           "komi": [{ "kind": "range", "min": 0, "max": 10 }, { "kind": "range", "min": 0, "max": 10 }],
           "playerLimits": [[null, null], [null, null]],
@@ -187,39 +152,34 @@
             { "player": 1, "stones": [4] }
           ],
           "scoring": {
-            "kind": "oneOf",
-            "values": [
-              [
-                { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-                { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] },
-                { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-                { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-              ],
-              [
-                { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
-                { "territory": [0, 1], "stones": [0, 0], "captures": [[1, 0], [1, 0]] },
-                { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
-                { "territory": [0, 1], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
-              ],
-              [
-                { "territory": [0, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-                { "territory": [0, 0], "stones": [0, 1], "captures": [[0, 0], [0, 0]] },
-                { "territory": [0, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-                { "territory": [0, 0], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-              ],
-              [
-                { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
-                { "territory": [0, 1], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
-                { "territory": [1, 0], "stones": [0, 0], "captures": [[0, 0], [0, 0]] },
-                { "territory": [0, 1], "stones": [0, 0], "captures": [[0, 0], [0, 0]] }
-              ],
-              [
-                { "territory": [0, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
-                { "territory": [0, 0], "stones": [0, 0], "captures": [[1, 0], [1, 0]] },
-                { "territory": [0, 0], "stones": [0, 0], "captures": [[0, 1], [0, 1]] },
-                { "territory": [0, 0], "stones": [0, 0], "captures": [[1, 0], [1, 0]] }
-              ]
-            ]
+            "type": "preset",
+            "owners": [[true, false], [false, true], [true, false], [false, true]],
+            "method": { "kind": "oneOf", "values": ["area", "territory", "stone", "territoryonly", "captureonly"] }
+          },
+          "komi": [{ "kind": "range", "min": 0, "max": 10 }, { "kind": "range", "min": 0, "max": 10 }],
+          "playerLimits": [[null, null], [null, null], [null, null], [null, null]],
+          "globalLimits": [null, null, null, null],
+          "koRule": { "kind": "oneOf", "values": ["simple", "positional", "situational"] },
+          "forcedPassOnly": false,
+          "allowSuicide": { "kind": "oneOf", "values": [false, true] },
+          "maxPlies": { "kind": "any" },
+          "setup": { "kind": "any" }
+        },
+        {
+          "seatCount": 2,
+          "colorCount": 4,
+          "turnCount": 4,
+          "stones": { "kind": "any" },
+          "turns": [
+            { "player": 0, "stones": [1] },
+            { "player": 0, "stones": [2] },
+            { "player": 1, "stones": [3] },
+            { "player": 1, "stones": [4] }
+          ],
+          "scoring": {
+            "type": "preset",
+            "owners": [[true, false], [true, false], [false, true], [false, true]],
+            "method": { "kind": "oneOf", "values": ["area", "territory", "stone", "territoryonly", "captureonly"] }
           },
           "komi": [{ "kind": "range", "min": 0, "max": 10 }, { "kind": "range", "min": 0, "max": 10 }],
           "playerLimits": [[null, null], [null, null], [null, null], [null, null]],
@@ -237,6 +197,7 @@
   "utility": { "punishEarlyResign": false, "scoreUtilityMultiplier": 1 },
   "encoderOptions": {
     "colorExists": [false, false, true, false],
+    "turns": [null, { "player": [true, false] }, null, null],
     "scoring": [
       { "territory": [true, false], "stones": [true, false], "captures": [null, [false, true]] },
       null,

@@ -1,4 +1,5 @@
 import { readModel } from "#engine";
+import { readReply } from "../engine/transport.js";
 import type { Checkpoint } from "./types.js";
 
 /** The same native or WASM reader checks the ONNX interface and hashes the
@@ -6,7 +7,6 @@ import type { Checkpoint } from "./types.js";
 export function readCheckpoint(bytes: Uint8Array, filename: string): Checkpoint {
   const name = filename.replace(/\.onnx$/i, "").trim();
   if (!name || !/\.onnx$/i.test(filename)) throw new Error("Choose a named Boards ONNX model.");
-  const result = JSON.parse(readModel(bytes)) as { Ok: Omit<Checkpoint, "bytes" | "name"> } | { Err: string };
-  if ("Err" in result) throw new Error(result.Err);
-  return { ...result.Ok, bytes, name };
+  const result = readReply<Omit<Checkpoint, "bytes" | "name">>(readModel(bytes));
+  return { ...result, bytes, name };
 }

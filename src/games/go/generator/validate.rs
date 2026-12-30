@@ -1,7 +1,8 @@
 //! Check every declared branch without generating games or visiting the
 //! Cartesian product of unrelated rules.
 use super::{
-    Counts, Generator, Ids, Limit, Points, Result, RuleGenerator, Rules, ScoringGenerator, Value,
+    ColorScoringGenerator, Counts, Generator, Ids, Limit, Points, Result, RuleGenerator, Rules,
+    ScoringGenerator, Value,
 };
 use crate::go::config::{check_colors, valid_komi, MAX_LIMIT};
 
@@ -43,7 +44,7 @@ fn points(input: &Points, seats: usize, field: &str, valid: fn(f64) -> bool) -> 
     Ok(())
 }
 
-impl ScoringGenerator {
+impl ColorScoringGenerator {
     fn validate(&self, seats: usize) -> Result<()> {
         points(&self.territory, seats, "scoring.territory", f64::is_finite)?;
         points(&self.stones, seats, "scoring.stones", f64::is_finite)?;
@@ -104,10 +105,24 @@ impl RuleGenerator {
                 ids(&turn.friendly, 1, colors as u64, "friendly stones")?;
             }
         }
-        for colors_scoring in self.scoring.alternatives() {
-            length(colors_scoring, colors, "scoring")?;
-            for weights in colors_scoring.iter().flat_map(Generator::alternatives) {
-                weights.validate(seats)?;
+        for scoring in self.scoring.alternatives() {
+            match scoring {
+                ScoringGenerator::Preset { owners, .. } => {
+                    for table in owners.alternatives() {
+                        length(table, colors, "scoring.owners")?;
+                        for row in table.iter().flat_map(Generator::alternatives) {
+                            length(row, seats, "scoring.owners row")?;
+                        }
+                    }
+                }
+                ScoringGenerator::Custom { colors: tables } => {
+                    for table in tables.alternatives() {
+                        length(table, colors, "scoring.colors")?;
+                        for weights in table.iter().flat_map(Generator::alternatives) {
+                            weights.validate(seats)?;
+                        }
+                    }
+                }
             }
         }
         for matrix in self.player_limits.alternatives() {

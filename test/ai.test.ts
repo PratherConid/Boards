@@ -29,6 +29,7 @@ test("checkpoint choices depend on the declared Cleg program across different bo
   };
   const small = start(0), large = start(1);
   const { encoder, gameConfigMatcher } = JSON.parse(readFileSync("training/go-run.json", "utf8"));
+  gameConfigMatcher.rules.scoring = standardGoOptions().scoring;
   const target = (...cleg: string[]) => ({ game: "go", rulesRevision: small.game.info.version, encoder,
     gameConfigMatcher: { rules: gameConfigMatcher.rules, board: { cleg } } });
   const graph = { name: "Graph", id: "graph", target: target(source) };

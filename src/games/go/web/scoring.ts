@@ -8,31 +8,42 @@ type Change = (row: Row, seat: number, points: number) => void;
  * and keep the inputs when the section is closed and reopened. */
 export function scoringSection(color: number, weights: ColorScoring, editor?: { change: Change; limits: HTMLElement }) {
   const section = disclosure(editor ? "Scoring and limits" : "Scoring");
-  section.ontoggle = () => {
-    if (!section.open) return;
-    const table = scoringTable(color, weights, editor?.change);
-    if (editor) {
+  let table: HTMLElement | undefined;
+  function render() {
+    const next = scoringTable(color, weights, editor?.change);
+    if (table) table.replaceWith(next);
+    else if (editor) {
       const fields = label("div", "", "rule-fields");
-      fields.append(table, editor.limits);
+      fields.append(next, editor.limits);
       section.append(fields);
-    } else section.append(table);
-    section.ontoggle = null;
-  };
-  return section;
+    } else section.append(next);
+    table = next;
+  }
+  section.ontoggle = () => { if (section.open && !table) render(); };
+  function update(next: ColorScoring) {
+    weights = next;
+    if (table) render();
+  }
+  return { section, update };
 }
 
-/** Use the same axes for setup and review. Each column awards points to one seat. */
-function scoringTable(color: number, weights: ColorScoring, change?: Change): HTMLElement {
-  const container = label("div", "", "go-scoring");
+/** Keep seat columns aligned across ownership, scoring setup and review. */
+export function seatTable(title: string, firstColumn: string, seats: number) {
   const table = document.createElement("table");
-  table.setAttribute("aria-label", `Scoring for color ${color + 1}`);
+  table.setAttribute("aria-label", title);
   const header = table.createTHead().insertRow();
-  header.append(label("th", "Points for"));
-  for (let i = 0; i < weights.stones.length; i++) {
+  header.append(label("th", firstColumn));
+  for (let i = 0; i < seats; i++) {
     const th = label("th", `Seat ${i + 1}`);
     th.scope = "col";
     header.append(th);
   }
+  return table;
+}
+
+function scoringTable(color: number, weights: ColorScoring, change?: Change): HTMLElement {
+  const container = label("div", "", "go-scoring");
+  const table = seatTable(`Scoring for color ${color + 1}`, "Points for", weights.stones.length);
   const body = table.createTBody();
   function addRow(name: string, key: Row, values: readonly number[]) {
     const row = body.insertRow();

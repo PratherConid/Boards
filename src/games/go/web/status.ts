@@ -71,7 +71,7 @@ export function goStatus(rules: Rules, seats: readonly string[]) {
       const value = detailRow(stats, `Placed by ${seats[seat]}`);
       return { seat, limit, value };
     });
-    group.append(heading, stats, scoringSection(i, weights));
+    group.append(heading, stats, scoringSection(i, weights).section);
     stoneColors.append(group);
     return { stones, territory, captures, global, limits };
   });

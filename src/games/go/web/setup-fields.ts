@@ -17,6 +17,16 @@ export const fields = `
     </div>
     <details id="go-stone-editor">
       <summary>Stone Colors</summary>
+      <details id="go-scoring-generator" data-setup-draft>
+        <summary>Generate scoring</summary>
+        <label>Scoring rule<select id="go-scoring-method"></select></label>
+        <div id="go-owners" class="go-scoring"></div>
+        <p class="panel-note">Check each color’s owners. Generating or choosing a preset replaces all scoring values.</p>
+        <div class="inline-actions">
+          <button id="go-generate-scoring" type="button">Generate scoring rule</button>
+          <span id="go-scoring-status" class="small-meta" role="status"></span>
+        </div>
+      </details>
       <div id="go-stones"></div>
       <button id="go-add-stone" type="button">Add color</button>
       <p id="go-stone-error" class="error" role="alert"></p>

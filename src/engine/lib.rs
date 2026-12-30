@@ -134,3 +134,12 @@ impl Engine {
 pub fn read_model(bytes: &[u8]) -> String {
     serde_json::to_string(&ai::onnx::read(bytes)).expect("serializable model metadata")
 }
+
+#[cfg_attr(target_arch = "wasm32", wasm_bindgen(js_name=goScoring))]
+#[cfg_attr(not(target_arch = "wasm32"), napi(js_name = "goScoring"))]
+pub fn go_scoring(input: String) -> String {
+    let result = serde_json::from_str::<go::GoScoringRequest>(&input)
+        .map_err(|e| e.to_string())
+        .and_then(go::GoScoringRequest::generate);
+    serde_json::to_string(&result).expect("serializable scoring table")
+}

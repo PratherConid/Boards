@@ -185,7 +185,7 @@ fn initialize<'a>(store: &'a Store, args: &Args, mut session: Session) -> Result
         &pool,
         &cfg.encoder(),
         cfg.grid.as_ref(),
-        cfg.game_config_matcher.take(),
+        runner::MatcherInput::Declaration(cfg.game_config_matcher.take()),
         &cfg.utility,
     )?;
     cfg.utility = model.utility.clone();

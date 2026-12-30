@@ -12,7 +12,6 @@ import { gameRecordHeader, openGame, restoreGame } from "../src/games/catalog.js
 import { dotsDefaults } from "../src/games/dots/board.js";
 import { dotsRules } from "../src/games/dots/rules.js";
 import { gomokuRules } from "../src/games/gomoku/rules.js";
-import { convertGoes } from "../src/games/go/goes-record.js";
 import { hexRules } from "../src/games/hex/rules.js";
 import { othelloRules } from "../src/games/othello/rules.js";
 
@@ -226,21 +225,6 @@ test("Dots and Boxes awards only the faces chosen by a Cleg selector", () => {
   assert.equal(end.scores?.reduce((total, score) => total + score, 0), 1);
   assert.equal(end.game, "dots");
   assert.deepEqual(end.details.faces.map(face => face.vertices), faces);
-});
-
-test("a Goes twisted-square preset and its recorded moves import", () => {
-  const preset = {
-    boardDescr: "twsqB(2, 2, 2);", numPlayers: 2, numStones: 2,
-    turnList: [{ player: 1, stones: [1, 0] }, { player: 2, stones: [0, 1] }],
-  };
-  assert.equal(compileClegBoard("gtsqB(2, 2, 2);").vertices.length, 12);
-  assert.equal(compileClegBoard("rectdB(5, 5, 2);").edges.length, 48);
-  const saved = convertGoes({ config: preset, moves: [{ pos: 0, stone: 1 }], resigns: [[1, [2]]] }, "Sample");
-  const restored = restoreGame(saved);
-  assert.equal(restored.info.board.vertices.length, 16);
-  assert.equal(restored.info.board.edges.length, 20);
-  assert.equal(restored.view(saved.head).pieces[0]?.color, 0);
-  assert.deepEqual(restored.view(saved.head).result?.winners, [0]);
 });
 
 test("Chess without king safety lets bare kings move into attack and win by capture", () => {

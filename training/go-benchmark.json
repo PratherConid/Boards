@@ -18,9 +18,6 @@
     "komi": [0, 0],
     "koRule": "situational",
     "allowSuicide": false,
-    "scoring": [
-      { "territory": [1, 0], "stones": [1, 0], "captures": [[0, 0], [0, 0]] },
-      { "territory": [0, 1], "stones": [0, 1], "captures": [[0, 0], [0, 0]] }
-    ]
+    "scoring": { "type": "preset", "method": "area", "owners": [[true, false], [false, true]] }
   }
 }

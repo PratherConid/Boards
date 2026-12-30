@@ -299,7 +299,7 @@ test("a three-seat Go vote applies concurrent approvals only once", { timeout: 1
   const { data: multi } = await request<OnlineMatchView>("/matches", {
     title: "Three seats", seats: ["host", "open", "open"], listed: true, randomizeSeats: true,
     config: { game: "go", rules: {
-      ...rules, seatCount: 3, scoring: [areaScoring(3, [0]), areaScoring(3, [1])],
+      ...rules, seatCount: 3, scoring: [areaScoring([true, false, false]), areaScoring([false, true, false])],
       turns: [...rules.turns, { player: 2, stones: [1] }], komi: [0, 0, 0],
     } },
   }, host, 201);

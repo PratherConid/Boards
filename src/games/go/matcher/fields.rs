@@ -4,16 +4,17 @@ use crate::go::{config::Turn, scoring::Scoring};
 use serde::{Deserialize, Serialize};
 
 type Points = ChoiceVec<Number<f64>>;
+pub(super) type ScoringTables = ChoiceVec<Choice<ColorScoringMatcher>>;
 
 #[derive(Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
-pub(super) struct ScoringMatcher {
+pub(super) struct ColorScoringMatcher {
     pub territory: Points,
     pub stones: Points,
     pub captures: ChoiceVec<Points>,
 }
 
-impl ScoringMatcher {
+impl ColorScoringMatcher {
     pub fn validate(&mut self, seats: usize) -> Result<()> {
         let points = |row: &mut Points| {
             row.validate_vec("scoring row", seats, |x| {

@@ -1,23 +1,40 @@
-import { areaScoring, goStonePalette, standardGoOptions, standardScoring, type GoOptions } from "./config.js";
+import { goStonePalette, standardGoSettings, type GoRuleSettings } from "./config.js";
 
-const standard = standardGoOptions();
-const twoSeats: GoOptions = { ...standard, komi: [0, 0] };
+export interface GoRulePreset {
+  readonly label: string;
+  readonly rules: GoRuleSettings;
+  /** Indexed by stone color, then seat. Defaults to the identity matrix. */
+  readonly owners?: readonly (readonly boolean[])[];
+}
+
+export function presetOwners({ rules, owners }: GoRulePreset): boolean[][] {
+  if (owners) return owners.map(row => [...row]);
+  return rules.stones.map((_, color) => Array.from({ length: rules.seatCount }, (_, seat) => seat === color));
+}
+
+const standard = standardGoSettings();
+const twoSeats: GoRuleSettings = { ...standard, komi: [0, 0] };
 const [first, second] = twoSeats.turns;
-const threeSeats: GoOptions = {
+const threeSeats: GoRuleSettings = {
   seatCount: 3,
   stones: goStonePalette.slice(0, 3),
-  scoring: [0, 1, 2].map(seat => areaScoring(3, [seat])),
   turns: [first, second, { player: 2, stones: [3] }],
   komi: [0, 0, 0],
 };
-const fourColors: GoOptions = {
-  ...twoSeats,
-  stones: [...twoSeats.stones, goStonePalette[3], goStonePalette[4]],
-  scoring: [...twoSeats.scoring, ...twoSeats.scoring],
-  turns: [first, second, { player: 0, stones: [3] }, { player: 1, stones: [4] }],
-};
 
-function offerAllColors(base: GoOptions): GoOptions {
+function fourColorGo(label: string, players: [number, number, number, number]): GoRulePreset {
+  return {
+    label,
+    owners: players.map(player => [player === 0, player === 1]),
+    rules: {
+      ...twoSeats,
+      stones: [...twoSeats.stones, goStonePalette[3], goStonePalette[4]],
+      turns: players.map((player, index) => ({ player, stones: [index + 1] })),
+    },
+  };
+}
+
+function offerAllColors(base: GoRuleSettings): GoRuleSettings {
   const stones = base.stones.map((_, index) => index + 1);
   return { ...base, turns: base.turns.map(turn => ({ ...turn, stones })) };
 }
@@ -29,21 +46,17 @@ function sabotago(limit: number) {
   };
 }
 
+const fourColors = fourColorGo("Four-color Go", [0, 1, 0, 1]);
 const freeColor = offerAllColors(twoSeats);
-const coin: GoOptions = {
+const coin: GoRuleSettings = {
   ...twoSeats,
   stones: [...twoSeats.stones, "#b78233"],
   turns: twoSeats.turns.map(turn => ({ ...turn, stones: [...turn.stones, 3], protected: [3], friendly: [] })),
   playerLimits: [[null, null], [null, null], [3, 3]],
-  scoring: [...twoSeats.scoring, areaScoring(twoSeats.seatCount, [])],
 };
 
-export const goRulePresets: Readonly<Record<string, { label: string; rules: GoOptions }>> = {
-  standard: { label: "Go (area scoring)", rules: standard },
-  territory: {
-    label: "Go (territory scoring)",
-    rules: { ...standard, komi: [0, 6.5], koRule: "simple", allowSuicide: false, scoring: standardScoring.territory },
-  },
+export const goRulePresets: Readonly<Record<string, GoRulePreset>> = {
+  standard: { label: "Go", rules: standard },
   forced: { label: "Forced-pass-only Go", rules: { ...twoSeats, forcedPassOnly: true } },
   "two-ply": { label: "Two-ply Go", rules: { ...twoSeats, turns: [first, second, second, first] } },
   "asymmetric-two-ply": {
@@ -60,12 +73,14 @@ export const goRulePresets: Readonly<Record<string, { label: string; rules: GoOp
     label: "Three-player Protected Go",
     rules: { ...threeSeats, turns: threeSeats.turns.map(turn => ({ ...turn, protected: turn.stones })) },
   },
-  four: { label: "Four-color Go", rules: fourColors },
+  four: fourColors,
+  "four-two-ply": fourColorGo("Four-color Two-ply Go", [0, 0, 1, 1]),
   "four-protected": {
     label: "Four-color Protected Go",
+    owners: fourColors.owners,
     rules: {
-      ...fourColors,
-      turns: fourColors.turns.map((turn, index, turns) => ({
+      ...fourColors.rules,
+      turns: fourColors.rules.turns.map((turn, index, turns) => ({
         ...turn, protected: [...turns.at(index - 1)!.stones, ...turn.stones],
       })),
     },
