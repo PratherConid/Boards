@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import test from "node:test";
+import { isDeepStrictEqual } from "node:util";
 import { GameTree } from "../src/core/game-tree.js";
 import { option, pass, vertices } from "../src/core/move.js";
 import { gridBoard } from "../src/engine/graph.js";
@@ -232,14 +233,23 @@ function goPreset(name: string, method: ScoringMethod = "area") {
 test("mixed training uses the same stone owners and scoring methods as setup", () => {
   const run = JSON.parse(readFileSync("training/go-mixed-run.json", "utf8"));
   const methods = ["area", "territory", "stone", "territoryonly", "captureonly"];
-  for (const [i, name] of ["standard", "four", "four-two-ply"].entries()) {
-    const owners = presetOwners(goRulePresets[name]);
-    for (const rules of [run.sources.gameConfigGenerator.rules, run.gameConfigMatcher.rules]) {
-      const { scoring } = rules.values[i];
+  const presets = [
+    "standard", "friend", "coin", "sabotago-3", "two-ply", "alt-two-ply",
+    "four", "four-two-ply", "four-alt-two-ply",
+  ];
+  for (const rules of [run.sources.gameConfigGenerator.rules, run.gameConfigMatcher.rules]) {
+    const seen = new Set<string>();
+    for (const { turns, scoring } of rules.values) {
       assert.equal(scoring.type, "preset");
-      assert.deepEqual(scoring.owners, owners);
       assert.deepEqual(scoring.method.values, methods);
+      for (const schedule of Array.isArray(turns) ? [turns] : turns.values) {
+        const name = presets.find(key => isDeepStrictEqual(goRulePresets[key].rules.turns, schedule));
+        assert.ok(name, `Unknown Go turn schedule ${JSON.stringify(schedule)}`);
+        assert.deepEqual(scoring.owners, presetOwners(goRulePresets[name]), name);
+        seen.add(name);
+      }
     }
+    assert.deepEqual(seen, new Set(presets));
   }
 });
 
@@ -309,15 +319,26 @@ test("Three-player Protected Go lets two seats fill the eyes of a third seat's g
   assert.equal(tree.view(second).pieces.some(piece => piece?.color === 2), false);
 });
 
-test("Four-color Two-ply Go gives each player two consecutive turns and scores both colors", () => {
-  const tree = new GameTree(goRules({ ...goPreset("four-two-ply"), ...goBoard("rectB(3, 3);") }));
-  const first = tree.branch(0, placeStone(0, 1));
-  const second = tree.branch(first, placeStone(2, 2));
-  const third = tree.branch(second, placeStone(6, 3));
-  const fourth = tree.branch(third, placeStone(8, 4));
-  assert.deepEqual([0, first, second, third, fourth].map(node => tree.actor(node)), [0, 0, 1, 1, 0]);
-  assert.deepEqual(tree.view(second).scores, [2, 0]);
-  assert.deepEqual(tree.view(fourth).scores, [2, 2]);
+test("Two-ply and Alt Two-ply Go keep the same seat cycles and ownership with two or four colors", () => {
+  const board = goBoard("rectB(3, 3);");
+  const corners = [0, 2, 6, 8];
+  for (const [name, seats, colors] of [
+    ["two-ply", [0, 1, 1, 0], [1, 2, 2, 1]],
+    ["alt-two-ply", [0, 0, 1, 1], [1, 1, 2, 2]],
+    ["four-two-ply", [0, 1, 1, 0], [1, 2, 3, 4]],
+    ["four-alt-two-ply", [0, 0, 1, 1], [1, 2, 3, 4]],
+  ] as const) {
+    const tree = new GameTree(goRules({ ...goPreset(name, "stone"), ...board }));
+    const scores = [0, 0];
+    let node = 0;
+    for (const [i, seat] of seats.entries()) {
+      assert.equal(tree.actor(node), seat, name);
+      node = tree.branch(node, placeStone(corners[i], colors[i]));
+      scores[seat]++;
+      assert.deepEqual(tree.view(node).scores, scores, name);
+    }
+    assert.equal(tree.actor(node), seats[0], name);
+  }
 });
 
 test("Four-color Protected Go protects each color for two plies across the turn cycle", () => {

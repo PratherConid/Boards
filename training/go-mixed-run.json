@@ -10,7 +10,7 @@
       },
       "rules": {
         "kind": "weightedChoice",
-        "weights": [1, 1, 1],
+        "weights": [1, 2, 1, 2, 1, 1, 1],
         "values": [
           {
             "seatCount": 2,
@@ -19,6 +19,129 @@
             "moveBounds": { "plyBoundByNumNode": { "kind": "uniform", "min": 2.5, "max": 3.5 } },
             "stones": ["#282929", "#f9f5e8"],
             "turns": [{ "player": 0, "stones": [1] }, { "player": 1, "stones": [2] }],
+            "komi": [{ "kind": "uniform", "min": 0, "max": 10 }, { "kind": "uniform", "min": 0, "max": 10 }],
+            "koRule": {
+              "kind": "weightedChoice",
+              "values": ["simple", "positional", "situational"],
+              "weights": [1, 1, 1]
+            },
+            "scoring": {
+              "type": "preset",
+              "owners": [[true, false], [false, true]],
+              "method": {
+                "kind": "weightedChoice",
+                "values": ["area", "territory", "stone", "territoryonly", "captureonly"],
+                "weights": [1, 1, 1, 1, 1]
+              }
+            },
+            "allowSuicide": { "kind": "weightedChoice", "values": [false, true], "weights": [1, 1] }
+          },
+          {
+            "seatCount": 2,
+            "colorCount": 3,
+            "turnCount": 2,
+            "moveBounds": { "plyBoundByNumNode": { "kind": "uniform", "min": 2.5, "max": 3.5 } },
+            "stones": ["#282929", "#f9f5e8", "#b78233"],
+            "turns": {
+              "kind": "weightedChoice",
+              "weights": [1, 1],
+              "values": [
+                [
+                  { "player": 0, "stones": [1, 3], "protected": [3], "friendly": [3] },
+                  { "player": 1, "stones": [2, 3], "protected": [3], "friendly": [3] }
+                ],
+                [
+                  { "player": 0, "stones": [1, 3], "protected": [3], "friendly": [] },
+                  { "player": 1, "stones": [2, 3], "protected": [3], "friendly": [] }
+                ]
+              ]
+            },
+            "playerLimits": [
+              [null, null],
+              [null, null],
+              {
+                "kind": "weightedChoice",
+                "weights": [1, 1, 1, 1, 1, 1],
+                "values": [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5]]
+              }
+            ],
+            "komi": [{ "kind": "uniform", "min": 0, "max": 10 }, { "kind": "uniform", "min": 0, "max": 10 }],
+            "koRule": {
+              "kind": "weightedChoice",
+              "values": ["simple", "positional", "situational"],
+              "weights": [1, 1, 1]
+            },
+            "scoring": {
+              "type": "preset",
+              "owners": [[true, false], [false, true], [false, false]],
+              "method": {
+                "kind": "weightedChoice",
+                "values": ["area", "territory", "stone", "territoryonly", "captureonly"],
+                "weights": [1, 1, 1, 1, 1]
+              }
+            },
+            "allowSuicide": { "kind": "weightedChoice", "values": [false, true], "weights": [1, 1] }
+          },
+          {
+            "seatCount": 2,
+            "colorCount": 2,
+            "turnCount": 2,
+            "moveBounds": { "plyBoundByNumNode": { "kind": "uniform", "min": 2.5, "max": 3.5 } },
+            "stones": ["#282929", "#f9f5e8"],
+            "turns": [{ "player": 0, "stones": [1, 2] }, { "player": 1, "stones": [1, 2] }],
+            "playerLimits": {
+              "kind": "weightedChoice",
+              "weights": [1, 1, 1, 1, 1, 1],
+              "values": [
+                [[null, 0], [0, null]],
+                [[null, 1], [1, null]],
+                [[null, 2], [2, null]],
+                [[null, 3], [3, null]],
+                [[null, 4], [4, null]],
+                [[null, 5], [5, null]]
+              ]
+            },
+            "komi": [{ "kind": "uniform", "min": 0, "max": 10 }, { "kind": "uniform", "min": 0, "max": 10 }],
+            "koRule": {
+              "kind": "weightedChoice",
+              "values": ["simple", "positional", "situational"],
+              "weights": [1, 1, 1]
+            },
+            "scoring": {
+              "type": "preset",
+              "owners": [[true, false], [false, true]],
+              "method": {
+                "kind": "weightedChoice",
+                "values": ["area", "territory", "stone", "territoryonly", "captureonly"],
+                "weights": [1, 1, 1, 1, 1]
+              }
+            },
+            "allowSuicide": { "kind": "weightedChoice", "values": [false, true], "weights": [1, 1] }
+          },
+          {
+            "seatCount": 2,
+            "colorCount": 2,
+            "turnCount": 4,
+            "moveBounds": { "plyBoundByNumNode": { "kind": "uniform", "min": 2.5, "max": 3.5 } },
+            "stones": ["#282929", "#f9f5e8"],
+            "turns": {
+              "kind": "weightedChoice",
+              "weights": [1, 1],
+              "values": [
+                [
+                  { "player": 0, "stones": [1] },
+                  { "player": 1, "stones": [2] },
+                  { "player": 1, "stones": [2] },
+                  { "player": 0, "stones": [1] }
+                ],
+                [
+                  { "player": 0, "stones": [1] },
+                  { "player": 0, "stones": [1] },
+                  { "player": 1, "stones": [2] },
+                  { "player": 1, "stones": [2] }
+                ]
+              ]
+            },
             "komi": [{ "kind": "uniform", "min": 0, "max": 10 }, { "kind": "uniform", "min": 0, "max": 10 }],
             "koRule": {
               "kind": "weightedChoice",
@@ -57,6 +180,35 @@
             "scoring": {
               "type": "preset",
               "owners": [[true, false], [false, true], [true, false], [false, true]],
+              "method": {
+                "kind": "weightedChoice",
+                "values": ["area", "territory", "stone", "territoryonly", "captureonly"],
+                "weights": [1, 1, 1, 1, 1]
+              }
+            },
+            "allowSuicide": { "kind": "weightedChoice", "values": [false, true], "weights": [1, 1] }
+          },
+          {
+            "seatCount": 2,
+            "colorCount": 4,
+            "turnCount": 4,
+            "moveBounds": { "plyBoundByNumNode": { "kind": "uniform", "min": 4, "max": 6 } },
+            "stones": ["#282929", "#f9f5e8", "#438670", "#dab052"],
+            "turns": [
+              { "player": 0, "stones": [1] },
+              { "player": 1, "stones": [2] },
+              { "player": 1, "stones": [3] },
+              { "player": 0, "stones": [4] }
+            ],
+            "komi": [{ "kind": "uniform", "min": 0, "max": 10 }, { "kind": "uniform", "min": 0, "max": 10 }],
+            "koRule": {
+              "kind": "weightedChoice",
+              "values": ["simple", "positional", "situational"],
+              "weights": [1, 1, 1]
+            },
+            "scoring": {
+              "type": "preset",
+              "owners": [[true, false], [false, true], [false, true], [true, false]],
               "method": {
                 "kind": "weightedChoice",
                 "values": ["area", "territory", "stone", "territoryonly", "captureonly"],
@@ -142,6 +294,108 @@
         },
         {
           "seatCount": 2,
+          "colorCount": 3,
+          "turnCount": 2,
+          "stones": { "kind": "any" },
+          "turns": {
+            "kind": "oneOf",
+            "values": [
+              [
+                { "player": 0, "stones": [1, 3], "protected": [3], "friendly": [3] },
+                { "player": 1, "stones": [2, 3], "protected": [3], "friendly": [3] }
+              ],
+              [
+                { "player": 0, "stones": [1, 3], "protected": [3], "friendly": [] },
+                { "player": 1, "stones": [2, 3], "protected": [3], "friendly": [] }
+              ]
+            ]
+          },
+          "scoring": {
+            "type": "preset",
+            "owners": [[true, false], [false, true], [false, false]],
+            "method": { "kind": "oneOf", "values": ["area", "territory", "stone", "territoryonly", "captureonly"] }
+          },
+          "komi": [{ "kind": "range", "min": 0, "max": 10 }, { "kind": "range", "min": 0, "max": 10 }],
+          "playerLimits": [
+            [null, null],
+            [null, null],
+            { "kind": "oneOf", "values": [[0, 0], [1, 1], [2, 2], [3, 3], [4, 4], [5, 5]] }
+          ],
+          "globalLimits": [null, null, null],
+          "koRule": { "kind": "oneOf", "values": ["simple", "positional", "situational"] },
+          "forcedPassOnly": false,
+          "allowSuicide": { "kind": "oneOf", "values": [false, true] },
+          "maxPlies": { "kind": "any" },
+          "setup": { "kind": "any" }
+        },
+        {
+          "seatCount": 2,
+          "colorCount": 2,
+          "turnCount": 2,
+          "stones": { "kind": "any" },
+          "turns": [{ "player": 0, "stones": [1, 2] }, { "player": 1, "stones": [1, 2] }],
+          "scoring": {
+            "type": "preset",
+            "owners": [[true, false], [false, true]],
+            "method": { "kind": "oneOf", "values": ["area", "territory", "stone", "territoryonly", "captureonly"] }
+          },
+          "komi": [{ "kind": "range", "min": 0, "max": 10 }, { "kind": "range", "min": 0, "max": 10 }],
+          "playerLimits": {
+            "kind": "oneOf",
+            "values": [
+              [[null, 0], [0, null]],
+              [[null, 1], [1, null]],
+              [[null, 2], [2, null]],
+              [[null, 3], [3, null]],
+              [[null, 4], [4, null]],
+              [[null, 5], [5, null]]
+            ]
+          },
+          "globalLimits": [null, null],
+          "koRule": { "kind": "oneOf", "values": ["simple", "positional", "situational"] },
+          "forcedPassOnly": false,
+          "allowSuicide": { "kind": "oneOf", "values": [false, true] },
+          "maxPlies": { "kind": "any" },
+          "setup": { "kind": "any" }
+        },
+        {
+          "seatCount": 2,
+          "colorCount": 2,
+          "turnCount": 4,
+          "stones": { "kind": "any" },
+          "turns": {
+            "kind": "oneOf",
+            "values": [
+              [
+                { "player": 0, "stones": [1] },
+                { "player": 1, "stones": [2] },
+                { "player": 1, "stones": [2] },
+                { "player": 0, "stones": [1] }
+              ],
+              [
+                { "player": 0, "stones": [1] },
+                { "player": 0, "stones": [1] },
+                { "player": 1, "stones": [2] },
+                { "player": 1, "stones": [2] }
+              ]
+            ]
+          },
+          "scoring": {
+            "type": "preset",
+            "owners": [[true, false], [false, true]],
+            "method": { "kind": "oneOf", "values": ["area", "territory", "stone", "territoryonly", "captureonly"] }
+          },
+          "komi": [{ "kind": "range", "min": 0, "max": 10 }, { "kind": "range", "min": 0, "max": 10 }],
+          "playerLimits": [[null, null], [null, null]],
+          "globalLimits": [null, null],
+          "koRule": { "kind": "oneOf", "values": ["simple", "positional", "situational"] },
+          "forcedPassOnly": false,
+          "allowSuicide": { "kind": "oneOf", "values": [false, true] },
+          "maxPlies": { "kind": "any" },
+          "setup": { "kind": "any" }
+        },
+        {
+          "seatCount": 2,
           "colorCount": 4,
           "turnCount": 4,
           "stones": { "kind": "any" },
@@ -154,6 +408,31 @@
           "scoring": {
             "type": "preset",
             "owners": [[true, false], [false, true], [true, false], [false, true]],
+            "method": { "kind": "oneOf", "values": ["area", "territory", "stone", "territoryonly", "captureonly"] }
+          },
+          "komi": [{ "kind": "range", "min": 0, "max": 10 }, { "kind": "range", "min": 0, "max": 10 }],
+          "playerLimits": [[null, null], [null, null], [null, null], [null, null]],
+          "globalLimits": [null, null, null, null],
+          "koRule": { "kind": "oneOf", "values": ["simple", "positional", "situational"] },
+          "forcedPassOnly": false,
+          "allowSuicide": { "kind": "oneOf", "values": [false, true] },
+          "maxPlies": { "kind": "any" },
+          "setup": { "kind": "any" }
+        },
+        {
+          "seatCount": 2,
+          "colorCount": 4,
+          "turnCount": 4,
+          "stones": { "kind": "any" },
+          "turns": [
+            { "player": 0, "stones": [1] },
+            { "player": 1, "stones": [2] },
+            { "player": 1, "stones": [3] },
+            { "player": 0, "stones": [4] }
+          ],
+          "scoring": {
+            "type": "preset",
+            "owners": [[true, false], [false, true], [false, true], [true, false]],
             "method": { "kind": "oneOf", "values": ["area", "territory", "stone", "territoryonly", "captureonly"] }
           },
           "komi": [{ "kind": "range", "min": 0, "max": 10 }, { "kind": "range", "min": 0, "max": 10 }],
@@ -197,7 +476,13 @@
   "utility": { "punishEarlyResign": false, "scoreUtilityMultiplier": 1 },
   "encoderOptions": {
     "colorExists": [false, false, true, false],
-    "turns": [null, { "player": [true, false] }, null, null],
+    "turns": [
+      { "friendly": [false, false, true, false] },
+      { "player": [true, false] },
+      null,
+      { "player": [true, false] }
+    ],
+    "playerStoneBudget": [[null, 4], [4, null], [4, 4], [null, null]],
     "scoring": [
       { "territory": [true, false], "stones": [true, false], "captures": [null, [false, true]] },
       null,

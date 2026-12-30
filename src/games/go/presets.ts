@@ -15,6 +15,8 @@ export function presetOwners({ rules, owners }: GoRulePreset): boolean[][] {
 const standard = standardGoSettings();
 const twoSeats: GoRuleSettings = { ...standard, komi: [0, 0] };
 const [first, second] = twoSeats.turns;
+const twoPly = [0, 1, 1, 0] as const;
+const altTwoPly = [0, 0, 1, 1] as const;
 const threeSeats: GoRuleSettings = {
   seatCount: 3,
   stones: goStonePalette.slice(0, 3),
@@ -22,7 +24,13 @@ const threeSeats: GoRuleSettings = {
   komi: [0, 0, 0],
 };
 
-function fourColorGo(label: string, players: [number, number, number, number]): GoRulePreset {
+type FourTurnCycle = readonly [number, number, number, number];
+
+function twoColorGo(label: string, players: FourTurnCycle): GoRulePreset {
+  return { label, rules: { ...twoSeats, turns: players.map(player => twoSeats.turns[player]) } };
+}
+
+function fourColorGo(label: string, players: FourTurnCycle): GoRulePreset {
   return {
     label,
     owners: players.map(player => [player === 0, player === 1]),
@@ -58,7 +66,8 @@ const coin: GoRuleSettings = {
 export const goRulePresets: Readonly<Record<string, GoRulePreset>> = {
   standard: { label: "Go", rules: standard },
   forced: { label: "Forced-pass-only Go", rules: { ...twoSeats, forcedPassOnly: true } },
-  "two-ply": { label: "Two-ply Go", rules: { ...twoSeats, turns: [first, second, second, first] } },
+  "two-ply": twoColorGo("Two-ply Go", twoPly),
+  "alt-two-ply": twoColorGo("Alt Two-ply Go", altTwoPly),
   "asymmetric-two-ply": {
     label: "Asymmetric Two-ply Go",
     rules: { ...twoSeats, turns: [second, first, second] },
@@ -74,7 +83,8 @@ export const goRulePresets: Readonly<Record<string, GoRulePreset>> = {
     rules: { ...threeSeats, turns: threeSeats.turns.map(turn => ({ ...turn, protected: turn.stones })) },
   },
   four: fourColors,
-  "four-two-ply": fourColorGo("Four-color Two-ply Go", [0, 0, 1, 1]),
+  "four-two-ply": fourColorGo("Four-color Two-ply Go", twoPly),
+  "four-alt-two-ply": fourColorGo("Four-color Alt Two-ply Go", altTwoPly),
   "four-protected": {
     label: "Four-color Protected Go",
     owners: fourColors.owners,

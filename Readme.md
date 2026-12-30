@@ -392,9 +392,12 @@ Choose **Rules preset** to load the rules and stone owners for the current board
 | Preset | How it plays |
 | --- | --- |
 | Go | The default. Seat 2 receives 7.5 komi. Uses situational superko. |
+| Two-ply Go | Seats repeat 1, 2, 2, 1 (BWWB). Seat 1 plays once at the start and twice across each cycle boundary. |
+| Alt Two-ply Go | Seats repeat 1, 1, 2, 2 (BBWW). Each seat plays twice in succession from the start. |
 | Three-player Protected Go | Each color is protected on its own turn. Two players can fill the two eyes of a third player's group on successive turns. |
 | Four-color Go | Seat 1 plays colors 1 and 3. Seat 2 plays colors 2 and 4. Each seat owns the colors it plays. |
-| Four-color Two-ply Go | Seat 1 plays colors 1 then 2. Seat 2 plays colors 3 then 4. Each color has its own turn and belongs to the seat that plays it. |
+| Four-color Two-ply Go | Seats repeat 1, 2, 2, 1 as colors cycle from 1 to 4. Seat 1 owns colors 1 and 4. Seat 2 owns colors 2 and 3. |
+| Four-color Alt Two-ply Go | Seats repeat 1, 1, 2, 2 as colors cycle from 1 to 4. Seat 1 owns colors 1 and 2. Seat 2 owns colors 3 and 4. |
 | Four-color Protected Go | Seat 1 plays colors 1 and 3, and seat 2 plays colors 2 and 4. Each color is protected on its own ply and the next, including color 4 on color 1's ply. |
 | Free-color Go and Three-player Free-color Go | Every seat can place any color. Each seat owns its matching color. |
 | Limited-color Go | Both seats can play either color. They share two placements of color 1 across the whole game. Color 2 is unlimited. |

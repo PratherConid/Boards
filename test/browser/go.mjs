@@ -29,6 +29,9 @@ async function checkScoringGenerator({ click, evaluate, setupFields, waitFor }) 
   assert.deepEqual(await evaluate(cells), [0, 0, 0, 0, 0, 1, 1, 0]);
   assert.ok(await evaluate('document.querySelector("#go-stones > fieldset:first-child details").open'));
   await setupFields({ "go-preset": "four-two-ply" });
+  assert.deepEqual(await evaluate(owners), [true, false, false, true, false, true, true, false]);
+  assert.deepEqual(await evaluate(scoring + ".map(row => row.captures[0])"), [[0, 1], [1, 0], [1, 0], [0, 1]]);
+  await setupFields({ "go-preset": "four-alt-two-ply" });
   assert.deepEqual(await evaluate(owners), [true, false, true, false, false, true, false, true]);
   assert.deepEqual(await evaluate(scoring + ".map(row => row.captures[0])"), [[0, 1], [0, 1], [1, 0], [1, 0]]);
   assert.equal(await evaluate('document.getElementById("go-scoring-method").value'), "captureonly");

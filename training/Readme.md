@@ -103,12 +103,12 @@ The reported `loss` adds `policy`, `pairwiseAheadLoss`, `scorePDF`, `scoreCDF`, 
 | --- | --- | --- |
 | Go on arbitrary graphs | [Graph model](go-run.json) | Uses exact adjacency. Supports disconnected, high-dimensional and irregular boards without a fixed grid. |
 | Go on a useful 2D or 3D embedding | [CNN](go-cnn-run.json) | Choose a grid and scale covering every supported program. Increasing resolution also increases memory and computation. |
-| Ordinary Go and both four-color schedules | [Mixed CNN](go-mixed-run.json) | One grid and one model cover all three rulesets. Each ruleset supplies its own turn cycle and ply bound. |
+| Go with multiple rulesets | [Mixed CNN](go-mixed-run.json) | One grid and one model cover the [nine mixed variants](#mixed-go-rulesets), including three four-color schedules. |
 | Othello | [Pointwise model](othello-run.json) | Uses relative disc and board features and a value for the acting player. A terminal starting board contributes no decisions. |
 
 Othello can also use the graph or CNN architectures. Keep the Othello encoder and generator, choose the corresponding `network` settings, and supply a `grid` covering your boards for a CNN. Othello has no ownership labels, so its starter explicitly sets `training.ownership` to zero.
 
-All Go starters use two seats and allow passing. Each game independently draws one of [five scoring rules](#go-scoring-and-capture-inputs), one of three ko rules and whether to allow suicide. Each of the 30 combinations has probability 1/30. The [ply limit](#go-move-bounds) uses a uniform multiplier of 2.5–3.5 for ordinary Go and 4–6 for both four-color schedules in the [mixed starter](#mixed-go-rulesets).
+All Go starters use two seats and allow passing. Each game independently draws one of [five scoring rules](#go-scoring-and-capture-inputs), one of three ko rules and whether to allow suicide. Each of the 30 combinations has probability 1/30. The [ply limit](#go-move-bounds) uses a uniform multiplier of 2.5–3.5 for two or three colors and 4–6 for four colors.
 
 The same encoder also supports multiplayer Go, multiple color choices and finite budgets. For more than two seats set `evaluation` to `null`. Automatic comparisons require two seats. The other seven games support search and replay with their built-in evaluators.
 
@@ -636,15 +636,23 @@ When compiling the matcher, `describe` and new runs evaluate `clegList` once wit
 
 ### Mixed Go rulesets
 
-[go-mixed-run.json](go-mixed-run.json) uses the same board generator, board matcher, 13×13 grid, network settings, search and training schedule as [go-cnn-run.json](go-cnn-run.json). It chooses each of the three [Go presets](../src/games/go/presets.ts) below with probability 1/3, independently of board size. Each game draws both seats’ komi, the ko rule, suicide permission and one of the [five scoring tables](#go-scoring-and-capture-inputs). Self-play starts on an empty board. The model also accepts games with initial stones.
+[go-mixed-run.json](go-mixed-run.json) uses the same board generator, board matcher, 13×13 grid, network settings, search and training schedule as [go-cnn-run.json](go-cnn-run.json). It chooses each of the nine [Go variants](../src/games/go/presets.ts) below with probability 1/9, independently of board size. Each game draws both seats’ komi, the ko rule, suicide permission and one of the [five scoring tables](#go-scoring-and-capture-inputs). Self-play starts on an empty board. The model also accepts games with initial stones.
 
-| Ruleset | Colors played by seat 1 | Colors played by seat 2 | [Ply bound](#go-move-bounds) for N vertices |
+| Ruleset | Seat cycle | Colors offered on successive turns | [Ply bound](#go-move-bounds) for N vertices |
 | --- | --- | --- | --- |
-| Ordinary Go | 1 | 2 | `floor(Uniform(2.5, 3.5) × N)` |
-| Four-color Go | 1 and 3 | 2 and 4 | `floor(Uniform(4, 6) × N)` |
-| Four-color Two-ply Go | 1 then 2 | 3 then 4 | `floor(Uniform(4, 6) × N)` |
+| Ordinary Go | 12 | 1, 2 | `floor(Uniform(2.5, 3.5) × N)` |
+| Friend Go | 12 | 1 or friendly 3, 2 or friendly 3 | `floor(Uniform(2.5, 3.5) × N)` |
+| Coin Go | 12 | 1 or 3, 2 or 3 | `floor(Uniform(2.5, 3.5) × N)` |
+| Sabotago | 12 | 1 or limited 2, 2 or limited 1 | `floor(Uniform(2.5, 3.5) × N)` |
+| Two-ply Go | 1221 | 1, 2, 2, 1 | `floor(Uniform(2.5, 3.5) × N)` |
+| Alt Two-ply Go | 1122 | 1, 1, 2, 2 | `floor(Uniform(2.5, 3.5) × N)` |
+| Four-color Go | 1212 | 1, 2, 3, 4 | `floor(Uniform(4, 6) × N)` |
+| Four-color Two-ply Go | 1221 | 1, 2, 3, 4 | `floor(Uniform(4, 6) × N)` |
+| Four-color Alt Two-ply Go | 1122 | 1, 2, 3, 4 | `floor(Uniform(4, 6) × N)` |
 
-The colors cycle in numerical order. Each color scores for its seat. When captures count, the other seat gets one point for each stone removed, including self-captures.
+Friend Go and Coin Go share a generator branch. Two-ply Go and Alt Two-ply Go share another. Each shared branch has weight 2 and draws its two schedules equally. Each four-color schedule has its own branch because the seat order also determines ownership of colors 1 through 4.
+
+Friend Go and Coin Go protect color 3 and leave it unowned. For these games and Sabotago, both seats start with the same allowance, drawn uniformly from 0 through 5. Each seat spends its allowance independently on color 3 or, in Sabotago, the opponent’s color.
 
 The full schedule targets 500 games per iteration. For a small local check, use the [first run](#first-run) environment with these overrides.
 
@@ -670,22 +678,28 @@ Global rule inputs are optional. A `true` leaf adds one binary channel. A `false
 
 The `turns` array has T entries. Array indices start at zero, so the first color flag represents color ID 1. These bits describe the entire schedule and remain fixed during a game. The current-turn input advances through the actual cycle.
 
-The mixed starter reserves two seats, four colors and four turns. Two bits identify the ruleset even on an empty board. The first indicates whether color 3 exists. The second indicates whether seat 1 takes the second turn.
+The mixed starter reserves two seats, four colors and four turns. Four flags and four [placement budgets](#go-placement-budget-inputs) distinguish the variants even on an empty board.
 
 ```json
 {
   "colorExists": [false, false, true, false],
-  "turns": [null, { "player": [true, false] }, null, null]
+  "turns": [
+    { "friendly": [false, false, true, false] },
+    { "player": [true, false] },
+    null,
+    { "player": [true, false] }
+  ],
+  "playerStoneBudget": [[null, 4], [4, null], [4, 4], [null, null]]
 }
 ```
 
-The bits are `00` for ordinary Go, `10` for Four-color Go and `11` for Four-color Two-ply Go. Choose enough inputs to distinguish rules you expect the model to treat differently. Output masking always uses the actual game, even when you omit all optional inputs. The [scoring](#go-scoring-and-capture-inputs) and [budget](#go-placement-budget-inputs) arrays also use the model maxima. Missing entries in smaller games contribute zeros.
+Two flags indicate whether color 3 exists and whether it is friendly on the first turn. Two more indicate whether seat 1 takes the second and fourth turns, respectively. These two bits give `00` for alternating play, `01` for Two-ply Go and `10` for Alt Two-ply Go. The budgets track each seat’s remaining placements of the opponent’s color and color 3. Missing entries in smaller games contribute zeros. Output masking always uses the actual game.
 
 ### Go scoring and capture inputs
 
 The [graph](go-run.json) and [ordinary CNN](go-cnn-run.json) starters use 18 global channels. Eleven describe the turn, passes and basic rules. Three distinguish the five scoring tables drawn by [go.json](go.json). Four record captures.
 
-The [mixed CNN](go-mixed-run.json) uses 28 global channels. Seventeen describe the turn, passes, basic rules and the two ruleset bits above. The same three scoring coefficients distinguish the five tables. Eight counters cover four captured colors and two capturing seats. In ordinary Go, the counters for colors 3 and 4 stay at zero.
+The [mixed CNN](go-mixed-run.json) uses 50 global channels. Nineteen describe the turn, passes, basic rules and the four flags above. Three scoring coefficients distinguish the five tables. Eight counters cover four captured colors and two capturing seats. The four placement budgets use five channels each.
 
 | Scoring rule | Territory | Stones | Captures |
 | --- | ---: | ---: | ---: |
@@ -695,7 +709,7 @@ The [mixed CNN](go-mixed-run.json) uses 28 global channels. Seventeen describe t
 | Territory only | 1 | 0 | 0 |
 | Capture only | 0 | 0 | 1 |
 
-Each ruleset’s matcher accepts exactly these five complete tables. All colors use the same scoring rule, so the encoder reads one coefficient per column from the first color. When captures score, every removed stone gives its opponent one point, including a stone removed by self-capture.
+Each ruleset’s matcher accepts exactly these five complete tables. All colors use the same scoring rule, so the encoder reads one coefficient per column from the first color. When captures score, removing an owned stone gives its owner’s opponent one point, including for self-capture. Removing an unowned stone credits the capturing seat.
 
 Go graph networks and CNNs support two independent masks in `encoderOptions`. A missing or `null` branch adds no inputs. For each boolean leaf, `true` reserves one global channel even when the value is zero, and `false` skips it. The layout stays fixed across games and positions.
 
