@@ -173,7 +173,7 @@ Preserve behaviors such as turn-list-sensitive superko and permanent resignation
 
 ## Game and move input APIs
 
-The [rules](src/engine/game.rs) report exactly one status for each position. The [tree](src/core/game-tree.ts), [search](src/ai/tree.rs) and [self-play](src/ai/runner/play.rs) use that status to decide what can happen next.
+The [rules](src/engine/game.rs) report exactly one status for each position. The [game tree](src/core/game-tree.ts) and [self-play runner](src/ai/runner/play.rs) use it to record each event. For simulations the [engine](src/engine/frontier.rs) handles these statuses internally.
 
 | Status | Supplied by the rules | Host action |
 | --- | --- | --- |
@@ -464,7 +464,9 @@ The browser’s [analysis cache](src/ai/cache.ts) stores reports for display. It
 
 **One search chooses one non-forced action.** [The rules](src/engine/game.rs) advance a draft through singleton selections until they produce a complete move or a prefix with at least two legal actions. Finish competes in the search whenever the player can also continue. Every such choice gets its own root, budget and utility projection. For example, a Sabotago site with two legal colors leads to a new color search. The site’s visit count never determines the color budget. Only the completed move changes the game tree.
 
-A [simulation](src/ai/search.rs) can expand a pending choice on the same board. After move completion it follows rule-driven passes and samples chance outcomes by their weights. A newly reached player turn can supply a leaf value even when only one move is possible. This bounds a simulation in games with forced cycles. [Nodes](src/ai/tree.rs) retain statistics in seat order. PUCT uses the acting seat’s value, so consecutive choices by the same player require no sign change. [KataGo selection](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/search/searchexplorehelpers.cpp)
+[Interactive play](src/ai/analysis.rs), [self-play](src/ai/runner/decision.rs) and [replay](src/ai/runner/verify.rs) feed each selected action to [`ActionPoint::choose`](src/engine/frontier.rs). The engine owns the ordered draft and returns the next choice or a completed move. The host commits that move once. Evaluators can read the draft to encode the position.
+
+[Search](src/ai/search.rs) passes an action to `Frontier::advance` and gets a position and a decision, chance event or terminal result. The engine shares the position during a pending selection, applies completed moves and follows automatic moves. Search samples chance events by weight. A newly reached player turn can supply a leaf value even when only one move is possible. This bounds simulations in games with forced cycles. [Nodes](src/ai/tree.rs) retain statistics in seat order. PUCT uses the acting seat’s value, so consecutive choices by the same player require no sign change. [KataGo selection](https://github.com/lightvector/KataGo/blob/d91ea855110dae533f0aada947b2b7d78cc8a4e1/cpp/search/searchexplorehelpers.cpp)
 
 [Native reports](src/ai/report.rs) rank the next actions. Each action has a prior and visit count. Visited actions also have per-seat `values` and, when available, `scores`. A terminal child whose sole winner is the actor takes priority over visit counts. A favorable chance sample cannot establish a guaranteed win. The suggested line previews searched actions and stops before chance. Go and Quantum Go can collect ownership counts at search leaves for the current request. Unsettled collapses contribute no ownership vote.
 
@@ -504,7 +506,7 @@ Each new decision starts a fresh tree in interactive play, paired matches and se
 
 Search divides large budgets into batches based on board size. Each batch starts at [`Game::simulation_root`](src/engine/game.rs). The default clones the selected position. Go and Quantum Go also fork the history manager. A [private index](src/games/go/history/index.rs) reads the recorded IDs through an immutable snapshot and assigns new IDs only to simulated positions. Simulated siblings can share an ID, while each path keeps its own ancestors and seen set. Completing, cancelling or failing a batch drops the temporary boards and index together. The search tree retains statistics across batches. [Goes](https://github.com/PratherConid/Goes/blob/ade2f858879f2aa22bf4f957d3133a77f6f62657/ai/src/mcts/mcts.cpp#L340-L344) similarly gives a search its own manager and [copies the root history](https://github.com/PratherConid/Goes/blob/ade2f858879f2aa22bf4f957d3133a77f6f62657/ai/src/game/board_state.cpp#L652-L669) into it.
 
-On wide nodes, retain explored edges and regenerate the remaining legal list and priors on demand. Stable action order and a deterministic evaluator keep the selection sequence intact. The [search tests](src/ai/tests.rs) compare a compacted tree with uninterrupted search.
+Large searches can discard unvisited edges from wide non-root nodes between batches. When search revisits a node, the engine supplies the legal actions as part of the transition. Search regenerates priors only if edges are missing. Stable action order and a deterministic evaluator keep the selection sequence intact. The [search tests](src/ai/tests.rs) compare a compacted tree with uninterrupted search.
 
 An automated player can need a recovery move if a legal action restores the same turn. [Quantum Go](src/games/quantum-go/ai.rs) recommends a pass after three consecutive failed attempts. The retry count belongs to the position and survives intermediate collapses. The [host](src/ai/protocol.ts) and the native runner use the same game-supplied fallback. It never overrides a partial draft or removes any actions from analysis. The training runner omits targets for these recovery decisions.
 

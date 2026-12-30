@@ -9,8 +9,8 @@ use super::{
     Budget, Evaluate, ModelSpec, Prediction, Puct, Registry, Search, Utility,
 };
 use crate::{
+    frontier::MoveInput,
     game::{Position, Sampler, Status},
-    moves::MoveInput,
     Id, Result,
 };
 use serde::Deserialize;
@@ -141,6 +141,7 @@ impl<G: Evaluate> Analysis<G> {
             let evaluator = self.binding.scorer(&game, Some(port), builtin);
             async move {
                 let mut evaluator = evaluator?;
+                let game = game.as_ref();
                 let p = &position;
                 let mut rng = Sampler(settings.seed.into());
                 let budget = Budget::new(settings.visits, settings.time_ms);
@@ -156,10 +157,10 @@ impl<G: Evaluate> Analysis<G> {
                 // A visit budget belongs to one action. The deadline belongs
                 // to the entire live move. Only the requested root is reported.
                 let mut evaluation = None;
-                let mut path = prefix;
+                let mut input = game.next_action(p, prefix)?;
                 loop {
-                    let point = match game.next_action(p, path)? {
-                        MoveInput::Select(point) => point,
+                    let (point, legal) = match input {
+                        MoveInput::Select(point, legal) => (point, legal),
                         MoveInput::Complete(choice) => {
                             let mut report = json!({"choice": choice});
                             if let Some(first) = evaluation {
@@ -168,29 +169,22 @@ impl<G: Evaluate> Analysis<G> {
                             return Ok((None, report));
                         }
                     };
-                    path = point.prefix.clone();
                     let reused = previous.take().filter(|active| {
-                        active.search.tree.nodes[0].prefix() == path
+                        active.search.tree.nodes[0].point() == &point
                             && active.objective == evaluator.utility
                     });
-                    let mut search = match reused {
-                        Some(active) => active.search,
-                        None => {
-                            Search::start(&*game, p, point, settings.puct, &utility, &mut evaluator)
-                                .await?
-                        }
+                    let mut search = if let Some(active) = reused {
+                        active.search
+                    } else {
+                        let puct = settings.puct;
+                        Search::start(game, p, &point, legal, puct, &utility, &mut evaluator)
+                            .await?
                     };
                     let first = evaluation.is_none();
                     search.tree.ownership = (first && settings.ownership).then(Default::default);
                     let visits = search.tree.visits();
-                    search
-                        .run(
-                            &*game,
-                            p,
-                            &mut Rollouts::new(budget.clone(), &mut rng),
-                            &mut evaluator,
-                        )
-                        .await?;
+                    let mut rollouts = Rollouts::new(budget.clone(), &mut rng);
+                    search.run(game, p, &mut rollouts, &mut evaluator).await?;
                     if first {
                         evaluation = Some(json!(search.tree.report(
                             game.info(),
@@ -200,7 +194,8 @@ impl<G: Evaluate> Analysis<G> {
                     }
                     match settings.operation {
                         Operation::Play { temperature } => {
-                            path.push(search.tree.select(temperature, &mut rng)?)
+                            let action = search.tree.select(temperature, &mut rng)?;
+                            input = point.choose(game, p, action)?;
                         }
                         Operation::Review => {
                             let active = Active {

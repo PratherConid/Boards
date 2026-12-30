@@ -1,10 +1,10 @@
 //! A search can specialize the root and observe each backed-up result.
 //! Both hooks live for one visit budget.
 use crate::ai::{
-    tree::{Branch, Edge, Node},
+    tree::{Edge, Node},
     Budget, Puct,
 };
-use crate::game::Sampler;
+use crate::{frontier::Frontier, game::Sampler};
 
 pub trait RootPolicy {
     fn select(&self, nodes: &[Node], rng: &mut Sampler, puct: &Puct) -> usize {
@@ -37,19 +37,15 @@ impl Node {
     /// Only a terminal child can establish a win. A sampled chance
     /// outcome or a promising continuation is no proof.
     pub(in crate::ai) fn wins(&self, edge: &Edge, nodes: &[Node]) -> bool {
-        let Branch::Decision { actor, .. } = self.branch else {
-            unreachable!()
-        };
+        let actor = self.point().actor;
         edge.child.is_some_and(|i| {
-            matches!(nodes[i].branch,
-            Branch::Terminal { winner: Some(w) } if w == actor)
+            matches!(nodes[i].frontier,
+            Frontier::Terminal { winner: Some(w) } if w == actor)
         })
     }
 
     fn compare(&self, a: &Edge, b: &Edge, nodes: &[Node]) -> std::cmp::Ordering {
-        let Branch::Decision { actor, .. } = self.branch else {
-            unreachable!()
-        };
+        let actor = self.point().actor;
         let stats = |e: &Edge| e.child.map(|i| &nodes[i]);
         self.wins(b, nodes)
             .cmp(&self.wins(a, nodes))

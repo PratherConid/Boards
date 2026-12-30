@@ -12,8 +12,9 @@ use crate::{
         scorer::Scorer, search::Rollouts, selfplay::TrainingRoot, utility::SearchSettings,
         Evaluate, MoveSampler, Search,
     },
+    frontier::{ActionPoint, MoveInput},
     game::Position,
-    moves::{ActionPoint, Choice, MoveInput},
+    moves::Choice,
     Result,
 };
 use std::time::Instant;
@@ -57,17 +58,18 @@ impl<G: Evaluate> Strategy<'_, G> {
                     candidates,
                     roots: vec![],
                 };
-                let mut path = Vec::new();
+                let mut input = game.next_action(p, vec![])?;
                 let choice = loop {
-                    let point = match game.next_action(p, path)? {
+                    let (point, legal) = match input {
                         MoveInput::Complete(choice) => break choice,
-                        MoveInput::Select(point) => point,
+                        MoveInput::Select(point, legal) => (point, legal),
                     };
-                    path = point.prefix.clone();
                     let start = Instant::now();
-                    let root = turn.search(game, p, point, settings, evaluator).await?;
+                    let root = turn
+                        .search(game, p, &point, legal, settings, evaluator)
+                        .await?;
                     turn.record.searched(player, root.visits, start);
-                    path.push(root.action.index());
+                    input = point.choose(game, p, root.action.index())?;
                     turn.roots.push(root);
                 };
                 Ok((choice, MoveTrace::Mcts { roots: turn.roots }))
@@ -111,7 +113,8 @@ impl Turn<'_> {
         &mut self,
         game: &G,
         p: &Position<G::State>,
-        point: ActionPoint,
+        point: &ActionPoint,
+        legal: Vec<usize>,
         settings: &SearchSettings<G>,
         evaluator: &mut Scorer<G>,
     ) -> Result<Root> {
@@ -129,7 +132,8 @@ impl Turn<'_> {
         let budget = allocation.limit.budget();
         let mut rng = streams.game("search", index);
 
-        let mut search = Search::start(game, p, point, plan.puct(), settings, evaluator).await?;
+        let mut search =
+            Search::start(game, p, point, legal, plan.puct(), settings, evaluator).await?;
         let (action, policy) = if let SearchPlan::SelfPlay(s) = plan {
             let root = TrainingRoot::start(
                 &mut search.tree,

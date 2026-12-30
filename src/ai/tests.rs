@@ -1,10 +1,11 @@
 use super::{
     search::Rollouts,
     task::Task,
-    tree::{Branch, Edge, Node},
+    tree::{Edge, Node},
     Budget, Registry,
 };
 use crate::{
+    frontier::Frontier,
     game::{Chance, Game, Sampler},
     othello::Othello,
     sampling::ChanceTable,
@@ -247,7 +248,7 @@ fn chance_follows_rule_weights_even_when_values_favor_the_rare_event() {
         weight,
     });
     let chance = Node {
-        branch: Branch::Chance(ChanceTable::new(outcomes.into()).unwrap()),
+        frontier: Frontier::Chance(ChanceTable::new(outcomes.into()).unwrap()),
         edges: vec![
             Edge {
                 action: 0,
@@ -264,7 +265,7 @@ fn chance_follows_rule_weights_even_when_values_favor_the_rare_event() {
         estimate: super::Estimate::projected(vec![0., 0.], vec![]),
     };
     let children = [1., -1.].map(|v| Node {
-        branch: Branch::Terminal { winner: None },
+        frontier: Frontier::Terminal { winner: None },
         edges: vec![],
         visits: 1,
         estimate: super::Estimate::projected(vec![v, -v], vec![]),
@@ -292,14 +293,16 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
                 .prepare(&game, None)?
                 .scorer(&game, Some(port), Default::default())?;
             let mut rng = Sampler(1350);
-            let crate::moves::MoveInput::Select(point) = game.next_action(&position, vec![])?
+            let crate::frontier::MoveInput::Select(point, legal) =
+                game.next_action(&position, vec![])?
             else {
                 panic!()
             };
             let mut search = Search::start(
                 &game,
                 &position,
-                point,
+                &point,
+                legal,
                 super::Puct::PLAY,
                 &Default::default(),
                 &mut evaluator,
@@ -319,7 +322,7 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
                 }
                 assert!(search.tree.nodes[1..]
                     .iter()
-                    .any(|n| matches!(n.branch, Branch::Decision { sparse: true, .. })));
+                    .any(|n| matches!(n.frontier, Frontier::Decision(..)) && n.edges.is_empty()));
             }
             search
                 .run(

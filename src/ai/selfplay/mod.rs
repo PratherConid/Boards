@@ -9,7 +9,7 @@ pub use settings::Exploration;
 
 use super::{
     search::{draw, RootPolicy},
-    tree::{Branch, Node},
+    tree::Node,
     Puct, Tree,
 };
 use crate::{game::Sampler, Result};
@@ -52,8 +52,7 @@ pub struct TrainingRoot {
     forced: f64,
     temperature: f64,
     prediction: Vec<f32>,
-    // These are the root actor's statistics even for a Finish leading
-    // to a different actor, a chance node or a terminal position.
+    // Always track the root actor's statistics, regardless of the successor.
     moments: Vec<Moments>,
 }
 
@@ -68,9 +67,7 @@ impl TrainingRoot {
     ) -> Self {
         let root = &mut tree.nodes[0];
         debug_assert_eq!(root.visits, 0);
-        let Branch::Decision { actor, .. } = root.branch else {
-            unreachable!()
-        };
+        let actor = root.point().actor;
         let (prior_temp, temperature) = settings.temperatures(ply, sites);
         if explore {
             noise::prepare(&mut root.edges, prior_temp, settings, rng);

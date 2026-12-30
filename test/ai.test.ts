@@ -229,6 +229,8 @@ test("a Quantum Go draft can finish or continue, and sampled collapses replay on
   const opening = await review(agent, task);
   assert.ok(opening.actions.some(p => p.action === 9 && p.visits));
   assert.ok(opening.actions.some(p => p.action !== 9 && p.visits));
+  assert.equal((await review(agent, request(session, 4, [8, 0]))).reusedVisits, opening.visits);
+  assert.equal((await review(agent, request(session, 4, [0, 8]))).reusedVisits, 0);
   const selected = await play(agent, task);
   // The completed group is canonicalized. The reviewed draft keeps its input order.
   assert.ok([8, 0].every(id => selected.choice.selections.includes(id)));

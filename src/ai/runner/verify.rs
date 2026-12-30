@@ -8,8 +8,9 @@ use super::{
 use crate::{
     ai::{Evaluate, Utility},
     event::RuleEvent,
+    frontier::{ActionPoint, MoveInput},
     game::Position,
-    moves::{ActionPoint, Choice, MoveInput},
+    moves::Choice,
     Result,
 };
 
@@ -62,7 +63,7 @@ impl<'a, G: Evaluate> Audit<'a, G> {
         game: &G,
         p: &Position<G::State>,
         node: usize,
-        visit: impl FnMut(ActionPoint, &Root) -> Result<()>,
+        visit: impl FnMut(ActionPoint, Vec<usize>, &Root) -> Result<()>,
     ) -> Result<Position<G::State>> {
         let r = self.record;
         let event = &r.events[node];
@@ -123,21 +124,20 @@ impl<'a, G: Evaluate> Audit<'a, G> {
         p: &Position<G::State>,
         node: usize,
         k: usize,
-        mut visit: impl FnMut(ActionPoint, &Root) -> Result<()>,
+        mut visit: impl FnMut(ActionPoint, Vec<usize>, &Root) -> Result<()>,
     ) -> Result<Choice> {
         let r = self.record;
         let roots = r.events[node].roots();
-        let mut path = vec![];
+        let mut input = game.next_action(p, vec![])?;
         for (i, root) in roots.iter().enumerate() {
-            let MoveInput::Select(point) = game.next_action(p, path)? else {
+            let MoveInput::Select(point, legal) = input else {
                 return Err("Unexpected search after move completion.".into());
             };
             let action = root
                 .action
                 .checked(game.info().finish() + 1)
                 .ok_or("Invalid action ID.")?;
-            let slot = point
-                .legal
+            let slot = legal
                 .iter()
                 .position(|&id| id == action)
                 .ok_or("Illegal action at search root.")?;
@@ -150,23 +150,22 @@ impl<'a, G: Evaluate> Audit<'a, G> {
                 root.scores.as_deref(),
             )?;
             self.searched(k, root.visits);
-            path = point.prefix.clone();
-            path.push(action);
+            input = point.choose(game, p, action)?;
             if let SearchPlan::SelfPlay(plan) = &r.plan {
-                validate_policy(&root.policy, point.legal.len(), slot)?;
+                validate_policy(&root.policy, legal.len(), slot)?;
                 plan.sampling.check_copies(
                     allocation.weight,
                     root.copies as usize,
                     &mut self.copies,
                 )?;
-                visit(point, root)?;
+                visit(point, legal, root)?;
             } else if root.copies != 0 || !root.policy.is_empty() {
                 return Err("A match cannot supply training samples.".into());
             }
         }
-        match game.next_action(p, path)? {
+        match input {
             MoveInput::Complete(choice) => Ok(choice),
-            MoveInput::Select(_) => Err("Missing search for a non-forced action.".into()),
+            MoveInput::Select(..) => Err("Missing search for a non-forced action.".into()),
         }
     }
 

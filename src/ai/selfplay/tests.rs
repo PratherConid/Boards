@@ -1,5 +1,8 @@
 use super::*;
-use crate::ai::tree::Edge;
+use crate::{
+    ai::tree::Edge,
+    frontier::{ActionPoint, Frontier},
+};
 
 fn edge(action: usize, prior: f32, child: Option<usize>) -> Edge {
     Edge {
@@ -22,17 +25,12 @@ fn root_temperatures_halve_the_gap_after_sqrt_area_and_cheap_roots_stay_clean() 
         (settings.move_temperature + settings.move_temperature_early) / 2.
     );
     let mut tree = Tree::default();
-    tree.nodes.push(Node {
-        branch: Branch::Decision {
-            actor: 0,
-            sparse: false,
-            own_utility: 0.,
-            prefix: vec![],
-        },
-        edges: vec![edge(0, 0.1, None), edge(1, 0.8, None), edge(2, 0.1, None)],
-        estimate: crate::ai::Estimate::projected(vec![0.], vec![]),
-        visits: 0,
-    });
+    tree.nodes.push(Node::decision(
+        ActionPoint::new(0_usize.into(), vec![]),
+        vec![0, 1, 2],
+        vec![0.1, 0.8, 0.1],
+        crate::ai::Estimate::projected(vec![0.], vec![]),
+    ));
     let mut rng = Sampler(19);
     let cheap = TrainingRoot::start(&mut tree, &settings, false, 0, 81, &mut rng);
     assert_eq!(rng.0, 19);
@@ -51,7 +49,7 @@ fn root_temperatures_halve_the_gap_after_sqrt_area_and_cheap_roots_stay_clean() 
     ];
     tree.nodes[0].visits = 10;
     tree.nodes.push(Node {
-        branch: Branch::Terminal { winner: Some(0) },
+        frontier: Frontier::Terminal { winner: Some(0) },
         edges: vec![],
         visits: 10,
         estimate: crate::ai::Estimate::projected(vec![1.], vec![]),
@@ -61,7 +59,7 @@ fn root_temperatures_halve_the_gap_after_sqrt_area_and_cheap_roots_stay_clean() 
     tree.nodes[0].visits += 1;
     tree.nodes[0].edges[2].child = Some(2);
     tree.nodes.push(Node {
-        branch: Branch::Terminal { winner: None },
+        frontier: Frontier::Terminal { winner: None },
         edges: vec![],
         visits: 1,
         estimate: crate::ai::Estimate::projected(vec![-1.], vec![]),

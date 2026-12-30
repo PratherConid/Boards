@@ -17,6 +17,7 @@ mod datalog;
 #[path = "../games/dots/mod.rs"]
 mod dots;
 mod event;
+mod frontier;
 mod game;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 #[path = "../games/generator.rs"]

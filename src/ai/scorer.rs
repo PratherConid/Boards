@@ -6,6 +6,7 @@ use super::{
     Evaluate, Evaluation, Evaluator,
 };
 use crate::{
+    frontier::ActionPoint,
     game::{Game, Position},
     Result,
 };
@@ -82,9 +83,10 @@ impl<G: Evaluate> Scorer<G> {
         &mut self,
         game: &G,
         position: &Position<G::State>,
-        prefix: &[usize],
+        point: &ActionPoint,
         actions: &[usize],
     ) -> Result<Evaluation> {
+        let prefix = point.prefix();
         let mut output = match &mut self.backend {
             Backend::Builtin(eval) => eval.evaluate(game, position, prefix, actions)?,
             Backend::Neural {

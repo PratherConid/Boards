@@ -1,3 +1,8 @@
+use crate::{
+    frontier::{ActionPoint, MoveInput},
+    moves::*,
+    Id, Result,
+};
 pub use crate::{
     game_views::{GameId, GameMetadata, GameView},
     info::{Features, Info, Setting, VertexMarker},
@@ -5,7 +10,6 @@ pub use crate::{
     status::{Automatic, Chance, Outcome, Status, Termination},
     view::{pieces, stones, BoardView, PieceView, PieceViews},
 };
-use crate::{moves::*, Id, Result};
 use serde::Serialize;
 
 /// Apply a field's default only on omission. If present, even a JSON null
@@ -177,12 +181,7 @@ pub trait Game {
                 [] => return Err("No legal continuation of this draft.".into()),
                 [id] if *id == finish => return Ok(MoveInput::Complete(complete.unwrap())),
                 [id] => path.push(*id),
-                _ => {
-                    return Ok(MoveInput::Select(ActionPoint {
-                        prefix: path,
-                        legal,
-                    }))
-                }
+                _ => return Ok(MoveInput::Select(ActionPoint::new(p.actor, path), legal)),
             }
         }
     }

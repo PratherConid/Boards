@@ -139,14 +139,15 @@ impl GameOperation for Replay<'_> {
         let mut p = game.initial()?;
         for node in 0..r.events.len() {
             let next = audit
-                .advance(&game, &p, node, |point, root| {
+                .advance(&game, &p, node, |point, legal, root| {
                     let Some(count) = horizon else { return Ok(()) };
                     let copies = root.copies as usize;
-                    let index = observations.choice(point.legal, &root.policy, copies > 0, count);
+                    let index = observations.choice(legal, &root.policy, copies > 0, count);
                     if copies > 0 {
                         if let Some((bound, _)) = &encoding {
-                            let features = bound.features(&game, &p, &point.prefix)?;
-                            observations.push(index, p.ply, point.prefix.len(), features);
+                            let prefix = point.prefix();
+                            let features = bound.features(&game, &p, prefix)?;
+                            observations.push(index, p.ply, prefix.len(), features);
                         }
                         if let Collect::Policies(_, out) = &mut self.collect {
                             out.indices.extend(std::iter::repeat_n(index, copies));

@@ -298,7 +298,7 @@ fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
         let position = game.initial()?;
         // Nine sites plus pass, then two color choices at the selected site.
         for (prefix, count) in [(&[][..], 10), (&[0][..], 2)] {
-            let crate::moves::MoveInput::Select(point) =
+            let crate::frontier::MoveInput::Select(point, legal) =
                 game.next_action(&position, prefix.to_vec())?
             else {
                 panic!()
@@ -306,7 +306,8 @@ fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
             let search = crate::ai::Search::start(
                 &game,
                 &position,
-                point,
+                &point,
+                legal,
                 Default::default(),
                 &Default::default(),
                 &mut scorer,

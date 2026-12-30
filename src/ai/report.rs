@@ -1,8 +1,5 @@
-use super::{
-    tree::{Branch, Edge, Node},
-    Tree,
-};
-use crate::{Id, Info};
+use super::{tree::Edge, Tree};
+use crate::{frontier::Frontier, Id, Info};
 use serde::Serialize;
 use std::collections::BTreeMap;
 
@@ -92,29 +89,13 @@ pub struct Analysis<'a> {
     pub line: Vec<Step<'a>>,
 }
 
-impl Node {
-    fn label<'a>(&self, info: &'a Info, action: usize) -> &'a str {
-        if action == info.finish() {
-            if self.prefix().is_empty() {
-                "Pass"
-            } else {
-                "Finish"
-            }
-        } else if let Some(v) = info.board.vertices.get(action) {
-            &v.label
-        } else {
-            &info.palette[action - info.board.len()].label
-        }
-    }
-}
-
 impl Tree {
     fn stat<'a>(&'a self, info: &'a Info, edge: &Edge) -> ActionStat<'a> {
         let root = &self.nodes[0];
         let child = edge.child.map(|id| &self.nodes[id]);
         ActionStat {
             action: edge.action.into(),
-            label: root.label(info, edge.action),
+            label: root.point().label(info, edge.action),
             prior: edge.prior,
             visits: child.map_or(0, |c| c.visits),
             wins_now: root.wins(edge, &self.nodes),
@@ -139,16 +120,16 @@ impl Tree {
             .collect();
         let mut line = vec![];
         let mut node = root;
-        while let Branch::Decision { actor, .. } = node.branch {
+        while let Frontier::Decision(point, _) = &node.frontier {
             if line.len() == 8 || node.visits == 0 {
                 break;
             }
             let best = node.best(&self.nodes);
             let Some(child) = best.child else { break };
-            let label = node.label(info, best.action);
+            let label = point.label(info, best.action);
             node = &self.nodes[child];
             line.push(Step {
-                actor: actor.into(),
+                actor: point.actor.into(),
                 label,
                 visits: node.visits,
             });

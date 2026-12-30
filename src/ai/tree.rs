@@ -1,29 +1,13 @@
-//! The tree stores one edge per legal action. A child may still belong to
-//! the same player on exactly the same board with a longer selection prefix.
+//! Each edge selects one legal action. The engine supplies its successor.
 use super::{
     scorer::Scorer, utility::RootProjection, Estimate, Evaluate, Evaluation, Forecast, Projection,
     Puct,
 };
 use crate::{
-    game::{Game, Position, Sampler, Status},
-    moves::{ActionPoint, MoveInput},
-    sampling::ChanceTable,
+    frontier::{ActionPoint, Frontier},
+    game::{Position, Sampler},
     Result,
 };
-use std::rc::Rc;
-
-pub enum Branch {
-    Decision {
-        actor: usize,
-        prefix: Vec<usize>,
-        own_utility: f32,
-        sparse: bool,
-    },
-    Chance(ChanceTable),
-    Terminal {
-        winner: Option<usize>,
-    },
-}
 
 pub struct Edge {
     pub action: usize,
@@ -32,21 +16,14 @@ pub struct Edge {
 }
 
 pub struct Node {
-    pub branch: Branch,
+    /// At decisions retain the original utility for first-play urgency.
+    pub frontier: Frontier<f32>,
     pub edges: Vec<Edge>,
     pub visits: u32,
     pub estimate: Estimate,
 }
 
-/// An edge reaches the next choice in this move, a new turn, a chance event
-/// or the game result. No simulated position is retained by the tree.
-pub(super) enum Frontier {
-    Decision(ActionPoint),
-    Chance(ChanceTable),
-    Terminal,
-}
-
-fn edges(actions: Vec<usize>, priors: Vec<f32>) -> Vec<Edge> {
+fn edges(actions: impl IntoIterator<Item = usize>, priors: Vec<f32>) -> Vec<Edge> {
     actions
         .into_iter()
         .zip(priors)
@@ -59,72 +36,26 @@ fn edges(actions: Vec<usize>, priors: Vec<f32>) -> Vec<Edge> {
 }
 
 impl Node {
+    pub fn point(&self) -> &ActionPoint {
+        let Frontier::Decision(point, _) = &self.frontier else {
+            unreachable!()
+        };
+        point
+    }
+
     pub(super) fn decision(
         point: ActionPoint,
-        actor: usize,
+        legal: Vec<usize>,
         priors: Vec<f32>,
         estimate: Estimate,
     ) -> Self {
+        let own = estimate.utilities[point.actor];
         Self {
-            branch: Branch::Decision {
-                actor,
-                prefix: point.prefix,
-                own_utility: estimate.utilities[actor],
-                sparse: false,
-            },
-            edges: edges(point.legal, priors),
+            frontier: Frontier::Decision(point, own),
+            edges: edges(legal, priors),
             visits: 0,
             estimate,
         }
-    }
-
-    pub fn prefix(&self) -> &[usize] {
-        let Branch::Decision { prefix, .. } = &self.branch else {
-            unreachable!()
-        };
-        prefix
-    }
-
-    pub(super) fn follow<G: Game>(
-        &self,
-        game: &G,
-        parent: &Rc<Position<G::State>>,
-        action: usize,
-    ) -> Result<(Rc<Position<G::State>>, Frontier)> {
-        let mut next = match &self.branch {
-            Branch::Decision { prefix, .. } => {
-                let mut path = prefix.clone();
-                path.push(action);
-                match game.next_action(parent, path)? {
-                    MoveInput::Select(point) => {
-                        return Ok((Rc::clone(parent), Frontier::Decision(point)))
-                    }
-                    MoveInput::Complete(choice) => game.play(parent, &choice)?,
-                }
-            }
-            Branch::Chance(table) => game.resolve(parent, &table.ids()[action])?,
-            Branch::Terminal { .. } => unreachable!(),
-        };
-        let frontier = loop {
-            match game.status(&next) {
-                Status::Terminal { .. } => break Frontier::Terminal,
-                Status::Chance { outcomes } => break Frontier::Chance(ChanceTable::new(outcomes)?),
-                Status::Forced { choice, .. } => next = game.play(&next, &choice)?,
-                Status::Decision { .. } => {
-                    // A new turn is a value leaf even if there is only one possible
-                    // move. Playing through forced turns here could cycle forever.
-                    let (legal, _) = game.inspect(&next, &[]).into_actions(game.info());
-                    if legal.is_empty() {
-                        return Err("No legal action at a player turn.".into());
-                    }
-                    break Frontier::Decision(ActionPoint {
-                        prefix: vec![],
-                        legal,
-                    });
-                }
-            }
-        };
-        Ok((Rc::new(next), frontier))
     }
 
     pub(super) async fn expand<G: Evaluate>(
@@ -134,47 +65,31 @@ impl Node {
         evaluator: &mut Scorer<G>,
         projection: &RootProjection<G>,
     ) -> Result<Self> {
-        let (branch, estimate, edges) = match frontier {
-            Frontier::Decision(point) => {
-                let Evaluation { forecast, logits } = evaluator
-                    .predict(game, position, &point.prefix, &point.legal)
-                    .await?;
+        let (frontier, estimate, edges) = match frontier {
+            Frontier::Decision(point, legal) => {
+                let Evaluation { forecast, logits } =
+                    evaluator.predict(game, position, &point, &legal).await?;
                 let estimate = projection.project(game, position, forecast)?;
-                return Ok(Self::decision(
-                    point,
-                    position.actor.index(),
-                    logits,
-                    estimate,
-                ));
+                return Ok(Self::decision(point, legal, logits, estimate));
             }
-            Frontier::Terminal => {
-                let result = position.result.as_ref().unwrap();
-                let winner = match result.winners.as_slice() {
-                    [seat] => Some(seat.index()),
-                    _ => None,
-                };
-                (
-                    Branch::Terminal { winner },
-                    projection.terminal(game, position, result),
-                    vec![],
-                )
-            }
+            Frontier::Terminal { winner } => (
+                Frontier::Terminal { winner },
+                projection.terminal(game, position, position.result.as_ref().unwrap()),
+                vec![],
+            ),
             Frontier::Chance(table) => {
                 let count = table.ids().len();
-                let estimate = projection.project(
-                    game,
-                    position,
-                    Forecast::uniform(game.info().seats.len()),
-                )?;
+                let neutral = Forecast::uniform(game.info().seats.len());
+                let estimate = projection.project(game, position, neutral)?;
                 (
-                    Branch::Chance(table),
+                    Frontier::Chance(table),
                     estimate,
-                    edges((0..count).collect(), vec![0.; count]),
+                    edges(0..count, vec![0.; count]),
                 )
             }
         };
         Ok(Self {
-            branch,
+            frontier,
             estimate,
             edges,
             visits: 0,
@@ -184,12 +99,11 @@ impl Node {
     /// Between batches retain every visited edge. Unvisited actions and
     /// their priors can be regenerated on demand from the exact position.
     pub fn compact(&mut self) {
-        if let Branch::Decision { sparse, .. } = &mut self.branch {
-            if !*sparse && self.edges.len() * std::mem::size_of::<Edge>() > 1024 {
-                self.edges.retain(|edge| edge.child.is_some());
-                self.edges.shrink_to_fit();
-                *sparse = true;
-            }
+        if matches!(self.frontier, Frontier::Decision(..))
+            && std::mem::size_of_val(self.edges.as_slice()) > 1024
+        {
+            self.edges.retain(|edge| edge.child.is_some());
+            self.edges.shrink_to_fit();
         }
     }
 
@@ -197,16 +111,18 @@ impl Node {
         &mut self,
         game: &G,
         position: &Position<G::State>,
+        frontier: Frontier,
         evaluator: &mut Scorer<G>,
     ) -> Result<()> {
-        let Branch::Decision { sparse, prefix, .. } = &mut self.branch else {
+        let Frontier::Decision(point, legal) = frontier else {
             return Ok(());
         };
-        if !*sparse {
+        // Compaction only removes edges. The transition has already supplied
+        // the full legal list, so no secondary flag or rules query is needed.
+        if self.edges.len() == legal.len() {
             return Ok(());
         }
-        let (legal, _) = game.inspect(position, prefix).into_actions(game.info());
-        let prediction = evaluator.predict(game, position, prefix, &legal).await?;
+        let prediction = evaluator.predict(game, position, &point, &legal).await?;
         let mut expanded = edges(legal, prediction.logits);
         let mut remaining = expanded.iter_mut();
         for edge in &self.edges {
@@ -216,7 +132,6 @@ impl Node {
                 .child = edge.child;
         }
         self.edges = expanded;
-        *sparse = false;
         Ok(())
     }
 
@@ -235,12 +150,10 @@ impl Node {
         if self.edges.len() == 1 {
             return 0;
         }
-        let (actor, own) = match &self.branch {
-            Branch::Decision {
-                actor, own_utility, ..
-            } => (*actor, f64::from(*own_utility)),
-            Branch::Chance(table) => return table.draw(rng),
-            Branch::Terminal { .. } => unreachable!(),
+        let (actor, own) = match &self.frontier {
+            Frontier::Decision(point, own) => (point.actor, f64::from(*own)),
+            Frontier::Chance(table) => return table.draw(rng),
+            Frontier::Terminal { .. } => unreachable!(),
         };
         let mut visits = 0;
         let mut mass = 0.;
