@@ -22,6 +22,13 @@ function offerAllColors(base: GoOptions): GoOptions {
   return { ...base, turns: base.turns.map(turn => ({ ...turn, stones })) };
 }
 
+function sabotago(limit: number) {
+  return {
+    label: `${limit} Sabotago`,
+    rules: { ...offerAllColors(standard), playerLimits: [[null, limit], [limit, null]] },
+  };
+}
+
 const freeColor = offerAllColors(twoSeats);
 const coin: GoOptions = {
   ...twoSeats,
@@ -66,6 +73,8 @@ export const goRulePresets: Readonly<Record<string, { label: string; rules: GoOp
   "free-color": { label: "Free-color Go", rules: freeColor },
   "three-free-color": { label: "Three-player Free-color Go", rules: offerAllColors(threeSeats) },
   "limited-color": { label: "Limited-color Go", rules: { ...freeColor, globalLimits: [2, null] } },
+  "sabotago-3": sabotago(3),
+  "sabotago-10": sabotago(10),
   friend: {
     label: "3 Friend Go",
     rules: { ...coin, turns: coin.turns.map(turn => ({ ...turn, friendly: [3] })) },

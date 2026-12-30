@@ -397,6 +397,7 @@ Choose **Rules preset** to load a starting set of rules for the current board. Y
 | Four-color Protected Go | Seat 1 plays colors 1 and 3, and seat 2 plays colors 2 and 4. Each color is protected on its own ply and the next, including color 4 on color 1's ply. |
 | Free-color Go and Three-player Free-color Go | Every seat can place any color. Each color still scores for its matching seat. |
 | Limited-color Go | Both seats can play either color. They share two placements of color 1 across the whole game. Color 2 is unlimited. |
+| 3 Sabotago and 10 Sabotago | Each player may place the opponent's color up to 3 or 10 times per game. Their own color is unlimited. Stones score for their color's owner regardless of who placed them. |
 | Asymmetric Friendly Go | On seat 1's turn, stones of color 1 count as liberties for adjacent groups of the other color. |
 | Asymmetric Two-ply Go | Seats move in the repeating order 2, 1, 2. Seat 2 plays twice across the boundary between cycles. |
 | Three-player Forced-pass Go | Each seat can pass only when it has no legal placement. |

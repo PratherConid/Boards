@@ -302,6 +302,24 @@ test("Limited-color Go shares the first color's budget across both seats", () =>
   assert.equal(tree.view(tree.branch(second, placeStone(4, 2))).pieces[4]?.color, 1);
 });
 
+test("Sabotago limits each seat's placements of the opposing color independently", () => {
+  for (const limit of [3, 10]) {
+    const preset = goRulePresets[`sabotago-${limit}`];
+    const tree = new GameTree(goRules({ ...preset.rules, ...goBoard("rectB(9, 9);") }));
+    let node = 0;
+    // Play from opposite corners so both colors stay legal in the center.
+    for (let i = 0; i < limit; i++) {
+      node = tree.branch(node, placeStone(i, 2));
+      assert.equal(tree.actions(node, [40]).options.length, 2);
+      node = tree.branch(node, placeStone(80 - i, 1));
+    }
+    for (const [at, color] of [[40, 1], [41, 2]]) {
+      assert.equal(tree.actions(node, [at]).finishKind, "move");
+      node = tree.branch(node, placeStone(at, color));
+    }
+  }
+});
+
 test("editing Go setup remaps scheduled seats, colors, placement caps, and initial stones", () => {
   const extended = addGoStone(resizeGoSeats(standardGoOptions(), 3), "#438670");
   assert.deepEqual(extended.komi, [0, 7.5, 0]);
