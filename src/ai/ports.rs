@@ -91,7 +91,8 @@ pub(super) fn supervision(
     let mut labels = dimensions.with_heads(&SCHEMA.supervision)?;
     labels.retain(|p| match p.name.as_str() {
         "scoreMargins" => model.layout.outputs.margin_bins() > 0,
-        "utilities" => heads.utility,
+        "utilities" | "utilityMask" => heads.utility,
+        "occupancyMask" => !heads.future_plies.is_empty(),
         "varianceTime" => heads.variance_time,
         "temporalScores" | "hasTemporalScores" => heads.temporal_score,
         _ => true,
@@ -126,6 +127,8 @@ impl Dimensions<'_> {
                     "outputs.utilities" => layout.outputs.utilities.len(),
                     "outputs.scoreBins" => layout.outputs.score_bins,
                     "outputs.scores" => layout.outputs.scores.len(),
+                    "outputs.ownership" => layout.outputs.ownership.len(),
+                    "occupancyClasses" => layout.outputs.occupancy_colors + 1,
                     "horizons" => SCHEMA.horizons.len(),
                     "lookaheads" => self.lookaheads,
                     "cells" => self.grid.ok_or("Missing grid")?.cells,

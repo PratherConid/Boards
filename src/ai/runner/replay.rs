@@ -193,7 +193,7 @@ impl GameOperation for Replay<'_> {
                 .scores
                 .as_ref()
                 .ok_or("Missing terminal scores for the learner.")?;
-            if scores.len() != bound.contract.layout.outputs.scores.len()
+            if scores.len() != bound.outputs.scores.len()
                 || scores.iter().any(|&x| !(x as f32).is_finite())
             {
                 return Err("Invalid terminal scores for the learner.".into());
@@ -206,6 +206,7 @@ impl GameOperation for Replay<'_> {
                 terminal,
                 labels.score_scale,
                 StaticInputs::new(board, bound.contract.grid.as_ref())?,
+                bound.outputs,
                 observations,
                 heads,
             ),

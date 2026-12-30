@@ -28,7 +28,8 @@ use data::{
 };
 use logging::Log;
 use run::Opened;
-pub(super) use run::Run;
+use run::Run;
+pub(super) use settings::Settings;
 use std::{
     path::{Path, PathBuf},
     time::Instant,
@@ -50,7 +51,7 @@ fn new_folder(path: &Path) -> Result<PathBuf> {
     Ok(folder)
 }
 
-/// Both self-play and evaluation use the same prepared game sources.
+/// The prepared pool supplies the training and evaluation schedules.
 /// Only self-play carries live games between iterations.
 struct Play<'a> {
     run: &'a Run,

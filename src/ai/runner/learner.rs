@@ -106,7 +106,6 @@ pub struct Learner {
     session: Session,
     ports: Ports,
     supervision: Vec<Tensor>,
-    extras: usize,
     policy_count: usize,
 }
 
@@ -190,7 +189,6 @@ impl Session {
             session: self,
             ports,
             supervision,
-            extras: contract.layout.outputs.extras.len(),
             policy_count: 1 + heads.future_action_count(),
         })
     }
@@ -241,14 +239,7 @@ impl Learner {
         let buf = &mut self.session.pipe.buffer;
         batch.inputs(buf, &self.ports)?;
         if supervised {
-            labels::append(
-                buf,
-                &self.supervision,
-                &batch,
-                rows,
-                self.extras,
-                self.policy_count,
-            )?;
+            labels::append(buf, &self.supervision, &batch, rows, self.policy_count)?;
         }
         self.session.receive()
     }

@@ -1,0 +1,91 @@
+{
+  "seed": 2301,
+  "sources": [
+    { "gameConfigGenerator": "go-9x9.json" },
+    {
+      "gameConfigGenerator": {
+        "game": "go",
+        "board": { "kind": "cleg", "source": "rectB(9, 9);", "sampling": "fixed", "seed": 0 },
+        "rules": {
+          "seatCount": 2,
+          "colorCount": 4,
+          "turnCount": 4,
+          "moveBounds": { "maxPlies": 243 },
+          "stones": ["#282929", "#f9f5e8", "#438670", "#dab052"],
+          "turns": [
+            { "player": 0, "stones": [1] }, { "player": 1, "stones": [2] },
+            { "player": 0, "stones": [3] }, { "player": 1, "stones": [4] }
+          ],
+          "komi": [0, 0],
+          "koRule": "situational",
+          "scoring": [
+            { "territory": [1,0], "stones": [1,0], "captures": [[0,0],[0,0]] },
+            { "territory": [0,1], "stones": [0,1], "captures": [[0,0],[0,0]] },
+            { "territory": [1,0], "stones": [1,0], "captures": [[0,0],[0,0]] },
+            { "territory": [0,1], "stones": [0,1], "captures": [[0,0],[0,0]] }
+          ]
+        }
+      }
+    }
+  ],
+  "gameConfigMatcher": {
+    "board": { "cleg": ["rectB(9, 9);"] },
+    "rules": {
+      "kind": "oneOf",
+      "values": [
+        {
+          "seatCount": 2,
+          "colorCount": 2,
+          "turnCount": 2,
+          "stones": { "kind": "any" },
+          "turns": [{ "player": 0, "stones": [1] }, { "player": 1, "stones": [2] }],
+          "komi": [{ "kind": "range", "min": 0, "max": 10 }, { "kind": "range", "min": 0, "max": 10 }],
+          "koRule": { "kind": "any" },
+          "scoring": [
+            { "territory": [1,0], "stones": [1,0], "captures": [[0,0],[0,0]] },
+            { "territory": [0,1], "stones": [0,1], "captures": [[0,0],[0,0]] }
+          ],
+          "playerLimits": [[null,null],[null,null]],
+          "globalLimits": [null,null],
+          "forcedPassOnly": false,
+          "allowSuicide": { "kind": "any" },
+          "maxPlies": { "kind": "any" },
+          "setup": []
+        },
+        {
+          "seatCount": 2,
+          "colorCount": 4,
+          "turnCount": 4,
+          "stones": { "kind": "any" },
+          "turns": [
+            { "player": 0, "stones": [1] }, { "player": 1, "stones": [2] },
+            { "player": 0, "stones": [3] }, { "player": 1, "stones": [4] }
+          ],
+          "komi": [0, 0],
+          "koRule": "situational",
+          "scoring": [
+            { "territory": [1,0], "stones": [1,0], "captures": [[0,0],[0,0]] },
+            { "territory": [0,1], "stones": [0,1], "captures": [[0,0],[0,0]] },
+            { "territory": [1,0], "stones": [1,0], "captures": [[0,0],[0,0]] },
+            { "territory": [0,1], "stones": [0,1], "captures": [[0,0],[0,0]] }
+          ],
+          "playerLimits": [[null,null],[null,null],[null,null],[null,null]],
+          "globalLimits": [null,null,null,null],
+          "forcedPassOnly": false,
+          "allowSuicide": false,
+          "maxPlies": { "kind": "any" },
+          "setup": []
+        }
+      ]
+    }
+  },
+  "encoder": "go-graph-v13",
+  "encoderOptions": {
+    "colorExists": [false, false, true, false]
+  },
+  "grid": { "sideLens": [9, 9] },
+  "network": { "kind": "residual-cnn-v2", "width": 16, "layers": 2 },
+  "search": { "games": 2, "visits": 4, "cheapProbability": 0 },
+  "training": { "steps": 1, "batch": 8, "samplesPerFresh": 4, "minRows": 4, "validation": 0 },
+  "evaluation": null
+}

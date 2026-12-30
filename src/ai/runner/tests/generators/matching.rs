@@ -63,7 +63,9 @@ fn generated_rules_require_full_matcher_coverage() {
     source["gameConfigGenerator"]["rules"]["komi"][0] =
         json!({"kind":"uniform","min":0,"max":1e64});
     let pool = parse_pool(json!({"sources":[source]})).unwrap();
-    let error = describe(&pool, &inputs, None, None).err().unwrap();
+    let error = describe(pool.selfplay_sources(), &inputs, None, None)
+        .err()
+        .unwrap();
     assert!(error.contains("komi[0] exceeds the neural input range"));
 
     // A rare capture coefficient can exceed f32. Only selected weights
@@ -73,8 +75,10 @@ fn generated_rules_require_full_matcher_coverage() {
         "kind":"weightedChoice","values":[[0,0],[0,1e64]],"weights":[999,1]
     });
     let pool = parse_pool(source).unwrap();
-    describe(&pool, &Default::default(), None, None).unwrap();
-    let error = describe(&pool, &inputs, None, None).err().unwrap();
+    describe(pool.selfplay_sources(), &Default::default(), None, None).unwrap();
+    let error = describe(pool.selfplay_sources(), &inputs, None, None)
+        .err()
+        .unwrap();
     assert!(error.contains("scoring.1.captures.1.1 exceeds the neural input range"));
 }
 
@@ -233,12 +237,62 @@ fn explicit_counts_constrain_even_unrestricted_lists() {
         invalid["rules"][key] = json!(3);
         assert!(parse_pool(invalid).is_err(), "{key}");
     }
-    let mut invalid = m["rules"].clone();
-    invalid["turnCount"] = json!(3);
-    m["rules"] = json!({"kind":"oneOf","values":[m["rules"],invalid]});
-    assert!(GameConfigMatcher::read("go", m).is_err());
+    let mut longer = m["rules"].clone();
+    longer["turnCount"] = json!(3);
+    m["rules"] = json!({"kind":"oneOf","values":[m["rules"],longer]});
+    let spec = check_go(&g, &m).unwrap();
+    assert_eq!(spec.contract.encoder_options["capacity"]["turnCount"], 3);
+    assert!(spec
+        .contract
+        .layout
+        .inputs
+        .global
+        .contains(&"turn.2".into()));
     g["rules"].as_object_mut().unwrap().remove("scoring");
     assert!(parse_pool(g).err().unwrap().contains("scoring"));
+}
+
+#[test]
+fn mixed_rule_branches_have_one_capacity_but_separate_coverage() {
+    let mut g = fixed_board();
+    let other = json!({
+        "seatCount":3, "colorCount":1, "turnCount":3, "stones":["#121212"],
+        "turns":[{"player":0,"stones":[1]},{"player":1,"stones":[1]},{"player":2,"stones":[1]}],
+        "komi":[0,0,1], "scoring": &crate::go::Scoring::area(3)[..1], "koRule":"simple"
+    });
+    g["rules"] = json!({"kind":"weightedChoice","weights":[9999,1],"values":[g["rules"], other]});
+    let pool = parse_pool(g).unwrap();
+    assert!(pool.check_pairing().unwrap_err().contains("two seats"));
+    let mut m = go_matcher();
+    let mut other = m["rules"].clone();
+    for value in other.as_object_mut().unwrap().values_mut() {
+        *value = json!({"kind":"any"});
+    }
+    other["seatCount"] = json!(3);
+    other["colorCount"] = json!(1);
+    other["turnCount"] = json!(3);
+    m["rules"] = json!({"kind":"oneOf","values":[m["rules"], other]});
+    let check = |m: &Value| {
+        describe_model(
+            &pool,
+            &Default::default(),
+            None,
+            m.clone(),
+            &Default::default(),
+        )
+    };
+    let spec = check(&m).unwrap();
+    assert_eq!(
+        spec.contract.encoder_options["capacity"],
+        json!({"seatCount":3, "colorCount":2, "turnCount":3})
+    );
+    let outputs = &spec.contract.layout.outputs;
+    assert_eq!(outputs.pairwise_ahead.len(), 3);
+    assert_eq!(outputs.extras, ["stone.1", "stone.2", "finish"]);
+    m["rules"]["values"][1]["komi"] = json!([0, 0, 0]);
+    assert!(check(&m).err().unwrap().contains("komi"));
+    m["rules"]["values"][1]["colorCount"] = json!(2);
+    assert!(check(&m).err().unwrap().contains("colorCount"));
 }
 
 #[test]

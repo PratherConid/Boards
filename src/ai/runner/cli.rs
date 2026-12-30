@@ -50,19 +50,21 @@ impl GeneratorArgs {
         Ok(())
     }
 
-    pub fn read_pool(&self, path: &str) -> Result<Pool> {
-        self.parse_pool(super::sources::read_config(path.as_ref())?)
+    pub fn read_sources(&self, path: &str) -> Result<SelectedSources> {
+        self.parse_sources(super::sources::read_config(path.as_ref())?)
             .map_err(|e| format!("Invalid game sources in {path}: {e}"))
     }
 
     // The scheduler receives the same resolved declarations for a single
     // generator, a list of sources or the settings in a saved run.
-    pub fn parse_pool(&self, mut value: Value) -> Result<Pool> {
-        if value.get("settings").is_some() {
-            let mut run: training::Run =
-                serde_json::from_value(value).map_err(|e| format!("Invalid training run: {e}"))?;
-            self.apply(&mut run.settings.sources)?;
-            return run.settings.pool();
+    pub fn parse_sources(&self, mut value: Value) -> Result<SelectedSources> {
+        if let Some(settings) =
+            training::Settings::for_sources(&mut value, self).map_err(|e| e.to_string())?
+        {
+            return Ok(SelectedSources {
+                pool: settings.pool()?,
+                training: Some(Box::new(settings)),
+            });
         }
         let mut entries = if let Some(sources) = value.get_mut("sources") {
             serde_json::from_value::<Vec<Declaration>>(sources.take()).map_err(|e| e.to_string())?
@@ -70,7 +72,53 @@ impl GeneratorArgs {
             vec![Declaration::single(value)]
         };
         self.apply(&mut entries)?;
-        Pool::new(&entries, None)
+        SelectedSources::standalone(&entries)
+    }
+}
+
+/// A training file also specifies the network's rules and layout. Only
+/// describe inherits those settings. Play always binds the selected model.
+pub(super) struct SelectedSources {
+    pub pool: Pool,
+    training: Option<Box<training::Settings>>,
+}
+
+impl SelectedSources {
+    fn standalone(entries: &[Declaration]) -> Result<Self> {
+        Ok(Self {
+            pool: Pool::new(entries)?,
+            training: None,
+        })
+    }
+
+    fn describe(self, mut inputs: play::Inputs, mut matcher: Option<Value>) -> Result<Value> {
+        let mut utility = Default::default();
+        if let Some(settings) = self.training {
+            if inputs.encoder.id.is_none() {
+                let options = inputs.encoder.options(Some(&settings.encoder_options));
+                inputs.encoder = super::encoding::EncoderArgs::new(settings.encoder, options);
+            }
+            inputs.grid = inputs.grid.or(settings.grid);
+            matcher = matcher.or(Some(settings.game_config_matcher));
+            utility = settings.utility;
+        }
+        let grid = inputs.grid.as_ref();
+        Ok(if let Some(raw) = matcher {
+            json!(super::describe_model(
+                &self.pool,
+                &inputs.encoder,
+                grid,
+                raw,
+                &utility
+            )?)
+        } else {
+            json!(describe(
+                self.pool.selfplay_sources(),
+                &inputs.encoder,
+                grid,
+                None
+            )?)
+        })
     }
 }
 
@@ -130,19 +178,7 @@ pub fn run(args: impl Iterator<Item = String>) -> Result<()> {
             inputs,
             game_config_matcher,
         } => {
-            let pool = sources.pool()?;
-            let grid = inputs.grid.as_ref();
-            let spec = if let Some(raw) = game_config_matcher {
-                json!(super::describe_model(
-                    &pool,
-                    &inputs.encoder,
-                    grid,
-                    raw,
-                    &Default::default()
-                )?)
-            } else {
-                json!(describe(&pool, &inputs.encoder, grid, None)?)
-            };
+            let spec = sources.resolve()?.describe(inputs, game_config_matcher)?;
             println!("{}", json!({"spec":spec}));
         }
         Command::Grid(args) => grid::run(args)?,

@@ -69,7 +69,7 @@ pub fn run(args: Args) -> Result<()> {
     let pool = args
         .audit
         .as_deref()
-        .map(|path| args.generation.read_pool(path))
+        .map(|path| args.generation.read_sources(path).map(|s| s.pool))
         .transpose()?;
     let input: Box<dyn BufRead> = match args.input {
         Some(path) => {
@@ -159,7 +159,7 @@ fn write_summary(
         if let Some(points) = &decoded.game.terminal.scores {
             summary.serialize_entry("scores", points)?;
             summary.serialize_entry("scoreScale", &decoded.game.score_scale)?;
-            if decoded.contract.layout.outputs.margin_bins() > 0 {
+            if !pairs.is_empty() && decoded.contract.layout.outputs.margin_bins() > 0 {
                 summary
                     .serialize_entry("scoreMargins", &score_margins(points).collect::<Vec<_>>())?;
             }
@@ -189,7 +189,7 @@ fn write_summary(
                     scores.push((!targets.scores.is_empty()).then(|| {
                         targets
                             .scores
-                            .chunks_exact(decoded.contract.layout.outputs.scores.len())
+                            .chunks_exact(decoded.game.outputs.scores.len())
                             .zip(targets.score_valid)
                             .map(|(points, valid)| valid.then_some(points))
                             .collect::<Vec<_>>()

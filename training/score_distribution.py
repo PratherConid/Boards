@@ -5,6 +5,7 @@ from torch import nn
 import torch.nn.functional as F
 
 from layers import init_weights
+from reductions import masked_mean
 
 
 def bin_centers(bins, *, device=None, dtype=torch.float32):
@@ -32,17 +33,17 @@ def score_distribution(scores, bins):
     return centers, (1 - distance.abs()).relu(), (1 + distance).clamp(0, 1)
 
 
-def histogram_losses(log_probs, scores, scored, prefix, pdf_weight, cdf_weight):
+def histogram_losses(log_probs, scores, scored, mask, prefix, pdf_weight, cdf_weight):
     """Average over seats for totals or over unordered pairs for margins."""
     if scores is None or scores.shape != log_probs.shape[:-1]:
         raise ValueError(f"{prefix} histogram and targets disagree")
     _, pdf, cdf = score_distribution(scores, log_probs.shape[-1])
     losses = {}
     if pdf_weight:
-        losses[prefix + "PDF"] = pdf_weight * scored * -(pdf * log_probs).sum(-1).mean(-1)
+        losses[prefix + "PDF"] = pdf_weight * scored * masked_mean(-(pdf * log_probs).sum(-1), mask)
     if cdf_weight:
         error = log_probs.exp().cumsum(-1) - cdf
-        losses[prefix + "CDF"] = cdf_weight * scored * error.square().sum(-1).mean(-1)
+        losses[prefix + "CDF"] = cdf_weight * scored * masked_mean(error.square().sum(-1), mask)
     return losses
 
 

@@ -161,6 +161,7 @@ class Training(RunnerCase):
                 part = model(x[1:].flip(0), context[1:], slots[1:].flip(0) - model.cells, geometry[1:])
                 torch.testing.assert_close(part.pairwise_ahead, full.pairwise_ahead[1:])
                 self.assertEqual(tuple(full.auxiliary.ownership.shape), (5, 3))
+                self.assertEqual(tuple(full.auxiliary.future.shape), (5, 2, 3))
                 for name in ("ownership", "future"):
                     torch.testing.assert_close(getattr(part.auxiliary, name), getattr(full.auxiliary, name)[1:].flip(0))
                 # The second board's four vertices change order, the two extra actions do not.
@@ -325,6 +326,9 @@ class Training(RunnerCase):
                                    sample=torch.tensor([0, 0, 1, 1, 1,  0, 0, 0, 1, 1, 1,  0, 0]),
                                    target=torch.tensor([.5, .5, .5, 0, .5,  .3, .5, .2, .1, .9, 0,  .25, .75]),
                                    weight=torch.ones(2),
+                                   pairMask=torch.ones(2, 3), utilityMask=torch.ones(2, 3),
+                                   scoreMask=torch.ones(2, 3), occupancyMask=torch.tensor([[1., 1., 0.], [1.] * 3]),
+                                   ownershipMask=torch.tensor([[1., 1., 0., 1., 0.], [1.] * 5]),
                                    pairwiseAhead=torch.eye(3).repeat(2, 1, 1), temporal=torch.full((2, 3, 3, 3), 1/3),
                                    utilities=torch.tensor([[0.9, -0.2, -0.7], [-0.3, 0.7, -0.4]]),
                                    scores=torch.tensor([[3.5, -1., 0.], [0., 0., 0.]]),
@@ -384,15 +388,29 @@ class Training(RunnerCase):
         torch.testing.assert_close(losses["scoreMarginCDF"][0], 0.05 * cdf_error.square().sum() / 3)
         self.assertEqual(losses["scoreMarginPDF"][1].item(), 0)
         self.assertEqual(losses["scoreMarginCDF"][1].item(), 0)
-        for classes in (3, 5):
-            uniform = output._replace(auxiliary=output.auxiliary._replace(ownership=torch.zeros(batch.owner.numel(), classes)))
-            torch.testing.assert_close(batch.losses(uniform, loss_cfg)["ownership"], torch.ones(2))
+        aux = output.auxiliary
+        self.assertEqual(aux.future.shape, (7, 2, 3))
+        uniform = output._replace(auxiliary=aux._replace(ownership=torch.zeros_like(aux.ownership),
+                                                        future=torch.zeros_like(aux.future)))
+        per_row = batch.losses(uniform, loss_cfg)
+        torch.testing.assert_close(per_row["ownership"], torch.ones(2))
+        expected = batch.sizes.sqrt() * (0.125 + 0.25) * torch.tensor([log(2), log(3)])
+        torch.testing.assert_close(per_row["futurePosition"], expected)
+        # A solo row still learns a score but has no usable pairs or utilities.
+        mixed = copy.copy(batch)
+        mixed.pair_mask = mixed.utility_mask = torch.tensor([[0.] * 3, [1.] * 3])
+        mixed.score_mask = torch.tensor([[1., 0., 0.], [1.] * 3])
+        solo = mixed.losses(output, loss_cfg, validation=True)
+        for name in ("utility", "pairwiseAhead", "valueShortFinal", "scoreMarginPDF", "varianceTime"):
+            self.assertEqual(solo[name][0].item(), 0, name)
+        torch.testing.assert_close(solo["score"][0], 0.25 * error[0].square())
         output.scores.retain_grad()
         current.sites.retain_grad()
         current.extras.retain_grad()
         output.auxiliary.utilities.retain_grad()
         output.pairwise_ahead.retain_grad()
-        aux = output.auxiliary
+        aux.future.retain_grad()
+        aux.ownership.retain_grad()
         for key, parent in (("shortValueError", aux), ("shortScoreError", aux.scores)):
             direct, through_target = torch.autograd.grad(losses[key].sum(), (parent.short_error, parent.temporal),
                                                          allow_unused=True, retain_graph=True)
@@ -402,6 +420,9 @@ class Training(RunnerCase):
         for prediction in (*aux.scores, output.total_log_probs, output.margin_log_probs):
             prediction.retain_grad()
         batch.objective(output, loss_cfg).loss.backward()
+        for grad in (aux.future.grad[..., 2], aux.ownership.grad[:, [2, 4]]):
+            self.assertEqual(grad[:3].abs().sum().item(), 0)
+            self.assertGreater(grad[3:].abs().sum().item(), 0)
         target = batch.policies[0]
         expected = 1.5 * (target.log_probs(current).exp() - target.probabilities) / (batch.count * divisor)
         gradient = torch.cat((current.sites.grad, current.extras.grad.flatten()))
@@ -548,6 +569,41 @@ class Training(RunnerCase):
         self.assertEqual(len(replay["utilities"]), 1)  # The rules still score the game.
         check_transport(self, run / "models/000002", [replay_inputs(replay)])
 
+    def test_one_model_serves_different_rule_shapes_and_a_separate_match_schedule(self):
+        cfg = self.cnn_for_seats(["#112233"])
+        duel = self.cnn_for_seats(["#112233", "#334455"])
+        triple = self.cnn_for_seats(["#112233", "#334455", "#abcdef"])
+        cfg["sources"] += triple["sources"]
+        rules = [source["gameConfigMatcher"]["rules"] for source in (cfg, duel, triple)]
+        cfg["gameConfigMatcher"]["rules"] = dict(kind="oneOf", values=rules)
+        cfg["encoderOptions"] = dict(seatExists=[False, True, True], turns=[None, None, {"exists": True}])
+        cfg["training"].update(minRows=1, batch=8, validation=0, auxiliaryTargets=dict(utility=1.))
+        cfg["search"].update(games=2, visits=2)
+        cfg["evaluation"] = dict(pairs=2, visits=2, opening=0, opponents={"random-no-eye-fill": 0.}, incumbent=0.)
+        self.train("invalid", cfg, error="two seats")
+        save(self.base / "duel.json", duel["sources"][0]["gameConfigGenerator"])
+        cfg["evaluation"].update(sources=[dict(gameConfigGenerator="duel.json")], pairs=1)
+        run = self.train("mixed", cfg)
+        self.train("mixed", None, "--iterations", 2)
+        manifest = run / "run.json"
+        for path in (self.base / "mixed.json", manifest):
+            described = json.loads(self.invoke("describe", "--config", path))["spec"]
+            self.assertEqual(described["layout"], load(manifest)["spec"]["layout"])
+
+        def replay(file):
+            rows = self.invoke("replay", "--input", file, "--audit", manifest, "--features", "--learner", manifest)
+            return [json.loads(row) for row in rows.splitlines()]
+
+        match = run / "matches" / metrics(run, 2)["matches"][0]["path"]
+        self.invoke("replay", "--input", match, "--audit", self.base / "mixed.json")
+        rows = replay(trajectory(run, 2)) + replay(match)
+        self.assertEqual([len(r["utilities"]) for r in rows], [1, 3, 2, 2])
+        for row in rows:
+            n = len(row["utilities"])
+            self.assertEqual(len(row["pairwiseAhead"]), 3 * n * (n - 1) // 2)
+            self.assertEqual(row["contract"], rows[0]["contract"])
+        check_transport(self, run / "models/000002", map(replay_inputs, rows[:2]))
+
     def test_latest_teacher_on_multiplayer_cnn(self):
         # Four seat totals and six pair margins exercise different tensor widths.
         cfg = self.cnn_for_seats(["#112233", "#334455", "#667788", "#99aabb"])
@@ -582,12 +638,16 @@ class Training(RunnerCase):
         cfg["search"] = dict(games=1, visits=2, cheapProbability=0,
                              sampling=dict(reduceVisits=False, policySurpriseDataWeight=0, valueSurpriseDataWeight=0))
         # The very last choice alone would have no future action to train on.
-        cfg["training"].update(minRows=4, steps=1, batch=16, validation=0, auxiliaryTargets={"futureActions": [0.2, 0.1]})
+        cfg["training"].update(minRows=4, steps=1, batch=16, validation=0, auxiliaryTargets={
+            "futureActions": [0.2, 0.1], "futurePosition": [{"plies": 1, "weight": 0.2}],
+        })
         run = self.train("othello", cfg, "--iterations", 2)
         spec = load(run / "run.json")["spec"]
         self.assertEqual(spec["network"]["heads"]["futureActions"], 2)
         self.assertFalse(spec["network"]["heads"]["utility"])
-        self.assertGreater(metrics(run, 1)["training"]["headSums"]["futureActions"], 0)
+        sums = metrics(run, 1)["training"]["headSums"]
+        self.assertGreater(sums["futureActions"], 0)
+        self.assertGreater(sums["futurePosition"], 0)
         self.assertEqual(spec["layout"]["inputs"]["global"], ["actor"])
         self.assertEqual(spec["layout"]["outputs"], dict(extras=["finish"], pairwiseAhead=["pair.0.1"],
                                                         utilities=[], scoreBins=0, scores=[], occupancyColors=2, ownership=[]))

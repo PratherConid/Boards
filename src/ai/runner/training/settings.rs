@@ -155,6 +155,28 @@ fn defaults(section: &mut Value, defaults: Value) -> Result<()> {
 }
 
 impl Settings {
+    /// Resolve the same source lists and pair quotas for an original
+    /// training JSON and a saved manifest, without starting a learner.
+    pub fn for_sources(
+        data: &mut Value,
+        overrides: &super::runner::cli::GeneratorArgs,
+    ) -> Result<Option<Self>> {
+        let mut settings = if data.get("settings").is_some() {
+            serde_json::from_value::<super::Run>(data.take())
+                .map_err(|e| format!("Invalid training run: {e}"))?
+                .settings
+        } else if data.get("sources").is_some() && data.get("evaluation").is_some() {
+            Self::from_config(data.take())?
+        } else {
+            return Ok(None);
+        };
+        settings.apply_generation(overrides)?;
+        if let Some(gate) = &mut settings.evaluation {
+            gate.validate(settings.sources.len())?;
+        }
+        Ok(Some(settings))
+    }
+
     pub(super) fn from_config(mut data: Value) -> Result<Self> {
         if !data.is_object() || data.get("evaluation").is_none() {
             return Err("Specify an evaluation object or null in the run settings.".into());
@@ -234,7 +256,7 @@ impl Settings {
         let mut data = read_config(path)?;
         args.apply(&mut data)?;
         let mut cfg = Self::from_config(data)?;
-        args.generation.apply(&mut cfg.sources)?;
+        cfg.apply_generation(&args.generation)?;
         cfg.validate(offline)?;
         Ok(cfg)
     }
@@ -322,13 +344,20 @@ impl Settings {
         Ok(())
     }
 
+    fn apply_generation(&mut self, args: &super::runner::cli::GeneratorArgs) -> crate::Result<()> {
+        args.apply(&mut self.sources)?;
+        if let Some(sources) = self.evaluation.as_mut().and_then(|e| e.sources.as_mut()) {
+            args.apply(sources)?;
+        }
+        Ok(())
+    }
+
     pub fn pool(&self) -> crate::Result<Pool> {
-        Pool::new(
-            &self.sources,
-            self.evaluation
-                .as_ref()
-                .map(|e| e.pairs_by_source.as_slice()),
-        )
+        let pool = Pool::new(&self.sources)?;
+        match &self.evaluation {
+            Some(gate) => pool.with_pairs(gate.sources.as_deref(), &gate.pairs_by_source),
+            None => Ok(pool),
+        }
     }
 
     pub fn encoder(&self) -> EncoderArgs {

@@ -4,13 +4,17 @@
 mod positions;
 mod temporal;
 use super::record::{Decision as SearchDecision, Record};
-use crate::ai::{pairwise, targets::NetworkHeads, tensors::StaticInputs, Estimate, Features};
+use crate::ai::{
+    pairwise, targets::NetworkHeads, tensors::StaticInputs, Estimate, Features, OutputBinding,
+};
 pub(super) use positions::Observations;
 use std::sync::Arc;
 pub(super) use temporal::Horizon;
 
 pub struct GameRecord {
     pub topology: StaticInputs,
+    /// Labels remain in game order until this learner packs a batch.
+    pub outputs: OutputBinding,
     pub owner: Vec<i64>,
     pub score_scale: f32,
     /// Final comparisons, utilities and scores are always in fixed seat order.
@@ -77,6 +81,7 @@ impl GameRecord {
         terminal: Estimate,
         score_scale: f32,
         topology: StaticInputs,
+        outputs: OutputBinding,
         observations: Observations,
         heads: &NetworkHeads,
     ) -> Self {
@@ -128,6 +133,7 @@ impl GameRecord {
             .unwrap_or_else(|| vec![-1; sites]);
         Self {
             topology,
+            outputs,
             owner,
             score_scale,
             terminal,

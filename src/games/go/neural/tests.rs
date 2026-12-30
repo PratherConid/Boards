@@ -29,6 +29,7 @@ fn matcher() -> Value {
 
 mod actions;
 mod matching;
+mod mixed;
 mod scoring;
 
 fn options(depth: usize) -> serde_json::Map<String, Value> {

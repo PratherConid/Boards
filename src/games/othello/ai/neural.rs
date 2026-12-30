@@ -70,9 +70,10 @@ impl Othello {
             occupancy_colors: 2,
             ownership: vec![],
         };
-        Ok(BoundEncoder::new(
+        BoundEncoder::new(
             encoding.contract(inputs, outputs),
-            Self::encode,
+            None,
+            |game: &Self, position, draft, _| game.encode(position, draft),
             |prediction| {
                 Ok(crate::ai::Forecast::pairs(
                     prediction
@@ -80,7 +81,7 @@ impl Othello {
                         .ok_or("Othello requires pairwiseAhead.")?,
                 ))
             },
-        ))
+        )
     }
 
     pub(crate) fn encode(&self, p: &Position<Discs>, prefix: &[usize]) -> Result<Features> {

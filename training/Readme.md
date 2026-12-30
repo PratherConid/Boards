@@ -23,6 +23,8 @@ $run = ".\checkpoints\go\trial"
 
 To train Othello, use `--config training/othello-run.json` and a different run directory. The [Othello starter](othello-run.json) draws [width and height independently](#othello-dimensions) from a single source. It uses the latest candidate for self-play and disables [promotion matches](#paired-evaluation) by default.
 
+To train one Go model across different seat counts, colors and schedules, see [Mixed Go rulesets](#mixed-go-rulesets).
+
 Start with CPU. Pass `--device cuda` with a CUDA-enabled PyTorch installation to use a GPU for training and PyTorch self-play. Export checks and optional promotion matches use CPU ONNX Runtime. No download of a trained model is required. The tests check exported models against real replay data. With Node 24 and `npm ci` they also exercise the [WASM client](../src/ai/onnx-runtime.ts).
 
 The command above targets two completed games in a smoke test on the [graph network](go-run.json) with an eight-row training threshold. For the full schedule, start a new run with a different directory and omit the four overrides after `--run $run`. Both Go starters target 500 completed games per iteration and hold out 5% of games that produce examples for [validation](#sampling-and-validation). They use uniform MCTS until a completed collection brings the total to at least 2,048 training rows, then train and switch to the latest candidate. Full searches use up to 600 visits. Cheap searches use 100 visits and occur with probability 0.75. Both starters skip promotion matches.
@@ -369,7 +371,7 @@ A choice at a parent keeps related settings together. Only the selected template
 
 #### Go rules
 
-A Go generator owns `game`, `board` and `rules`. Every `rules` alternative declares the same positive integers `seatCount`, `colorCount` and `turnCount`. They fix the neural layout. Supply one nonnegative komi per seat, one scoring table per color and a ko rule of `simple`, `positional` or `situational`. These fields are required even for fixed values.
+A Go generator owns `game`, `board` and `rules`. Each `rules` alternative declares its own positive integers `seatCount`, `colorCount` and `turnCount`. Its vectors and matrices must fit those counts. Supply one nonnegative komi per seat, one scoring table per color and a ko rule of `simple`, `positional` or `situational`. These fields are required even for fixed values.
 
 For example, the following complete generator keeps area scoring, draws White’s komi from ten equally likely half-point values and chooses simple ko with probability ¼ or situational superko with probability ¾. Save it alongside your run settings and reference it by filename, or put the object directly in `gameConfigGenerator`.
 
@@ -566,7 +568,7 @@ Use `"dimensions": {"width":{"kind":"oneOf","values":[6,8]},"height":{"kind":"ra
 **Go** requires `board` and `rules`. See [go-run.json](go-run.json) for the complete structure.
 
 - `board.cleg` must list at least one source string. The [parser](../src/core/cleg/syntax/print.rs) normalizes spelling without executing programs or drawing seeds.
-- `rules` is one object or a `oneOf` list of complete rule objects. Each object must declare the same `seatCount`, `colorCount` and `turnCount`. All other rule fields are required predicates. An array accepts `any`, a list of predicates in index order, or `oneOf` complete lists. Each alternative must respect the declared counts.
+- `rules` is one object or a `oneOf` list of complete rule objects. Each object declares its own `seatCount`, `colorCount` and `turnCount`. All other rule fields are required predicates. An array accepts `any`, a list of predicates in index order, or `oneOf` complete lists. Each alternative must respect the declared counts.
 - `turns` follows the turn cycle. Each turn has a `player`, offered `stones`, and optional `friendly` and `protected` sets that default to empty. A literal set ignores order and duplicates. Predicates within a set match distinct color IDs in ascending order. Seat IDs start at 0 and color IDs at 1.
 - `stones` matches the display palette. `setup` matches initial occupancy in vertex order. Use `[]` for an empty board of any size.
 - `scoring` follows color order. For each color, `territory[p]` and `stones[p]` award points to seat p. The entry `captures[s][p]` awards points to p per stone removed by seat s. Predicates can constrain the whole list, a color, a matrix, a row or an individual weight.
@@ -574,6 +576,42 @@ Use `"dimensions": {"width":{"kind":"oneOf","values":[6,8]},"height":{"kind":"ra
 - `playerLimits[color][seat]`, `globalLimits[color]` and `maxPlies` accept `null` for unlimited, `{"kind":"range","min":0}` for every finite limit, or `{"kind":"any"}` for both. Array indices start at 0.
 - `maxPlies` matches the resolved integer or `null` stored in the game. For a size-dependent limit, generator validation uses the exact size of a fixed board. For per-game Cleg, validation considers sizes from 1 through `nBound` without sampling the program. It checks `setup` and `maxPlies` together at each size. A nonempty setup fixes the required number of vertices. Both starters use `any` for `maxPlies` so the exported model also plays unlimited games.
 - When any accepted turn can offer several colors, the encoder saves `includeSelection: true` so that all sources use the same pending-site channel.
+
+### Mixed Go rulesets
+
+[go-mixed-run.json](go-mixed-run.json) trains a small 9×9 CNN on ordinary Go and [Four-color Go](../src/games/go/presets.ts). Both use two seats. In Four-color Go, the first seat plays and scores colors 1 and 3, and the second plays and scores colors 2 and 4. The colors cycle in order from 1 to 4. Try it with the [first run](#first-run) environment.
+
+```powershell
+& $runner describe --config training/go-mixed-run.json
+& $runner train --python $python --config training/go-mixed-run.json --run checkpoints/go/mixed --workers 1 --iterations 2
+```
+
+For a graph network or a CNN, put each generator in `sources` or choose complete `rules` objects with `weightedChoice`. Use the latter when a draw must change several dimensions together. To vary just the schedule at fixed counts, choose complete `turns` lists. In `gameConfigMatcher.rules`, use `oneOf` with one complete predicate per supported ruleset. Even `{"kind":"any"}` for `turns` respects its branch’s counts.
+
+The model takes the largest seat, color and turn counts in the matcher independently. Call these sizes P, C and T. A model accepting (2 seats, 4 colors, 4 turns) and (3 seats, 3 colors, 3 turns) has capacity (3, 4, 4). A game with those three maxima still needs its own matching branch. Boards saves the derived `encoderOptions.capacity` when the counts vary. Leave it out of the run settings.
+
+Global rule inputs are optional. A `true` leaf adds one binary channel. A `false` leaf, an omitted key or a `null` array or turn adds none. Each supplied array has the full model length. The bit is zero when the selected seat, color or turn is absent.
+
+| `encoderOptions` key | Shape | What makes the bit 1 |
+| --- | --- | --- |
+| `seatExists` | P flags | The seat exists. |
+| `colorExists` | C flags | The color exists. |
+| `turns[t].exists` | One flag | Turn t exists in the cycle. |
+| `turns[t].player` | P flags | The specified seat plays turn t. |
+| `turns[t].stones`, `.protected`, `.friendly` | C flags each | The corresponding set contains that color. |
+| `forcedPassOnly` | One flag | Voluntary passes are forbidden. |
+
+The `turns` array has T entries. Array indices start at zero, so the first color flag represents color ID 1. These bits describe the entire schedule and remain fixed during a game. The current-turn input advances through the actual cycle.
+
+The example reserves two seats, four colors and four turns. One optional bit tells the model whether the third color exists, even on an empty board.
+
+```json
+{
+  "colorExists": [false, false, true, false]
+}
+```
+
+This gives `0` for ordinary Go and `1` for Four-color Go. Choose enough inputs to distinguish rules you expect the model to treat differently. Output masking always uses the actual game, even when you omit all optional inputs. The [scoring](#go-scoring-and-capture-inputs) and [budget](#go-placement-budget-inputs) arrays also use the model maxima. Missing entries in smaller games contribute zeros.
 
 ### Go scoring and capture inputs
 
@@ -608,7 +646,7 @@ Go graph networks and CNNs support two independent masks in `encoderOptions`. A 
 }
 ```
 
-Each supplied outer array has `colorCount` entries in palette order. Each color in `scoring` takes `null` or an object with any of the keys `territory`, `stones` and `captures`. For example, `{"stones": [true, false]}` selects only the first seat’s stone coefficient for that color. Each inner array has `seatCount` entries, including the list of rows in `captures`. Colors in channel names start at 1. Seat IDs and JSON indices start at 0.
+Use the [model maxima](#mixed-go-rulesets) for C colors and P seats. Each supplied outer array has C entries in palette order. Each color in `scoring` takes `null` or an object with any of the keys `territory`, `stones` and `captures`. For example, `{"stones": [true, false]}` selects only the first seat’s stone coefficient for that color. Each inner array has P entries, including the list of rows in `captures`. Colors in channel names start at 1. Seat IDs and JSON indices start at 0.
 
 - `scoring` mirrors `rules.scoring`. For each color, the encoder reads `territory[recipient]`, `stones[recipient]` and `captures[capturingSeat][recipient]` in that order. Each selected channel carries the signed coefficient directly. The example adds `scoring.1.territory.0`, `scoring.1.stones.0` and `scoring.1.captures.1.1`.
 - `captureCounts` selects cumulative counts by captured color and capturing seat. The example adds `captureCounts.1.0`, `captureCounts.1.1`, `captureCounts.2.0` and `captureCounts.2.1`. Each channel holds the count on the current branch divided by [`nBound`](#go-vertex-bound). Repeated captures can bring it above 1.
@@ -903,7 +941,7 @@ Set scalar loss weights to zero to disable individual terms. For [future actions
 
 Use `network.headScales` to change how raw predictions map to target units. These positive multipliers default to `temporalScore` 20, `scoreStdev` 20, `shortScoreError` 150, `shortValueError` 0.25 and `varianceTime` 40. The weights above apply after scaling.
 
-- **Future occupancy** uses the stones or discs after each configured number of plies. A pass counts. Multiple action selections in one ply advance the board once. Offsets past the end of the game use the final board. Each color predicts +1 for itself, −1 for another color and 0 for empty. Two colors need only one signed plane per offset. The loss averages squared errors over planes, applies each offset’s weight, sums over vertices and divides by `√N`.
+- **Future occupancy** predicts the stones or discs after each configured number of plies. A pass counts. Multiple action selections in one ply advance the board once. Offsets past the end use the final board. Each offset has C + 1 logits per vertex. Class 0 means empty and classes 1 through C name the colors. Cross-entropy includes only the game’s actual classes, even in mixed batches. Multiply by each offset’s weight, sum over offsets and vertices, then divide by `√N`.
 - **Temporal scores** use the same three coefficients as the outcome horizons. The final points anchor the reverse pass. If a search lacks scores, as can happen with the uniform teacher, each horizon that depends on it is masked. A zero coefficient only needs the current search. Later complete targets stay valid. The temporal score loss sums Huber losses over horizons.
 - **Score deviation** trains `scoreStdev` against the standard deviation of the predicted [per-seat distribution](#score-distribution). This target requires the per-seat distributions even when scalar regression is enabled.
 - **Short-term error** predicts the squared error of the shortest horizon. For outcomes, use the probability of finishing ahead minus the probability of finishing behind for each pair. For scores, use each seat’s points. Detaching each residual keeps this loss from changing the prediction it measures.
@@ -1004,7 +1042,11 @@ In `metrics.jsonl`, `dataset.summary.prefixes["0"]` describes root rows from the
 
 ### Paired evaluation
 
-By default, evaluation divides the pairs evenly across the sources, assigning any remainder in source order. Training weights do not affect this schedule. Set `evaluation.pairsBySource` to an explicit array such as `[4, 2, 2]` for eight pairs over three sources. Every source needs at least one pair. Set `evaluation.reuseOpenings` to false to advance the match seed each iteration. It defaults to true.
+Both `boards-ai match` and paired training evaluation check that every possible game in the match sources has exactly two seats. Each model must cover those sources. By default matches use the training sources. For mixed seat counts, set `evaluation.sources` to a separate list of [source declarations](#game-configuration-generators), for example `[{"gameConfigGenerator":"go-9x9.json"}]`. The same list applies when you pass the original training file or the saved `run.json` to `match`.
+
+Set `evaluation` to `null` to skip paired matches during training. You can still run `match` later with a two-seat generator such as `--config training/go-9x9.json`.
+
+By default, evaluation divides the pairs evenly across the evaluation sources, assigning any remainder in source order. Training weights do not affect this schedule. Set `evaluation.pairsBySource` to an explicit array such as `[4, 2, 2]` for eight pairs over three sources. Every source needs at least one pair. Set `evaluation.reuseOpenings` to false to advance the match seed each iteration. It defaults to true.
 
 Each pair reverses seats on the same setup and opening. A game with no player decisions is automatic. An automatic game excludes the whole pair, as does a pair in which one player never chose a move. Direct samples and searches both count. `scheduledPairs`, `pairs`, `excludedPairs`, `automaticGames` and the two players’ `decisions` distinguish scheduled games from evidence. An incomplete comparison is inconclusive and cannot promote. A changed opponent file fails verification even if its interface still matches.
 
@@ -1063,9 +1105,9 @@ Standalone `selfplay` defaults to `--model uniform`. Use `--model default` to re
 
 `describe`, `selfplay` and `replay` accept `--encoder-options JSON` or any combination of the Go flags `--past-occu N`, `--past-action N` and `--n-bound N`. An individual flag overrides just its field, so changing a history depth during replay keeps the recorded bound. These flags configure the learner. A teacher always uses its own saved inputs. With no encoder flags, standalone self-play inherits a neural teacher’s settings or uses the game's defaults for a built-in teacher. Paired matches have no learner.
 
-`describe` prints the input and output layouts in `spec.layout`. Pass `--game-config-matcher <JSON>` to validate all sources and include the resolved predicate. Without this option the standalone command describes tensors only. A per-game Cleg program is parsed without being evaluated. Use a declared grid or vertex bound for that program. A fixed primary graph can provide its size if the bound is omitted. The runner resolves each player against the actual game when the task starts.
+`describe` prints the input and output layouts in `spec.layout`. With a training JSON or a saved `run.json`, it inherits the encoder settings, grid, matcher and utility settings. Explicit command-line options take precedence. For a standalone generator or source list, pass `--game-config-matcher <JSON>` to check all sources against a shared predicate. Without a matcher, the standalone command describes tensors only and all sources must already have the same layout. Supply a grid or vertex bound for per-game Cleg programs. They are parsed without executing a random draw. A fixed primary graph can provide its size if the bound is omitted.
 
-Use `--config "$run\run.json"` on `selfplay`, `match` or `describe` to reuse a run’s sources. The [CLI](../src/ai/runner/cli.rs) reserves the top-level `settings` key for saved runs and validates the run before reading its sources. A source pool declares `sources` at the top level. Self-play uses their training weights. Matches use `evaluation.pairsBySource` when configured and otherwise use the training weights. The standalone command still controls game count, search settings and players. `replay --audit "$run\run.json"` selects the schedule for each record.
+Use `--config "$run\run.json"` on `selfplay`, `match` or `describe` to reuse a run’s sources. The [CLI](../src/ai/runner/cli.rs) reserves the top-level `settings` key for saved runs and validates the run before reading its sources. A source pool declares `sources` at the top level. Self-play uses their training weights. With evaluation configured, matches use its source list and pair quotas. Otherwise they use the training sources and weights. The same selection applies to an original training JSON. The standalone command still controls game count, search settings and players. `replay --audit "$run\run.json"` selects the schedule for each record.
 
 Runner outputs are created exclusively. Choose new names when repeating a command. Use `--run` and `--start-index` or sorted `--indices` to give independently recorded self-play tasks unique IDs. The default split names are `train` and `match`. For equal-time matches replace `--visits` with `--ms`. The runner gives each worker one timed game and still batches across workers. Match game counts and starting indices must be even. Use `--opening 0` to let players act from the start. `rawOutcomes` includes every terminal game. Run `boards-ai evaluate MATCHES.jsonl` to score eligible pairs.
 

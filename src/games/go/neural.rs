@@ -1,5 +1,6 @@
 //! The model chooses its applicability predicate and input descriptor independently.
 mod descriptor;
+mod rule_inputs;
 mod score_inputs;
 #[cfg(test)]
 mod tests;
@@ -19,6 +20,18 @@ use vertex::VertexLayout;
 
 fn color_fields(fields: &mut Vec<String>, name: &str, count: usize) {
     fields.extend((1..=count).map(|k| format!("{name}.{k}")));
+}
+
+fn checked<T>(
+    branch: &Option<Vec<T>>,
+    length: usize,
+    path: impl std::fmt::Display,
+) -> Result<&[T]> {
+    match branch {
+        None => Ok(&[]),
+        Some(items) if items.len() == length => Ok(items),
+        _ => Err(format!("Go encoderOptions.{path} needs {length} entries.")),
+    }
 }
 
 fn bits(n: u64) -> usize {
@@ -70,12 +83,12 @@ impl Go {
 
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 pub(super) fn describe(
-    counts: Counts,
     rules: &[super::generator::RuleGenerator],
     request: crate::ai::ModelRequest<'_>,
     vertices: Option<usize>,
 ) -> Result<Contract> {
     let input = request.encoding("go", REVISION, ENCODER, vertices)?;
+    let counts = Counts::capacity(rules.iter().map(|r| r.counts))?;
     let selection = rules.iter().any(|r| r.needs_selection());
     let (contract, _, context) = layout(counts, selection, input)?;
     for rule in rules {
@@ -89,33 +102,41 @@ fn layout(
     selection: bool,
     mut encoding: Encoding<'_>,
 ) -> Result<(Contract, VertexLayout, Context)> {
-    let input = Descriptor::resolve(selection, &mut encoding)?;
+    let (input, c) = Descriptor::resolve(c, selection, &mut encoding)?;
+    let outputs = outputs(c, input.score_bins()?);
+    let (sites, vertex) = VertexLayout::new(c.colors, &input, encoding.expected_inputs)?;
+    let (context, global) = Context::new(c, &input, &outputs.extras, encoding.expected_inputs)?;
+    let inputs = InputLayout { vertex, global };
+    Ok((encoding.contract(inputs, outputs), sites, context))
+}
+
+fn outputs(c: Counts, score_bins: usize) -> OutputLayout {
     let mut extras = Vec::new();
     color_fields(&mut extras, "stone", c.colors);
     extras.push("finish".into());
-    let (sites, vertex) = VertexLayout::new(c.colors, &input, encoding.expected_inputs)?;
-    let (context, global) = Context::new(c, &input, &extras, encoding.expected_inputs)?;
-    let inputs = InputLayout { vertex, global };
     let mut ownership = vec!["neutral".into()];
     color_fields(&mut ownership, "stone", c.colors);
     color_fields(&mut ownership, "territory", c.colors);
     let seats: Vec<_> = (0..c.seats).map(|i| format!("seat.{i}")).collect();
-    let outputs = OutputLayout {
+    OutputLayout {
         extras,
         ownership,
         pairwise_ahead: crate::ai::pairwise::channels(c.seats),
         utilities: if c.seats == 1 { vec![] } else { seats.clone() },
-        score_bins: input.score_bins()?,
+        score_bins,
         occupancy_colors: c.colors,
         scores: seats,
-    };
-    Ok((encoding.contract(inputs, outputs), sites, context))
+    }
 }
 
 impl Rules {
     fn build_encoder(&self, encoding: Encoding<'_>) -> Result<BoundEncoder<Go>> {
         let selection = self.turns.iter().any(|t| t.stones.len() > 1);
         let (contract, sites, mut context) = layout(self.counts, selection, encoding)?;
+        let model = &contract.layout.outputs;
+        let local = (self.counts.seats != model.scores.len()
+            || self.counts.colors != model.occupancy_colors)
+            .then(|| outputs(self.counts, model.score_bins));
         context.bind(self)?;
         let decode = |prediction: crate::ai::Prediction| {
             let points = prediction.scores.ok_or("Go requires seat scores.")?;
@@ -127,12 +148,15 @@ impl Rules {
                 },
             })
         };
-        let encode = move |game: &Go, p: &crate::game::Position<State>, draft: &[usize]| {
+        let encode = move |game: &Go,
+                           p: &crate::game::Position<State>,
+                           draft: &[usize],
+                           binding: &crate::ai::OutputBinding| {
             let turns = &game.rules().turns;
-            let turn = &turns[p.ply % turns.len()];
+            let phase = p.ply % turns.len();
             let mut features = crate::ai::Features {
-                nodes: sites.encode(&p.state, turn, draft)?,
-                context: context.encode(&p.state.world, p.ply),
+                nodes: sites.encode(&p.state, &turns[phase], draft)?,
+                context: context.encode(&p.state.world, phase),
             };
             if sites.action_channels.is_empty() {
                 return Ok(features);
@@ -148,13 +172,11 @@ impl Rules {
                 if action < vertices {
                     features.nodes[action * sites.stride + channel] = 1.;
                 } else {
-                    *block
-                        .get_mut(action - vertices)
-                        .ok_or("Invalid Go action.")? = 1.;
+                    block[binding.extras.slot(action - vertices)?] = 1.;
                 }
             }
             Ok(features)
         };
-        Ok(BoundEncoder::new(contract, encode, decode))
+        BoundEncoder::new(contract, local, encode, decode)
     }
 }

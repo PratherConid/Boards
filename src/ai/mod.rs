@@ -44,7 +44,7 @@ pub(crate) use analysis::{Analysis, Settings};
 pub(crate) use budget::Budget;
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 pub(crate) use encoder::ModelRequest;
-pub(crate) use encoder::{BoundEncoder, Encoder, Encoding};
+pub(crate) use encoder::{BoundEncoder, Encoder, Encoding, OutputBinding};
 #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
 pub(crate) use evaluation::TerminalData;
 pub(crate) use evaluation::{Evaluate, Evaluation, Evaluator, MoveSampler};

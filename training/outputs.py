@@ -107,9 +107,8 @@ class TrainingHeads(nn.Module):
         self.ownership = nn.Linear(width, len(outputs["ownership"])) if cfg["ownershipHead"] else None
         self.future = None
         if heads["futurePlies"]:
-            colors = outputs["occupancyColors"]
-            # With two colors the second signed plane is the negative of the first.
-            self.future = projection(width, len(heads["futurePlies"]), 1 if colors == 2 else colors)
+            # Class zero is empty. The remaining classes follow game color IDs.
+            self.future = projection(width, len(heads["futurePlies"]), 1 + outputs["occupancyColors"])
         self.variance_time = nn.Linear(width, pairs) if heads["varianceTime"] else None
         self.short_error = nn.Linear(width, pairs) if heads["shortValueError"] else None
         use_scores = heads["temporalScore"] or heads["scoreStdev"]
@@ -118,7 +117,7 @@ class TrainingHeads(nn.Module):
     def forward(self, board, vertices, ownership, temporal):
         return Auxiliary(
             self.utilities(board) if self.utilities is not None else None,
-            self.future(vertices).tanh() if self.future is not None else None,
+            self.future(vertices) if self.future is not None else None,
             self.ownership(vertices) if ownership and self.ownership is not None else None,
             temporal,
             scaled_positive(self.variance_time, board, self.scales, "varianceTime"),

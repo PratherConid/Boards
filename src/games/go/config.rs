@@ -41,7 +41,7 @@ pub struct Config {
 }
 
 /// Shared by resolved rules, generator templates and model predicates.
-#[derive(Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[derive(Clone, Copy, PartialEq, Serialize, Deserialize, Debug)]
 pub(super) struct Counts {
     #[serde(rename = "seatCount")]
     pub seats: usize,
@@ -52,16 +52,22 @@ pub(super) struct Counts {
 }
 
 impl Counts {
-    pub fn common(mut alternatives: impl Iterator<Item = Self>) -> Result<Self> {
-        let counts = alternatives
-            .next()
-            .ok_or("Go rules must declare seatCount, colorCount and turnCount.")?;
-        if alternatives.any(|other| counts != other) {
-            return Err(
-                "Go rule alternatives must agree on seatCount, colorCount and turnCount.".into(),
-            );
-        }
-        Ok(counts)
+    /// Neural capacity can combine maxima from different rulesets. It need
+    /// not itself describe an allowed game or a valid scoring matrix.
+    pub fn capacity(alternatives: impl Iterator<Item = Self>) -> Result<Self> {
+        alternatives
+            .reduce(|a, b| Self {
+                seats: a.seats.max(b.seats),
+                colors: a.colors.max(b.colors),
+                turns: a.turns.max(b.turns),
+            })
+            .ok_or_else(|| "Go rules must declare seatCount, colorCount and turnCount.".into())
+    }
+
+    pub fn fits(self, capacity: Self) -> bool {
+        self.seats <= capacity.seats
+            && self.colors <= capacity.colors
+            && self.turns <= capacity.turns
     }
 
     pub fn validate(self) -> Result<()> {

@@ -1,5 +1,5 @@
 //! The evaluation schedule is independent of the source mix used for learning.
-use super::Result;
+use super::{Declaration, Result};
 use crate::ai::runner::plan::{Limit, SearchPlan};
 use crate::ai::Puct;
 use serde::{Deserialize, Serialize};
@@ -8,6 +8,8 @@ use std::collections::BTreeMap;
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct Evaluation {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub sources: Option<Vec<Declaration>>,
     pub pairs: usize,
     pub pairs_by_source: Vec<usize>,
     pub reuse_openings: bool,
@@ -33,7 +35,11 @@ impl Evaluation {
             })
     }
 
-    pub(super) fn validate(&mut self, n: usize) -> Result<()> {
+    pub(super) fn validate(&mut self, training_sources: usize) -> Result<()> {
+        let n = self.sources.as_ref().map_or(training_sources, Vec::len);
+        if n == 0 {
+            return Err("evaluation.sources must contain at least one two-seat source.".into());
+        }
         if self.pairs_by_source.is_empty() {
             self.pairs_by_source = (0..n)
                 .map(|i| self.pairs / n + usize::from(i < self.pairs % n))

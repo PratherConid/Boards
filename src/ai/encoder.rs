@@ -1,5 +1,6 @@
 //! Discovery compares a model's declared predicate with the game's setup.
 //! A selected model binds its input and output layouts to the concrete game.
+mod outputs;
 use super::{
     grid::GridSpec,
     model::{Contract, EncoderOptions, InputLayout, Layout, ModelSpec, ModelTarget, OutputLayout},
@@ -10,15 +11,20 @@ use crate::{
     game::{Game, Position},
     Result,
 };
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(crate) use outputs::Axis;
+pub(crate) use outputs::OutputBinding;
 use std::sync::Arc;
 
-type Encode<G> = dyn Fn(&G, &Position<<G as Game>::State>, &[usize]) -> Result<Features>;
+type Encode<G> =
+    dyn Fn(&G, &Position<<G as Game>::State>, &[usize], &OutputBinding) -> Result<Features>;
 type Decode = fn(Prediction) -> Result<Forecast>;
 
 /// Both directions of the tensor contract for a concrete game and model.
 /// Search and replay use the same encoder for every action prefix.
 pub struct BoundEncoder<G: Game> {
     pub contract: Contract,
+    pub(crate) outputs: OutputBinding,
     encode: Box<Encode<G>>,
     decode: Decode,
 }
@@ -26,18 +32,31 @@ pub struct BoundEncoder<G: Game> {
 impl<G: Game> BoundEncoder<G> {
     pub fn new(
         contract: Contract,
-        encode: impl Fn(&G, &Position<G::State>, &[usize]) -> Result<Features> + 'static,
+        local: Option<OutputLayout>,
+        encode: impl Fn(&G, &Position<G::State>, &[usize], &OutputBinding) -> Result<Features> + 'static,
         decode: Decode,
-    ) -> Self {
-        Self {
+    ) -> Result<Self> {
+        let model = &contract.layout.outputs;
+        let outputs = OutputBinding::new(local.as_ref().unwrap_or(model), model)?;
+        Ok(Self {
             contract,
+            outputs,
             encode: Box::new(encode),
             decode,
-        }
+        })
     }
 
-    pub fn forecast(&self, prediction: Prediction) -> Result<Forecast> {
-        (self.decode)(prediction)
+    pub fn evaluation(
+        &self,
+        mut prediction: Prediction,
+        actions: &[usize],
+    ) -> Result<super::Evaluation> {
+        self.outputs
+            .project(&mut prediction, self.contract.layout.outputs.score_bins);
+        Ok(super::Evaluation {
+            logits: prediction.masked(actions)?,
+            forecast: (self.decode)(prediction)?,
+        })
     }
 
     pub fn topology(&self, game: &G) -> Result<Arc<Topology>> {
@@ -50,7 +69,7 @@ impl<G: Game> BoundEncoder<G> {
         position: &Position<G::State>,
         prefix: &[usize],
     ) -> Result<Features> {
-        let features = (self.encode)(game, position, prefix)?;
+        let features = (self.encode)(game, position, prefix, &self.outputs)?;
         features.validate(game.info().board.len(), &self.contract.layout.inputs)?;
         Ok(features)
     }

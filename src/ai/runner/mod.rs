@@ -59,29 +59,42 @@ fn describe_model(
     raw: Value,
     utility: &super::utility::Options,
 ) -> Result<ModelSpec> {
-    let source = pool.sources().first().ok_or("No model sources.")?;
+    let sources = pool.selfplay_sources();
+    let source = sources.first().ok_or("No model sources.")?;
     let game_config_matcher = GameConfigMatcher::read(source.game()?, raw)?;
-    let contract = describe(pool, encoder, grid, Some(&game_config_matcher))?;
-    ModelSpec::configured(contract, game_config_matcher, utility)
+    let contract = describe(sources, encoder, grid, Some(&game_config_matcher))?;
+    let model = ModelSpec::configured(contract, game_config_matcher, utility)?;
+    check_evaluation_sources(pool, &model)?;
+    Ok(model)
+}
+
+fn check_evaluation_sources(pool: &schedule::Pool, model: &ModelSpec) -> Result<()> {
+    if let Some(sources) = pool.separate_evaluation_sources() {
+        check_sources(sources, model).map_err(|e| format!("Evaluation: {e}"))?;
+    }
+    Ok(())
 }
 
 /// Standalone players and evaluation opponents can have narrower matchers
 /// than the learner. Apply the same declaration check before any draws.
-fn check_sources(pool: &schedule::Pool, model: &ModelSpec) -> Result<()> {
+fn check_sources(sources: &[sources::Source], model: &ModelSpec) -> Result<()> {
     let contract = &model.contract;
     let encoder =
         encoding::EncoderArgs::new(contract.encoder.clone(), contract.encoder_options.clone());
-    describe(
-        pool,
+    let observed = describe(
+        sources,
         &encoder,
         contract.grid.as_ref(),
         Some(&model.game_config_matcher),
     )?;
+    if observed != *contract {
+        return Err("Source encoding disagrees with the model contract.".into());
+    }
     Ok(())
 }
 
 fn describe(
-    pool: &schedule::Pool,
+    sources: &[sources::Source],
     encoder: &encoding::EncoderArgs,
     grid: Option<&super::grid::GridSpec>,
     matcher: Option<&GameConfigMatcher>,
@@ -91,7 +104,7 @@ fn describe(
     }
     let options = encoder.options(None);
     let mut contract: Option<Contract> = None;
-    for (source, input) in pool.sources().iter().enumerate() {
+    for (source, input) in sources.iter().enumerate() {
         let request = crate::ai::ModelRequest {
             encoder: encoder.id.as_deref(),
             matcher,

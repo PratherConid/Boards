@@ -1,6 +1,6 @@
 //! Global channels selected by the model. A null branch contributes no
 //! channels. The game supplies coefficients once and counts every position.
-use super::{Counts, Descriptor, Result};
+use super::{checked, Counts, Descriptor, Result};
 use crate::go::scoring::Scoring;
 use serde::Deserialize;
 
@@ -28,6 +28,12 @@ struct Coefficient {
 }
 
 impl Coefficient {
+    fn present(&self, c: Counts) -> bool {
+        self.color < c.colors
+            && self.seat < c.seats
+            && !matches!(self.term, Term::Captures(actor) if actor >= c.seats)
+    }
+
     fn name(&self) -> String {
         let color = self.color + 1;
         let seat = self.seat;
@@ -57,18 +63,6 @@ pub(super) struct ScoreInputs {
     weights: Vec<Coefficient>,
     captures: Vec<(usize, usize)>,
     n_bound: f32,
-}
-
-fn checked<T>(
-    branch: &Option<Vec<T>>,
-    length: usize,
-    path: impl std::fmt::Display,
-) -> Result<&[T]> {
-    match branch {
-        None => Ok(&[]),
-        Some(items) if items.len() == length => Ok(items),
-        _ => Err(format!("Go encoderOptions.{path} needs {length} entries.")),
-    }
 }
 
 impl ScoreInputs {
@@ -123,6 +117,9 @@ impl ScoreInputs {
     pub fn check_source(&self, rules: &crate::go::generator::RuleGenerator) -> Result<()> {
         use crate::go::generator::Points;
         for weight in &self.weights {
+            if !weight.present(rules.counts) {
+                continue;
+            }
             let fits = |points: &Points| {
                 points
                     .alternatives()
@@ -155,9 +152,13 @@ impl ScoreInputs {
         Ok(())
     }
 
-    pub fn bind(&mut self, scoring: &[Scoring], base: &mut Vec<f32>) -> Result<()> {
+    pub fn bind(&mut self, rules: &crate::go::config::Rules, base: &mut Vec<f32>) -> Result<()> {
         for weight in std::mem::take(&mut self.weights) {
-            base.push(weight.value(scoring)?);
+            base.push(if weight.present(rules.counts) {
+                weight.value(&rules.scoring)?
+            } else {
+                0.
+            });
         }
         Ok(())
     }
@@ -165,7 +166,12 @@ impl ScoreInputs {
     pub fn encode(&self, counts: &[Vec<usize>], values: &mut Vec<f32>) {
         // The same vertex can be captured repeatedly. nBound is only a scale.
         for &(color, actor) in &self.captures {
-            values.push(counts[color][actor] as f32 / self.n_bound);
+            let count = counts
+                .get(color)
+                .and_then(|row| row.get(actor))
+                .copied()
+                .unwrap_or(0);
+            values.push(count as f32 / self.n_bound);
         }
     }
 }

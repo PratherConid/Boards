@@ -7,7 +7,6 @@ use super::super::{
     options::Tasks,
     plan::{Limit, Sampling, SearchPlan, SelfPlay},
     runtime::Runtime,
-    schedule::Pool,
     service::PlayerSpec,
     sources::Declaration,
     Options,
@@ -33,16 +32,16 @@ pub struct Sources {
 }
 
 impl Sources {
-    pub fn pool(self) -> Result<Pool> {
+    pub(super) fn resolve(self) -> Result<super::SelectedSources> {
         if let Some(path) = self.config {
-            return self.generation.read_pool(&path);
+            return self.generation.read_sources(&path);
         }
         let sources = self
             .sizes
             .iter()
             .map(|size| crate::othello::size_generator(size).map(Declaration::single))
             .collect::<Result<Vec<_>>>()?;
-        Pool::new(&sources, None)
+        super::SelectedSources::standalone(&sources)
     }
 }
 
@@ -227,7 +226,7 @@ impl Games {
         };
         Ok(Options {
             runtime: self.runtime,
-            pool: self.sources.pool()?,
+            pool: self.sources.resolve()?.pool,
             run: self.run,
             split: self.split,
             branch: self.branch,

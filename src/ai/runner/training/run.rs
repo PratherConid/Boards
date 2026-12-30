@@ -67,7 +67,8 @@ pub fn open<'a>(store: &'a Store, args: &Args) -> Result<Opened<'a>> {
         return Err("Run and model utility settings disagree.".into());
     }
     let pool = run.settings.pool()?;
-    runner::check_sources(&pool, &model)?;
+    runner::check_sources(pool.selfplay_sources(), &model)?;
+    runner::check_evaluation_sources(&pool, &model)?;
     let learner = create(session, &run.spec, &model.contract, &run.settings)?;
     Ok(Opened {
         writer,

@@ -21,6 +21,15 @@ fields! {
     }
 }
 
+impl Rules {
+    pub(crate) fn always_two_seats(&self) -> bool {
+        self.players.as_ref().map_or_else(
+            || Settings::default().players == 2,
+            |players| players.within(|n| n == 2),
+        )
+    }
+}
+
 impl Fields for Rules {
     type Game = super::Quantum;
 

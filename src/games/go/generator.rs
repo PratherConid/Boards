@@ -31,7 +31,6 @@ type Limit = Generator<Option<u64>>;
 pub(crate) struct ConfigGenerator {
     board: ClegBoard,
     rules: Generator<RuleGenerator>,
-    counts: Counts,
 }
 
 #[derive(Deserialize)]
@@ -139,15 +138,10 @@ impl Generate for ConfigGenerator {
 
         let Source { board, rules } = serde_json::from_value(value).map_err(|e| e.to_string())?;
         let rules = Generator::read_with(rules, RuleGenerator::read)?;
-        let counts = Counts::common(rules.alternatives().iter().map(|r| r.counts))?;
         let Board::Cleg(board) = board else {
             return Err("Go needs a Cleg board generator.".into());
         };
-        Ok(Self {
-            board,
-            rules,
-            counts,
-        })
+        Ok(Self { board, rules })
     }
 
     fn draw(
@@ -177,6 +171,13 @@ impl Generate for ConfigGenerator {
 }
 
 impl ConfigGenerator {
+    pub(crate) fn always_two_seats(&self) -> bool {
+        self.rules
+            .alternatives()
+            .iter()
+            .all(|r| r.counts.seats == 2)
+    }
+
     pub fn describe(&self, request: ModelRequest<'_>) -> Result<Contract> {
         let matcher = match request.matcher {
             Some(GameConfigMatcher::Go(m)) => Some(m),
@@ -191,7 +192,7 @@ impl ConfigGenerator {
         } else {
             None
         };
-        let contract = neural::describe(self.counts, self.rules.alternatives(), request, vertices)?;
+        let contract = neural::describe(self.rules.alternatives(), request, vertices)?;
         if let Some(m) = matcher {
             let sizes = match vertices {
                 Some(n) => n as u64..=n as u64,
@@ -201,7 +202,7 @@ impl ConfigGenerator {
                         .expect("resolved Go descriptor")
                 }
             };
-            m.covers(self.counts, &self.board.identity, &self.rules, sizes)?;
+            m.covers(&self.board.identity, &self.rules, sizes)?;
         }
         Ok(contract)
     }

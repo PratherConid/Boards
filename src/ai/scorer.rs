@@ -97,10 +97,7 @@ impl<G: Evaluate> Scorer<G> {
                     features: encoder.features(game, position, prefix)?,
                 };
                 let raw = port.predict(input).await?;
-                Evaluation {
-                    logits: raw.masked(actions)?,
-                    forecast: encoder.forecast(Arc::unwrap_or_clone(raw))?,
-                }
+                encoder.evaluation(Arc::unwrap_or_clone(raw), actions)?
             }
         };
         output.normalize(actions.len())?;

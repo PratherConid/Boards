@@ -112,7 +112,10 @@ impl Options {
 
     pub fn prepare(&mut self) -> Result<()> {
         self.plan.validate()?;
-        for source in self.pool.sources() {
+        if self.plan.paired() {
+            self.pool.check_pairing()?;
+        }
+        for source in self.pool.sources_for(&self.plan) {
             let game = source.game()?;
             crate::ai::utility::resolve(game, &self.utility)?;
             crate::ai::utility::resolve_search(game, self.plan.utility())?;

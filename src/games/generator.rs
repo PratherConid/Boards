@@ -72,3 +72,20 @@ generators! {
     Othello => crate::othello::ConfigGenerator,
     QuantumGo => Template<crate::quantum::generator::Rules>,
 }
+
+impl GameConfigGenerator {
+    /// Check the entire declaration, including branches with a small weight.
+    pub fn always_two_seats(&self) -> bool {
+        match self {
+            Self::Go(g) => g.always_two_seats(),
+            Self::QuantumGo(g) => g.rules().iter().all(|r| r.always_two_seats()),
+            Self::Amazons(_)
+            | Self::Checkers(_)
+            | Self::Chess(_)
+            | Self::Dots(_)
+            | Self::Gomoku(_)
+            | Self::Hex(_)
+            | Self::Othello(_) => true,
+        }
+    }
+}

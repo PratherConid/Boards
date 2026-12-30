@@ -12,7 +12,10 @@ use std::path::Path;
 /// Resolve relative filenames once. Saved runs contain complete declarations.
 pub(super) fn read_config(path: &Path) -> Result<Value> {
     let mut config: Value = super::read_json(path)?;
-    if let Some(sources) = config.get_mut("sources").and_then(Value::as_array_mut) {
+    for pointer in ["/sources", "/evaluation/sources"] {
+        let Some(sources) = config.pointer_mut(pointer).and_then(Value::as_array_mut) else {
+            continue;
+        };
         for source in sources {
             for key in ["gameConfigGenerator", "savedGame"] {
                 if let Some(name) = source[key].as_str() {
@@ -120,6 +123,25 @@ impl Declaration {
 }
 
 impl Source {
+    /// Both standalone and promotion matches reverse exactly two seats.
+    pub fn check_pairing(&self) -> Result<()> {
+        struct TwoSeats;
+        impl crate::GameOperation for TwoSeats {
+            type Output = bool;
+            fn apply<G: crate::ai::Evaluate>(self, game: G) -> Result<bool> {
+                Ok(game.info().seats.len() == 2)
+            }
+        }
+        let paired = match self {
+            Source::Fresh(g) => g.always_two_seats(),
+            Source::Saved { record, .. } => crate::with_game(record["config"].clone(), TwoSeats)?,
+        };
+        if !paired {
+            return Err("Paired matches require exactly two seats in every rule alternative. Use a two-seat source or set evaluation.sources separately for training.".into());
+        }
+        Ok(())
+    }
+
     pub(super) fn game(&self) -> Result<&str> {
         match self {
             Source::Fresh(g) => Ok(g.game()),

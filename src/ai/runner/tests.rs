@@ -5,7 +5,7 @@ use cli::Command;
 use serde_json::{json, Value};
 
 fn parse_pool(config: Value) -> crate::Result<schedule::Pool> {
-    cli::GeneratorArgs::default().parse_pool(config)
+    Ok(cli::GeneratorArgs::default().parse_sources(config)?.pool)
 }
 
 fn game_options(command: &str) -> Options {

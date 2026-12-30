@@ -33,36 +33,89 @@ impl Cycle {
     }
 }
 
-/// Each round shares the prepared sources. Paired evaluation can use its
-/// own quotas over the same source indices.
+/// Match quotas always apply to pairs. An omitted list reuses the play sources.
+#[derive(Clone)]
+struct Pairs {
+    sources: Option<Arc<[Source]>>,
+    quota: Cycle,
+}
+
 #[derive(Clone)]
 pub struct Pool {
     sources: Arc<[Source]>,
     play: Cycle,
-    pairs: Option<Cycle>,
+    pairs: Option<Pairs>,
+}
+
+fn prepare(declarations: &[Declaration]) -> Result<Arc<[Source]>> {
+    declarations
+        .iter()
+        .enumerate()
+        .map(|(i, source)| source.prepare().map_err(|e| format!("Source {i}: {e}")))
+        .collect()
+}
+
+fn check_pairs(sources: &[Source]) -> Result<()> {
+    for (i, source) in sources.iter().enumerate() {
+        source
+            .check_pairing()
+            .map_err(|e| format!("Match source {i}: {e}"))?;
+    }
+    Ok(())
 }
 
 impl Pool {
-    pub fn new(declarations: &[Declaration], pairs: Option<&[usize]>) -> Result<Self> {
-        let count = declarations.len();
-        let play = Cycle::new(declarations.iter().map(|s| s.weight), count)?;
-        let pairs = pairs
-            .map(|weights| Cycle::new(weights.iter().copied(), count))
-            .transpose()?;
-        let sources = declarations
-            .iter()
-            .enumerate()
-            .map(|(i, source)| source.prepare().map_err(|e| format!("Source {i}: {e}")))
-            .collect::<Result<_>>()?;
+    pub fn new(declarations: &[Declaration]) -> Result<Self> {
         Ok(Self {
-            sources,
-            play,
-            pairs,
+            sources: prepare(declarations)?,
+            play: Cycle::new(declarations.iter().map(|s| s.weight), declarations.len())?,
+            pairs: None,
         })
     }
 
-    pub fn sources(&self) -> &[Source] {
+    pub fn with_pairs(
+        mut self,
+        declarations: Option<&[Declaration]>,
+        quotas: &[usize],
+    ) -> Result<Self> {
+        let sources = declarations.map(prepare).transpose()?;
+        let active = sources.as_deref().unwrap_or(&self.sources);
+        check_pairs(active)?;
+        let quota = Cycle::new(quotas.iter().copied(), active.len())?;
+        self.pairs = Some(Pairs { sources, quota });
+        Ok(self)
+    }
+
+    /// Explicit evaluation pools are already checked before training.
+    /// Standalone matches can instead use a plain self-play source list.
+    pub fn check_pairing(&self) -> Result<()> {
+        if self.pairs.is_none() {
+            check_pairs(&self.sources)?;
+        }
+        Ok(())
+    }
+
+    fn cycle(&self, paired: bool) -> (&[Source], &Cycle) {
+        match &self.pairs {
+            Some(pairs) if paired => (
+                pairs.sources.as_deref().unwrap_or(&self.sources),
+                &pairs.quota,
+            ),
+            _ => (&self.sources, &self.play),
+        }
+    }
+
+    pub fn selfplay_sources(&self) -> &[Source] {
         &self.sources
+    }
+
+    pub fn sources_for(&self, plan: &super::plan::SearchPlan) -> &[Source] {
+        self.cycle(plan.paired()).0
+    }
+
+    /// Model checks need a second pass only for a separate evaluation pool.
+    pub fn separate_evaluation_sources(&self) -> Option<&[Source]> {
+        self.pairs.as_ref()?.sources.as_deref()
     }
 
     pub fn resolve(&self, options: &Options, index: usize) -> Result<Opening> {
@@ -76,13 +129,9 @@ impl Pool {
     }
 
     pub fn draw(&self, streams: &Streams, branch: Option<usize>) -> Result<Opening> {
-        let cycle = if streams.paired {
-            self.pairs.as_ref().unwrap_or(&self.play)
-        } else {
-            &self.play
-        };
+        let (sources, cycle) = self.cycle(streams.paired);
         let source = cycle.source(streams.sample);
-        self.sources[source]
+        sources[source]
             .resolve(source, streams, branch)
             .map_err(|e| {
                 format!(

@@ -26,6 +26,12 @@ pub struct Template<T: Fields> {
     rules: Generator<T>,
 }
 
+impl<T: Fields> Template<T> {
+    pub fn rules(&self) -> &[T] {
+        self.rules.alternatives()
+    }
+}
+
 impl<T: Fields> Generate for Template<T>
 where
     T::Output: Clone + Send + Sync,

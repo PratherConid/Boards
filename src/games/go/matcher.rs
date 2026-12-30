@@ -148,13 +148,20 @@ impl ModelMatcher {
         let mut m: Self = serde_json::from_value(value).map_err(|e| e.to_string())?;
         m.board.validate()?;
         m.rules.validate("rules", RuleMatcher::validate)?;
-        m.counts()?;
+        m.capacity()?;
         Ok(m)
     }
 
-    fn counts(&self) -> Result<Counts> {
+    pub(super) fn capacity(&self) -> Result<Counts> {
         let rules = self.rules.alternatives().unwrap_or_default();
-        Counts::common(rules.iter().map(|r| r.counts))
+        Counts::capacity(rules.iter().map(|r| r.counts))
+    }
+
+    pub(super) fn has_multiple_shapes(&self) -> bool {
+        let rules = self.rules.alternatives().expect("validated Go matcher");
+        rules
+            .windows(2)
+            .any(|pair| pair[0].counts != pair[1].counts)
     }
 
     /// A network needs to mark a pending site if any accepted turn can

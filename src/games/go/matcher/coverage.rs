@@ -4,11 +4,11 @@ mod sets;
 
 use super::{
     fields::{ScoringMatcher, TurnMatcher},
-    Counts, ModelMatcher, Number, Result, RuleMatcher,
+    ModelMatcher, Number, Result, RuleMatcher,
 };
 use crate::{
     ai::generation::{
-        coverage::{categorical, check, choices, fields, number, vector, Cases, Coverage},
+        coverage::{categorical, choices, fields, number, vector, Cases, Coverage},
         Generator,
     },
     go::generator::{RuleGenerator, ScoringGenerator, TurnGenerator},
@@ -18,7 +18,6 @@ use std::ops::RangeInclusive;
 impl ModelMatcher {
     pub(in crate::go) fn covers(
         &self,
-        counts: Counts,
         program: &str,
         rules: &Generator<RuleGenerator>,
         sizes: RangeInclusive<u64>,
@@ -26,13 +25,24 @@ impl ModelMatcher {
         if !self.board.matches(program) {
             return Err("Generated board is outside gameConfigMatcher.".into());
         }
-        if !self.rules.accepts(|r| r.counts == counts) {
-            return Err(
-                "Generated seatCount, colorCount or turnCount differs from gameConfigMatcher."
-                    .into(),
-            );
+        // Nested vectors are indexed against their own shape. A wildcard
+        // inside another shape must never contribute to this proof.
+        let patterns = self.rules.alternatives().expect("validated Go matcher");
+        for rule in rules.alternatives() {
+            let matching: Vec<_> = patterns
+                .iter()
+                .filter(|m| m.counts == rule.counts)
+                .collect();
+            if matching.is_empty() {
+                return Err(
+                    "Generated seatCount, colorCount or turnCount differs from gameConfigMatcher."
+                        .into(),
+                );
+            }
+            cover_rules(rule, &matching, &sizes)
+                .map_err(|field| format!("Generated {field} is outside gameConfigMatcher."))?;
         }
-        check(rules, &self.rules, |r, ms| cover_rules(r, ms, &sizes))
+        Ok(())
     }
 }
 

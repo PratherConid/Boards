@@ -44,7 +44,7 @@ impl Round {
             .map(|player| Service::new(player, &options))
             .collect::<Result<Vec<_>>>()?;
         for model in players.iter().filter_map(Service::spec) {
-            super::check_sources(&options.pool, model)?;
+            super::check_sources(options.pool.sources_for(&options.plan), model)?;
             // A self-play game has one objective, including the final labels.
             // Matches can pit models with different objectives against each other.
             if !options.plan.paired() {
