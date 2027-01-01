@@ -131,15 +131,16 @@ fn sampled_copies_share_a_decision_and_keep_their_absolute_offsets() {
 }
 
 #[test]
-fn sabotago_searches_site_and_color_separately_and_skips_forced_steps() {
-    for (limit, lengths) in [(3, vec![9, 2]), (0, vec![9])] {
+fn two_ply_sabotago_keeps_one_search_and_target_per_nonforced_action() {
+    for (limit, lengths) in [(3, vec![9, 2, 8, 2]), (0, vec![9, 8])] {
         let mut options = game_options("selfplay --output unused --visits 11 --cheap-probability 0 --policy-surprise-data-weight 0 --value-surprise-data-weight 0");
         options.pool = parse_pool(json!({
             "game":"go", "board":{"kind":"cleg","sampling":"per-game","source":"rectB(3,3);"},
             "rules": {
-                "seatCount":2, "colorCount":2, "turnCount":2, "forcedPassOnly":true,
-                "moveBounds":{"maxPlies":1}, "stones":["#000000","#ffffff"],
-                "turns":[{"player":0,"stones":[1,2]},{"player":1,"stones":[1,2]}],
+                "seatCount":2, "colorCount":2, "turnCount":4, "forcedPassOnly":true,
+                "moveBounds":{"maxPlies":2}, "stones":["#000000","#ffffff"],
+                "turns":[{"player":0,"stones":[1,2]},{"player":0,"stones":[1,2]},
+                         {"player":1,"stones":[1,2]},{"player":1,"stones":[1,2]}],
                 "playerLimits":[[null,limit],[limit,null]], "komi":[0,0], "koRule":"situational",
                 "globalLimits":[null,null], "setup":[],
                 "scoring":{"type":"preset","method":"area","owners":[[true,false],[false,true]]}
@@ -148,8 +149,8 @@ fn sabotago_searches_site_and_color_separately_and_skips_forced_steps() {
         .unwrap();
         let record = run_builtin(&driver::Round::new(options).unwrap());
         replay::validate(&record).unwrap();
-        assert_eq!(record.plies, 1);
-        assert_eq!(record.events.len(), 1);
+        assert_eq!(record.plies, 2);
+        assert_eq!(record.events.len(), 2);
         assert_eq!(record.searches, [lengths.len() as u64]);
         assert_eq!(record.samples(), lengths.len());
         assert!(record.roots().all(|r| r.visits == 11 && r.copies == 1));

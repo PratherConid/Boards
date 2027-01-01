@@ -1,11 +1,10 @@
 //! Each edge selects one legal action. The engine supplies its successor.
 use super::{
     scorer::Scorer, utility::RootProjection, Estimate, Evaluate, Evaluation, Forecast, Projection,
-    Puct,
 };
 use crate::{
     frontier::{ActionPoint, Frontier},
-    game::{Position, Sampler},
+    game::Position,
     Result,
 };
 
@@ -36,6 +35,13 @@ fn edges(actions: impl IntoIterator<Item = usize>, priors: Vec<f32>) -> Vec<Edge
 }
 
 impl Node {
+    pub(super) fn actor(&self) -> Option<usize> {
+        match &self.frontier {
+            Frontier::Decision(point, _) => Some(point.actor),
+            _ => None,
+        }
+    }
+
     pub fn point(&self) -> &ActionPoint {
         let Frontier::Decision(point, _) = &self.frontier else {
             unreachable!()
@@ -138,62 +144,5 @@ impl Node {
     pub fn record(&mut self, sample: &Estimate) {
         self.visits += 1;
         self.estimate.update(sample, self.visits);
-    }
-
-    pub fn select(
-        &self,
-        nodes: &[Self],
-        rng: &mut Sampler,
-        puct: &Puct,
-        use_root_fpu: bool,
-    ) -> usize {
-        if self.edges.len() == 1 {
-            return 0;
-        }
-        let (actor, own) = match &self.frontier {
-            Frontier::Decision(point, own) => (point.actor, f64::from(*own)),
-            Frontier::Chance(table) => return table.draw(rng),
-            Frontier::Terminal { .. } => unreachable!(),
-        };
-        let mut visits = 0;
-        let mut mass = 0.;
-        for edge in &self.edges {
-            if let Some(child) = edge.child {
-                visits += nodes[child].visits;
-                mass += f64::from(edge.prior);
-            }
-        }
-        // Include the node's own evaluation exactly once in the
-        // FPU mean. A fresh root has never been a search leaf.
-        let mut mean = f64::from(self.estimate.utilities[actor]);
-        if self.visits == visits {
-            mean += (own - mean) / (f64::from(visits) + 1.);
-        }
-        let fpu = puct.first_play(own, mean, mass, use_root_fpu);
-        let scale = puct.scale(visits);
-        let mut best = f64::NEG_INFINITY;
-        let mut chosen = 0;
-        let mut ties = 0;
-        for (i, edge) in self.edges.iter().enumerate() {
-            let (q, n) = match edge.child {
-                Some(child) => (
-                    f64::from(nodes[child].estimate.utilities[actor]),
-                    nodes[child].visits,
-                ),
-                None => (fpu, 0),
-            };
-            let score = q + scale * f64::from(edge.prior) / (1. + f64::from(n));
-            if score > best {
-                best = score;
-                chosen = i;
-                ties = 1;
-            } else if score == best {
-                ties += 1;
-                if rng.index(ties) == 0 {
-                    chosen = i;
-                }
-            }
-        }
-        chosen
     }
 }

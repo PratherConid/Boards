@@ -54,8 +54,7 @@ fn root_temperatures_halve_the_gap_after_sqrt_area_and_cheap_roots_stay_clean() 
         visits: 10,
         estimate: crate::ai::Estimate::projected(vec![1.], vec![]),
     });
-    let policy = Puct::SELF_PLAY;
-    assert_eq!(full.select(&tree.nodes, &mut rng, &policy), 1);
+    assert_eq!(full.forced_slot(&tree.nodes, &mut rng), None);
     tree.nodes[0].visits += 1;
     tree.nodes[0].edges[2].child = Some(2);
     tree.nodes.push(Node {
@@ -64,5 +63,5 @@ fn root_temperatures_halve_the_gap_after_sqrt_area_and_cheap_roots_stay_clean() 
         visits: 1,
         estimate: crate::ai::Estimate::projected(vec![-1.], vec![]),
     });
-    assert_eq!(full.select(&tree.nodes, &mut rng, &policy), 2);
+    assert_eq!(full.forced_slot(&tree.nodes, &mut rng), Some(2));
 }

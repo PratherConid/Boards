@@ -854,6 +854,10 @@ Boards follows [Goes’ play and self-play defaults](https://github.com/PratherC
 
 At N child visits the exploration coefficient is `coefficient + logGrowthCoeff × ln(1 + N/logGrowthBase)`. The base must be positive. A zero growth coefficient keeps exploration constant. First-play urgency (FPU) estimates the value of an unvisited action. Cheap searches with zero base weight use `fpuReduction` at the root as well as below it. The exponent controls how quickly the search mean replaces the original evaluation as more prior mass is explored. All parameters must be finite and nonnegative.
 
+[PUCT](../src/ai/search/selection.rs) compares consecutive choices by one player together. For example, a site with prior 0.6 followed by color probabilities 0.45 and 0.55 becomes two choices with priors 0.27 and 0.33 once the site is evaluated. Each competes with its own visit count and value. A forced visit to the site restricts the comparison to paths starting there. The site still receives one visit for either color, and its policy target is over sites and any other legal first actions. Playing the site starts a fresh search for the color with its own budget and training target.
+
+The search opens one new decision per simulation. When many sites have similar priors, an unopened site can outrank every individual color continuation. A small budget can therefore go entirely toward opening sites. The later color search still receives its own budget.
+
 For example, add `"puct": { "logGrowthCoeff": 0.2, "logGrowthBase": 250 }` inside `search` to enable logarithmic growth in self-play while keeping the initial coefficient at 1.1. The equivalent flags are `--puct-log-growth-coeff 0.2 --puct-log-growth-base 250`. Each trajectory records the resolved settings in `plan.puct`.
 
 ### Self-play exploration

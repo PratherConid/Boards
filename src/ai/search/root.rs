@@ -1,14 +1,17 @@
-//! A search can specialize the root and observe each backed-up result.
-//! Both hooks live for one visit budget.
+//! Root-specific exploration and statistics are indexed by the first action.
 use crate::ai::{
     tree::{Edge, Node},
-    Budget, Puct,
+    Budget,
 };
 use crate::{frontier::Frontier, game::Sampler};
 
 pub trait RootPolicy {
-    fn select(&self, nodes: &[Node], rng: &mut Sampler, puct: &Puct) -> usize {
-        nodes[0].select(nodes, rng, puct, true)
+    fn forced_slot(&self, _nodes: &[Node], _rng: &mut Sampler) -> Option<usize> {
+        None
+    }
+
+    fn use_root_fpu(&self) -> bool {
+        true
     }
 
     fn observe(&mut self, _slot: usize, _values: &[f32]) {}
