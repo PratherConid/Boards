@@ -1,5 +1,5 @@
-//! Resolved training settings. Player search options use the runner's plan
-//! directly. Only the network factory interprets architecture parameters.
+//! Resolved training settings. The player and the budget use the same types
+//! as standalone play. Only the network factory interprets the architecture.
 mod evaluation;
 pub(super) use evaluation::Evaluation;
 
@@ -8,6 +8,7 @@ use super::{
     runner::{
         encoding::EncoderArgs,
         learner::{Optimizer, ValueTargets},
+        lineup::PlayerSearch,
         plan::{Sampling, SelfPlay},
         schedule::Pool,
         sources::{read_config, Declaration, SourceGenerator},
@@ -60,6 +61,8 @@ pub struct Search {
     pub teacher_policy: TeacherPolicy,
     pub games: usize,
     pub max_events: usize,
+    #[serde(flatten)]
+    pub player: PlayerSearch,
     #[serde(flatten)]
     pub plan: SelfPlay,
 }
@@ -264,9 +267,8 @@ impl Settings {
             let gate = &mut data["evaluation"];
             defaults(
                 gate,
-                json!({"opening":4, "confidencePenalty":0., "reuseOpenings":true, "puct":{}, "utility":{}}),
+                json!({"opening":4, "confidencePenalty":0., "reuseOpenings":true}),
             )?;
-            defaults(&mut gate["puct"], json!(Puct::PLAY))?;
             if gate["pairsBySource"].is_null() {
                 gate["pairsBySource"] = json!([]);
             } else if gate["pairsBySource"].as_array().is_some_and(Vec::is_empty) {
@@ -289,6 +291,7 @@ impl Settings {
         let t = &self.training;
         let s = &self.search;
         s.plan.validate()?;
+        s.player.puct.validate()?;
         if s.plan.cheap_probability == 1. && s.plan.sampling.cheap_search_target_weight == 0. {
             return Err("Training needs a nonzero probability of full searches or positive cheap search weight.".into());
         }
@@ -360,10 +363,14 @@ impl Settings {
 
     pub(super) fn resolve_search_utility(&mut self, game: &str) -> Result<()> {
         use crate::ai::utility::resolve_search;
-        let plan = &mut self.search.plan;
-        plan.utility = resolve_search(game, &plan.utility)?;
+        let player = &mut self.search.player;
+        player.utility = resolve_search(game, &player.utility)?;
         if let Some(evaluation) = &mut self.evaluation {
-            evaluation.utility = resolve_search(game, &evaluation.utility)?;
+            for player in evaluation.players_mut() {
+                if !player.utility.is_empty() {
+                    player.utility = resolve_search(game, &player.utility)?;
+                }
+            }
         }
         Ok(())
     }
@@ -420,7 +427,7 @@ fn training_defaults_do_not_depend_on_iteration_size() {
     data["search"] = json!({"games":3, "visits":600});
     data["training"] = json!({"steps":1, "batch":2, "samplesPerFresh":1});
     let cfg = Settings::from_config(data.clone()).unwrap();
-    assert_eq!(cfg.search.plan.puct, Puct::SELF_PLAY);
+    assert_eq!(cfg.search.player.puct, Puct::SELF_PLAY);
     assert_eq!(cfg.search.plan.cheap_visits, 100);
     assert_eq!(cfg.search.plan.cheap_probability, 0.75);
     let sampling = cfg.search.plan.sampling;

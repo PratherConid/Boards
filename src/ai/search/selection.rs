@@ -1,7 +1,7 @@
-//! One bandit compares the ends of all explored paths by the same actor.
-//! The tree itself keeps one edge per action.
+//! A bandit compares immediate actions or the ends of same-actor paths.
+//! Both modes use the same statistics and keep one tree edge per action.
 use super::{Rollouts, RootPolicy, Tree};
-use crate::{ai::tree::Node, frontier::Frontier};
+use crate::frontier::Frontier;
 
 #[derive(Clone, Copy)]
 struct Prefix {
@@ -19,8 +19,8 @@ pub(super) struct Selection {
 }
 
 impl Selection {
-    /// Emit the whole winning path in play order. Stop at the first new
-    /// edge, change of actor, chance event or terminal result.
+    /// Emit the winning path in play order. In sequential mode it always
+    /// consists of just one edge.
     pub(super) fn select(
         &mut self,
         tree: &Tree,
@@ -58,7 +58,7 @@ impl Selection {
         } else {
             None
         };
-        let mass = self.collect(nodes, start, actor);
+        let mass = self.collect(tree, start);
         let node = &nodes[start];
         // Count each simulation once, including those spent opening prefixes.
         // Every interior decision has one initial leaf visit. A root has none.
@@ -80,7 +80,7 @@ impl Selection {
                     continue;
                 }
                 let (q, n) = match edge.child.map(|j| &nodes[j]) {
-                    Some(child) if child.actor() == Some(actor) => continue,
+                    Some(child) if tree.puct.mode.joins(node, child) => continue,
                     Some(child) => (f64::from(child.estimate.utilities[actor]), child.visits),
                     None => (fpu, 0),
                 };
@@ -109,7 +109,8 @@ impl Selection {
 
     /// Splitting a prefix distributes its prior among its children. Only
     /// visited arms still competing in this bandit contribute to FPU mass.
-    fn collect(&mut self, nodes: &[Node], start: usize, actor: usize) -> f64 {
+    fn collect(&mut self, tree: &Tree, start: usize) -> f64 {
+        let nodes = &tree.nodes;
         self.prefixes.clear();
         self.prefixes.push(Prefix {
             node: start,
@@ -124,7 +125,7 @@ impl Selection {
             for (slot, edge) in nodes[prefix.node].edges.iter().enumerate() {
                 let Some(child) = edge.child else { continue };
                 let prior = prefix.prior * f64::from(edge.prior);
-                if nodes[child].actor() == Some(actor) {
+                if tree.puct.mode.joins(&nodes[start], &nodes[child]) {
                     self.prefixes.push(Prefix {
                         node: child,
                         prior,

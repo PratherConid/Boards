@@ -3,7 +3,7 @@
 use super::super::{
     encoding::EncoderArgs,
     external::Program,
-    lineup::UNIFORM,
+    lineup::{PlayerSearch, UNIFORM},
     options::Tasks,
     plan::{Limit, Sampling, SearchPlan, SelfPlay},
     runtime::Runtime,
@@ -12,7 +12,7 @@ use super::super::{
     Options,
 };
 use crate::{
-    ai::{grid::GridSpec, selfplay::Exploration, Puct},
+    ai::{grid::GridSpec, selfplay::Exploration, Puct, PuctMode},
     Result,
 };
 use clap::Args;
@@ -59,6 +59,10 @@ pub struct Inputs {
 #[serde(rename_all = "camelCase")]
 #[command(next_help_heading = "PUCT search")]
 pub struct PuctArgs {
+    /// Compare same-seat paths together or one action at a time.
+    #[arg(long = "puct-mode", value_enum)]
+    #[serde(skip_serializing_if = "Option::is_none")]
+    mode: Option<PuctMode>,
     /// Initial exploration coefficient (1 for play, 1.1 for self-play).
     #[arg(long = "c-puct", value_name = "X")]
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -188,20 +192,13 @@ struct Games {
     /// Full visit budget per MCTS action or external engine move.
     #[arg(long, default_value_t = 64)]
     visits: u32,
-    /// Evaluator name, .pt or .onnx file, or ID=PATH.
-    #[arg(long, default_value = UNIFORM)]
-    model: String,
     /// Name of the recorded data split.
     #[arg(long, default_value = "train")]
     split: String,
     #[command(flatten)]
     runtime: Runtime,
     #[command(flatten)]
-    puct: Option<PuctArgs>,
-    #[command(flatten)]
     utility: UtilityArgs,
-    #[command(flatten)]
-    search_utility: SearchUtilityArgs,
 }
 
 impl Games {
@@ -209,11 +206,15 @@ impl Games {
         self,
         plan: SearchPlan,
         output: Option<PathBuf>,
+        model: PlayerSpec,
         against: Option<PlayerSpec>,
-        inputs: Inputs,
-        record_scores: bool,
-        indices: Option<Vec<usize>>,
+        learner: Option<Learner>,
     ) -> Result<Options> {
+        let Learner {
+            inputs,
+            record_scores,
+            indices,
+        } = learner.unwrap_or_default();
         let tasks = match indices {
             Some(selected) => Tasks::Selected(selected),
             None => Tasks::Range(
@@ -235,7 +236,7 @@ impl Games {
             plan,
             utility: super::fields(&self.utility),
             seed: self.seed,
-            model: PlayerSpec::parse(&self.model),
+            model,
             against,
             output: output.map(super::super::options::Output::New),
             record_scores,
@@ -245,18 +246,27 @@ impl Games {
     }
 }
 
-#[derive(Args)]
-#[command(mut_arg("visits", |a| a.default_value("600")))]
-pub struct Selfplay {
-    /// New JSONL file for completed games.
-    #[arg(long, value_name = "FILE")]
-    output: PathBuf,
+#[derive(Args, Default)]
+struct Learner {
     /// Include available search scores for later temporal score training.
     #[arg(long, default_value_t = true, action = clap::ArgAction::Set)]
     record_scores: bool,
     /// Sorted, unique task indices, e.g. 0,2,4.
     #[arg(long, value_delimiter = ',', conflicts_with_all = ["games", "start_index"], action = clap::ArgAction::Set)]
     indices: Option<Vec<usize>>,
+    #[command(flatten)]
+    inputs: Inputs,
+}
+
+#[derive(Args)]
+#[command(mut_arg("visits", |a| a.default_value("600")))]
+pub struct Selfplay {
+    /// New JSONL file for completed games.
+    #[arg(long, value_name = "FILE")]
+    output: PathBuf,
+    /// Evaluator name, .pt or .onnx file, or ID=PATH.
+    #[arg(long, default_value = UNIFORM)]
+    model: String,
     /// Random opening plies before search.
     #[arg(long, default_value_t = 0)]
     opening: usize,
@@ -269,7 +279,11 @@ pub struct Selfplay {
     #[command(flatten)]
     common: Games,
     #[command(flatten)]
-    inputs: Inputs,
+    learner: Learner,
+    #[command(flatten)]
+    puct: Option<PuctArgs>,
+    #[command(flatten)]
+    search_utility: SearchUtilityArgs,
     #[command(flatten)]
     exploration: Option<ExplorationArgs>,
     #[command(flatten)]
@@ -288,27 +302,42 @@ impl Selfplay {
             sampling: with_overrides(Sampling::new(cheap_visits), &self.sampling)?,
             cheap_probability: self.cheap_probability,
             opening: self.opening,
-            utility: super::fields(&self.common.search_utility),
-            puct: with_overrides(Puct::SELF_PLAY, &self.common.puct)?,
             exploration: with_overrides(Exploration::default(), &self.exploration)?,
         });
+        let search = PlayerSearch {
+            puct: with_overrides(Puct::SELF_PLAY, &self.puct)?,
+            utility: super::fields(&self.search_utility),
+        };
         self.common.options(
             plan,
             Some(self.output),
+            PlayerSpec::parse(&self.model, search),
             None,
-            self.inputs,
-            self.record_scores,
-            self.indices,
+            Some(self.learner),
         )
     }
 }
 
+// Serde can also deserialize a struct from a positional array. Player options
+// must be named so a field reorder cannot change a command's meaning.
+fn match_search(text: &str) -> Result<PlayerSearch> {
+    let fields = super::parse_json::<serde_json::Map<String, serde_json::Value>>(text)
+        .map_err(|e| e.to_string())?;
+    if fields.values().any(|value| !value.is_object()) {
+        return Err("Expected named PUCT and search utility settings.".into());
+    }
+    serde_json::from_value(fields.into()).map_err(|e| e.to_string())
+}
+
 #[derive(Args)]
-#[command(
-    mut_arg("model", |a| a.default_value("default")),
-    mut_arg("split", |a| a.default_value("match"))
-)]
+#[command(mut_arg("split", |a| a.default_value("match")))]
 pub struct Match {
+    /// First evaluator, model or registered move sampler.
+    #[arg(long, default_value = "default")]
+    model: String,
+    /// MCTS settings for --model, e.g. {"puct":{"mode":"flat"},"utility":{"dynamicScoreFraction":0.75}}.
+    #[arg(long, value_name = "JSON", value_parser = match_search)]
+    model_search: Option<PlayerSearch>,
     /// Opposing evaluator, model or registered move sampler.
     #[arg(
         long,
@@ -316,6 +345,9 @@ pub struct Match {
         conflicts_with = "against_katago"
     )]
     against: Option<String>,
+    /// Independent MCTS settings for --against, e.g. {"puct":{"mode":"sequential"}}.
+    #[arg(long, value_name = "JSON", conflicts_with = "against_katago", value_parser = match_search)]
+    against_search: Option<PlayerSearch>,
     /// Play against this KataGo network using parallel JSON analysis.
     #[arg(long, value_name = "MODEL", requires = "config")]
     against_katago: Option<PathBuf>,
@@ -341,7 +373,7 @@ pub struct Match {
 impl Match {
     pub fn options(self) -> Result<Options> {
         let opponent = match (self.against, self.against_katago) {
-            (Some(name), None) => PlayerSpec::parse(&name),
+            (Some(name), None) => PlayerSpec::parse(&name, self.against_search.unwrap_or_default()),
             (None, Some(model)) => {
                 PlayerSpec::External(Program::KataGo(crate::go::katago::Launch {
                     executable: self.katago_bin.unwrap_or_else(|| "katago".into()),
@@ -353,8 +385,6 @@ impl Match {
         };
         let plan = SearchPlan::PairedMatch {
             opening: self.opening,
-            utility: super::fields(&self.common.search_utility),
-            puct: with_overrides(Puct::PLAY, &self.common.puct)?,
             budget: self
                 .ms
                 .map(Limit::TimeMs)
@@ -363,9 +393,8 @@ impl Match {
         self.common.options(
             plan,
             self.output,
+            PlayerSpec::parse(&self.model, self.model_search.unwrap_or_default()),
             Some(opponent),
-            Inputs::default(),
-            false,
             None,
         )
     }

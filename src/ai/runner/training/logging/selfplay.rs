@@ -1,5 +1,7 @@
 use super::{eta, number, Log};
-use crate::ai::runner::{plan::SearchPlan, record::Record, training::data::Game};
+use crate::ai::runner::{
+    lineup::PlayerSearch, plan::SearchPlan, record::Record, training::data::Game,
+};
 use serde_json::{json, Value};
 use std::{
     fmt::Write,
@@ -20,6 +22,7 @@ impl Log {
         total: usize,
         recovered: usize,
         model: &'a str,
+        search: &PlayerSearch,
         plan: &SearchPlan,
     ) -> SelfPlay<'a> {
         if let SearchPlan::SelfPlay(p) = plan {
@@ -27,9 +30,7 @@ impl Log {
                 "Self-play   target={total} games   teacher={model}   visits full={} cheap={} ({:.1}% cheap)",
                 p.visits, p.cheap_visits, 100. * p.cheap_probability
             ));
-            if !p.utility.is_empty() {
-                self.line(format_args!("Search utility   {}", json!(p.utility)));
-            }
+            self.line(format_args!("Player search   {}", json!(search)));
             self.line(format_args!("Self-play sampling   {}", json!(p.sampling)));
         }
         if recovered > 0 {

@@ -2,6 +2,7 @@
 //! that input constitutes a complete move.
 use super::{
     external,
+    lineup::PlayerSearch,
     plan::SearchPlan,
     record::{MoveTrace, Record, Root},
     streams::Streams,
@@ -22,7 +23,7 @@ use std::time::Instant;
 pub(super) enum Strategy<'a, G: Evaluate> {
     Mcts {
         evaluator: Scorer<G>,
-        settings: SearchSettings<G>,
+        settings: PlayerSearch<SearchSettings<G>>,
     },
     Sample(&'static MoveSampler<G>),
     External(Box<dyn external::Player + 'a>),
@@ -115,7 +116,7 @@ impl Turn<'_> {
         p: &Position<G::State>,
         point: &ActionPoint,
         legal: Vec<usize>,
-        settings: &SearchSettings<G>,
+        settings: &PlayerSearch<SearchSettings<G>>,
         evaluator: &mut Scorer<G>,
     ) -> Result<Root> {
         let record = &self.record;
@@ -132,8 +133,16 @@ impl Turn<'_> {
         let budget = allocation.limit.budget();
         let mut rng = streams.game("search", index);
 
-        let mut search =
-            Search::start(game, p, point, legal, plan.puct(), settings, evaluator).await?;
+        let mut search = Search::start(
+            game,
+            p,
+            point,
+            legal,
+            settings.puct,
+            &settings.utility,
+            evaluator,
+        )
+        .await?;
         let (action, policy) = if let SearchPlan::SelfPlay(s) = plan {
             let root = TrainingRoot::start(
                 &mut search.tree,

@@ -35,13 +35,6 @@ fn edges(actions: impl IntoIterator<Item = usize>, priors: Vec<f32>) -> Vec<Edge
 }
 
 impl Node {
-    pub(super) fn actor(&self) -> Option<usize> {
-        match &self.frontier {
-            Frontier::Decision(point, _) => Some(point.actor),
-            _ => None,
-        }
-    }
-
     pub fn point(&self) -> &ActionPoint {
         let Frontier::Decision(point, _) = &self.frontier else {
             unreachable!()

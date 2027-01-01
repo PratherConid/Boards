@@ -1,4 +1,4 @@
-use super::{Evaluate, Puct, Rollouts, RootPolicy, Search, Selection, Tree};
+use super::{Evaluate, Puct, PuctMode, Rollouts, RootPolicy, Search, Selection, Tree};
 use crate::{
     ai::{
         task::Task,
@@ -75,6 +75,8 @@ fn a_strong_continuation_beats_a_better_prefix_across_turns() {
     // Charging its prefix's three visits instead would select slot 1.
     assert!(selection.select(&tree, 0, &mut rollouts).eq([0, 1, 0]));
     assert!(selection.select(&tree, 3, &mut rollouts).eq([1]));
+    tree.puct.mode = PuctMode::Sequential;
+    assert!(selection.select(&tree, 0, &mut rollouts).eq([1]));
 }
 
 #[test]
@@ -121,7 +123,7 @@ fn chance_follows_rule_weights_even_when_values_favor_the_rare_event() {
 
 #[test]
 fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
-    fn search<G: Evaluate>(game: &G, compact: bool) -> serde_json::Value {
+    fn search<G: Evaluate>(game: &G, mode: PuctMode, compact: bool) -> serde_json::Value {
         Task::new(|port| async move {
             let position = game.initial().unwrap();
             let registry = Registry::new(game).unwrap();
@@ -142,7 +144,7 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
                 &position,
                 &point,
                 legal,
-                Puct::PLAY,
+                Puct { mode, ..Puct::PLAY },
                 &Default::default(),
                 &mut evaluator,
             )
@@ -160,6 +162,7 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
                 let before = edges(&search.tree);
                 search.tree.compact();
                 assert!(edges(&search.tree) < before);
+                search.tree.report(game.info(), 0, None);
             }
             search
                 .run(
@@ -178,7 +181,10 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
         .unwrap()
     }
     let hex = crate::hex::Hex::new(&json!({"size": 11, "swap": true})).unwrap();
-    assert_eq!(search(&hex, true), search(&hex, false));
+    assert_eq!(
+        search(&hex, PuctMode::Flat, true),
+        search(&hex, PuctMode::Flat, false)
+    );
 
     // A second placement by the same player has enough legal actions to
     // trigger compaction if the search discards its priors by mistake.
@@ -191,5 +197,7 @@ fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
         "scoring":crate::go::Scoring::area(2)
     }))
     .unwrap();
-    assert_eq!(search(&two_ply, true), search(&two_ply, false));
+    for mode in [PuctMode::Flat, PuctMode::Sequential] {
+        assert_eq!(search(&two_ply, mode, true), search(&two_ply, mode, false));
+    }
 }

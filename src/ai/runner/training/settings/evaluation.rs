@@ -1,9 +1,16 @@
 //! The evaluation schedule is independent of the source mix used for learning.
-use super::{Declaration, Result};
+use super::{Declaration, PlayerSearch, Result};
 use crate::ai::runner::plan::{Limit, SearchPlan};
-use crate::ai::Puct;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Opponent {
+    pub threshold: f64,
+    #[serde(default)]
+    pub search: PlayerSearch,
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -14,24 +21,28 @@ pub struct Evaluation {
     pub pairs_by_source: Vec<usize>,
     pub reuse_openings: bool,
     pub visits: u32,
-    pub puct: Puct,
-    pub utility: crate::ai::utility::Options,
     pub ms: Option<u64>,
-    pub opponents: BTreeMap<String, f64>,
-    pub incumbent: f64,
+    #[serde(default)]
+    pub candidate: PlayerSearch,
+    pub opponents: BTreeMap<String, Opponent>,
+    pub incumbent: Opponent,
     pub opening: usize,
     pub confidence_penalty: f64,
 }
 
 impl Evaluation {
+    pub fn players_mut(&mut self) -> impl Iterator<Item = &mut PlayerSearch> {
+        std::iter::once(&mut self.candidate)
+            .chain(std::iter::once(&mut self.incumbent.search))
+            .chain(self.opponents.values_mut().map(|o| &mut o.search))
+    }
+
     pub fn plans(&self) -> impl Iterator<Item = SearchPlan> + '_ {
         std::iter::once(Limit::Visits(self.visits))
             .chain(self.ms.map(Limit::TimeMs))
             .map(|budget| SearchPlan::PairedMatch {
                 opening: self.opening,
                 budget,
-                puct: self.puct,
-                utility: self.utility.clone(),
             })
     }
 
@@ -62,6 +73,9 @@ impl Evaluation {
         for plan in self.plans() {
             plan.validate()?;
         }
+        for player in self.players_mut() {
+            player.puct.validate()?;
+        }
         if self.confidence_penalty < 0.
             || self.confidence_penalty > 0. && self.pairs < 2
             || self.opponents.is_empty()
@@ -69,7 +83,7 @@ impl Evaluation {
                 .opponents
                 .values()
                 .chain([&self.incumbent])
-                .all(|v| (0.0..=1.).contains(v))
+                .all(|o| (0.0..=1.).contains(&o.threshold))
         {
             return Err("Invalid match budget, promotion threshold or confidence penalty.".into());
         }

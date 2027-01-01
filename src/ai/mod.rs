@@ -49,7 +49,7 @@ pub(crate) use encoder::{BoundEncoder, Encoder, Encoding, OutputBinding};
 pub(crate) use evaluation::TerminalData;
 pub(crate) use evaluation::{Evaluate, Evaluation, Evaluator, MoveSampler};
 pub(crate) use model::{Contract, InputLayout, ModelSpec, ModelTarget, OutputLayout};
-pub(crate) use puct::Puct;
+pub(crate) use puct::{Puct, PuctMode};
 pub(crate) use registry::{Descriptor, Registration, Registry};
 pub(crate) use search::{Search, Tree};
 pub(crate) use tensors::{Features, Prediction};

@@ -27,31 +27,32 @@ fn run_builtin(round: &driver::Round) -> record::Record {
 }
 
 #[test]
-fn puct_defaults_follow_the_kind_of_search_and_overrides_travel_with_the_plan() {
-    use crate::ai::Puct;
-    let play = "match --against random";
+fn puct_defaults_follow_the_kind_of_search() {
+    use crate::ai::{Puct, PuctMode};
+    let puct = |cmd: &str| match game_options(cmd).model {
+        service::PlayerSpec::Native { search, .. } => search.puct,
+        _ => unreachable!(),
+    };
     let train = "selfplay --output unused";
-    assert_eq!(game_options(play).plan.puct(), Puct::PLAY);
-    let puct = game_options(train).plan.puct();
-    assert_eq!(puct.scale(500), 1.1 * 500.01_f64.sqrt());
-    assert!((puct.first_play(0.2, 0.6, 0.25, true) - 0.225).abs() < 1e-12);
-    for cmd in [play, train] {
-        let flags = "--c-puct 1.2 --puct-log-growth-coeff 0.3 --puct-log-growth-base 32 --fpu-parent-weight-pow 1";
-        let plan = game_options(&format!("{cmd} {flags}")).plan;
-        let saved: plan::SearchPlan = serde_json::from_value(json!(plan)).unwrap();
-        assert_eq!(
-            saved.puct(),
-            Puct {
-                coefficient: 1.2,
-                log_growth_coeff: 0.3,
-                log_growth_base: 32.,
-                fpu_parent_weight_pow: 1.,
-                ..game_options(cmd).plan.puct()
-            }
-        );
-        for invalid in ["--puct-log-growth-base 0", "--fpu-reduction=-0.1"] {
-            assert!(game_options(&format!("{cmd} {invalid}")).prepare().is_err());
+    assert_eq!(puct("match --against random"), Puct::PLAY);
+    assert_eq!(puct(train).scale(500), 1.1 * 500.01_f64.sqrt());
+    assert!((puct(train).first_play(0.2, 0.6, 0.25, true) - 0.225).abs() < 1e-12);
+    let flags = "--puct-mode sequential --c-puct 1.2 --puct-log-growth-coeff 0.3 --puct-log-growth-base 32 --fpu-parent-weight-pow 1";
+    assert_eq!(
+        puct(&format!("{train} {flags}")),
+        Puct {
+            mode: PuctMode::Sequential,
+            coefficient: 1.2,
+            log_growth_coeff: 0.3,
+            log_growth_base: 32.,
+            fpu_parent_weight_pow: 1.,
+            ..Puct::SELF_PLAY
         }
+    );
+    for invalid in ["--puct-log-growth-base 0", "--fpu-reduction=-0.1"] {
+        assert!(game_options(&format!("{train} {invalid}"))
+            .prepare()
+            .is_err());
     }
 }
 
@@ -342,7 +343,10 @@ fn utility_flags_are_validated_by_the_source_game() {
     for (flag, field) in [
         ("--punish-early-resign", "punishEarlyResign"),
         ("--score-utility-multiplier 1", "scoreUtilityMultiplier"),
-        ("--dynamic-score-fraction 0.75", "dynamicScoreFraction"),
+        (
+            r#"--model-search {"utility":{"dynamicScoreFraction":0.75}}"#,
+            "dynamicScoreFraction",
+        ),
     ] {
         let args = format!("match --sizes 4 --games 2 --against random {flag}");
         assert!(game_options(&args).prepare().unwrap_err().contains(field));
@@ -356,7 +360,9 @@ fn utility_flags_are_validated_by_the_source_game() {
 fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     let mut options =
         game_options("selfplay --output unused --visits 16 --seed 1072 --cheap-probability 0 --dynamic-score-fraction 0.75");
-    assert_eq!(options.model, service::PlayerSpec::Named("uniform".into()));
+    assert!(matches!(&options.model, service::PlayerSpec::Native {
+        target: service::NativeTarget::Named(id), ..
+    } if id == "uniform"));
     let config = json!({
         "game":"quantum-go", "players":2, "board":Grid::square(4).graph().unwrap(),
         "resolution":"random", "resolutionOrder":"opponents-first", "resolveSameColor":true,

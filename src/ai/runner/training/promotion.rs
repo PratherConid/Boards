@@ -42,22 +42,27 @@ impl super::Play<'_> {
         let mut opponents = gate
             .opponents
             .iter()
-            .map(|(label, &threshold)| Opponent {
+            .map(|(label, opponent)| Opponent {
                 label,
-                player: PlayerSpec::parse(label),
-                threshold,
+                player: PlayerSpec::parse(label, opponent.search.clone()),
+                threshold: opponent.threshold,
             })
             .collect::<Vec<_>>();
         if incumbent.is_some() {
             opponents.push(Opponent {
                 label: "incumbent",
-                player: PlayerSpec::checkpoint(&self.store.root, checkpoint::OPPONENT.into()),
-                threshold: gate.incumbent,
+                player: PlayerSpec::checkpoint(
+                    &self.store.root,
+                    checkpoint::OPPONENT.into(),
+                    gate.incumbent.search.clone(),
+                ),
+                threshold: gate.incumbent.threshold,
             });
         }
         let candidate = PlayerSpec::checkpoint(
             &self.store.root,
             checkpoint::staged(work.number, "model.onnx"),
+            gate.candidate.clone(),
         );
         let mut results = vec![];
         let mut promoted = true;

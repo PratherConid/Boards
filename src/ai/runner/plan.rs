@@ -1,7 +1,7 @@
 //! A draw, its record and the replay audit all use the same search plan.
 //! Scheduling (how many games and which sources) is independent of search.
 use crate::{
-    ai::{selfplay::Exploration, utility::Options, Budget, Puct},
+    ai::{selfplay::Exploration, Budget},
     Result,
 };
 use serde::{Deserialize, Serialize};
@@ -10,12 +10,7 @@ use serde::{Deserialize, Serialize};
 #[serde(tag = "kind", rename_all = "camelCase", deny_unknown_fields)]
 pub enum SearchPlan {
     SelfPlay(SelfPlay),
-    PairedMatch {
-        opening: usize,
-        budget: Limit,
-        puct: Puct,
-        utility: Options,
-    },
+    PairedMatch { opening: usize, budget: Limit },
 }
 
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
@@ -25,8 +20,6 @@ pub struct SelfPlay {
     pub cheap_visits: u32,
     pub cheap_probability: f64,
     pub opening: usize,
-    pub puct: Puct,
-    pub utility: Options,
     pub exploration: Exploration,
     pub sampling: Sampling,
 }
@@ -39,7 +32,6 @@ impl SelfPlay {
     }
 
     pub fn validate(&self) -> Result<()> {
-        self.puct.validate()?;
         if self.cheap_visits == 0
             || self.cheap_visits > self.visits
             || !(0.0..=1.0).contains(&self.cheap_probability)
@@ -130,20 +122,6 @@ impl Limit {
 }
 
 impl SearchPlan {
-    pub fn utility(&self) -> &Options {
-        match self {
-            Self::SelfPlay(s) => &s.utility,
-            Self::PairedMatch { utility, .. } => utility,
-        }
-    }
-
-    pub fn puct(&self) -> Puct {
-        match self {
-            Self::SelfPlay(s) => s.puct,
-            Self::PairedMatch { puct, .. } => *puct,
-        }
-    }
-
     pub fn paired(&self) -> bool {
         matches!(self, Self::PairedMatch { .. })
     }
@@ -162,7 +140,7 @@ impl SearchPlan {
                 budget: Limit::Visits(0) | Limit::TimeMs(0),
                 ..
             } => Err("Match budgets must be positive.".into()),
-            Self::PairedMatch { puct, .. } => puct.validate(),
+            Self::PairedMatch { .. } => Ok(()),
         }
     }
 

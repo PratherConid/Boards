@@ -2,10 +2,26 @@
 use crate::Result;
 use serde::{Deserialize, Serialize};
 
+/// Which alternatives compete in a single PUCT selection.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
+#[cfg_attr(
+    all(feature = "training", not(target_arch = "wasm32")),
+    derive(clap::ValueEnum)
+)]
+pub enum PuctMode {
+    /// Compare paths of consecutive decisions by the same seat.
+    Flat,
+    /// Compare the immediate actions at each decision independently.
+    Sequential,
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
+#[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 #[cfg_attr(feature = "view-types", derive(ts_rs::TS))]
 pub struct Puct {
+    pub mode: PuctMode,
     pub coefficient: f64,
     pub log_growth_coeff: f64,
     pub log_growth_base: f64,
@@ -23,6 +39,7 @@ impl Default for Puct {
 impl Puct {
     /// Exploration settings for interactive play.
     pub const PLAY: Self = Self {
+        mode: PuctMode::Flat,
         coefficient: 1.0,
         log_growth_coeff: 0.45,
         log_growth_base: 500.,

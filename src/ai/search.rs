@@ -6,7 +6,7 @@ use super::{
     scorer::Scorer,
     tree::Node,
     utility::{RootProjection, SearchSettings},
-    Evaluate, Projection, Puct, Utility,
+    Evaluate, Projection, Puct, PuctMode, Utility,
 };
 use crate::{
     frontier::{ActionPoint, Frontier},
@@ -18,6 +18,16 @@ pub(super) use root::draw;
 pub(super) use root::{Rollouts, RootPolicy};
 use selection::Selection;
 use std::rc::Rc;
+
+impl PuctMode {
+    /// Selection and compaction must agree on which priors a bandit can see.
+    fn joins(self, parent: &Node, child: &Node) -> bool {
+        matches!(
+            (self, &parent.frontier, &child.frontier),
+            (Self::Flat, Frontier::Decision(a, _), Frontier::Decision(b, _)) if a.actor == b.actor
+        )
+    }
+}
 
 /// A tree contains predictions, choices and statistics, never game snapshots.
 /// Each batch owns its simulated positions, including any resources the
@@ -34,15 +44,15 @@ impl Tree {
         self.nodes[0].visits
     }
 
-    /// A bandit needs the priors of every same-actor continuation before
-    /// it chooses a path. Only its starting node is materialized on entry.
+    /// Only the starting node of each bandit is materialized on entry.
+    /// Preserve all other priors it needs to choose a path.
     fn compact(&mut self) {
         for i in 0..self.nodes.len() {
             let (earlier, later) = self.nodes.split_at_mut(i + 1);
             let parent = &earlier[i];
             for j in parent.edges.iter().filter_map(|edge| edge.child) {
                 let child = &mut later[j - i - 1];
-                if child.actor() != parent.actor() {
+                if !self.puct.mode.joins(parent, child) {
                     child.compact();
                 }
             }

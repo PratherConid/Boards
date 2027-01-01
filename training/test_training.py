@@ -578,7 +578,8 @@ class Training(RunnerCase):
         cfg["encoderOptions"] = dict(seatExists=[False, True, True], turns=[None, None, {"exists": True}])
         cfg["training"].update(minRows=1, batch=8, validation=0, auxiliaryTargets=dict(utility=1.))
         cfg["search"].update(games=2, visits=2)
-        cfg["evaluation"] = dict(pairs=2, visits=2, opening=0, opponents={"random-no-eye-fill": 0.}, incumbent=0.)
+        cfg["evaluation"] = dict(pairs=2, visits=2, opening=0, opponents={"random-no-eye-fill": dict(threshold=0.)},
+                                 incumbent=dict(threshold=0.))
         self.train("invalid", cfg, error="two seats")
         save(self.base / "duel.json", duel["sources"]["gameConfigGenerator"])
         cfg["evaluation"].update(sources=[dict(gameConfigGenerator="duel.json")], pairs=1)
@@ -664,7 +665,8 @@ class Training(RunnerCase):
             square = dict(game="othello", dimensions=dict(width=side, height=side))
             sources.append(dict(gameConfigGenerator=square))
         cfg["sources"] = weighted_choice(*sources, weights=[4, 1, 1])
-        cfg["evaluation"] = dict(pairs=3, visits=2, opponents={"position-mobility": 0.55}, incumbent=0.51)
+        cfg["evaluation"] = dict(pairs=3, visits=2, opponents={"position-mobility": dict(threshold=0.55)},
+                                 incumbent=dict(threshold=0.51))
         cfg["search"].update(games=4, opening=100)
         run = self.train("quota", cfg)
         self.assertEqual(self.training_output.count("counts=["), 4)

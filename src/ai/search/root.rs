@@ -62,11 +62,8 @@ impl Node {
             })
     }
 
-    pub(in crate::ai) fn best(&self, nodes: &[Node]) -> &Edge {
-        self.edges
-            .iter()
-            .min_by(|a, b| self.compare(a, b, nodes))
-            .unwrap()
+    pub(in crate::ai) fn best(&self, nodes: &[Node]) -> Option<&Edge> {
+        self.edges.iter().min_by(|a, b| self.compare(a, b, nodes))
     }
 
     pub(in crate::ai) fn ranked(&self, nodes: &[Node]) -> Vec<&Edge> {
@@ -79,7 +76,9 @@ impl Node {
 impl super::Tree {
     pub fn select(&self, temperature: f64, rng: &mut Sampler) -> crate::Result<usize> {
         let root = &self.nodes[0];
-        let best = root.best(&self.nodes);
+        let best = root
+            .best(&self.nodes)
+            .ok_or("No action at the search root.")?;
         if temperature == 0. || root.wins(best, &self.nodes) {
             return Ok(best.action);
         }

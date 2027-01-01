@@ -132,7 +132,7 @@ impl crate::GameKindOperation for Resolve<'_> {
     }
 }
 
-fn fields(settings: &impl Serialize) -> Options {
+pub(super) fn fields(settings: &impl Serialize) -> Options {
     let Value::Object(fields) = serde_json::json!(settings) else {
         unreachable!("Utility settings are objects")
     };

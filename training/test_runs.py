@@ -418,7 +418,8 @@ class Runs(RunnerCase):
     def test_opening_only_pairs_cannot_pass_and_sampler_decisions_count(self):
         cfg = small_go()
         cfg["sources"] = weighted_choice(cfg["sources"], cfg["sources"], weights=[2, 1])
-        cfg["evaluation"] = dict(pairs=2, visits=3, opening=4, opponents={"random-no-eye-fill": 0}, incumbent=0)
+        cfg["evaluation"] = dict(pairs=2, visits=3, opening=4, opponents={"random-no-eye-fill": dict(threshold=0)},
+                                 incumbent=dict(threshold=0))
         run = self.train("short", cfg)
         self.assertEqual({p.name for p in run.glob("*.json")}, {"run.json"})
         work = run / "matches"
@@ -471,13 +472,18 @@ class Runs(RunnerCase):
         cfg = small_go()
         ref = self.train("reference", cfg, "--score-utility-multiplier", 0) / "models/000001.pt"
         cfg["search"]["teacherPolicy"] = "promoted"
-        cfg["evaluation"] = dict(pairs=1, visits=2, opening=0, opponents={str(ref): 0}, incumbent=0,
-                                 utility=dict(dynamicScoreFraction=0.5))
+        reference = dict(puct=dict(mode="sequential"), utility=dict(dynamicScoreFraction=0.25))
+        cfg["evaluation"] = dict(pairs=1, visits=2, opening=0, incumbent=dict(threshold=0),
+                                 opponents={str(ref): dict(threshold=0, search=reference)},
+                                 candidate=dict(utility=dict(dynamicScoreFraction=0.5)))
         run = self.train("against", cfg, "--iterations", 2)
         match = run / "matches" / report_at(run, 1)["matches"][0]["path"]
         self.invoke("replay", "--input", match)
         for game in lines(match):
-            self.assertEqual(game["plan"]["utility"]["dynamicScoreFraction"], 0.5)
+            a, b = (player["search"] for player in game["teachers"])
+            self.assertEqual((a["puct"]["mode"], b["puct"]["mode"]), ("flat", "sequential"))
+            self.assertEqual((a["utility"]["dynamicScoreFraction"], b["utility"]["dynamicScoreFraction"]),
+                             (0.5, 0.25))
             self.assertEqual(game["utility"]["scoreUtilityMultiplier"], 1)
             self.assertNotIn("modelUtility", game["teachers"][0])
             self.assertEqual(game["teachers"][1]["modelUtility"]["scoreUtilityMultiplier"], 0)
@@ -489,9 +495,9 @@ class Runs(RunnerCase):
         self.assertTrue((run / "trainer/incumbent.onnx").exists())
         ref.write_bytes((run / "models/000002.pt").read_bytes())
         self.train("against", None, "--iterations", 3, "--dynamic-score-fraction", 1)
-        self.assertEqual(lines(trajectory(run, 3))[-1]["plan"]["utility"]["dynamicScoreFraction"], 1)
+        self.assertEqual(lines(trajectory(run, 3))[-1]["teachers"][0]["search"]["utility"]["dynamicScoreFraction"], 1)
         self.assertEqual(report_at(run, 3)["matches"][0]["opponent"], str(ref))
         match = run / "matches" / report_at(run, 3)["matches"][0]["path"]
-        self.assertEqual(lines(match)[0]["plan"]["utility"]["dynamicScoreFraction"], 0.5)
+        self.assertEqual(lines(match)[0]["teachers"][0]["search"]["utility"]["dynamicScoreFraction"], 0.5)
         self.assertNotIn("modelUtility", lines(match)[0]["teachers"][1])
         self.assertEqual(json.loads(self.invoke("archive", run))["exports"], 2)
