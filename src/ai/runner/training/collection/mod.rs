@@ -15,6 +15,7 @@ use super::{
         encoding::EncoderArgs,
         options::{Output, Tasks},
         plan::SearchPlan,
+        service::PlayerSpec,
         Options,
     },
     store::{Iteration, Progress, Store},
@@ -65,7 +66,7 @@ impl super::Play<'_> {
         }
         let cfg = &run.settings;
         let contract = &records.model.contract;
-        let teacher = Teacher::select(run, contract, self.store, previous);
+        let teacher = Teacher::select(run, contract, previous);
         let schedule = Assignment::open(
             run,
             work,
@@ -95,12 +96,15 @@ impl super::Play<'_> {
                 attempts.push(json!({"indices":indices, "runtime":null}));
             }
         }
-        let model = teacher
-            .binding
-            .model
-            .as_deref()
-            .unwrap_or(runner::lineup::UNIFORM);
-        let play = log.self_play(schedule.games, intake.games.len(), model, &plan);
+        // An interrupted collection finishes with the scheduled player's
+        // settings. New command-line overrides apply to the next assignment.
+        let player = &schedule.teacher;
+        let search = player
+            .search
+            .as_ref()
+            .ok_or("Missing self-play search settings.")?;
+        let model = player.model.as_deref().unwrap_or(runner::lineup::UNIFORM);
+        let play = log.self_play(schedule.games, intake.games.len(), model, search, &plan);
         if intake.games.len() < schedule.games {
             let options = Options {
                 pool: self.pool.clone(),
@@ -108,7 +112,12 @@ impl super::Play<'_> {
                 run: run.id.clone(),
                 seed: cfg.seed,
                 split: "train".into(),
-                model: teacher.player.clone(),
+                model: match &player.model {
+                    Some(label) => {
+                        PlayerSpec::checkpoint(&self.store.root, label.clone(), search.clone())
+                    }
+                    None => PlayerSpec::parse(model, player.search.clone()),
+                },
                 against: None,
                 branch: None,
                 tasks: Tasks::Training {

@@ -5,7 +5,7 @@ use crate::{
         python::{Model, Predictor},
         task::Port,
         tensors::Input,
-        Evaluate, Registry, Utility,
+        Evaluate, PlayerOptions, Registry, Utility,
     },
     Result,
 };
@@ -26,12 +26,18 @@ pub(super) struct Network {
     pool: batch::Pool,
 }
 
-/// Only user-supplied strings use the CLI syntax. Native callers already
-/// know whether they are passing a registry name or a checkpoint path.
 #[derive(Clone, Debug, PartialEq)]
 pub enum PlayerSpec {
-    Named(String),
+    Native {
+        target: NativeTarget,
+        search: Option<PlayerOptions>,
+    },
     External(external::Program),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum NativeTarget {
+    Named(String),
     Network {
         evaluator: Option<String>,
         path: PathBuf,
@@ -40,44 +46,52 @@ pub enum PlayerSpec {
 }
 
 impl PlayerSpec {
-    pub fn checkpoint(root: &std::path::Path, label: String) -> Self {
-        Self::Network {
+    pub fn checkpoint(root: &std::path::Path, label: String, search: PlayerOptions) -> Self {
+        let target = NativeTarget::Network {
             evaluator: None,
             path: root.join(&label),
             label,
+        };
+        Self::Native {
+            target,
+            search: Some(search),
         }
     }
 
-    pub fn parse(name: &str) -> Self {
-        match name.split_once('=') {
-            Some((id, path)) if !id.contains(['/', '\\', ':']) => Self::Network {
+    pub fn parse(name: &str, search: Option<PlayerOptions>) -> Self {
+        let target = match name.split_once('=') {
+            Some((id, path)) if !id.contains(['/', '\\', ':']) => NativeTarget::Network {
                 evaluator: Some(id.into()),
                 path: path.into(),
                 label: path.into(),
             },
-            _ if name.ends_with(".pt") || name.ends_with(".onnx") => Self::Network {
+            _ if name.ends_with(".pt") || name.ends_with(".onnx") => NativeTarget::Network {
                 evaluator: None,
                 path: name.into(),
                 label: name.into(),
             },
-            _ => Self::Named(name.into()),
-        }
+            _ => NativeTarget::Named(name.into()),
+        };
+        Self::Native { target, search }
     }
 }
 
 impl Service {
     pub fn new(player: &PlayerSpec, options: &Options) -> Result<Self> {
         let o = &options.runtime;
-        let (id, path, label) = match player {
+        let (target, search) = match player {
             PlayerSpec::External(program) => return program.start(options).map(Self::External),
-            PlayerSpec::Network {
+            PlayerSpec::Native { target, search } => (target, search.clone()),
+        };
+        let (id, path, label) = match target {
+            NativeTarget::Network {
                 evaluator,
                 path,
                 label,
             } => (evaluator, path, label),
-            PlayerSpec::Named(name) => {
+            NativeTarget::Named(name) => {
                 return Ok(Self::Native {
-                    selection: Selection::named(name),
+                    selection: Selection::named(name, search),
                     network: None,
                 })
             }
@@ -94,6 +108,7 @@ impl Service {
         let selection = Selection {
             id: id.clone(),
             model: Some(label.clone()),
+            search,
             encoder: Some(model.spec.contract.encoder.clone()),
         };
         let workers = predictors.into_iter().map(|(device, mut predictor)| {
@@ -124,9 +139,8 @@ impl Service {
         game: &G,
         registry: &Registry<G>,
         utility: &G::Utility,
-        plan: &super::plan::SearchPlan,
+        training: bool,
     ) -> Result<(Strategy<'_, G>, Teacher)> {
-        let training = !plan.paired();
         let (selection, network) = match self {
             Self::External(engine) => {
                 return Ok((
@@ -147,24 +161,19 @@ impl Service {
                 },
             ));
         }
-        let (entry, mut identity) = selection.resolve_mcts(registry)?;
-        let binding = entry.prepare(game, self.spec())?;
+        let player = selection.resolve_mcts(registry)?;
+        let binding = player.entry.prepare(game, self.spec())?;
         let port = network.as_ref().map(|n| Port::Batch(n.pool.queue.clone()));
         let evaluator = binding.scorer(game, port, utility.clone())?;
-        if &evaluator.utility != utility {
-            if training {
-                return Err(
-                    "The self-play model and the game use different utility settings.".into(),
-                );
-            }
-            if let Teacher::Mcts { model_utility, .. } = &mut identity {
-                *model_utility = Some(evaluator.utility.settings());
-            }
+        let model_utility = (&evaluator.utility != utility).then(|| evaluator.utility.settings());
+        if training && model_utility.is_some() {
+            return Err("The self-play model and the game use different utility settings.".into());
         }
+        let identity = player.teacher(model_utility);
         Ok((
             Strategy::Mcts {
                 evaluator,
-                settings: G::Utility::read_search(plan.utility())?,
+                settings: player.search,
             },
             identity,
         ))

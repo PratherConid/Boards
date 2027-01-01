@@ -129,14 +129,14 @@ class Targets(RunnerCase):
         self.invoke("selfplay", *args, "--output", game, "--record-scores", "false",
                     "--dynamic-score-fraction", 1)
         standalone = load(game)
-        self.assertEqual(standalone["plan"]["utility"]["dynamicScoreFraction"], 1)
+        self.assertEqual(standalone["teachers"][0]["search"]["utility"]["dynamicScoreFraction"], 1)
         self.assertEqual(standalone["utility"], record["utility"])
         self.assertFalse(any("scores" in root for root in roots(standalone)))
         self.invoke("selfplay", *args, "--output", self.base / "conflict.jsonl",
                     "--score-utility-multiplier", 1, error="conflict")
         plan = record["plan"]
         self.assertEqual(plan["kind"], "selfPlay")
-        self.assertEqual(plan["utility"], search["utility"])
+        self.assertEqual(record["teachers"][0]["search"], {k: search[k] for k in ("puct", "utility")})
         self.assertEqual(plan["exploration"], search["exploration"])
         self.assertEqual(plan["sampling"], search["sampling"])
         self.assertEqual(plan["sampling"]["reducedVisitsMin"], 3)

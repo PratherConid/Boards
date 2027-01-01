@@ -62,7 +62,7 @@ pub fn open<'a>(store: &'a Store, args: &Args) -> Result<Opened<'a>> {
     args.check_offline(offline)?;
     run.settings.validate(offline)?;
     let model = ModelSpec::read(run.spec.clone())?;
-    run.settings.resolve_search_utility(&model.contract.game)?;
+    run.settings.resolve_players(&model.contract.game)?;
     if model.utility != run.settings.utility {
         return Err("Run and model utility settings disagree.".into());
     }
@@ -189,7 +189,7 @@ fn initialize<'a>(store: &'a Store, args: &Args, mut session: Session) -> Result
         &cfg.utility,
     )?;
     cfg.utility = model.utility.clone();
-    cfg.resolve_search_utility(&model.contract.game)?;
+    cfg.resolve_players(&model.contract.game)?;
     cfg.network = session.resolve(
         &cfg.network,
         &model.contract,

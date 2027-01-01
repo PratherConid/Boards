@@ -6,7 +6,8 @@ import { describeExternal, externalAlgorithm, externalIssue, isExternalEngine } 
 import { readSearchUtility } from "../games/go/search-utility.js";
 import { readPuct } from "./puct.js";
 import type {
-  AlgorithmId, AvailableEvaluator, EngineHost, EngineOptions, EngineSettings, EngineStatus, ExternalEngines, SamplingId, Selection,
+  AlgorithmId, AvailableEvaluator, EngineHost, EngineOptions, EngineSettings, EngineStatus, ExternalEngines,
+  PlayerOptions, SamplingId, Selection,
 } from "./types.js";
 
 type Input = Record<string, unknown>;
@@ -71,6 +72,17 @@ export function readEngine(input: unknown, host: EngineHost, available?: EngineO
   return algorithms[data.algorithm as AlgorithmId].read(data, host, available);
 }
 
+function readPlayerOptions(input: unknown, control?: EngineOptions["searchControl"]): PlayerOptions | undefined {
+  if (input === undefined) return;
+  if (!input || typeof input !== "object" || Array.isArray(input)
+    || Object.keys(input).some(key => key !== "puct" && key !== "utility")) {
+    throw new Error("Invalid player search settings.");
+  }
+  const puct = readPuct((input as Input).puct);
+  const utility = readSearchUtility((input as Input).utility, control);
+  if (puct || utility) return { ...(puct && { puct }), ...(utility && { utility }) };
+}
+
 function readMcts(settings: Input, host: EngineHost, available?: EngineOptions): EngineSettings<"mcts"> {
   const { visits, evaluator, checkpointId, temperature = 0 } = settings;
   const maxVisits = mctsVisitLimit(host);
@@ -84,10 +96,8 @@ function readMcts(settings: Input, host: EngineHost, available?: EngineOptions):
   if (typeof temperature !== "number" || !Number.isFinite(temperature) || temperature < 0) {
     throw new Error("Temperature must be a finite nonnegative number.");
   }
-  const puct = readPuct(settings.puct);
-  const searchUtility = readSearchUtility(settings.searchUtility, available?.searchControl);
-  return { algorithm: "mcts", visits, evaluator, ...(checkpointId && { checkpointId }), temperature, ...(puct && { puct }),
-    ...(searchUtility && { searchUtility }) };
+  const search = readPlayerOptions(settings.search, available?.searchControl);
+  return { algorithm: "mcts", visits, evaluator, ...(checkpointId && { checkpointId }), temperature, ...(search && { search }) };
 }
 
 /** Only algorithms that use Boards models participate in checkpoint transfer. */
@@ -120,8 +130,8 @@ export function externalFallback(evaluators: readonly EvaluatorInfo[], engine: E
 export function effectiveEngine(engine: EngineSettings, available: EngineOptions): EngineSettings {
   if (isExternalEngine(engine) && externalIssue(engine, available)) return externalFallback(available.evaluators, engine);
   if (engine.algorithm === "mcts" && !supports(available.evaluators, engine)) {
-    return { ...builtInSearch(available.evaluators, engine.visits, engine.temperature), ...(engine.puct && { puct: engine.puct }),
-      ...(engine.searchUtility && { searchUtility: engine.searchUtility }) };
+    return { ...builtInSearch(available.evaluators, engine.visits, engine.temperature),
+      ...(engine.search && { search: engine.search }) };
   }
   return engine;
 }

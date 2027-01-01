@@ -169,7 +169,7 @@ impl<G: Evaluate> State<G> {
         let (mut strategies, teachers) = round
             .players
             .iter()
-            .map(|player| player.bind(game, &self.registry, &self.utility, &record.plan))
+            .map(|player| player.bind(game, &self.registry, &self.utility, !record.plan.paired()))
             .collect::<Result<(Vec<_>, Vec<_>)>>()?;
         // A saved game names the model that finished it.
         record.teachers = teachers;

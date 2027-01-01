@@ -512,6 +512,7 @@
   "search": {
     "games": 500,
     "visits": 600,
+    "puct": { "mode": "flat" },
     "utility": { "dynamicScoreFraction": 0.75, "dynamicCenterZeroWeight": 0.2, "dynamicCenterScale": 0.75 },
     "cheapProbability": 0.75,
     "cheapVisits": 100

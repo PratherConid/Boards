@@ -1,14 +1,17 @@
-//! A search can specialize the root and observe each backed-up result.
-//! Both hooks live for one visit budget.
+//! Root-specific exploration and statistics are indexed by the first action.
 use crate::ai::{
     tree::{Edge, Node},
-    Budget, Puct,
+    Budget,
 };
 use crate::{frontier::Frontier, game::Sampler};
 
 pub trait RootPolicy {
-    fn select(&self, nodes: &[Node], rng: &mut Sampler, puct: &Puct) -> usize {
-        nodes[0].select(nodes, rng, puct, true)
+    fn forced_slot(&self, _nodes: &[Node], _rng: &mut Sampler) -> Option<usize> {
+        None
+    }
+
+    fn use_root_fpu(&self) -> bool {
+        true
     }
 
     fn observe(&mut self, _slot: usize, _values: &[f32]) {}
@@ -59,11 +62,8 @@ impl Node {
             })
     }
 
-    pub(in crate::ai) fn best(&self, nodes: &[Node]) -> &Edge {
-        self.edges
-            .iter()
-            .min_by(|a, b| self.compare(a, b, nodes))
-            .unwrap()
+    pub(in crate::ai) fn best(&self, nodes: &[Node]) -> Option<&Edge> {
+        self.edges.iter().min_by(|a, b| self.compare(a, b, nodes))
     }
 
     pub(in crate::ai) fn ranked(&self, nodes: &[Node]) -> Vec<&Edge> {
@@ -76,7 +76,9 @@ impl Node {
 impl super::Tree {
     pub fn select(&self, temperature: f64, rng: &mut Sampler) -> crate::Result<usize> {
         let root = &self.nodes[0];
-        let best = root.best(&self.nodes);
+        let best = root
+            .best(&self.nodes)
+            .ok_or("No action at the search root.")?;
         if temperature == 0. || root.wins(best, &self.nodes) {
             return Ok(best.action);
         }

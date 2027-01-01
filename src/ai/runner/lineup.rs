@@ -2,7 +2,10 @@
 //! turn it into a concrete player identity.
 use super::record::Teacher;
 use crate::{
-    ai::{Evaluate, Evaluation, MoveSampler, Registration, Registry},
+    ai::{
+        utility, Evaluate, Evaluation, MoveSampler, PlayerOptions, PlayerSearch, Registration,
+        Registry,
+    },
     game::Position,
     Result,
 };
@@ -32,14 +35,18 @@ pub struct Selection {
     pub id: Option<String>,
     pub model: Option<String>,
     pub encoder: Option<String>,
+    /// A bare name can resolve to a sampler. Only MCTS supplies defaults.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<PlayerOptions>,
 }
 
 impl Selection {
-    pub fn named(id: &str) -> Self {
+    pub fn named(id: &str, search: Option<PlayerOptions>) -> Self {
         Self {
             id: Some(id.into()),
             model: None,
             encoder: None,
+            search,
         }
     }
 
@@ -60,24 +67,47 @@ impl Selection {
         if training && sampler.is_some() {
             return Err("A sampling algorithm cannot produce search targets.".into());
         }
+        if sampler.is_some() && self.search.is_some() {
+            return Err("A move sampler cannot use MCTS settings.".into());
+        }
         Ok(sampler)
     }
 
     pub fn resolve_mcts<'a, G: Evaluate>(
-        &self,
+        &'a self,
         registry: &'a Registry<G>,
-    ) -> Result<(&'a Registration<G>, Teacher)> {
+    ) -> Result<MctsPlayer<'a, G>> {
         if self.model.is_some() != self.encoder.is_some() {
             return Err("Incomplete model identity.".into());
         }
-        let entry = registry.resolve(self.id.as_deref(), self.encoder.as_deref())?;
-        let teacher = Teacher::Mcts {
-            evaluator: entry.info.id.into(),
-            encoder: entry.info.encoder.clone(),
-            model: self.model.clone(),
-            model_utility: None,
-        };
-        Ok((entry, teacher))
+        Ok(MctsPlayer {
+            entry: registry.resolve(self.id.as_deref(), self.encoder.as_deref())?,
+            model: self.model.as_deref(),
+            search: self
+                .search
+                .as_ref()
+                .unwrap_or(&PlayerOptions::default())
+                .resolve::<G>()?,
+        })
+    }
+}
+
+/// Search and the trajectory use the same game-resolved player settings.
+pub struct MctsPlayer<'a, G: Evaluate> {
+    pub entry: &'a Registration<G>,
+    model: Option<&'a str>,
+    pub search: PlayerSearch<utility::SearchSettings<G>>,
+}
+
+impl<G: Evaluate> MctsPlayer<'_, G> {
+    pub fn teacher(&self, model_utility: Option<utility::Options>) -> Teacher {
+        Teacher::Mcts {
+            evaluator: self.entry.info.id.into(),
+            encoder: self.entry.info.encoder.clone(),
+            model: self.model.map(str::to_owned),
+            search: self.search.options(),
+            model_utility,
+        }
     }
 }
 

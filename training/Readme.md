@@ -259,7 +259,7 @@ To reuse a historical replay window with another architecture, use `--retrain-wi
 
 ## Run files and recovery
 
-Each training run lives in its own directory under the repository root. The examples use `$run = ".\checkpoints\go\trial"`. As in [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L902-L923), each iteration produces **one trajectory file**. In Boards each line is a complete `boards-selfplay-v16` game, so the native replay command can read a whole iteration directly.
+Each training run lives in its own directory under the repository root. The examples use `$run = ".\checkpoints\go\trial"`. As in [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/train.cpp#L902-L923), each iteration produces **one trajectory file**. In Boards each line is a complete `boards-selfplay-v17` game, so the native replay command can read a whole iteration directly.
 
 ```text
 run.json
@@ -311,7 +311,7 @@ The interval controls permanent exports only. Resume state advances every iterat
 
 ## Continue, initialize or reuse data
 
-Resume and retraining require `boards-selfplay-v16` trajectories. Older games used one search for a whole move, so their records lack independent search results for later choices. To keep compatible weights from an older run, start a new run with `--warm-start`.
+Resume and retraining require `boards-selfplay-v17` trajectories. Version 16 stored one set of search settings per game and omitted the PUCT mode. Converting those records requires knowing which implementation produced them. Existing weights work directly for matches and for `--warm-start`.
 
 ```powershell
 # Stop after three total committed iterations, including any already completed.
@@ -352,7 +352,7 @@ Start from [go-run.json](go-run.json), [go-cnn-run.json](go-cnn-run.json), [go-m
 | `utility` | Optional [game-specific settings](#game-utility) for evaluating outcomes. Go and Quantum Go accept `punishEarlyResign` and `scoreUtilityMultiplier`. Other games accept an empty object. |
 | `search` | Set the completion target `games`, full `visits`, optional `cheapProbability`, `cheapVisits`, random `opening` length and `maxEvents` safety limit. Choose [`teacherPolicy`](#choose-the-self-play-teacher) for self-play. See [PUCT settings](#puct-settings), [self-play exploration](#self-play-exploration) and [sampling](#visit-reduction-and-surprise-sampling). |
 | `training` | `steps` and `batch` count optimizer steps and sampled action rows per step. Set `savesEvery` for [model retention](#saving-models). Set the [replay window](#sampling-and-validation) with `minRows`, `expandWindowPerRow`, `taperWindowScale` and `taperWindowExponent`. `samplesPerFresh` controls the sample allowance for every iteration. Set [policy scaling and value targets](#how-training-examples-are-formed) with `policyWeight`, `policyLogFactor`, `valueTargets` and `separateValueWeights`. Adjust [auxiliary targets](#auxiliary-targets) with `auxiliaryTargets` and `temporalHorizons`. |
-| `evaluation` | Set `pairs`, `visits`, optional `ms` for a second comparison, `opening`, a map of `opponents` to thresholds and the `incumbent` threshold. Set the entire section to `null` for training without automatic promotion, including multiplayer Go. |
+| `evaluation` | Set `pairs`, `visits`, optional `ms` for a second comparison, `opening` and [per-player search settings](#match-players). Each named opponent and the incumbent have a `threshold`. Set the entire section to `null` for training without automatic promotion, including multiplayer Go. |
 
 ### Game configuration generators
 
@@ -807,7 +807,7 @@ f(d) = (2/π) [(1 − α) atan(d / (2√N)) + α atan((d − c) / w)]
 
 Average this curve over each leaf’s margin bins. At scored endings apply it to the exact margin, including points outside the bins. A new decision computes new centers. The uniform opening teacher has no lead estimate and uses the ordinary zero-centered objective. The model’s total score weight, reported points, winners and terminal training labels stay independent of the search root.
 
-For in-training matches, set the same fields under `evaluation.utility`. Either section can be omitted to use the defaults. A saved trajectory records the search settings in `plan.utility`. The top-level `utility` controls the game objective shared with the model.
+Each [match player](#match-players) can set its own score center under `utility` in its search options. The top-level `utility` controls the game objective shared with the model.
 
 ### Choose the self-play teacher
 
@@ -841,10 +841,11 @@ The optimizer always resumes from the most recently committed training state. Ch
 
 ### PUCT settings
 
-Boards follows [Goes’ play and self-play defaults](https://github.com/PratherConid/Goes/blob/bb70368fe6423b73fb8395bb3a0f08aed4fd2152/ai/src/mcts/mcts.cpp#L9-L29). Use `search.puct` for training and `evaluation.puct` for optional promotion matches. Each object may specify just the fields you want to change. The flags below apply to `train` (self-play only), `selfplay` and `match`. A match uses the same settings for both players. The browser exposes the play settings under **MCTS → PUCT settings**.
+Boards follows [Goes’ numeric defaults](https://github.com/PratherConid/Goes/blob/bb70368fe6423b73fb8395bb3a0f08aed4fd2152/ai/src/mcts/mcts.cpp#L9-L29). Use `search.puct` in a training configuration. The flags below apply to `train` (self-play only) and `selfplay`. The [match command](#match-players) accepts these fields separately for each player. The browser exposes them under **MCTS → PUCT settings**.
 
 | Flag | Field inside `puct` | Play and matches | Self-play |
 |---|---|---:|---:|
+| `--puct-mode` | `mode` | `sequential` | `sequential` |
 | `--c-puct` | `coefficient` | 1 | 1.1 |
 | `--puct-log-growth-coeff` | `logGrowthCoeff` | 0.45 | 0 |
 | `--puct-log-growth-base` | `logGrowthBase` | 500 | 500 |
@@ -852,9 +853,42 @@ Boards follows [Goes’ play and self-play defaults](https://github.com/PratherC
 | `--fpu-reduction` | `fpuReduction` | 0.2 | 0.2 |
 | `--fpu-parent-weight-pow` | `fpuParentWeightPow` | 2 | 2 |
 
-At N child visits the exploration coefficient is `coefficient + logGrowthCoeff × ln(1 + N/logGrowthBase)`. The base must be positive. A zero growth coefficient keeps exploration constant. First-play urgency (FPU) estimates the value of an unvisited action. Cheap searches with zero base weight use `fpuReduction` at the root as well as below it. The exponent controls how quickly the search mean replaces the original evaluation as more prior mass is explored. All parameters must be finite and nonnegative.
+At N child visits the exploration coefficient is `coefficient + logGrowthCoeff × ln(1 + N/logGrowthBase)`. The base must be positive. A zero growth coefficient keeps exploration constant. First-play urgency (FPU) estimates the value of an unvisited action. Cheap searches with zero base weight use `fpuReduction` at the root as well as below it. The exponent controls how quickly the search mean replaces the original evaluation as more prior mass is explored. All numeric parameters must be finite and nonnegative.
 
-For example, add `"puct": { "logGrowthCoeff": 0.2, "logGrowthBase": 250 }` inside `search` to enable logarithmic growth in self-play while keeping the initial coefficient at 1.1. The equivalent flags are `--puct-log-growth-coeff 0.2 --puct-log-growth-base 250`. Each trajectory records the resolved settings in `plan.puct`.
+[Sequential PUCT](../src/ai/search/selection.rs) compares immediate actions at each decision. Flat PUCT compares consecutive choices by one player together. For example, a site with prior 0.6 followed by color probabilities 0.45 and 0.55 becomes two choices with priors 0.27 and 0.33 once the site is evaluated. Each competes with its own visit count and value. A forced visit to the site restricts the comparison to paths starting there. The site still receives one visit for either color, and its policy target is over sites and any other legal first actions. In both modes, playing the site starts a fresh search for the color with its own budget and training target.
+
+The [mixed Go starter](go-mixed-run.json) sets `"puct": { "mode": "flat" }` inside `search` for self-play. The other starters use the sequential default. A simulation opens at most one new decision. When many sites have similar priors, an unopened site can outrank every individual color continuation. A small budget can therefore go entirely toward opening sites. The later color search still receives its own budget.
+
+Flat PUCT follows the next decision even across completed moves. This includes two-ply Go and Othello positions where an automatic pass gives the same player another choice. An opponent's decision, a chance event or the end of the game stops the path.
+
+For example, add `"puct": { "logGrowthCoeff": 0.2, "logGrowthBase": 250 }` inside `search` to enable logarithmic growth in self-play while keeping the initial coefficient at 1.1. The equivalent flags are `--puct-log-growth-coeff 0.2 --puct-log-growth-base 250`.
+
+### Match players
+
+Use `--model-search` for `--model` and `--against-search` for `--against`. Each takes a JSON object with optional `puct` and `utility` fields. Omitted fields use the play defaults independently for each player. A model file supplies its game objective. Its PUCT mode and [score center](#score-center) come from the player settings. For example, to compare the search modes at equal score centering on a Go source that allows color choices, use these Bash arguments with `boards-ai match`.
+
+```bash
+--model new.pt --model-search '{"puct":{"mode":"flat"},"utility":{"dynamicScoreFraction":0.75}}' \
+--against old.pt --against-search '{"puct":{"mode":"sequential"},"utility":{"dynamicScoreFraction":0.75}}'
+```
+
+The opening and budget are shared. A player keeps its settings when the seats swap. Match records list the players in command order. For seat `s`, look up `teachers[seatPlayers[s]].search`. Self-play uses `teachers[0].search` for all seats. Omit search settings entirely for move samplers and external engines.
+
+For optional promotion matches, configure the candidate, each named opponent and the incumbent independently. This example uses the play defaults for the incumbent.
+
+```json
+{
+  "evaluation": {
+    "pairs": 8,
+    "visits": 64,
+    "candidate": { "puct": { "mode": "flat" } },
+    "opponents": {
+      "score-atari": { "threshold": 0.55, "search": { "puct": { "mode": "sequential" } } }
+    },
+    "incumbent": { "threshold": 0.5 }
+  }
+}
+```
 
 ### Self-play exploration
 
@@ -907,7 +941,7 @@ For example, add `"sampling": { "reduceVisitsThreshold": 0.95, "valueSurpriseDat
 
 Each search records its mean `pairwiseAhead` probabilities. Temporal score training also records each search’s mean `scores` in seat order when available. Standalone `selfplay` saves them by default. Use `--record-scores false` to omit them. The game records terminal `utilities`. Replay computes final points from the rules and moves. A decision is one non-forced action. Each sampled copy contributes one equally weighted row. Every search contributes once to earlier temporal targets, regardless of sample count. Recorded openings, random openings, automatic moves, recovery and chance events have no search values. See the [record format](../Architecture.md#self-play-records-and-replay).
 
-**Policy.** [Rust](../src/ai/selfplay/policy.rs) keeps the most stably explored root action and reduces other counts to what PUCT would still request given the final means. [Self-play](../src/ai/selfplay/mod.rs) applies the configured move temperature to these counts to sample one action. The confidence adjustment only affects training.
+**Policy.** [Rust](../src/ai/selfplay/policy.rs) prunes excess visits from the paths that competed in PUCT. In flat mode, each site and color pair competes separately once the color choices are visible. Subtract each pair's excess from its site's visit count, keeping the initial visit that revealed the colors. [Self-play](../src/ai/selfplay/mod.rs) applies the configured move temperature to these first-action counts to sample one action. The confidence adjustment only affects training. See the [pruning formula](../Architecture.md#deriving-targets).
 
 Following [Goes](https://github.com/PratherConid/Goes/blob/c817ad98337f2106453feeec7073a69d37fb6736/ai/src/training/self_play.cpp#L276-L291), self-play adjusts the reduced root counts using a lower confidence bound (LCB) and saves the normalized probabilities. This procedure repeats at every genuine choice. Each [policy vector](../src/ai/runner/record.rs) follows legal action order, with zeros for unvisited or pruned actions. `--retrain` reuses these probabilities even when the learner changes its inputs.
 

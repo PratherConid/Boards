@@ -42,7 +42,9 @@ impl Assignment {
                 || record.start_index != start
                 || record.games == 0
                 || record.teacher_iteration != teacher.iteration
-                || record.teacher != teacher.binding
+                || record.teacher.id != teacher.binding.id
+                || record.teacher.model != teacher.binding.model
+                || record.teacher.encoder != teacher.binding.encoder
             {
                 return Err(
                     "Interrupted collection does not match the next tasks and teacher.".into(),

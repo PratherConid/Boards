@@ -1,15 +1,5 @@
-use super::{
-    search::Rollouts,
-    task::Task,
-    tree::{Edge, Node},
-    Budget, Registry,
-};
-use crate::{
-    frontier::Frontier,
-    game::{Chance, Game, Sampler},
-    othello::Othello,
-    sampling::ChanceTable,
-};
+use super::Registry;
+use crate::{game::Game, othello::Othello};
 use serde_json::json;
 
 #[test]
@@ -119,7 +109,7 @@ fn go_compares_every_pair_and_preserves_known_resignations() {
 }
 
 #[test]
-fn analysis_reuses_only_the_same_resolved_utility() {
+fn analysis_reuses_only_the_same_resolved_player_and_objective() {
     let mut session = crate::Session::default();
     let mut send = |x: serde_json::Value| session.execute(&x.to_string());
     let info = send(json!({"op":"init","config":{"game":"quantum-go","players":3}})).unwrap();
@@ -139,12 +129,22 @@ fn analysis_reuses_only_the_same_resolved_utility() {
         send(start.clone()).unwrap()["evaluation"]["reusedVisits"],
         0
     );
-    start["searchUtility"] = json!({"dynamicScoreFraction":0.75});
+    start["search"] = json!({"puct":{"mode":"sequential"}});
+    assert_eq!(
+        send(start.clone()).unwrap()["evaluation"]["reusedVisits"],
+        3
+    );
+    start["search"]["puct"]["mode"] = json!("flat");
     assert_eq!(
         send(start.clone()).unwrap()["evaluation"]["reusedVisits"],
         0
     );
-    start["searchUtility"]["dynamicCenterScale"] = json!(0.75);
+    start["search"]["utility"] = json!({"dynamicScoreFraction":0.75});
+    assert_eq!(
+        send(start.clone()).unwrap()["evaluation"]["reusedVisits"],
+        0
+    );
+    start["search"]["utility"]["dynamicCenterScale"] = json!(0.75);
     assert_eq!(
         send(start.clone()).unwrap()["evaluation"]["reusedVisits"],
         3
@@ -154,10 +154,10 @@ fn analysis_reuses_only_the_same_resolved_utility() {
         json!({"dynamicCenterZeroWeight":-0.1}),
         json!({"dynamicCenterScale":0}),
     ] {
-        start["searchUtility"] = bad;
+        start["search"]["utility"] = bad;
         assert!(send(start.clone()).is_err());
     }
-    start["searchUtility"] = json!({});
+    start["search"]["utility"] = json!({});
     assert_eq!(
         send(start.clone()).unwrap()["evaluation"]["reusedVisits"],
         0
@@ -238,109 +238,6 @@ fn interactive_predictions_are_single_use_and_reusable_by_input() {
     reset["reset"] = json!(true);
     // All raw requests for a deterministic rerun are cache hits.
     assert_eq!(send(reset).unwrap(), reports[0]);
-}
-
-#[test]
-fn chance_follows_rule_weights_even_when_values_favor_the_rare_event() {
-    let outcomes = [("rare", 1), ("common", 3)].map(|(name, weight)| Chance {
-        id: name.into(),
-        label: name.into(),
-        weight,
-    });
-    let chance = Node {
-        frontier: Frontier::Chance(ChanceTable::new(outcomes.into()).unwrap()),
-        edges: vec![
-            Edge {
-                action: 0,
-                prior: 1.,
-                child: Some(0),
-            },
-            Edge {
-                action: 1,
-                prior: 0.,
-                child: Some(1),
-            },
-        ],
-        visits: 0,
-        estimate: super::Estimate::projected(vec![0., 0.], vec![]),
-    };
-    let children = [1., -1.].map(|v| Node {
-        frontier: Frontier::Terminal { winner: None },
-        edges: vec![],
-        visits: 1,
-        estimate: super::Estimate::projected(vec![v, -v], vec![]),
-    });
-    let mut rng = Sampler(11);
-    let rare = (0..10_000)
-        .filter(|_| chance.select(&children, &mut rng, &super::Puct::PLAY, false) == 0)
-        .count();
-    assert!((2300..2700).contains(&rare));
-}
-
-#[test]
-fn sparse_edges_and_clearing_scratch_positions_preserve_search() {
-    use super::Search;
-    use crate::hex::Hex;
-    let search = |compact| {
-        Task::new(|port| async move {
-            let game = Hex::new(&json!({"size": 11, "swap": true})).unwrap();
-            let position = game.initial().unwrap();
-            let registry = Registry::new(&game).unwrap();
-
-            let mut evaluator = registry
-                .get(registry.default_id())
-                .unwrap()
-                .prepare(&game, None)?
-                .scorer(&game, Some(port), Default::default())?;
-            let mut rng = Sampler(1350);
-            let crate::frontier::MoveInput::Select(point, legal) =
-                game.next_action(&position, vec![])?
-            else {
-                panic!()
-            };
-            let mut search = Search::start(
-                &game,
-                &position,
-                &point,
-                legal,
-                super::Puct::PLAY,
-                &Default::default(),
-                &mut evaluator,
-            )
-            .await?;
-            if compact {
-                search
-                    .run(
-                        &game,
-                        &position,
-                        &mut Rollouts::new(Budget::new(120, None), &mut rng),
-                        &mut evaluator,
-                    )
-                    .await?;
-                for node in search.tree.nodes.iter_mut().skip(1) {
-                    node.compact();
-                }
-                assert!(search.tree.nodes[1..]
-                    .iter()
-                    .any(|n| matches!(n.frontier, Frontier::Decision(..)) && n.edges.is_empty()));
-            }
-            search
-                .run(
-                    &game,
-                    &position,
-                    &mut Rollouts::new(
-                        Budget::new(if compact { 120 } else { 240 }, None),
-                        &mut rng,
-                    ),
-                    &mut evaluator,
-                )
-                .await?;
-            Ok(json!(search.tree.report(game.info(), 0, None)))
-        })
-        .without_inference()
-        .unwrap()
-    };
-    assert_eq!(search(true), search(false));
 }
 
 #[test]

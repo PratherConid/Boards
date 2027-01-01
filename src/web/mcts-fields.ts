@@ -1,5 +1,5 @@
 import { defaultEvaluator, mctsVisitLimit } from "../ai/settings.js";
-import { puctKeys, puctLabels } from "../ai/puct.js";
+import { puctKeys, puctLabels, puctModes } from "../ai/puct.js";
 import type { AvailableEvaluator, EngineChoice, Selection } from "../ai/types.js";
 import { playPuct, type Puct } from "../core/views.generated.js";
 import type { OpenGame } from "../games/catalog.js";
@@ -8,6 +8,10 @@ import type { AlgorithmEditor, Field } from "./engine-fields.js";
 import { modelChoices, visitsField } from "./engine-inputs.js";
 
 function puctFields(field: Field, saved?: Puct) {
+  const mode = field("PUCT mode", "puct-mode", document.createElement("select"));
+  mode.replaceChildren(...Object.entries(puctModes).map(([id, label]) => new Option(label, id)));
+  mode.value = saved?.mode ?? playPuct.mode;
+  mode.title = "Flat compares consecutive decisions by the same player together. Sequential compares one action at a time.";
   const controls = puctKeys.map(key => {
     const input = field(puctLabels[key], "puct-" + key, document.createElement("input"));
     input.type = "number";
@@ -20,10 +24,11 @@ function puctFields(field: Field, saved?: Puct) {
   });
   return {
     enable(enabled: boolean) {
+      mode.disabled = !enabled;
       for (const { input } of controls) input.disabled = !enabled;
     },
     selection(): Puct {
-      const values = { ...playPuct };
+      const values = { ...playPuct, mode: mode.value as Puct["mode"] };
       for (const { key, input } of controls) {
         if (input.value || input.validity.badInput) values[key] = input.valueAsNumber;
       }
@@ -45,8 +50,8 @@ export function mctsFields(field: Field, initial: EngineChoice | undefined, game
   temperature.required = true;
   temperature.title = "0 plays the top move. 1 samples in proportion to visits.";
   const center = game.info.searchControl === "scoreCenter"
-    ? scoreCenterFields(field.section("Score center"), mcts?.searchUtility) : undefined;
-  const puct = puctFields(field.section("PUCT settings"), mcts?.puct);
+    ? scoreCenterFields(field.section("Score center"), mcts?.search?.utility) : undefined;
+  const puct = puctFields(field.section("PUCT settings"), mcts?.search?.puct);
 
   let host: EngineChoice["host"];
   let entries: readonly AvailableEvaluator[] = [];
@@ -96,6 +101,6 @@ export function mctsFields(field: Field, initial: EngineChoice | undefined, game
         || Boolean(checkpoint.value && context.serverChanged);
     },
     selection: () => ({ algorithm: "mcts", ...selection(), visits: visits.valueAsNumber,
-      temperature: temperature.valueAsNumber, puct: puct.selection(), searchUtility: center?.selection() }),
+      temperature: temperature.valueAsNumber, search: { puct: puct.selection(), utility: center?.selection() } }),
   };
 }

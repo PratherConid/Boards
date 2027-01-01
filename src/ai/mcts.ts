@@ -19,8 +19,8 @@ export class NativeMcts implements Algorithm<"mcts"> {
     const timeMs = stopAt === undefined ? undefined : Math.max(0, stopAt - Date.now());
     const operation = request.operation === "play"
       ? { operation: "play", temperature: settings.temperature } as const : { operation: "review" } as const;
-    let result = client.analyze({ ...operation, seed, timeMs, visits: settings.visits, puct: settings.puct,
-      searchUtility: settings.searchUtility, actions: root.prefix, ownership: includeOwnership });
+    let result = client.analyze({ ...operation, seed, timeMs, visits: settings.visits, search: settings.search,
+      actions: root.prefix, ownership: includeOwnership });
     try {
       while ("ticket" in result) {
         if (!network) throw new Error("Missing neural model for search.");

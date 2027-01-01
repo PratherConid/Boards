@@ -6,7 +6,8 @@ use super::{
     search::Rollouts,
     task::{Request, Step, Task},
     tensors::Batch,
-    Budget, Evaluate, ModelSpec, Prediction, Puct, Registry, Search, Utility,
+    Budget, Evaluate, ModelSpec, PlayerOptions, PlayerSearch, Prediction, Registry, Search,
+    Utility,
 };
 use crate::{
     frontier::MoveInput,
@@ -34,7 +35,7 @@ pub struct Settings {
     time_ms: Option<u64>,
     seed: u32,
     #[serde(default)]
-    puct: Puct,
+    search: PlayerOptions,
     #[serde(default)]
     actions: Vec<Id>,
     #[serde(default)]
@@ -43,14 +44,12 @@ pub struct Settings {
     ownership: bool,
     #[serde(default)]
     utility: super::utility::Options,
-    #[serde(default)]
-    search_utility: super::utility::Options,
 }
 
 struct Active<G: Evaluate> {
     position: Id,
     objective: G::Utility,
-    settings: super::utility::SearchSettings<G>,
+    settings: PlayerSearch<super::utility::SearchSettings<G>>,
     search: Search<G>,
 }
 
@@ -122,18 +121,16 @@ impl<G: Evaluate> Analysis<G> {
         }
         let prefix = Id::checked_offsets(&settings.actions, game.info().finish())
             .ok_or("Invalid action ID.")?;
-        settings.puct.validate()?;
+        let player = settings.search.resolve::<G>()?;
         if matches!(self.binding, Binding::Neural { .. }) && !settings.utility.is_empty() {
             return Err("Neural search uses the utility settings saved in the model.".into());
         }
         let builtin = G::Utility::read(&settings.utility)?;
-        let utility = G::Utility::read_search(&settings.search_utility)?;
         let mut previous = self.active.take().filter(|active| {
             matches!(settings.operation, Operation::Review)
                 && !settings.reset
                 && active.position == id
-                && active.search.tree.puct == settings.puct
-                && active.settings == utility
+                && active.settings == player
         });
         // Binding owns the prepared evaluator. No references to the registry
         // or the host session can escape into the suspended future.
@@ -176,9 +173,7 @@ impl<G: Evaluate> Analysis<G> {
                     let mut search = if let Some(active) = reused {
                         active.search
                     } else {
-                        let puct = settings.puct;
-                        Search::start(game, p, &point, legal, puct, &utility, &mut evaluator)
-                            .await?
+                        Search::start(game, p, &point, legal, &player, &mut evaluator).await?
                     };
                     let first = evaluation.is_none();
                     search.tree.ownership = (first && settings.ownership).then(Default::default);
@@ -201,7 +196,7 @@ impl<G: Evaluate> Analysis<G> {
                             let active = Active {
                                 position: id,
                                 objective: evaluator.utility,
-                                settings: utility,
+                                settings: player,
                                 search,
                             };
                             return Ok((Some(active), json!({"evaluation": evaluation})));

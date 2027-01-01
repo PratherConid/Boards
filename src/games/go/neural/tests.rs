@@ -250,7 +250,7 @@ fn neural_search_integrates_margins_and_uses_the_models_terminal_objective() {
         search.select(&game, "neural", Some(model)).unwrap();
         let start = |search: &mut Analysis<Go>, utility, search_utility| {
             let settings = serde_json::from_value(json!({
-                "operation":"review", "seed":1, "visits":1, "utility":utility, "searchUtility":search_utility
+                "operation":"review", "seed":1, "visits":1, "utility":utility, "search":{"utility":search_utility}
             }))
             .unwrap();
             search.start(

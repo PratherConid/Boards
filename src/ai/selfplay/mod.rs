@@ -10,7 +10,7 @@ pub use settings::Exploration;
 use super::{
     search::{draw, RootPolicy},
     tree::Node,
-    Puct, Tree,
+    Tree,
 };
 use crate::{game::Sampler, Result};
 
@@ -115,30 +115,32 @@ impl TrainingRoot {
 }
 
 impl RootPolicy for TrainingRoot {
-    fn select(&self, nodes: &[Node], rng: &mut Sampler, puct: &Puct) -> usize {
+    fn forced_slot(&self, nodes: &[Node], rng: &mut Sampler) -> Option<usize> {
+        if self.forced == 0. {
+            return None;
+        }
         let root = &nodes[0];
-        if self.forced > 0. {
-            // Like KataGo, use PUCT for the first visit. Forcing *all*
-            // positive priors would exhaust a small search on a large board.
-            let total = self.forced * f64::from(root.visits);
-            let mut chosen = None;
-            let mut ties = 0;
-            for (slot, edge) in root.edges.iter().enumerate() {
-                let Some(child) = edge.child else { continue };
-                let n = f64::from(nodes[child].visits);
-                if n * n < f64::from(edge.prior) * total {
-                    ties += 1;
-                    if ties == 1 || rng.index(ties) == 0 {
-                        chosen = Some(slot);
-                    }
+        // Like KataGo, use PUCT for the first visit. Forcing *all*
+        // positive priors would exhaust a small search on a large board.
+        let total = self.forced * f64::from(root.visits);
+        let mut chosen = None;
+        let mut ties = 0;
+        for (slot, edge) in root.edges.iter().enumerate() {
+            let Some(child) = edge.child else { continue };
+            let n = f64::from(nodes[child].visits);
+            if n * n < f64::from(edge.prior) * total {
+                ties += 1;
+                if ties == 1 || rng.index(ties) == 0 {
+                    chosen = Some(slot);
                 }
             }
-            if let Some(slot) = chosen {
-                return slot;
-            }
         }
+        chosen
+    }
+
+    fn use_root_fpu(&self) -> bool {
         // Unweighted cheap searches use the same FPU reduction as interior nodes.
-        root.select(nodes, rng, puct, self.explore)
+        self.explore
     }
 
     fn observe(&mut self, slot: usize, values: &[f32]) {

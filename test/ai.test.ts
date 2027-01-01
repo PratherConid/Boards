@@ -90,7 +90,7 @@ test("search stays outside the recorded tree and returns complete legal moves in
     if (config.game === "go" || config.game === "quantum-go") {
       assert.equal(game.info.searchControl, "scoreCenter");
       const searchUtility = { dynamicScoreFraction: 0.75, dynamicCenterZeroWeight: 0.2, dynamicCenterScale: 0.75 };
-      const centered = await review(agent, { ...root, settings: { ...root.settings, searchUtility } });
+      const centered = await review(agent, { ...root, settings: { ...root.settings, search: { utility: searchUtility } } });
       assert.equal(centered.reusedVisits, 0);
       assert.equal(centered.visits, root.settings.visits);
       assert.equal(report.scores?.length, game.info.seats.length);
@@ -164,7 +164,7 @@ test("neural evaluation is repeatable and only reuses visits at the same root", 
   assert.equal(corners.reusedVisits, 0);
   assert.notDeepEqual(corners.values, mobility.values);
   assert.equal((await search("corners")).reusedVisits, corners.visits);
-  const tuned = { ...task, settings: { ...task.settings, evaluator: "corners", puct: { ...playPuct, logGrowthBase: 2 } } };
+  const tuned = { ...task, settings: { ...task.settings, evaluator: "corners", search: { puct: { ...playPuct, logGrowthBase: 2 } } } };
   assert.equal((await review(agent, tuned)).reusedVisits, 0);
   assert.equal((await review(agent, tuned)).reusedVisits, task.settings.visits);
   assert.equal((await search("corners")).reusedVisits, 0);

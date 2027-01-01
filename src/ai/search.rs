@@ -1,19 +1,36 @@
+mod candidates;
 mod root;
+mod selection;
+mod settings;
+#[cfg(test)]
+mod tests;
 use super::{
     scorer::Scorer,
     tree::Node,
     utility::{RootProjection, SearchSettings},
-    Evaluate, Projection, Puct, Utility,
+    Evaluate, Projection, Puct, PuctMode, Utility,
 };
 use crate::{
     frontier::{ActionPoint, Frontier},
     game::Position,
     Result,
 };
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub(super) use root::draw;
 pub(super) use root::{Rollouts, RootPolicy};
+use selection::Selection;
+pub(crate) use settings::{PlayerOptions, PlayerSearch};
 use std::rc::Rc;
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(super) use {candidates::Candidates, root::draw};
+
+impl PuctMode {
+    /// Selection and compaction must agree on which priors a bandit can see.
+    fn joins(self, parent: &Node, child: &Node) -> bool {
+        matches!(
+            (self, &parent.frontier, &child.frontier),
+            (Self::Flat, Frontier::Decision(a, _), Frontier::Decision(b, _)) if a.actor == b.actor
+        )
+    }
+}
 
 /// A tree contains predictions, choices and statistics, never game snapshots.
 /// Each batch owns its simulated positions, including any resources the
@@ -28,6 +45,21 @@ pub struct Tree {
 impl Tree {
     pub fn visits(&self) -> u32 {
         self.nodes[0].visits
+    }
+
+    /// Only the starting node of each bandit is materialized on entry.
+    /// Preserve all other priors it needs to choose a path.
+    fn compact(&mut self) {
+        for i in 0..self.nodes.len() {
+            let (earlier, later) = self.nodes.split_at_mut(i + 1);
+            let parent = &earlier[i];
+            for j in parent.edges.iter().filter_map(|edge| edge.child) {
+                let child = &mut later[j - i - 1];
+                if !self.puct.mode.joins(parent, child) {
+                    child.compact();
+                }
+            }
+        }
     }
 }
 
@@ -44,19 +76,19 @@ impl<G: Evaluate> Search<G> {
         root: &Position<G::State>,
         point: &ActionPoint,
         legal: Vec<usize>,
-        puct: Puct,
-        settings: &SearchSettings<G>,
+        settings: &PlayerSearch<SearchSettings<G>>,
         evaluator: &mut Scorer<G>,
     ) -> Result<Self> {
         debug_assert!(legal.len() > 1);
         let prediction = evaluator.predict(game, root, point, &legal).await?;
-        let projection = evaluator
-            .utility
-            .prepare(game, settings, &prediction.forecast)?;
+        let projection =
+            evaluator
+                .utility
+                .prepare(game, &settings.utility, &prediction.forecast)?;
         let estimate = projection.project(game, root, prediction.forecast)?;
         let node = Node::decision(point.clone(), legal, prediction.logits, estimate);
         let tree = Tree {
-            puct,
+            puct: settings.puct,
             nodes: vec![node],
             ownership: None,
         };
@@ -83,9 +115,7 @@ impl<G: Evaluate> Search<G> {
                 .run_batch(game, root, rollouts, evaluator, previous, window)
                 .await?;
             if self.tree.nodes.len() > window as usize {
-                for node in self.tree.nodes.iter_mut().skip(1) {
-                    node.compact();
-                }
+                self.tree.compact();
             }
             if done || self.tree.visits() == u32::MAX {
                 return Ok(());
@@ -103,60 +133,39 @@ impl<G: Evaluate> Search<G> {
         previous: u32,
         window: u32,
     ) -> Result<bool> {
-        let tree = &mut self.tree;
-        let mut positions = vec![None; tree.nodes.len()];
+        let mut positions = vec![None; self.tree.nodes.len()];
         positions[0] = Some(Rc::new(game.simulation_root(root)));
         let mut path = vec![];
-        for completed in 1..=(u32::MAX - tree.visits()) {
+        let mut selection = Selection::default();
+        for completed in 1..=(u32::MAX - self.tree.visits()) {
             path.clear();
             let mut i = 0;
-            let first = rollouts.root.select(&tree.nodes, rollouts.rng, &tree.puct);
             loop {
-                path.push(i);
-                let node = &tree.nodes[i];
-                let slot = if i == 0 {
-                    first
-                } else {
-                    node.select(&tree.nodes, rollouts.rng, &tree.puct, false)
-                };
-                let edge = &node.edges[slot];
-                let child = edge.child.unwrap_or(tree.nodes.len());
-                if child == positions.len() || positions[child].is_none() {
-                    let parent = positions[i].as_ref().unwrap();
-                    let (next, frontier) = node.frontier.advance(game, parent, edge.action)?;
-                    if child == positions.len() {
-                        let new = Node::expand(game, &next, frontier, evaluator, &self.projection)
-                            .await?;
-                        tree.nodes.push(new);
-                        tree.nodes[i].edges[slot].child = Some(child);
-                        positions.push(Some(next));
-                    } else {
-                        tree.nodes[child]
-                            .materialize(game, &next, frontier, evaluator)
-                            .await?;
-                        positions[child] = Some(next);
-                    }
+                for slot in selection.select(&self.tree, i, rollouts) {
+                    path.push((i, slot));
+                    i = self
+                        .follow(game, evaluator, &mut positions, i, slot)
+                        .await?;
                 }
-                i = child;
-                let next = &tree.nodes[i];
+                let next = &self.tree.nodes[i];
                 match next.frontier {
                     Frontier::Terminal { .. } => break,
                     Frontier::Decision(..) if next.visits == 0 => break,
                     _ => {}
                 }
             }
-            if let Some(stats) = &mut tree.ownership {
+            if let Some(stats) = &mut self.tree.ownership {
                 if let Some(colors) = game.ownership(positions[i].as_ref().unwrap()) {
                     stats.record(colors);
                 }
             }
             // Expansion places each parent before its
             // children. Borrow the leaf's predictions throughout backup.
-            let (ancestors, leaves) = tree.nodes.split_at_mut(i);
+            let (ancestors, leaves) = self.tree.nodes.split_at_mut(i);
             let leaf = &mut leaves[0];
             leaf.visits += 1;
-            rollouts.root.observe(first, &leaf.estimate.utilities);
-            for &ancestor in path.iter().rev() {
+            rollouts.root.observe(path[0].1, &leaf.estimate.utilities);
+            for &(ancestor, _) in path.iter().rev() {
                 ancestors[ancestor].record(&leaf.estimate);
             }
             if rollouts.budget.finished(previous + completed) {
@@ -167,5 +176,40 @@ impl<G: Evaluate> Search<G> {
             }
         }
         Ok(true)
+    }
+
+    /// Follow one action, regardless of how many actions PUCT chose together.
+    async fn follow(
+        &mut self,
+        game: &G,
+        evaluator: &mut Scorer<G>,
+        positions: &mut Vec<Option<Rc<Position<G::State>>>>,
+        parent: usize,
+        slot: usize,
+    ) -> Result<usize> {
+        let nodes = &mut self.tree.nodes;
+        let edge = &nodes[parent].edges[slot];
+        if let Some(child) = edge.child {
+            if positions[child].is_some() {
+                return Ok(child);
+            }
+        }
+        let position = positions[parent].as_ref().unwrap();
+        let (next, frontier) = nodes[parent]
+            .frontier
+            .advance(game, position, edge.action)?;
+        if let Some(child) = edge.child {
+            nodes[child]
+                .materialize(game, &next, frontier, evaluator)
+                .await?;
+            positions[child] = Some(next);
+            return Ok(child);
+        }
+        let new = Node::expand(game, &next, frontier, evaluator, &self.projection).await?;
+        let child = nodes.len();
+        nodes[parent].edges[slot].child = Some(child);
+        nodes.push(new);
+        positions.push(Some(next));
+        Ok(child)
     }
 }

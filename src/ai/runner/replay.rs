@@ -118,7 +118,7 @@ impl GameOperation for Replay<'_> {
         check_header(r, &game)?;
         let registry = super::lineup::registry(&game)?;
         if let Some(expected) = self.teacher {
-            let (_, teacher) = expected.resolve_mcts(&registry)?;
+            let teacher = expected.resolve_mcts(&registry)?.teacher(None);
             if r.teachers != [teacher] {
                 return Err("Unexpected teacher for scheduled game.".into());
             }
@@ -130,7 +130,11 @@ impl GameOperation for Replay<'_> {
         };
         let encoding = self.bound_encoder(&game, &registry)?.zip(heads);
         let utility = G::Utility::read(&r.utility)?;
-        G::Utility::read_search(r.plan.utility())?;
+        for player in &r.teachers {
+            if let Teacher::Mcts { search, .. } = player {
+                search.resolve::<G>()?;
+            }
+        }
         if r.utility != utility.settings() {
             return Err("Incomplete game utility settings.".into());
         }

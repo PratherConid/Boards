@@ -124,7 +124,10 @@ impl Tree {
             if line.len() == 8 || node.visits == 0 {
                 break;
             }
-            let best = node.best(&self.nodes);
+            // A compacted leaf has a value but no searched continuation.
+            let Some(best) = node.best(&self.nodes) else {
+                break;
+            };
             let Some(child) = best.child else { break };
             let label = point.label(info, best.action);
             node = &self.nodes[child];

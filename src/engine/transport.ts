@@ -1,7 +1,7 @@
 import { Engine } from "#engine";
 import type { RecordEvent } from "../core/game-tree.js";
 import { freezeRecord, recordKey } from "../core/record.js";
-import type { Selection } from "../ai/types.js";
+import type { PlayerOptions, Selection } from "../ai/types.js";
 import type { EngineReport } from "../ai/protocol.js";
 import type { Observation, Prediction, Predictor } from "../ai/inference.js";
 import type { BoardGraph, EmbeddedGraph } from "../core/board.js";
@@ -9,7 +9,7 @@ import type { GridDimensions } from "../core/grid.js";
 import type { Id64 } from "../core/id.js";
 import type { ActionId, ActionView, Move, MoveChoice, MoveInput } from "../core/move.js";
 import type { BoardView, RuleEvent, Transition } from "../core/rules.js";
-import type { Initialization, ModelTarget, Puct, StoredPosition } from "../core/views.generated.js";
+import type { Initialization, ModelTarget, StoredPosition } from "../core/views.generated.js";
 import type { GameDetails, GameId, GameRequest } from "../games/definition.js";
 
 export interface Binding {
@@ -21,10 +21,9 @@ export type { StoredPosition };
 type At = { position: Id64 };
 type Draft = At & { actions: readonly ActionId[] };
 type SearchInput = Pick<Draft, "actions"> & ({ operation: "play"; temperature: number } | { operation: "review" }) & {
-  seed: number; visits: number; timeMs?: number; ownership?: boolean; puct?: Puct;
+  seed: number; visits: number; timeMs?: number; ownership?: boolean; search?: PlayerOptions;
   /** Built-in evaluators accept game-specific settings. Neural models supply their own. */
   utility?: Readonly<Record<string, unknown>>;
-  searchUtility?: Readonly<Record<string, unknown>>;
 };
 type SearchReply = EngineReport<"mcts"> | { ticket: Id64; input: Observation };
 type GameInitialization<K extends GameId> = Initialization<unknown> & GameDetails<K>;

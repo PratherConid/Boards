@@ -27,31 +27,33 @@ fn run_builtin(round: &driver::Round) -> record::Record {
 }
 
 #[test]
-fn puct_defaults_follow_the_kind_of_search_and_overrides_travel_with_the_plan() {
-    use crate::ai::Puct;
-    let play = "match --against random";
+fn puct_defaults_follow_the_kind_of_search() {
+    use crate::ai::{Puct, PuctMode};
+    let puct = |cmd: &str| match game_options(cmd).model {
+        service::PlayerSpec::Native { search, .. } => search.unwrap_or_default().puct,
+        _ => unreachable!(),
+    };
     let train = "selfplay --output unused";
-    assert_eq!(game_options(play).plan.puct(), Puct::PLAY);
-    let puct = game_options(train).plan.puct();
-    assert_eq!(puct.scale(500), 1.1 * 500.01_f64.sqrt());
-    assert!((puct.first_play(0.2, 0.6, 0.25, true) - 0.225).abs() < 1e-12);
-    for cmd in [play, train] {
-        let flags = "--c-puct 1.2 --puct-log-growth-coeff 0.3 --puct-log-growth-base 32 --fpu-parent-weight-pow 1";
-        let plan = game_options(&format!("{cmd} {flags}")).plan;
-        let saved: plan::SearchPlan = serde_json::from_value(json!(plan)).unwrap();
-        assert_eq!(
-            saved.puct(),
-            Puct {
-                coefficient: 1.2,
-                log_growth_coeff: 0.3,
-                log_growth_base: 32.,
-                fpu_parent_weight_pow: 1.,
-                ..game_options(cmd).plan.puct()
-            }
-        );
-        for invalid in ["--puct-log-growth-base 0", "--fpu-reduction=-0.1"] {
-            assert!(game_options(&format!("{cmd} {invalid}")).prepare().is_err());
+    assert_eq!(puct("match --against random"), Puct::PLAY);
+    assert_eq!(puct(train).mode, PuctMode::Sequential);
+    assert_eq!(puct(train).scale(500), 1.1 * 500.01_f64.sqrt());
+    assert!((puct(train).first_play(0.2, 0.6, 0.25, true) - 0.225).abs() < 1e-12);
+    let flags = "--puct-mode flat --c-puct 1.2 --puct-log-growth-coeff 0.3 --puct-log-growth-base 32 --fpu-parent-weight-pow 1";
+    assert_eq!(
+        puct(&format!("{train} {flags}")),
+        Puct {
+            mode: PuctMode::Flat,
+            coefficient: 1.2,
+            log_growth_coeff: 0.3,
+            log_growth_base: 32.,
+            fpu_parent_weight_pow: 1.,
+            ..Puct::SELF_PLAY
         }
+    );
+    for invalid in ["--puct-log-growth-base 0", "--fpu-reduction=-0.1"] {
+        assert!(game_options(&format!("{train} {invalid}"))
+            .prepare()
+            .is_err());
     }
 }
 
@@ -131,15 +133,16 @@ fn sampled_copies_share_a_decision_and_keep_their_absolute_offsets() {
 }
 
 #[test]
-fn sabotago_searches_site_and_color_separately_and_skips_forced_steps() {
-    for (limit, lengths) in [(3, vec![9, 2]), (0, vec![9])] {
+fn two_ply_sabotago_keeps_one_search_and_target_per_nonforced_action() {
+    for (limit, lengths) in [(3, vec![9, 2, 8, 2]), (0, vec![9, 8])] {
         let mut options = game_options("selfplay --output unused --visits 11 --cheap-probability 0 --policy-surprise-data-weight 0 --value-surprise-data-weight 0");
         options.pool = parse_pool(json!({
             "game":"go", "board":{"kind":"cleg","sampling":"per-game","source":"rectB(3,3);"},
             "rules": {
-                "seatCount":2, "colorCount":2, "turnCount":2, "forcedPassOnly":true,
-                "moveBounds":{"maxPlies":1}, "stones":["#000000","#ffffff"],
-                "turns":[{"player":0,"stones":[1,2]},{"player":1,"stones":[1,2]}],
+                "seatCount":2, "colorCount":2, "turnCount":4, "forcedPassOnly":true,
+                "moveBounds":{"maxPlies":2}, "stones":["#000000","#ffffff"],
+                "turns":[{"player":0,"stones":[1,2]},{"player":0,"stones":[1,2]},
+                         {"player":1,"stones":[1,2]},{"player":1,"stones":[1,2]}],
                 "playerLimits":[[null,limit],[limit,null]], "komi":[0,0], "koRule":"situational",
                 "globalLimits":[null,null], "setup":[],
                 "scoring":{"type":"preset","method":"area","owners":[[true,false],[false,true]]}
@@ -148,8 +151,8 @@ fn sabotago_searches_site_and_color_separately_and_skips_forced_steps() {
         .unwrap();
         let record = run_builtin(&driver::Round::new(options).unwrap());
         replay::validate(&record).unwrap();
-        assert_eq!(record.plies, 1);
-        assert_eq!(record.events.len(), 1);
+        assert_eq!(record.plies, 2);
+        assert_eq!(record.events.len(), 2);
         assert_eq!(record.searches, [lengths.len() as u64]);
         assert_eq!(record.samples(), lengths.len());
         assert!(record.roots().all(|r| r.visits == 11 && r.copies == 1));
@@ -308,7 +311,6 @@ fn uniform_teacher_is_neutral_at_each_decision_and_needs_no_network() {
                 &position,
                 &point,
                 legal,
-                Default::default(),
                 &Default::default(),
                 &mut scorer,
             )
@@ -341,7 +343,10 @@ fn utility_flags_are_validated_by_the_source_game() {
     for (flag, field) in [
         ("--punish-early-resign", "punishEarlyResign"),
         ("--score-utility-multiplier 1", "scoreUtilityMultiplier"),
-        ("--dynamic-score-fraction 0.75", "dynamicScoreFraction"),
+        (
+            r#"--model-search {"utility":{"dynamicScoreFraction":0.75}}"#,
+            "dynamicScoreFraction",
+        ),
     ] {
         let args = format!("match --sizes 4 --games 2 --against random {flag}");
         assert!(game_options(&args).prepare().unwrap_err().contains(field));
@@ -355,7 +360,9 @@ fn utility_flags_are_validated_by_the_source_game() {
 fn replay_rejects_corrupted_policy_paths_chance_and_labels() {
     let mut options =
         game_options("selfplay --output unused --visits 16 --seed 1072 --cheap-probability 0 --dynamic-score-fraction 0.75");
-    assert_eq!(options.model, service::PlayerSpec::Named("uniform".into()));
+    assert!(matches!(&options.model, service::PlayerSpec::Native {
+        target: service::NativeTarget::Named(id), ..
+    } if id == "uniform"));
     let config = json!({
         "game":"quantum-go", "players":2, "board":Grid::square(4).graph().unwrap(),
         "resolution":"random", "resolutionOrder":"opponents-first", "resolveSameColor":true,

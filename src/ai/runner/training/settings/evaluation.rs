@@ -1,9 +1,16 @@
 //! The evaluation schedule is independent of the source mix used for learning.
-use super::{Declaration, Result};
+use super::{Declaration, PlayerOptions, Result};
 use crate::ai::runner::plan::{Limit, SearchPlan};
-use crate::ai::Puct;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Opponent {
+    pub threshold: f64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub search: Option<PlayerOptions>,
+}
 
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -14,24 +21,32 @@ pub struct Evaluation {
     pub pairs_by_source: Vec<usize>,
     pub reuse_openings: bool,
     pub visits: u32,
-    pub puct: Puct,
-    pub utility: crate::ai::utility::Options,
     pub ms: Option<u64>,
-    pub opponents: BTreeMap<String, f64>,
-    pub incumbent: f64,
+    #[serde(default)]
+    pub candidate: PlayerOptions,
+    pub opponents: BTreeMap<String, Opponent>,
+    pub incumbent: Opponent,
     pub opening: usize,
     pub confidence_penalty: f64,
 }
 
 impl Evaluation {
+    pub fn players_mut(&mut self) -> impl Iterator<Item = &mut PlayerOptions> {
+        std::iter::once(&mut self.candidate)
+            .chain(&mut self.incumbent.search)
+            .chain(
+                self.opponents
+                    .values_mut()
+                    .filter_map(|o| o.search.as_mut()),
+            )
+    }
+
     pub fn plans(&self) -> impl Iterator<Item = SearchPlan> + '_ {
         std::iter::once(Limit::Visits(self.visits))
             .chain(self.ms.map(Limit::TimeMs))
             .map(|budget| SearchPlan::PairedMatch {
                 opening: self.opening,
                 budget,
-                puct: self.puct,
-                utility: self.utility.clone(),
             })
     }
 
@@ -69,7 +84,7 @@ impl Evaluation {
                 .opponents
                 .values()
                 .chain([&self.incumbent])
-                .all(|v| (0.0..=1.).contains(v))
+                .all(|o| (0.0..=1.).contains(&o.threshold))
         {
             return Err("Invalid match budget, promotion threshold or confidence penalty.".into());
         }

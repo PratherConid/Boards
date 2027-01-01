@@ -70,9 +70,11 @@ test("server analysis replays a private line without accepting checkpoints or co
   assert.equal(reply.serverVersion, info.version);
   assert.deepEqual(Object.keys(reply).sort(), ["report", "serverVersion"]);
   for (const bad of [{ checkpoint: testCheckpoint() }, { actor: 0 }, { settings: { ...settings, visits: 513 } },
-    { settings: { ...settings, puct: { logGrowthBase: 0 } } },
-    { settings: { ...settings, puct: { logGrowthCoeff: -1 } } },
-    { settings: { ...settings, searchUtility: { dynamicScoreFraction: 0.5 } } },
+    { settings: { ...settings, search: { puct: { logGrowthBase: 0 } } } },
+    { settings: { ...settings, search: { puct: { mode: "unknown" } } } },
+    { settings: { ...settings, search: { puct: { logGrowthCoeff: -1 } } } },
+    { settings: { ...settings, search: { utility: { dynamicScoreFraction: 0.5 } } } },
+    { settings: { ...settings, search: { visits: 16 } } },
     { settings: { ...settings, algorithm: "unknown" } },
     { settings: { ...settings, algorithm: "constructor" } },
     { settings: { ...settings, algorithm: "random" } },

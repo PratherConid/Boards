@@ -1,5 +1,5 @@
-//! Resolved training settings. Player search options use the runner's plan
-//! directly. Only the network factory interprets architecture parameters.
+//! Resolved training settings. The player and the budget use the same types
+//! as standalone play. Only the network factory interprets the architecture.
 mod evaluation;
 pub(super) use evaluation::Evaluation;
 
@@ -20,7 +20,7 @@ use crate::ai::{
     model::EncoderOptions,
     selfplay::Exploration,
     targets::{default_horizons, AuxiliaryTargets, NetworkHeads},
-    Contract, Puct,
+    Contract, PlayerOptions, Puct,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -60,6 +60,8 @@ pub struct Search {
     pub teacher_policy: TeacherPolicy,
     pub games: usize,
     pub max_events: usize,
+    #[serde(flatten)]
+    pub player: PlayerOptions,
     #[serde(flatten)]
     pub plan: SelfPlay,
 }
@@ -264,9 +266,8 @@ impl Settings {
             let gate = &mut data["evaluation"];
             defaults(
                 gate,
-                json!({"opening":4, "confidencePenalty":0., "reuseOpenings":true, "puct":{}, "utility":{}}),
+                json!({"opening":4, "confidencePenalty":0., "reuseOpenings":true}),
             )?;
-            defaults(&mut gate["puct"], json!(Puct::PLAY))?;
             if gate["pairsBySource"].is_null() {
                 gate["pairsBySource"] = json!([]);
             } else if gate["pairsBySource"].as_array().is_some_and(Vec::is_empty) {
@@ -358,12 +359,12 @@ impl Settings {
         Ok(())
     }
 
-    pub(super) fn resolve_search_utility(&mut self, game: &str) -> Result<()> {
-        use crate::ai::utility::resolve_search;
-        let plan = &mut self.search.plan;
-        plan.utility = resolve_search(game, &plan.utility)?;
+    pub(super) fn resolve_players(&mut self, game: &str) -> Result<()> {
+        self.search.player = crate::with_game_kind(game, &self.search.player)?;
         if let Some(evaluation) = &mut self.evaluation {
-            evaluation.utility = resolve_search(game, &evaluation.utility)?;
+            for player in evaluation.players_mut() {
+                *player = crate::with_game_kind(game, &*player)?;
+            }
         }
         Ok(())
     }
@@ -391,14 +392,20 @@ impl Settings {
 
 #[cfg(test)]
 #[test]
-fn go_starters_set_one_weight_per_future_action() {
-    for source in [
-        include_str!("../../../../training/go-run.json"),
-        include_str!("../../../../training/go-cnn-run.json"),
-        include_str!("../../../../training/go-mixed-run.json"),
+fn go_starters_define_search_modes_and_future_action_weights() {
+    use crate::ai::PuctMode::{Flat, Sequential};
+    for (source, mode) in [
+        (include_str!("../../../../training/go-run.json"), Sequential),
+        (
+            include_str!("../../../../training/go-cnn-run.json"),
+            Sequential,
+        ),
+        (include_str!("../../../../training/go-mixed-run.json"), Flat),
     ] {
         let mut data: Value = serde_json::from_str(source).unwrap();
-        let training = Settings::from_config(data.clone()).unwrap().training;
+        let settings = Settings::from_config(data.clone()).unwrap();
+        assert_eq!(settings.search.player.puct.mode, mode);
+        let training = settings.training;
         let heads = training.requested_heads();
         let targets = training.auxiliary_targets.unwrap();
         let weights = json!(targets);
@@ -420,7 +427,7 @@ fn training_defaults_do_not_depend_on_iteration_size() {
     data["search"] = json!({"games":3, "visits":600});
     data["training"] = json!({"steps":1, "batch":2, "samplesPerFresh":1});
     let cfg = Settings::from_config(data.clone()).unwrap();
-    assert_eq!(cfg.search.plan.puct, Puct::SELF_PLAY);
+    assert_eq!(cfg.search.player.puct, Puct::SELF_PLAY);
     assert_eq!(cfg.search.plan.cheap_visits, 100);
     assert_eq!(cfg.search.plan.cheap_probability, 0.75);
     let sampling = cfg.search.plan.sampling;

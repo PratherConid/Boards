@@ -114,25 +114,16 @@ pub trait Utility<G: Game>: Clone + Default + PartialEq + Serialize + Deserializ
     ) -> Result<()>;
 }
 
-/// Resolve game and search options through the same game registration.
-enum Resolve<'a> {
-    Game(&'a Options),
-    #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-    Search(&'a Options),
-}
+struct Resolve<'a>(&'a Options);
 
 impl crate::GameKindOperation for Resolve<'_> {
     type Output = Options;
     fn apply<G: super::Evaluate>(self, _: fn(Value) -> Result<G>) -> Result<Options> {
-        match self {
-            Self::Game(options) => Ok(G::Utility::read(options)?.settings()),
-            #[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-            Self::Search(options) => Ok(fields(&G::Utility::read_search(options)?)),
-        }
+        Ok(G::Utility::read(self.0)?.settings())
     }
 }
 
-fn fields(settings: &impl Serialize) -> Options {
+pub(super) fn fields(settings: &impl Serialize) -> Options {
     let Value::Object(fields) = serde_json::json!(settings) else {
         unreachable!("Utility settings are objects")
     };
@@ -140,12 +131,7 @@ fn fields(settings: &impl Serialize) -> Options {
 }
 
 pub fn resolve(game: &str, options: &Options) -> Result<Options> {
-    crate::with_game_kind(game, Resolve::Game(options))
-}
-
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub fn resolve_search(game: &str, options: &Options) -> Result<Options> {
-    crate::with_game_kind(game, Resolve::Search(options))
+    crate::with_game_kind(game, Resolve(options))
 }
 
 #[derive(Default)]

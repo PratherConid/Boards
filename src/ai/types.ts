@@ -1,5 +1,5 @@
 import type { EvaluatorInfo, ModelTarget } from "../core/rules.js";
-import type { GoSearchUtility, Puct, SearchControl } from "../core/views.generated.js";
+import type { GoSearchUtility, PlayerSearch, SearchControl } from "../core/views.generated.js";
 import type { ExternalOptions, ExternalSettings } from "./external.js";
 export type { ExternalEngines } from "./external.js";
 
@@ -35,6 +35,7 @@ export interface EngineOptions extends ExternalOptions {
 }
 
 export type SeatEngines = readonly (EngineStatus | null)[];
+export type PlayerOptions = Partial<PlayerSearch<GoSearchUtility>>;
 
 /** These options belong to individual algorithms, not to the match or host. */
 export interface AlgorithmOptions extends ExternalSettings {
@@ -43,8 +44,7 @@ export interface AlgorithmOptions extends ExternalSettings {
   mcts: Selection & {
     readonly visits: number;
     readonly temperature: number;
-    readonly puct?: Puct;
-    readonly searchUtility?: GoSearchUtility;
+    readonly search?: PlayerOptions;
   };
 }
 

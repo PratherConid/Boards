@@ -49,7 +49,7 @@ pub fn view_types() -> String {
     declarations.visit::<ActionView<'static>>();
     declarations.visit::<crate::ai::ModelTarget>();
     declarations.visit::<crate::ai::Prediction>();
-    declarations.visit::<crate::ai::Puct>();
+    declarations.visit::<crate::ai::PlayerSearch<crate::go::GoSearchUtility>>();
     let play_puct = serde_json::to_string(&crate::ai::Puct::PLAY).unwrap();
     declarations.visit::<crate::go::GoSearchUtility>();
     declarations.visit::<crate::go::GoScoringRequest>();

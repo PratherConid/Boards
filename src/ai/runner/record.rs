@@ -5,7 +5,7 @@ use super::{
     streams, Options,
 };
 use crate::{
-    ai::{model::EncoderOptions, Evaluate},
+    ai::{model::EncoderOptions, Evaluate, PlayerOptions},
     event::RuleEvent,
     game::Outcome,
     Id, Result,
@@ -13,7 +13,7 @@ use crate::{
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
-pub const FORMAT: &str = "boards-selfplay-v16";
+pub const FORMAT: &str = "boards-selfplay-v17";
 
 /// One MCTS root. The rule state and the preceding actions determine its inputs.
 #[derive(Serialize, Deserialize, Debug, PartialEq)]
@@ -73,6 +73,7 @@ pub enum Teacher {
         evaluator: String,
         encoder: Option<String>,
         model: Option<String>,
+        search: PlayerOptions,
         /// A match opponent can optimize a different objective than the
         /// common one used to report the game. Self-play has just one.
         #[serde(rename = "modelUtility", skip_serializing_if = "Option::is_none")]

@@ -76,6 +76,10 @@ export async function ai(page) {
   await waitFor(`${status}.includes("cached")`);
   // Changing PUCT affects search. Clearing the override restores the cached defaults.
   await page.activate("#ai-algorithm-options details > summary");
+  await setupFields({ "ai-puct-mode": "flat" });
+  await waitFor('document.querySelector("#ai-result").childElementCount === 0');
+  await setupFields({ "ai-puct-mode": "sequential" });
+  await waitFor(`${status}.includes("cached")`);
   await setupFields({ "ai-puct-logGrowthCoeff": 0 });
   await waitFor('document.querySelector("#ai-result").childElementCount === 0');
   await setupFields({ "ai-puct-logGrowthCoeff": "" });
@@ -150,8 +154,12 @@ export async function ai(page) {
   assert.deepEqual(await evaluate('Array.from(document.querySelector("#ai-seat-1-evaluator").options, o => o.value)'),
     ["score-atari", "liberties", "neural"]);
   assert.equal(await evaluate('document.querySelector("#ai-seat-1-visits").value'), defaultVisits);
+  await setupFields({ "ai-seat-1-puct-mode": "flat", "ai-seat-1-score-center": true });
   await click("#ai-apply");
   await waitFor(`document.querySelector("#ai-players").textContent.includes("Score and atari · ${defaultVisits} visits")`);
+  assert.equal(await evaluate('document.querySelector("#ai-seat-1-puct-mode").value'), "flat");
+  assert.ok(await evaluate('document.querySelector("#ai-seat-1-score-center").checked'));
+  assert.equal(await evaluate('document.querySelector("#ai-puct-mode").value'), "sequential");
   await setupFields({ "ai-host": "server", "ai-algorithm": "gtp" });
   await waitFor('document.querySelector("#ai-engine option[value=plain]")');
   await setupFields({ "ai-engine": "plain" });
@@ -196,7 +204,11 @@ export async function ai(page) {
   assert.equal(await evaluate('document.getElementById("ai-play").disabled'), false);
   await click("#first-node");
   await square("C4");
-  await waitFor(`${viewedNode} === "4"`);
+  // Replaying C4 reuses node 3. A fresh search may break a tie differently
+  // and play a sibling of the original reply.
+  await waitFor(`["4", "5"].includes(${viewedNode})`);
+  await click("#previous-node");
+  assert.equal(await evaluate(viewedNode), "3");
   await click("#live-node");
   assert.equal(await evaluate(viewedNode), "2");
   await click("#new-game");
