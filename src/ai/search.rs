@@ -15,12 +15,12 @@ use crate::{
     game::Position,
     Result,
 };
+#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
+pub(super) use root::draw;
 pub(super) use root::{Rollouts, RootPolicy};
 use selection::Selection;
 pub(crate) use settings::{PlayerOptions, PlayerSearch};
 use std::rc::Rc;
-#[cfg(all(feature = "training", not(target_arch = "wasm32")))]
-pub(super) use {candidates::Candidates, root::draw};
 
 impl PuctMode {
     /// Selection and compaction must agree on which priors a bandit can see.

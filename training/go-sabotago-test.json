@@ -76,7 +76,7 @@
     ],
     "captureCounts": [[true, true], [true, true]]
   },
-  "grid": { "sideLens": [15, 15], "embedScale": 1, "connPx": 0 },
+  "grid": { "sideLens": [9, 9], "embedScale": 1, "connPx": 0 },
   "network": {
     "kind": "residual-cnn-v2",
     "width": 128,

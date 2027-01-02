@@ -13,7 +13,7 @@ fn edge(action: usize, prior: f32, child: Option<usize>) -> Edge {
 }
 
 #[test]
-fn prune_joint_choices_before_projecting_to_first_actions() {
+fn both_puct_modes_prune_first_actions() {
     use crate::ai::{Estimate, Puct, PuctMode};
 
     let decision = |actor: usize, priors: [f32; 2]| {
@@ -29,7 +29,7 @@ fn prune_joint_choices_before_projecting_to_first_actions() {
             mode: PuctMode::Flat,
             ..Puct::SELF_PLAY
         },
-        nodes: vec![decision(0, [0.6, 0.4]), decision(0, [0.7, 0.3])],
+        nodes: vec![decision(0, [0.6, 0.4]), decision(0, [2. / 3., 1. / 3.])],
         ..Tree::default()
     };
     let mut root = TrainingRoot::start(
@@ -40,22 +40,14 @@ fn prune_joint_choices_before_projecting_to_first_actions() {
         9,
         &mut Sampler(1),
     );
-    let counts = |root: &TrainingRoot, tree: &Tree| {
-        root.weights(tree)
-            .unwrap()
-            .into_iter()
-            .map(|w| w.play)
-            .collect::<Vec<_>>()
-    };
-
-    // The first visit to A reveals two choices. Neither endpoint has a visit.
+    // The first visit to the site reveals two colors and backs up zero.
     tree.nodes[0].edges[0].child = Some(1);
     tree.nodes[0].visits = 1;
     tree.nodes[1].visits = 1;
     root.observe(0, &[0., 0.]);
-    assert_eq!(counts(&root, &tree), [1, 0]);
+    assert_eq!(root.weights(&tree).unwrap()[0].play, 1);
 
-    for (parent, slot, n, q) in [(1, 0, 4, 0.5), (1, 1, 2, -0.5), (0, 1, 3, 0.11)] {
+    for (parent, slot, n, q) in [(1, 0, 40, 0.5), (1, 1, 10, -0.5), (0, 1, 49, 0.3)] {
         let mut end = decision(1, [0.5, 0.5]);
         end.visits = n;
         end.estimate.utilities = vec![q, -q];
@@ -69,12 +61,16 @@ fn prune_joint_choices_before_projecting_to_first_actions() {
         }
         tree.nodes.push(end);
     }
-    // AX leads with prior .42 and score .7923. AY retains zero, B retains
-    // ceil(1.392 / (.7923 - .11) - 1) = 2. A keeps its opening visit.
-    assert_eq!(counts(&root, &tree), [5, 2]);
-    assert_eq!(tree.visits(), 10);
+    // Site leads with 51 visits and Q = 15/51. Its score of .421 retains
+    // 36 of the 49 passes. Pruning site/color paths would give [43, 49].
+    let flat = root.weights(&tree).unwrap();
+    assert_eq!([flat[0].play, flat[1].play], [51, 36]);
+    assert_eq!(tree.visits(), 100);
     tree.puct.mode = PuctMode::Sequential;
-    assert_eq!(counts(&root, &tree), [7, 3]);
+    let sequential = root.weights(&tree).unwrap();
+    for (a, b) in flat.iter().zip(sequential) {
+        assert_eq!((a.play, a.target), (b.play, b.target));
+    }
 }
 
 #[test]

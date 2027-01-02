@@ -3,7 +3,7 @@
 use super::Tree;
 
 #[derive(Clone, Copy)]
-pub(in crate::ai) struct Prefix {
+pub(super) struct Prefix {
     node: usize,
     prior: f64,
     // Parent prefix and the slot by which we reached this decision.
@@ -12,7 +12,7 @@ pub(in crate::ai) struct Prefix {
 }
 
 #[derive(Clone, Copy)]
-pub(in crate::ai) struct Candidate {
+pub(super) struct Candidate {
     pub first: usize,
     pub prior: f64,
     /// Visits and mean utility for the actor at the starting decision.
@@ -20,7 +20,7 @@ pub(in crate::ai) struct Candidate {
     pub(super) last: (usize, usize),
 }
 
-pub(in crate::ai) struct Candidates<'a> {
+pub(super) struct Candidates<'a> {
     tree: &'a Tree,
     prefixes: &'a [Prefix],
     pub(super) visited_mass: f64,
