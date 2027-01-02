@@ -1,0 +1,119 @@
+{
+  "seed": 2303,
+  "modelSeed": 2302,
+  "sources": {
+    "gameConfigGenerator": {
+      "game": "go",
+      "board": {
+        "kind": "cleg",
+        "source": "rectB(9, 9);",
+        "sampling": "fixed",
+        "seed": 0
+      },
+      "rules": {
+        "seatCount": 2,
+        "colorCount": 2,
+        "turnCount": 2,
+        "moveBounds": { "plyBoundByNumNode": { "kind": "uniform", "min": 2.5, "max": 3.5 } },
+        "stones": ["#282929", "#f9f5e8"],
+        "turns": [{ "player": 0, "stones": [1, 2] }, { "player": 1, "stones": [1, 2] }],
+        "playerLimits": {
+          "kind": "weightedChoice",
+          "weights": [1, 1, 1, 1],
+          "values": [
+            [[null, 0], [0, null]],
+            [[null, 1], [1, null]],
+            [[null, 2], [2, null]],
+            [[null, 3], [3, null]]
+          ]
+        },
+        "komi": [{ "kind": "uniform", "min": 0, "max": 10 }, { "kind": "uniform", "min": 0, "max": 10 }],
+        "koRule": {
+          "kind": "weightedChoice",
+          "values": ["simple", "positional", "situational"],
+          "weights": [1, 1, 1]
+        },
+        "scoring": { "type": "preset", "owners": [[true, false], [false, true]], "method": "area" },
+        "allowSuicide": { "kind": "weightedChoice", "values": [false, true], "weights": [1, 1] }
+      }
+    }
+  },
+  "gameConfigMatcher": {
+    "board": { "cleg": ["rectB(9, 9);"] },
+    "rules": {
+      "seatCount": 2,
+      "colorCount": 2,
+      "turnCount": 2,
+      "stones": { "kind": "any" },
+      "turns": [{ "player": 0, "stones": [1, 2] }, { "player": 1, "stones": [1, 2] }],
+      "scoring": { "type": "preset", "owners": [[true, false], [false, true]], "method": "area" },
+      "komi": [{ "kind": "range", "min": 0, "max": 10 }, { "kind": "range", "min": 0, "max": 10 }],
+      "playerLimits": {
+        "kind": "oneOf",
+        "values": [
+          [[null, 0], [0, null]],
+          [[null, 1], [1, null]],
+          [[null, 2], [2, null]],
+          [[null, 3], [3, null]]
+        ]
+      },
+      "globalLimits": [null, null],
+      "koRule": { "kind": "oneOf", "values": ["simple", "positional", "situational"] },
+      "forcedPassOnly": false,
+      "allowSuicide": { "kind": "oneOf", "values": [false, true] },
+      "maxPlies": { "kind": "any" },
+      "setup": { "kind": "any" }
+    }
+  },
+  "encoder": "go-graph-v13",
+  "utility": { "punishEarlyResign": false, "scoreUtilityMultiplier": 1 },
+  "encoderOptions": {
+    "turns": [null, { "player": [true, false] }],
+    "playerStoneBudget": [[null, 4], [4, null]],
+    "scoring": [
+      { "territory": [true, false], "stones": [true, false], "captures": [null, [false, true]] },
+      null
+    ],
+    "captureCounts": [[true, true], [true, true]]
+  },
+  "grid": { "sideLens": [15, 15], "embedScale": 1, "connPx": 0 },
+  "network": {
+    "kind": "residual-cnn-v2",
+    "width": 128,
+    "kernelSize": 3
+  },
+  "search": {
+    "games": 500,
+    "visits": 600,
+    "puct": { "mode": "flat" },
+    "utility": { "dynamicScoreFraction": 0.75, "dynamicCenterZeroWeight": 0.2, "dynamicCenterScale": 0.75 },
+    "cheapProbability": 0.75,
+    "cheapVisits": 100
+  },
+  "training": {
+    "steps": 3906,
+    "batch": 128,
+    "minRows": 2048,
+    "samplesPerFresh": 4,
+    "sampleBy": "decision",
+    "validation": 0.05,
+    "ownership": 1,
+    "valueTargets": "separate",
+    "separateValueWeights": [0.25, 0.25, 0.25, 0.25],
+    "temporalHorizons": [0.176, 0.056, 0.016],
+    "auxiliaryTargets": {
+      "futureActions": [0.2, 0.1],
+      "softPolicy": 8,
+      "softFutureActions": [1.6, 0.8]
+    },
+    "gridAugmentation": {
+      "orientation": true,
+      "translation": true
+    },
+    "optimizer": "sgd",
+    "learningRate": 0.00384,
+    "weightDecay": 0.00003,
+    "biasDecay": 0
+  },
+  "evaluation": null
+}
